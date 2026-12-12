@@ -199,6 +199,7 @@ pub(super) fn program() -> LinkedProgram {
         external_provider: None,
         candidate_modules: Vec::new(),
         metadata_unavailable: None,
+        native_locales: None,
         optional_sources: None,
         distribution_metadata: None,
         trace_product: None,

@@ -30,6 +30,9 @@ pub(super) struct Cli {
     /// 显式随包非 Python 应用数据清单（部署到随包编译源码根，JIT/AOT/OneFile 共用）
     #[arg(long, global = true, conflicts_with = "native")]
     pub(super) bundle_data: Option<PathBuf>,
+    /// 纯原生 gettext 目录清单，随应用静态冻结，无宿主目录搜索
+    #[arg(long, global = true, hide = true)]
+    pub(super) native_locales: Option<PathBuf>,
     /// 显式封闭分发快照请求（JIT/AOT）；不改变sys.path
     #[arg(long, global = true, hide = true)]
     pub(super) distribution_metadata: Option<PathBuf>,
@@ -154,7 +157,31 @@ impl Cli {
     ) -> Result<Command> {
         let command = self.resolve_command()?;
         // subcommand_negates_reqs 会跳过子命令前全局参数的 requires；只看最终解析结果。
-        if self.compact_provider_report {
+        if self.native_locales.is_some() {
+            let declarations = argv
+                .into_iter()
+                .take_while(|arg| arg != "--")
+                .filter(|arg| {
+                    let arg = arg.to_string_lossy();
+                    arg == "--native-locales" || arg.starts_with("--native-locales=")
+                })
+                .count();
+            anyhow::ensure!(
+                declarations == 1
+                    && self.native
+                    && self.cpython_provider.is_none()
+                    && !self.experimental_package_globals
+                    && !self.compact_provider_report
+                    && matches!(
+                        &command,
+                        Command::Build {
+                            native_binding: None,
+                            ..
+                        } | Command::Run { .. }
+                    ),
+                "--native-locales 仅限原生 --native build/run，翻译声明不可重复"
+            );
+        } else if self.compact_provider_report {
             // 最终环境已解析；跨子命令重复的 global 参数可能被 clap 合并覆盖。
             let mut providers = 0;
             let mut flags = 0;

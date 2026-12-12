@@ -50,12 +50,14 @@ pub(super) fn compile_linked_traced(
     trace.mark("end", "graph-load", "-");
     let automatic = default_aot::needed(sess, &sources);
     // 仅真正产生新默认域时排除旧trace准入；无需求None路径仍传原布尔。
+    // 翻译目录走静态载荷，不把新注册协议误计入 trace V1 的封闭入口。
+    let locale_requested = crate::native_locales::requested(&sources);
     let trace_request = trace_product::graph(
         sess,
         sources[entry_index].parsed.file,
         sources.len(),
         entry_index,
-        resource_request.is_some() || automatic,
+        resource_request.is_some() || automatic || locale_requested,
     )?;
     instance_modules::validate_selection(
         sess,
@@ -318,6 +320,12 @@ pub(super) fn compile_linked_traced(
         .plan
         .as_ref()
         .map(|_| cpython_provider::CONFIG.to_owned());
+    linked.native_locales = crate::native_locales::freeze(
+        sess.native_locales.as_deref(),
+        locale_requested,
+        &linked,
+        sess.fixed_binding_build,
+    )?;
     linked.distribution_metadata = sess.default_source_state.plan.payload.clone();
     linked.candidate_modules = candidate_names;
     linked.optional_sources = if automatic {

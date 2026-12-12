@@ -114,6 +114,7 @@ fn original_function_identity_is_duplicated_at_definition() {
         external_provider: None,
         candidate_modules: Vec::new(),
         metadata_unavailable: None,
+        native_locales: None,
         optional_sources: None,
         distribution_metadata: None,
         trace_product: None,

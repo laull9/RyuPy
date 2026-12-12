@@ -41,6 +41,7 @@ fn main() -> ExitCode {
         }
     };
     let mut sess = Session {
+        native_locales: cli.native_locales,
         distribution_metadata: cli.distribution_metadata,
         cpython_provider: cli.cpython_provider,
         compact_provider_report: cli.compact_provider_report,

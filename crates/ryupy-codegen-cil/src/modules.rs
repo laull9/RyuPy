@@ -222,13 +222,30 @@ pub(crate) fn append_module_registration(
                 deployment_owner.1,
                 deployment_owner.2,
                 payload,
-                program.metadata_unavailable.is_some(),
+                if program.metadata_unavailable.is_some() {
+                    crate::distribution_metadata::Snapshot::Unavailable
+                } else {
+                    crate::distribution_metadata::Snapshot::Distribution
+                },
             )
         });
+    let locales = program.native_locales.as_ref().map(|payload| {
+        crate::distribution_metadata::registration(
+            res,
+            deployment_owner.0,
+            deployment_owner.1,
+            deployment_owner.2,
+            payload,
+            crate::distribution_metadata::Snapshot::Locales,
+        )
+    });
     let Some(method) = res[init_functions].body.as_mut() else {
         return;
     };
     let instructions = &mut method.instructions;
+    if let Some(locales) = locales {
+        instructions.splice(0..0, locales);
+    }
     if let Some(prefix) = prefix {
         instructions.splice(0..0, prefix);
     }

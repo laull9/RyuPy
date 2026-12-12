@@ -9,6 +9,7 @@ namespace RyuPy.Runtime;
 public sealed class PyEnvironment : PyNativeObject
 {
     private static readonly Dictionary<string, string> Values = ReadInitial();
+    internal static IReadOnlyDictionary<string, string> LocaleValues => Values;
     /// <inheritdoc />
     public override string TypeName => "_Environ";
 

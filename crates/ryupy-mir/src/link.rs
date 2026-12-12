@@ -321,6 +321,7 @@ pub(crate) fn link_with_origins(
         candidate_modules: Vec::new(),
         optional_sources: None,
         metadata_unavailable: None,
+        native_locales: None,
         distribution_metadata: None,
         trace_product: None,
         functions,

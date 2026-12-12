@@ -1,23 +1,33 @@
 //! 分发载荷静态注册：仅传递driver数据与真实生成类型token，不解析内容或查路径。
 use dotnetdll::prelude::*;
+/// 三种载荷共享 owner token 协议，选择互斥的运行时接收端。
+pub(crate) enum Snapshot {
+    Distribution,
+    Unavailable,
+    Locales,
+}
+
 pub(crate) fn registration(
     res: &mut Resolution<'static>,
     owner: TypeIndex,
     system: AssemblyRefIndex,
     runtime: AssemblyRefIndex,
     payload: &str,
-    unavailable: bool,
+    kind: Snapshot,
 ) -> Vec<Instruction> {
     let ty = res.push_type_reference(type_ref! { System.Type in #system });
     let ty: MethodType = BaseType::class(ty).into();
     let handle = res.push_type_reference(type_ref! { System.RuntimeTypeHandle in #system });
     let handle: MethodType = BaseType::valuetype(handle).into();
-    let snapshot =
-        res.push_type_reference(type_ref! { RyuPy.Runtime.PyDistributionSnapshot in #runtime });
+    let snapshot = if matches!(kind, Snapshot::Locales) {
+        res.push_type_reference(type_ref! { RyuPy.Runtime.PyNativeLocales in #runtime })
+    } else {
+        res.push_type_reference(type_ref! { RyuPy.Runtime.PyDistributionSnapshot in #runtime })
+    };
     let snapshot: MethodType = BaseType::class(snapshot).into();
     let get_type =
         res.push_method_reference(method_ref! { static @ty @ty::GetTypeFromHandle(@handle) });
-    let configure = if unavailable {
+    let configure = if matches!(kind, Snapshot::Unavailable) {
         res.push_method_reference(
             method_ref! { static void @snapshot::ConfigureAutoUnavailable(@ty, string) },
         )
@@ -39,6 +49,7 @@ pub(crate) fn validate_heap(
     res: &Resolution<'_>,
 ) -> Result<(), crate::CodegenError> {
     let payloads = [
+        &program.native_locales,
         &program.distribution_metadata,
         &program.metadata_unavailable,
         &program.optional_sources,

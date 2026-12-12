@@ -32,6 +32,7 @@ pub use dump::dump;
 mod default_aot;
 mod legacy_star;
 mod linked_compile;
+mod native_locales;
 mod native_module_requirements;
 #[cfg(test)]
 mod native_module_requirements_tests;
