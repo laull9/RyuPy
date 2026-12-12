@@ -27,6 +27,14 @@ pub(super) fn is_native_image(path: &Path) -> bool {
     is_native_image_for_rid(path, rid)
 }
 
+/// 此组由 Windows 提供，载荷中同名文件一律拒绝，不能因短文件或错误魔数漏检。
+fn reserved_dll(path: &Path) -> Option<&'static str> {
+    let name = path.file_name()?.to_str()?;
+    ["PSAPI.dll", "DBGHELP.dll", "SETUPAPI.dll", "DXGI.dll"]
+        .into_iter()
+        .find(|item| name.eq_ignore_ascii_case(item))
+}
+
 pub(super) fn is_native_image_for_rid(path: &Path, rid: &str) -> bool {
     if !path.is_file() {
         return false;
@@ -38,7 +46,7 @@ pub(super) fn is_native_image_for_rid(path: &Path, rid: &str) -> bool {
     if rid != "win-x64" && name.ends_with(".exe") {
         return false;
     }
-    if rid == "win-x64" && super::platform::reserved_dll(path).is_some() {
+    if rid == "win-x64" && reserved_dll(path).is_some() {
         return true;
     }
     let mut magic = [0u8; 4];
@@ -393,7 +401,7 @@ pub(super) fn relocate_windows(output: &Path, shim_name: &str, system_deps: &[&s
         path.file_name()
             .is_some_and(|file| file.eq_ignore_ascii_case(std::ffi::OsStr::new(name)))
     };
-    if let Some(name) = all.iter().find_map(|p| super::platform::reserved_dll(p)) {
+    if let Some(name) = all.iter().find_map(|p| reserved_dll(p)) {
         bail!("Windows 系统 {name} 不允许随包同名副本");
     }
     for image in &all {

@@ -8,14 +8,6 @@ use anyhow::{Result, bail};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
-/// 此组由 Windows 提供，载荷中同名文件一律拒绝，不能因短文件或错误魔数漏检。
-pub(super) fn reserved_dll(path: &Path) -> Option<&'static str> {
-    let name = path.file_name()?.to_str()?;
-    ["PSAPI.dll", "DBGHELP.dll", "SETUPAPI.dll", "DXGI.dll"]
-        .into_iter()
-        .find(|item| name.eq_ignore_ascii_case(item))
-}
-
 /// 支持的 CPython provider 目标平台。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlatformKind {
