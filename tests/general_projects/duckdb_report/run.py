@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""DuckDB + Jinja2 真实轮子搬迁差分：CIL 业务模块、只读数据库、传递原生依赖。"""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / 'cpython'))
+from onefile_support import audit_onefile_output
+from support import ROOT, built_product, checked, environment, execute, generated_entry, inspect_host_report, provider_data
+
+VERSION = '3.9.25'
+PACKAGES = {'duckdb': '1.4.4', 'jinja2': '3.1.6', 'markupsafe': '3.0.3'}
+OWNERS = {'duckdb': 'duckdb', '_duckdb': 'duckdb', 'jinja2': 'jinja2', 'markupsafe._speedups': 'markupsafe'}
+SITE = Path('Lib/site-packages' if sys.platform == 'win32' else 'lib/python3.9/site-packages')
+
+# 数据库只在对照解释器中生成，产品不能依赖构建目录中的数据库或预先渲染的报表。
+SEED = """
+import duckdb, platform, sys
+assert platform.python_version() == sys.argv[2]
+db = duckdb.connect(sys.argv[1])
+db.execute("CREATE TABLE sales (region VARCHAR, amount INTEGER)")
+db.executemany("INSERT INTO sales VALUES (?, ?)", [
+    ("武汉 <A>", 17), ("上海 & 深圳", 12), ("武汉 <A>", 25)])
+db.execute("INSERT INTO sales SELECT '分部' || (i % 12), i % 101 FROM range(50000) t(i)")
+db.close()
+"""
+
+
+def relocate(cli, inputs, work, env, mode):
+    """只复制公开产品；在丢弃构建目录前核实入口执行域、依赖闭包及实际文件。"""
+    output = work / ('build-' + mode)
+    entry = inputs / 'app.py'
+    options = [] if mode == 'onefile' else ['--mode', mode]
+    built = checked(execute([cli, entry, *options, '-o', output], cwd=work,
+                            env=dict(env, VIRTUAL_ENV=str(inputs / 'venv')), timeout=900), mode)
+    data = provider_data(output, entry.stem, mode)
+    report = json.loads((data / 'cpython-provider.json').read_text(encoding='utf-8'))
+    assert report['python_version'] == VERSION
+    assert report['execution'] == 'ryupy_compiled_entry' and not report['delegated_local_modules']
+    selected = report['dependency_collection']['distributions']
+    assert {row['name']: row['version'] for row in selected} == PACKAGES
+    assert all(row['licenses'] and row['source']['wheel_tags'] for row in selected)
+    inventory = {row['name']: set(row['files']) for row in selected}
+    moved = work / ('搬迁 空格 ' + mode)
+    if mode == 'onefile':
+        executable = audit_onefile_output(output, entry.stem)
+        assert generated_entry(built.stderr) == executable
+        moved.mkdir()
+        shutil.copy2(executable, moved)
+    else:
+        product = built_product(built.stderr, output, entry.stem, mode)
+        executable = product.entry
+        shutil.copytree(product.root, moved, symlinks=True)
+    shutil.rmtree(output)
+    return moved / executable.name, inventory
+
+
+def validate(mode, executable, inventory, work, env, expected, db, before):
+    """独立 cwd 运行；目录产品再移走真实扩展，必须由该模块的缺失导致失败。"""
+    cwd = work / ('run-' + mode)
+    cwd.mkdir()
+    temp = work / ('tmp-' + mode)
+    temp.mkdir()
+    run_env = dict(env, TMPDIR=str(temp), TEMP=str(temp), TMP=str(temp))
+    log = cwd / 'host.json'
+    actual = checked(execute([executable, db], cwd=cwd,
+                             env=dict(run_env, RYUPY_CPYTHON_REPORT=str(log))), mode)
+    assert actual.stdout == expected.stdout, actual.stdout
+    assert actual.stderr == expected.stderr, actual.stderr
+    assert (cwd / 'report.html').read_bytes() == (work / 'oracle/report.html').read_bytes()
+    assert db.read_bytes() == before
+    # 先核实实际加载的 libpython、shim、全部模块来源和宿主关闭，再检查轮子归属。
+    root = temp if mode == 'onefile' else executable.parent / 'internal'
+    report = inspect_host_report(log, root)
+    site = Path(report['shim_library']).resolve().parent / 'python' / SITE
+    for name, owner in OWNERS.items():
+        module = Path(report['module_paths'][name]).resolve().relative_to(site)
+        assert module.as_posix() in inventory[owner], (name, module, owner)
+        if name in ('_duckdb', 'markupsafe._speedups'):
+            assert module.suffix in ('.pyd', '.so'), module
+    if mode == 'onefile':
+        assert not any(temp.iterdir()), list(temp.iterdir())
+    else:
+        missing = work / ('missing-' + mode)
+        missing.mkdir()
+        extension = Path(report['module_paths']['_duckdb'])
+        extension.rename(work / ('parked-' + mode))
+        failed = execute([executable, db], cwd=missing, env=run_env)
+        assert failed.returncode and b"ModuleNotFoundError: No module named '_duckdb'" in failed.stderr, failed.stderr
+        assert not (missing / 'report.html').exists() and db.read_bytes() == before
+    print(mode, 'CIL 入口 + CPython 依赖：搬迁、模块来源、只读 SQL 与 HTML 差分通过', flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--ryupy', type=Path, required=True)
+    parser.add_argument('--python', type=Path, required=True, help='装好固定依赖的私有 venv 解释器')
+    parser.add_argument('--mode', choices=['jit', 'standalone', 'onefile'], action='append')
+    args = parser.parse_args()
+    modes = args.mode or ['jit', 'standalone', 'onefile']
+    env = {k: v for k, v in environment().items() if not k.startswith(('VIRTUAL_ENV', 'CONDA'))}
+    python = args.python.absolute()
+    source = python.parent.parent
+    assert (source / 'pyvenv.cfg').is_file(), source
+    with tempfile.TemporaryDirectory(prefix='ryupy-duck-report-') as directory:
+        work = Path(directory).resolve()
+        assert not work.is_relative_to(ROOT)
+        inputs = work / 'inputs'
+        inputs.mkdir()
+        for name in ('app.py', 'report.py'):
+            shutil.copy2(HERE / name, inputs / name)
+        venv = inputs / 'venv'
+        shutil.copytree(source, venv, symlinks=True)
+        private = venv / python.relative_to(source)
+        oracle = work / 'oracle'
+        oracle.mkdir()
+        db = work / '只读 数据.duckdb'
+        checked(execute([private, '-I', '-B', '-c', SEED, db, VERSION], cwd=oracle, env=env), '建库')
+        before = db.read_bytes()
+        expected = checked(execute([private, '-B', inputs / 'app.py', db], cwd=oracle, env=env), '对照')
+        assert db.read_bytes() == before
+        html = (oracle / 'report.html').read_text(encoding='utf-8')
+        assert html.count('<tr>') == 14 and '&amp;' in html and '&lt;A&gt;' in html, html
+        products = {mode: relocate(args.ryupy.absolute(), inputs, work, env, mode)
+                    for mode in dict.fromkeys(modes)}
+        shutil.rmtree(inputs)
+        empty = work / 'empty-path'
+        empty.mkdir()
+        polluted = dict(env, PATH=str(empty), PYTHONHOME=str(work / 'no-python'),
+                        PYTHONPATH=str(work / 'no-site'))
+        for mode, (executable, inventory) in products.items():
+            validate(mode, executable, inventory, work, polluted, expected, db, before)
+
+
+if __name__ == '__main__':
+    main()
