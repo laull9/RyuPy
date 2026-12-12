@@ -80,15 +80,26 @@ def live(command, mode, cwd, env, db, records):
             finished = time.monotonic()
             assert process.poll() is None
             (cwd / 'stop').touch()
-            assert process.wait(timeout=30) == 0
+            code = process.wait(timeout=30)
+            assert code == 0, (mode, cwd.name, code, f'0x{code & 0xffffffff:08X}')
             print(mode, cwd.name, '启动至首次健康响应 ms', round(1000 * (ready - started), 2),
                   '后续请求合计 ms', round(1000 * (finished - ready), 2), flush=True)
         except BaseException:
-            if process.poll() is None:
+            code = process.poll()
+            if code is None:
                 process.kill()
                 process.wait(timeout=10)
-            print(log.read_text(encoding='utf-8', errors='replace'), file=sys.stderr)
+            stage = cwd / 'lifecycle'
+            milestones = stage.read_text(encoding='ascii').splitlines() if stage.is_file() else []
+            print(f'{mode}/{cwd.name}: returncode={code!r}, '
+                  f'lifecycle={milestones!r}, host_report={report.is_file()}',
+                  file=sys.stderr)
+            output = log.read_text(encoding='utf-8', errors='replace')
+            print(output or '(无子进程输出)', file=sys.stderr)
             raise
+    stages = (cwd / 'lifecycle').read_text(encoding='ascii').splitlines()
+    assert stages == ['stop-observed', 'uvicorn-returned', 'dispose-started',
+                      'dispose-finished', 'event-loop-closed'], stages
     assert log.read_bytes().splitlines() == [b'lifespan closed; database disposed'], log.read_bytes()
     with socket.socket() as sock:
         sock.settimeout(2)

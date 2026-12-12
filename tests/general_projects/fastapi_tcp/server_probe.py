@@ -38,6 +38,12 @@ from databases.player_database import Base, async_engine
 from main import app
 
 
+def mark(stage):
+    # 每次写入后关闭文件，即使原生进程异常退出也能定位最后经过的阶段。
+    with Path('lifecycle').open('a', encoding='ascii') as trace:
+        trace.write(stage + '\n')
+
+
 class LocalServer(uvicorn.Server):
     async def main_loop(self):
         # 进入 main_loop 时 lifespan 已完成，监听套接字由系统分配，避免抢占端口。
@@ -50,6 +56,8 @@ class LocalServer(uvicorn.Server):
 
     async def on_tick(self, counter):
         if Path('stop').exists():
+            if not self.should_exit:
+                mark('stop-observed')
             self.should_exit = True
         return await super().on_tick(counter)
 
@@ -67,11 +75,15 @@ async def serve():
         use_colors=False, proxy_headers=False))
     try:
         await server.serve()
+        mark('uvicorn-returned')
         assert server.started and not server.lifespan.error_occurred
         assert not server.lifespan.shutdown_failed and Path('stop').exists()
     finally:
+        mark('dispose-started')
         await async_engine.dispose()
-    print('lifespan closed; database disposed')
+        mark('dispose-finished')
 
 
 asyncio.run(serve())
+mark('event-loop-closed')
+print('lifespan closed; database disposed', flush=True)
