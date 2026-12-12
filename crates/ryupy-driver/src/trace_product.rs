@@ -135,6 +135,7 @@ pub(crate) fn compile(
         exports,
         protected_exports: hir.protected_exports.clone(),
         trace_proof: Some(proof),
+        lexical_dict_markers: false,
     }))
 }
 

@@ -20,6 +20,30 @@ public static class PyLexicalClassFactory
         internal byte Phase;
     }
 
+    // 只有原生词法二基标记类可获得这个私有 frame，不能从公开普通 MI ABI 构造。
+    private sealed class DictMarkerFrame(string name, object? module, string qualname, object?[] bases)
+        : Frame(name, null, module, qualname, (object?[])bases.Clone());
+
+    private static bool MarkerMetadata(Dictionary<string, object?> items)
+    {
+        foreach (var key in items.Keys)
+            if (key is not ("__module__" or "__qualname__" or "__doc__")) return false;
+        return true;
+    }
+
+    private static void RequireDictMarker(object?[] bases)
+    {
+        if (bases is not [var provider, PyClass { BaseClass: null, IsCompletedOrdinaryLexicalBase: true,
+                HasMultipleInheritance: false, HasForeignHierarchy: false } marker]
+            || !MarkerMetadata(marker.Attributes))
+            throw Unsupported("native dictionary marker base");
+        if (ReferenceEquals(provider, PyType.Get("dict"))) return;
+        if (provider is not PyClass { BaseClass: null, HasDictLayout: true, HasMultipleInheritance: false,
+            HasForeignHierarchy: false } cls || !MarkerMetadata(cls.Attributes))
+            throw Unsupported("native dictionary provider");
+        cls.RequireDictReady();
+    }
+
     private sealed class ForeignFrame(string name, PyClass owner) : Frame(name, null, null, name, prepared: owner.Attributes)
     {
         internal readonly PyClass Owner = owner;
@@ -67,7 +91,15 @@ public static class PyLexicalClassFactory
                 || bases[0] is PyClass { HasMultipleInheritance: true }))
             {
                 bool foreignMi = Array.Exists(bases, static value => value is IPyForeignObject || value is PyClass { HasForeignHierarchy: true });
-                if (!foreignMi && !supportsDynamicCode) throw Unsupported("MI or native-layout C3 without dynamic code support");
+                // 原生 Legacy 位置不启用 provider 的 foreign prepare，也不调用 __mro_entries__。
+                if (foreignMi && !supportsDynamicCode && initializeMetadata && bases.Length > 1)
+                    throw Unsupported("native foreign dictionary marker");
+                if (!foreignMi && !supportsDynamicCode)
+                {
+                    if (!initializeMetadata || bases.Length != 2) throw Unsupported("MI or native-layout C3 without dynamic code support");
+                    RequireDictMarker(bases);
+                    return new DictMarkerFrame(name, module, qualname, bases);
+                }
                 // 私有frame冻结原引用；已知layout冲突及C3错误保留到正文后的Finish。
                 bool dict = !foreignMi && Array.Exists(bases, PyClass.HasDictProvider);
                 foreach (object? value in bases)
@@ -149,6 +181,15 @@ public static class PyLexicalClassFactory
             {
                 ValidateNamespace(current.Namespace);
                 result = foreign.Owner;
+                result.FinalizeOrdinaryConstruction();
+            }
+            else if (current is DictMarkerFrame { Bases: { } pairBases })
+            {
+                RequireDictMarker(pairBases);
+                if (!MarkerMetadata(current.Namespace)) throw Unsupported("native dictionary marker body");
+                result = new PyClass(current.Name);
+                result.PrepareMultipleBases(pairBases);
+                foreach (var pair in current.Namespace) result.Attributes[pair.Key] = pair.Value;
                 result.FinalizeOrdinaryConstruction();
             }
             else if (current.Bases is { } bases)

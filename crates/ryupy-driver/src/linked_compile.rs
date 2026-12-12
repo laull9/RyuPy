@@ -175,6 +175,7 @@ pub(super) fn compile_linked_traced(
             }
         };
         let Some(CompiledModule {
+            lexical_dict_markers,
             trace_proof,
             program,
             exports,
@@ -201,6 +202,7 @@ pub(super) fn compile_linked_traced(
                 module,
                 &program,
                 !plan.instance_globals() && native_exceptions.contains(&"collections.abc"),
+                !plan.instance_globals() && lexical_dict_markers,
             );
             stop_if_errors(sess)?;
         }

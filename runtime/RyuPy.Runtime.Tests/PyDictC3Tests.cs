@@ -11,6 +11,31 @@ public class PyDictC3Tests
     { var cls = (PyClass)PyOps.PrepareOrdinaryMiClass(name, bases); PyOps.FinalizeOrdinaryClass(cls); return cls; }
     private static string[] Names(PyClass cls) => cls.MroTuple().Items.Select(v => v is PyClass c ? c.Name : ((PyType)v!).Name).ToArray();
     [Fact]
+    public void NativeMarkerFreezesOnlyPlainDictionaryAndTagAndRechecksAtFinish()
+    {
+        var marker = Plain("Tag");
+        var custom = (PyClass)PyOps.MakeClass("Bag", [PyType.Get("dict")], null);
+        PyOps.FinalizeOrdinaryClass(custom);
+        foreach (var provider in new object[] { PyType.Get("dict"), custom })
+        {
+            object?[] bases = [provider, marker];
+            var frame = PyLexicalClassFactory.PrepareForMode("Local", "maker.<locals>.Local", "m", bases, false);
+            bases[0] = PyType.Get("list");
+            var child = Assert.IsType<PyClass>(PyLexicalClassFactory.Finish(frame));
+            Assert.Same(provider, child.DictBestBase);
+            var item = Assert.IsType<PyDictInstance>(child.Invoke([], [], []));
+            PyOps.SetItem(item, "key", 9L);
+            Assert.Equal(9L, PyOps.GetItem(item, "key"));
+        }
+        var late = PyLexicalClassFactory.PrepareForMode("Local", "f.<locals>.Local", "m", [custom, marker], false);
+        marker.SetAttr("__mro_entries__", PyNone.Instance);
+        Assert.Throws<PyNotImplementedError>(() => PyLexicalClassFactory.Finish(late));
+        Assert.Throws<PyNotImplementedError>(() => PyLexicalClassFactory.Finish(late));
+        var tag = Plain("Clean");
+        foreach (var other in new object[] { Plain("dict"), PyType.Get("list"), Mix("Mixed", custom, tag), marker })
+            Assert.Throws<PyNotImplementedError>(() => PyLexicalClassFactory.PrepareForMode("Local", "f.<locals>.Local", "m", [other, tag], false));
+    }
+    [Fact]
     public void NativePositionAndSolidBaseAreIndependent()
     {
         var mixin = Plain("Mixin");

@@ -526,3 +526,45 @@ fn lexical_multiple_bases_reject_aot_without_changing_old_single_base_plans() {
         }
     }
 }
+
+#[test]
+fn lexical_dictionary_marker_requires_local_publication_and_plain_static_tag() {
+    for (bases, body, admitted) in [
+        ("source.provider, Tag", "pass", true),
+        ("source.provider, Tag", "'plain metadata'", true),
+        ("source, Tag", "pass", false),
+        ("Tag, source.provider", "pass", false),
+        ("source.provider, other", "pass", false),
+        ("source.provider, Tag", "flag = 1", false),
+        ("source.provider, Tag, other", "pass", false),
+    ] {
+        let root = root();
+        let source = format!(
+            "class Tag: pass\ndef factory(source,other):\n    class Local({bases}):\n        {body}\n    return Local()\n"
+        );
+        std::fs::write(root.join("entry.py"), &source).unwrap();
+        let mut session = Session::default();
+        let checked = crate::compile_linked_locations(
+            &mut session,
+            &root.join("entry.py"),
+            &[],
+            true,
+            None,
+            true,
+        );
+        assert_eq!(
+            checked.is_ok(),
+            admitted,
+            "{source}: {:?}",
+            session.diagnostics
+        );
+        if !admitted {
+            assert!(
+                session
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("多继承C3"))
+            );
+        }
+    }
+}

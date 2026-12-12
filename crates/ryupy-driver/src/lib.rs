@@ -124,6 +124,7 @@ pub struct Artifacts {
 
 /// 单模块产物与跨模块绑定契约，一同交给链接器。
 struct CompiledModule {
+    lexical_dict_markers: bool,
     trace_proof: Option<ryupy_mir::generator_product::Proof>,
     program: ryupy_mir::Program,
     exports: Vec<ryupy_mir::ModuleExport>,
@@ -211,6 +212,7 @@ fn compile_module(
     trace.mark("result", "trace-legacy", &module.name);
     Ok(CompiledModule {
         trace_proof: None,
+        lexical_dict_markers: ordinary_mi::lexical_dict_markers(&hir),
         program: mir,
         exports,
         protected_exports: hir.protected_exports,

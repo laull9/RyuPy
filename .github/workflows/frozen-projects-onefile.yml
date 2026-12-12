@@ -10,6 +10,9 @@ on:
       - tests/test_projects_onefile.py
       - tests/aot/default_source_aot/large_graph.py
       - tests/aot/ordinary_mi/sequence_abc_release.py
+      - tests/aot/ordinary_mi/dict_marker_release.py
+      - tests/aot/ordinary_mi/dict_marker_fixtures/**
+      - runtime/RyuPy.Runtime/PyLexicalClassFactory.cs
       - crates/ryupy-driver/src/ordinary_mi.rs
       - runtime/RyuPy.Runtime/PyAbc.cs
       - crates/ryupy-driver/src/resources.rs
@@ -76,6 +79,12 @@ jobs:
           set -euo pipefail
           p="$RUNNER_TEMP/cp/bin/python"
           "$p" -B tests/aot/ordinary_mi/sequence_abc_release.py target/release/ryupy
+      - name: 受限词法字典混入的真实 TOML inline 与拒绝
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          "$p" -B tests/aot/ordinary_mi/dict_marker_release.py target/release/ryupy third_party/projects
       - uses: actions/upload-artifact@v4
         if: always()
         with:
