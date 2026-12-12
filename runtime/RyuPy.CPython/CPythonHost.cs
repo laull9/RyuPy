@@ -80,7 +80,11 @@ public sealed partial class CPythonHost : IDisposable, IPyModuleProvider, IPyFor
         try
         {
             host.pythonPath = configuration.Library; host.shimPath = configuration.Shim;
-            if (OperatingSystem.IsWindows()) ConfigureWindowsSearch(configuration);
+            if (OperatingSystem.IsWindows())
+            {
+                host.StartWindowsModuleReport();
+                ConfigureWindowsSearch(configuration);
+            }
             // C扩展从进程全局符号表解析Py*；固定绝对路径加载，绝不探测系统Python。
             host.pythonLibrary = OperatingSystem.IsMacOS() ? MacLoad(configuration.Library, 0xA)
                 : OperatingSystem.IsLinux() ? LinuxDlopen(configuration.Library, 0x102) : WindowsLoad(configuration.Library);
@@ -124,6 +128,7 @@ public sealed partial class CPythonHost : IDisposable, IPyModuleProvider, IPyFor
             }
             host.InstallInspectBridge(configuration.NativeInspectProfile);
             host.InstallImports();
+            if (OperatingSystem.IsWindows()) host.windowsModuleReport?.Capture("before_entry");
             if (host.executionAuditEnabled) { using Lease lease = host.Enter(); Native.rp_execution_audit_phase(1); }
             return host;
         }

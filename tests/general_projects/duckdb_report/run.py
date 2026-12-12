@@ -15,6 +15,10 @@ from support import ROOT, built_product, check_generated_entry, checked, environ
 sys.path.insert(0, str(ROOT / 'tests/aot'))
 from manifest_verify import image_header
 
+if sys.platform == 'win32':
+    sys.path.insert(0, str(HERE))
+    import windows_modules
+
 VERSION = '3.9.25'
 PACKAGES = {'duckdb': '1.4.4', 'jinja2': '3.1.6', 'markupsafe': '3.0.3'}
 OWNERS = {'duckdb': 'duckdb', '_duckdb': 'duckdb', 'jinja2': 'jinja2', 'markupsafe._speedups': 'markupsafe'}
@@ -98,6 +102,10 @@ def validate(mode, executable, inventory, work, env, expected, db, before):
     temp = work / ('tmp-' + mode)
     temp.mkdir()
     run_env = dict(env, TMPDIR=str(temp), TEMP=str(temp), TMP=str(temp))
+    if sys.platform == 'win32':
+        run_env['RYUPY_CPYTHON_WINDOWS_MODULES'] = windows_modules.WATCH
+        # 仅为不可执行的文本；若误搜索当前目录，不能悄悄通过此正例。
+        (cwd / windows_modules.CRT).write_text('not a PE image', encoding='ascii')
     log = cwd / 'host.json'
     actual = checked(execute([executable, db], cwd=cwd,
                              env=dict(run_env, RYUPY_CPYTHON_REPORT=str(log))), mode)
@@ -114,6 +122,10 @@ def validate(mode, executable, inventory, work, env, expected, db, before):
         assert module.as_posix() in inventory[owner], (name, module, owner)
         if name in ('_duckdb', 'markupsafe._speedups'):
             assert module.suffix in ('.pyd', '.so'), module
+    if sys.platform == 'win32':
+        windows_modules.verify_packaged(report, mode)
+        if mode != 'onefile':
+            windows_modules.without_crt(mode, executable, work, run_env, db, before, expected)
     if mode == 'onefile':
         assert not any(temp.iterdir()), list(temp.iterdir())
     else:
@@ -128,6 +140,8 @@ def validate(mode, executable, inventory, work, env, expected, db, before):
 
 
 def main():
+    if not __debug__:
+        raise SystemExit('验收依赖断言，禁止关闭断言')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ryupy', type=Path, required=True)
     parser.add_argument('--python', type=Path, required=True, help='装好固定依赖的私有 venv 解释器')

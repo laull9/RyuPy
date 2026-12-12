@@ -1,4 +1,5 @@
 // 按显式环境变量输出临时观测记录；不生成产品源码快照，不计算普通文件摘要。
+using System.Diagnostics;
 using System.Text.Json;
 using RyuPy.Runtime;
 
@@ -18,8 +19,60 @@ public sealed partial class CPythonHost
             or ArgumentException or NotSupportedException) { }
     }
 
+    // 只在显式报告且给出观察名单时查询当前进程；不加载候选 DLL，不保存无关模块路径。
+    private WindowsModuleReport? windowsModuleReport;
+    private void StartWindowsModuleReport()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("RYUPY_CPYTHON_REPORT"))) return;
+        string? names = Environment.GetEnvironmentVariable("RYUPY_CPYTHON_WINDOWS_MODULES");
+        if (string.IsNullOrWhiteSpace(names)) return;
+        windowsModuleReport = new WindowsModuleReport(names);
+        windowsModuleReport.Capture("before_provider");
+    }
+
+    private sealed class WindowsModuleReport(string names)
+    {
+        private readonly HashSet<string> watched = new(
+            names.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
+            StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<string>?> snapshots = new();
+
+        internal void Capture(string phase)
+        {
+            // 每个阶段重新枚举；保留全部同名映像，不以首个命中掩盖多份 DLL。
+            try
+            {
+                using Process current = Process.GetCurrentProcess();
+                List<string> paths = [];
+                foreach (ProcessModule module in current.Modules)
+                    if (watched.Contains(module.ModuleName)) paths.Add(module.FileName);
+                snapshots[phase] = paths;
+            }
+            catch (Exception error) when (error is System.ComponentModel.Win32Exception
+                or InvalidOperationException or NotSupportedException)
+            {
+                // 不改变应用退出行为；观测不可用与确认未载入必须区分。
+                snapshots[phase] = null;
+            }
+        }
+
+        internal void Write(Utf8JsonWriter writer)
+        {
+            writer.WriteStartObject("windows_module_paths");
+            foreach (var (phase, paths) in snapshots)
+            {
+                if (paths is null) { writer.WriteNull(phase); continue; }
+                writer.WriteStartArray(phase);
+                foreach (string path in paths) writer.WriteStringValue(path);
+                writer.WriteEndArray();
+            }
+            writer.WriteEndObject();
+        }
+    }
+
     private void CaptureModulePaths()
     {
+        if (OperatingSystem.IsWindows()) windowsModuleReport?.Capture("before_shutdown");
         nint paths = Check(Native.rp_loaded_modules());
         nint keys = 0, tuple = 0;
         try
@@ -55,6 +108,7 @@ public sealed partial class CPythonHost
         writer.WriteString("synchronization_failure", synchronizationFailure);
         writer.WriteString("python_library", pythonPath);
         writer.WriteString("shim_library", shimPath);
+        if (OperatingSystem.IsWindows()) windowsModuleReport?.Write(writer);
         WriteStockProgramReport(writer);
         WriteCallCarrierReport(writer);
         WriteExecutionAudit(writer);

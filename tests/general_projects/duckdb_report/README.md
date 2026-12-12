@@ -27,3 +27,17 @@ venv 和构建目录后，在空 PATH、失效 PYTHONHOME/PYTHONPATH 和新工�
 运行搬迁产品。逐字节对照 HTML、标准流和原数据库，检查宿主关闭、libpython、
 shim、模块实际路径及轮子归属。目录产品再移走 `_duckdb`，须报该扩展缺失且不生成
 报表；单文件只搬可执行文件，核实独占临时解包树及退出清理。
+
+### Windows 已加载映像（待对应 Windows 运行结果确认）
+
+仅在 Windows 同时指定 `RYUPY_CPYTHON_REPORT` 和 `RYUPY_CPYTHON_WINDOWS_MODULES`
+（以分号分隔的映像文件名）时，报告在加载 CPython 前、进入应用前和解释器关闭前
+记录当前进程已映射的对应路径。它不会主动加载待查 DLL。枚举失败为 null，与空结果区分。
+这是三个时间点的路径证据，不证明符号绑定，也不排除采样间曾短暂加载、卸载过其他映像。
+
+- 目录与单文件正例保留原应用源码。在工作目录放置同名不可执行文本，必须观测到唯一
+  随包 MSVCP140.dll 和与 Python 模块路径一致的原生扩展。已预载系统副本不算随包成功。
+- 目录产品另移走私有 CRT，系统可能已有同名运行库。可接受明确的 System32 映射且
+  报表相同，或 DLL 导入失败、两映像均未保留且没有报表；其他来源、重复或缺失快照均拒绝。
+- `python -IB tests/general_projects/duckdb_report/test_windows_modules.py` 可回放判定和
+  私有副本恢复逻辑；这不代替 Windows 实机运行。

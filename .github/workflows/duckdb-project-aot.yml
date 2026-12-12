@@ -101,6 +101,11 @@ jobs:
         run: >-
           uv run --no-project --managed-python --python 3.9.25
           python -B -X utf8 tests/cpython/test_product_layout.py
+      - name: Windows 实际映射路径判定的离线负例
+        if: runner.os == 'Windows'
+        run: >-
+          uv run --no-project --managed-python --python 3.9.25
+          python -IB -X utf8 tests/general_projects/duckdb_report/test_windows_modules.py
       - name: 构建内嵌运行时的发布 CLI
         run: cargo build --locked --release -p ryupy-cli
       - name: 目录与单文件 NativeAOT 搬迁、来源、报表差分及缺失扩展负例
