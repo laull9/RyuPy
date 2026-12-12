@@ -105,6 +105,12 @@ pub(crate) fn prepare_input(
     input: &Path,
     search_paths: &[PathBuf],
 ) -> Result<()> {
+    ensure!(
+        sess.exclude_site_hook.is_none()
+            || sess.cpython_provider.as_deref() == Some(Path::new("auto")),
+        "--exclude-site-hook 仅适用于自动 CPython provider"
+    );
+    let exclude_site_hook = sess.exclude_site_hook.clone();
     let included_modules = sess.include_modules.clone();
     let delegated_modules = sess.cpython_modules.clone();
     let dynamic_modules = sess.cpython_dynamic_modules.clone();
@@ -114,6 +120,7 @@ pub(crate) fn prepare_input(
         include_modules: &included_modules,
         delegated_modules: &delegated_modules,
         dynamic_modules: &dynamic_modules,
+        exclude_site_hook: exclude_site_hook.as_deref(),
     };
     sess.cpython_provider_state.plan = None;
     let Some(path) = &sess.cpython_provider else {

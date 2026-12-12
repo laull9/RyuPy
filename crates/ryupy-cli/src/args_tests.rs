@@ -186,3 +186,20 @@ fn package_globals_require_explicit_native_before_and_after_commands() {
     assert!(!ok(&[native, flag, pkg, "p", "m.py"]));
     assert!(ok(&[native, flag, pkg, "p", "m.py", "--mode", "jit"]));
 }
+
+#[test]
+fn site_hook_exclusion_is_single_and_explicit() {
+    let pin = format!("port-tools==1.0:console.pth:{}", "a".repeat(64));
+    let flag = "--exclude-site-hook";
+    let mut cli = Cli::try_parse_from(["ryupy", "main.py", flag, &pin]).unwrap();
+    cli.take_command().unwrap();
+    assert_eq!(cli.exclude_site_hook.as_deref(), Some(pin.as_str()));
+    assert_eq!(
+        cli.cpython_provider.as_deref(),
+        Some(std::path::Path::new("auto"))
+    );
+    assert!(Cli::try_parse_from(["ryupy", "main.py", flag, &pin, flag, &pin]).is_err());
+    assert!(Cli::try_parse_from(["ryupy", "main.py", "--native", flag, &pin]).is_err());
+    let mut legacy = Cli::try_parse_from(["ryupy", flag, &pin, "build", "main.py"]).unwrap();
+    assert!(legacy.take_command().is_err());
+}

@@ -41,6 +41,7 @@ pub(super) fn collect(
             include_modules: &[],
             delegated_modules: &[],
             dynamic_modules: &[],
+            exclude_site_hook: None,
         },
         provided,
         stdlib,
@@ -67,6 +68,7 @@ pub(super) struct SourceInput<'a> {
     pub include_modules: &'a [String],
     pub delegated_modules: &'a [String],
     pub dynamic_modules: &'a [String],
+    pub exclude_site_hook: Option<&'a str>,
 }
 
 pub(super) fn collect_for_version(
@@ -153,6 +155,7 @@ fn collect_internal(req: CollectRequest<'_>) -> Result<Closure> {
         "stdlib": req.stdlib, "provided_modules": req.provided,
         "auto_tools": req.auto_tools, "search_paths": req.source.search_paths,
         "include_modules": req.source.include_modules,
+        "exclude_site_hook": req.source.exclude_site_hook,
         "delegated_modules": req.source.delegated_modules,
     });
     // -I -S隔离应用导入；-X utf8固定JSON管道编码，避免Windows中文路径被ANSI解码破坏。

@@ -1,0 +1,6 @@
+onnx==1.19.1
+ml-dtypes==0.5.4
+numpy==1.26.4
+protobuf==6.33.5
+typing-extensions==4.15.0
+packaging==25.0

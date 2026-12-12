@@ -147,3 +147,4 @@ ADR 一旦「已接受」就不再修改正文；推翻时新写一篇，并把�
 - [0245：由原版 asyncio 驱动 stock 实例模块的 CIL 协程](0245-stock-cil-coroutine-task-bridge.md)（显式候选，FBA 完整业务另验）
 - [0246：macOS 应用包与显式 wheel 载荷裁剪](0246-macos-app-and-wheel-payload-pruning.md)
 - [0247：批量拉回跨域同步字典](0247-batch-cpython-dictionary-pull.md)
+- [0248：显式排除已审计的单一 site 启动钩子](0248-reviewed-site-hook-exclusion.md)

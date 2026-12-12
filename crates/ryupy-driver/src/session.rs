@@ -20,6 +20,8 @@ pub struct Session {
     pub cpython_native_components: Option<PathBuf>,
     /// 显式随包非 Python 应用数据清单（JIT / NativeAOT / OneFile 共用）。
     pub bundle_data: Option<PathBuf>,
+    /// 自动收集时显式排除一个经版本、来源及摘要审计的 .pth；不改变其它钩子策略。
+    pub exclude_site_hook: Option<String>,
     #[doc(hidden)]
     pub cpython_provider_state: crate::CPythonProviderState,
     /// 显式委派给随包 CPython 解释执行的本地整模块/包名列表（顶层名）；禁止静默回退。

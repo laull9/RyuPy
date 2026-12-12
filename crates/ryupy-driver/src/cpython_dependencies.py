@@ -1,9 +1,13 @@
 """固定Python的静态安装闭包工具：读AST、METADATA、RECORD，不导入应用与扩展。"""
 import ast
+import base64
 import csv
+import hashlib
 import io
 import importlib.metadata as metadata
 import json
+import os
+import posixpath
 from pathlib import Path, PurePosixPath
 import re
 import sys
@@ -67,6 +71,51 @@ def validate_manual_page(site, environment, logical, relative, owner):
         fail(f'{owner} 的RECORD手册缺失或链接循环：{logical}；{error}')
     if source != environment / relative or not source.is_file():
         fail(f'{owner} 的RECORD手册不是原位普通文件：{logical}')
+
+
+def reviewed_hook(spec, site, distributions, selected):
+    """只审计明确声明的单个启动钩子；既不执行其内容，也不改动安装记录。"""
+    if spec is None:
+        return None
+    pattern = (r'([a-z0-9]+(?:-[a-z0-9]+)*)==([a-zA-Z0-9][a-zA-Z0-9.+!-]*):'
+               r'([a-zA-Z0-9_][a-zA-Z0-9_.-]*\.pth):([0-9a-f]{64})')
+    match = re.fullmatch(pattern, spec)
+    if not match:
+        fail('--exclude-site-hook 需要规范发行名==精确版本:单一文件名.pth:小写SHA256')
+    name, version, basename, digest = match.groups()
+    if name not in selected or distributions[name].version != version:
+        fail(f'启动钩子发行未选中或版本不符：{name}=={version}')
+    path = site / basename
+    limit = 1024 * 1024
+    if not path.is_file() or path.resolve(strict=True) != path:
+        fail(f'启动钩子须为原位普通文件：{basename}')
+    before = path.lstat()
+    if before.st_nlink != 1 or before.st_size > limit:
+        fail(f'启动钩子不允许硬链接，最多1MiB：{basename}')
+    # 仅按字面规整记录，绝不解析其它发行的链接；大小写、./、../site-packages/ 也不能复用。
+    owners = []
+    for owner, dist in distributions.items():
+        for row in csv.reader(io.StringIO(dist.read_text('RECORD') or '')):
+            if row:
+                target = posixpath.normpath(posixpath.join(site.as_posix(), row[0].replace('\\', '/')))
+                if target.casefold() == path.as_posix().casefold():
+                    owners.append((owner, row))
+    # 从同一有界缓冲核对声明、RECORD 和大小，拒绝打开/读取期间的更换与增长。
+    def identity(info):
+        return info.st_dev, info.st_ino, info.st_nlink, info.st_size, info.st_mtime_ns
+
+    with path.open('rb') as stream:
+        data = stream.read(limit + 1)
+        after = os.fstat(stream.fileno())
+    if len(data) != before.st_size or not identity(before) == identity(after) == identity(path.lstat()):
+        fail(f'启动钩子在审计期间变化：{basename}')
+    hashed = hashlib.sha256(data)
+    if hashed.hexdigest() != digest:
+        fail(f'启动钩子内容与声明摘要不符：{basename}')
+    recorded = 'sha256=' + base64.urlsafe_b64encode(hashed.digest()).decode('ascii').rstrip('=')
+    if owners != [(name, [basename, recorded, str(len(data))])]:
+        fail(f'启动钩子RECORD归属不唯一或记录不符：{basename}')
+    return {'name': name, 'version': version, 'file': basename, 'sha256': digest}
 
 
 class SharedFiles:
@@ -344,6 +393,7 @@ def main(request):
                 continue
             parsed.marker = None
             queue.append((str(parsed), f'{name}=={dist.version}'))
+    exclusion = reviewed_hook(request.get('exclude_site_hook'), site, distributions, selected)
     supported_tags = set(sys_tags())
     scheme_prefix = '../' * len(site.relative_to(environment).parts)
     header_prefix = scheme_prefix + 'include/'
@@ -408,6 +458,8 @@ def main(request):
                 fail(f'{name} 的RECORD路径越界：{logical}')
             if '__pycache__' in parts or logical.endswith(('.pyc', '.pyo')):
                 continue
+            if exclusion and name == exclusion['name'] and logical == exclusion['file']:
+                continue
             if logical.endswith(('.pth', '.egg-link')):
                 fail(f'{name} 依赖site启动钩子 {logical}，请改用普通wheel和显式模块')
             source = validated_source(site, logical, name)
@@ -439,6 +491,7 @@ def main(request):
                        'dynamic_modules': request['dynamic_modules'],
                        'optional_imports': optional_imports,
                        'shared_files': shared.shared_files(),
+                       **({'excluded_site_hook': exclusion} if exclusion else {}),
                        'requirements': request['requirements'], 'distributions': reports,
                        'marker_environment': marker_environment}}
 

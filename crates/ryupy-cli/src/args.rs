@@ -21,6 +21,9 @@ pub(super) struct Cli {
     /// 显式原生组件来源、许可证与ABI清单（需CPython provider）
     #[arg(long, global = true, conflicts_with = "native")]
     pub(super) cpython_native_components: Option<PathBuf>,
+    /// 排除一个已审计的启动钩子：发行名==版本:文件名.pth:sha256（仅自动应用入口）
+    #[arg(long, conflicts_with = "native")]
+    pub(super) exclude_site_hook: Option<String>,
     /// 显式随包非 Python 应用数据清单（部署到随包编译源码根，JIT/AOT/OneFile 共用）
     #[arg(long, global = true, conflicts_with = "native")]
     pub(super) bundle_data: Option<PathBuf>,
@@ -202,6 +205,10 @@ impl Cli {
     }
 
     fn resolve_command(&mut self) -> Result<Command> {
+        anyhow::ensure!(
+            self.exclude_site_hook.is_none() || self.command.is_none(),
+            "--exclude-site-hook 仅适用于自动应用入口"
+        );
         if let Some(command) = self.command.take() {
             return Ok(command);
         }
