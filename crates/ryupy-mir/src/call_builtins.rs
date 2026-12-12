@@ -22,6 +22,11 @@ impl ExprBuilder<'_> {
             Builtin::Dynamic("locals") if self.supports_function_locals() => {
                 self.build_function_locals(args)
             }
+            // 只消费既有受限导入器：先读真实绑定，再按普通 callable 顺序求值和绑定。
+            Builtin::Dynamic("__import__") => {
+                let callable = self.default_builtin_value("__import__");
+                self.call_value(callable, args)
+            }
             Builtin::Dynamic(name) => self.call_builtin_by_name(name, args),
             // 只有固定单位置数值转换可用快路；其它形态必须求完所有实参再绑定。
             Builtin::Int if matches!(args, [CallArg::Positional(_)]) => {

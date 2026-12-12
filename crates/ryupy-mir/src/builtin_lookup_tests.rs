@@ -228,3 +228,20 @@ fn conditional_map_binding_uses_shared_dynamic_default_lookup_not_unbound_guard(
     );
     assert!(!pretty::dump(&instance).contains("LoadDeletedModuleName"));
 }
+
+#[test]
+fn closed_import_builtin_keeps_real_lookup_for_calls_aliases_and_suspension() {
+    let program = compile(
+        "saved = __import__\na = __import__('sys')\nb = saved('sys')\n",
+        false,
+    );
+    assert_eq!(lookups(&program), 2);
+    for source in [
+        "def f(__import__):\n    return __import__('x')\n",
+        "def __import__(x):\n    return x\n__import__('x')\n",
+    ] {
+        assert_eq!(lookups(&compile(source, false)), 0);
+    }
+    let suspended = compile("def f():\n    yield __import__((yield 'name'))\n", false);
+    assert_eq!(lookups(&suspended), 1);
+}

@@ -34,7 +34,6 @@ pub(crate) fn unsupported_builtin(name: &str) -> bool {
     matches!(
         name,
         "__build_class__"
-            | "__import__"
             | "aiter"
             | "anext"
             | "breakpoint"

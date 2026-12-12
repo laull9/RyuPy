@@ -13,6 +13,9 @@ on:
       - crates/ryupy-driver/src/distribution_metadata*.rs
       - crates/ryupy-hir/src/enum_class.rs
       - crates/ryupy-hir/src/debug_constant.rs
+      - crates/ryupy-hir/src/scope.rs
+      - crates/ryupy-mir/src/call_builtins.rs
+      - runtime/RyuPy.Runtime/PyNativeModules.cs
       - runtime/RyuPy.Runtime/PyEnum.cs
 permissions:
   contents: read

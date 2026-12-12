@@ -512,6 +512,7 @@ impl<'a> ExprBuilder<'a> {
             Builtin::Float => "float",
             Builtin::Str => "str",
             Builtin::Type => "type",
+            Builtin::Dynamic("__import__") => return self.default_builtin_value("__import__"),
             Builtin::Dynamic("object") => "object",
             Builtin::Dynamic("list") => "list",
             Builtin::Dynamic("tuple") => "tuple",

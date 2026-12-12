@@ -33,7 +33,10 @@ impl ExprBuilder<'_> {
             return self.none_value();
         }
         // 真正的内建绑定不会被修改；同名用户变量已经解析成普通名字路径。
-        if let ExprKind::Builtin(builtin) = kind {
+        // __import__ 使用真实可变绑定；和普通 callable 一样在参数可能暂停前取值。
+        if let ExprKind::Builtin(builtin) = kind
+            && !matches!(builtin, Builtin::Dynamic("__import__"))
+        {
             let name = match builtin {
                 Builtin::Print => "print",
                 Builtin::Int => "int",
