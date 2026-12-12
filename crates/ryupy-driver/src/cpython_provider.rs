@@ -111,6 +111,11 @@ pub(crate) fn prepare_input(
         "--exclude-site-hook 仅适用于自动 CPython provider"
     );
     let exclude_site_hook = sess.exclude_site_hook.clone();
+    ensure!(
+        !sess.compact_provider_report
+            || sess.cpython_provider.as_deref() == Some(Path::new("auto")),
+        "--compact-provider-report 仅适用于自动 CPython provider"
+    );
     let included_modules = sess.include_modules.clone();
     let delegated_modules = sess.cpython_modules.clone();
     let dynamic_modules = sess.cpython_dynamic_modules.clone();
@@ -536,7 +541,7 @@ pub(crate) fn copy_runtime_to(sess: &Session, output: &Path) -> Result<()> {
 }
 pub(crate) fn stage(sess: &Session, output: &Path) -> Result<()> {
     if let Some(plan) = &sess.cpython_provider_state.plan {
-        deployment::stage(plan, output)?;
+        deployment::stage(plan, output, sess.compact_provider_report)?;
     }
     Ok(())
 }

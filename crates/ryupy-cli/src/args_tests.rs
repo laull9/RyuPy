@@ -203,3 +203,52 @@ fn site_hook_exclusion_is_single_and_explicit() {
     let mut legacy = Cli::try_parse_from(["ryupy", flag, &pin, "build", "main.py"]).unwrap();
     assert!(legacy.take_command().is_err());
 }
+
+#[test]
+fn compact_provider_report_requires_one_automatic_build() {
+    let flag = "--compact-provider-report";
+    let provider = "--cpython-provider";
+    let ok = |args: &[&str]| {
+        Cli::try_parse_from(["ryupy"].into_iter().chain(args.iter().copied())).is_ok_and(
+            |mut cli| {
+                cli.take_checked_command(args.iter().map(std::ffi::OsString::from))
+                    .is_ok()
+                    && cli.compact_provider_report
+                    && cli.cpython_provider.as_deref() == Some(std::path::Path::new("auto"))
+            },
+        )
+    };
+    for args in [
+        vec!["main.py", flag],
+        vec![flag, "main.py", "--mode", "jit"],
+        vec![provider, "auto", "build", "main.py", flag, "--aot"],
+        vec![
+            flag,
+            "build",
+            "main.py",
+            "--cpython-provider=auto",
+            "--onefile",
+        ],
+    ] {
+        assert!(ok(&args), "{args:?}");
+    }
+    for args in [
+        vec![flag, "build", "main.py"],
+        vec![flag, "main.py", "--native"],
+        vec![flag, "main.py", provider, "provider.json"],
+        vec![
+            provider,
+            "provider.json",
+            "build",
+            "main.py",
+            flag,
+            "--cpython-provider=auto",
+        ],
+        vec![flag, provider, "auto", "build", "main.py", flag],
+        vec![provider, "auto", "run", "main.py", flag],
+    ] {
+        assert!(!ok(&args), "{args:?}");
+    }
+    let default = Cli::try_parse_from(["ryupy", "main.py"]).unwrap();
+    assert!(!default.compact_provider_report);
+}

@@ -174,3 +174,16 @@ fn provider_bundle_uses_one_explicit_bridge_root_and_binding_failure_restores_pl
     assert_eq!(artifact_role(&sess, "unexpected.dll"), None);
     assert!(!options.out_dir.join(CONFIG).exists());
 }
+
+#[test]
+fn compact_provider_report_rejects_missing_or_explicit_provider_before_io() {
+    for path in [None, Some(PathBuf::from("provider.json"))] {
+        let mut session = Session {
+            compact_provider_report: true,
+            cpython_provider: path,
+            ..Session::default()
+        };
+        let err = prepare_input(&mut session, Path::new("unused.py"), &[]).unwrap_err();
+        assert!(err.to_string().contains("--compact-provider-report"));
+    }
+}

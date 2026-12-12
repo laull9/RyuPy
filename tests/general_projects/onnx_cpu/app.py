@@ -23,6 +23,9 @@ results = []
 for values, length in [(features, 60), (-features, 60), (features, 30)]:
     inputs = {'features': values, 'lengths': np.array([length], dtype=np.int64)}
     scores = session.run(['sum_score', 'diff_score'], inputs)
+    # 配对专用：第一组 session.run 已返回，后续仍验证全部数值与真实加载路径。
+    if sys.argv[1] == 'first' and not results:
+        print('FIRST_RESULT', flush=True)
     results.append([[str(value.dtype), list(value.shape), value.tolist()] for value in scores])
 # 记录推理后仍实际映射的 ORT 映像，不能把随包路径或 __file__ 单独视作已加载。
 images = []

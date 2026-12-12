@@ -18,6 +18,9 @@ pub(super) struct Cli {
     /// CPython provider 声明路径，或 auto 自动匹配当前 Python 环境
     #[arg(long, global = true, hide = true)]
     pub(super) cpython_provider: Option<PathBuf>,
+    /// 自动 provider 构建时仅压紧审计报告 JSON 排版，保留完整目录和全部字段
+    #[arg(long, global = true, conflicts_with = "native")]
+    pub(super) compact_provider_report: bool,
     /// 显式原生组件来源、许可证与ABI清单（需CPython provider）
     #[arg(long, global = true, conflicts_with = "native")]
     pub(super) cpython_native_components: Option<PathBuf>,
@@ -151,7 +154,31 @@ impl Cli {
     ) -> Result<Command> {
         let command = self.resolve_command()?;
         // subcommand_negates_reqs 会跳过子命令前全局参数的 requires；只看最终解析结果。
-        if self.experimental_package_globals {
+        if self.compact_provider_report {
+            // 最终环境已解析；跨子命令重复的 global 参数可能被 clap 合并覆盖。
+            let mut providers = 0;
+            let mut flags = 0;
+            for arg in argv.into_iter().take_while(|arg| arg != "--") {
+                match arg.to_str() {
+                    Some("--compact-provider-report") => flags += 1,
+                    Some(s)
+                        if s == "--cpython-provider" || s.starts_with("--cpython-provider=") =>
+                    {
+                        providers += 1
+                    }
+                    _ => {}
+                }
+            }
+            anyhow::ensure!(
+                flags <= 1
+                    && providers <= 1
+                    && matches!(&command, Command::Build { .. })
+                    && !self.native
+                    && !self.experimental_package_globals
+                    && self.cpython_provider.as_deref() == Some(std::path::Path::new("auto")),
+                "--compact-provider-report 仅适用于自动 CPython provider 构建，选项不可重复"
+            );
+        } else if self.experimental_package_globals {
             // clap 合并子命令两侧的 global 参数时可能覆盖整组值，包括重复/空值。
             // 不二次绑定参数，只对照实际出现次数，发生丢失即拒绝，避免选择错误的包。
             let mut counts = [0usize; 3];

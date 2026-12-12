@@ -7,7 +7,7 @@ use std::path::Path;
 #[path = "cpython_strip_debug.rs"]
 mod strip_debug;
 
-pub(super) fn stage(plan: &Plan, output: &Path) -> Result<()> {
+pub(super) fn stage(plan: &Plan, output: &Path, compact: bool) -> Result<()> {
     let resolved_output = output.canonicalize()?;
     ensure!(
         !resolved_output.starts_with(&plan.root),
@@ -179,7 +179,17 @@ pub(super) fn stage(plan: &Plan, output: &Path) -> Result<()> {
     if let Some(evidence) = strip_report {
         report["libpython_strip_debug"] = evidence;
     }
-    std::fs::write(output.join(REPORT), serde_json::to_vec_pretty(&report)?)?;
+    write_report(output, &report, compact)
+}
+
+// 只选择最后一步的 JSON 序列化器；不省略分析或修改任一字段，沿用原发布事务。
+fn write_report(output: &Path, report: &serde_json::Value, compact: bool) -> Result<()> {
+    let bytes = if compact {
+        serde_json::to_vec(report)?
+    } else {
+        serde_json::to_vec_pretty(report)?
+    };
+    std::fs::write(output.join(REPORT), bytes)?;
     Ok(())
 }
 
@@ -385,5 +395,41 @@ mod tests {
                 .to_string()
                 .contains("越过授权源根")
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn compact_provider_report_preserves_complete_schema_and_default_bytes() {
+    let root = crate::test_temp::Root::new("provider-report");
+    let report = json!({
+        "schema":1, "python_version":"3.12.13", "rid":"linux-x64",
+        "files":[{"path":"python/package/接口.py","size":123}],
+        "distribution_source":{"install_archive":"example"},
+        "interface_catalog":{
+            "schema":1, "modules":{"package":{"execution_provider":null}},
+            "files":[{"module":"package","execution":"declaration_only",
+                "interface":{"declarations":[{"default":"\"a  b\"\n","line":7}],
+                    "diagnostics":["空格  与换行\n保留"]}}]
+        }
+    });
+    let config = root.join(CONFIG);
+    std::fs::write(&config, b"untouched").unwrap();
+    let path = root.join(REPORT);
+    let original = serde_json::to_vec_pretty(&report).unwrap();
+    for compact in [false, true, false] {
+        write_report(&root, &report, compact).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            report
+        );
+        if compact {
+            assert!(bytes.len() < original.len());
+            assert_eq!(bytes, serde_json::to_vec(&report).unwrap());
+        } else {
+            assert_eq!(bytes, original);
+        }
+        assert_eq!(std::fs::read(&config).unwrap(), b"untouched");
     }
 }

@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / 'cpython'))
@@ -49,33 +50,44 @@ assert 'coloredlogs' not in sys.modules and 'site' not in sys.modules
 """
 
 
-def build(cli, inputs, work, mode, env):
+def build(cli, inputs, work, mode, env, *, compact=False, observe=None):
     """默认拒绝可执行 .pth；仅加入经审计的一项排除，不能移除或修改原版 wheel 文件。"""
     output = work / ('build-' + mode)
     options = [] if mode == 'onefile' else ['--mode', mode]
     command = [cli, inputs / 'app.py', '--bundle-data', inputs / 'data.json', *options]
+    if compact:
+        command.append('--compact-provider-report')
     env = dict(env, VIRTUAL_ENV=str(inputs / 'venv'))
     blocked = execute([*command, '-o', work / ('blocked-' + mode)], cwd=work, env=env)
     assert blocked.returncode and '依赖site启动钩子 coloredlogs.pth'.encode() in blocked.stderr, blocked.stderr
     if (work / ('blocked-' + mode)).exists():
         shutil.rmtree(work / ('blocked-' + mode))
+    started = time.perf_counter_ns()
     built = checked(execute([*command, '--exclude-site-hook', PIN, '-o', output], cwd=work,
                             env=env, timeout=1200), mode)
+    build_ns = time.perf_counter_ns() - started
     data = provider_data(output, 'app', mode)
     raw_report = (data / 'cpython-provider.json').read_bytes()
     report = json.loads(raw_report)
-    # Claim only physical pretty-JSON bytes, not the compressed OneFile reduction.
-    headings = list(re.finditer(rb'^  "((?:[^"\\]|\\.)+)": ', raw_report, re.MULTILINE))
-    assert [json.loads(b'"' + h[1] + b'"') for h in headings] == list(report)
-    stats = {}
-    for index, header in enumerate(headings):
-        if header[1] == b'interface_catalog':
-            end = headings[index + 1].start() if index + 1 < len(headings) else raw_report.rfind(b'\n}')
-            tail = raw_report[header.end():end]
-            stats['interface_catalog_field_bytes'] = len(tail.removesuffix(b',\n'))
-    assert stats, 'missing interface catalog in packaged audit report'
+    if compact:
+        # 本夹具只含字符串、整数、布尔与 null；紧凑形态应可逐字重建。
+        def encoded(value):
+            return json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode()
+        assert encoded(report) == raw_report
+        stats = {'interface_catalog_field_bytes': len(encoded(report['interface_catalog']))}
+    else:
+        # 逐字计量原始缩进 JSON；不可据此推断单文件体积。
+        headings = list(re.finditer(rb'^  "((?:[^"\\]|\\.)+)": ', raw_report, re.MULTILINE))
+        assert [json.loads(b'"' + h[1] + b'"') for h in headings] == list(report)
+        stats = {}
+        for index, header in enumerate(headings):
+            if header[1] == b'interface_catalog':
+                end = headings[index + 1].start() if index + 1 < len(headings) else raw_report.rfind(b'\n}')
+                tail = raw_report[header.end():end]
+                stats['interface_catalog_field_bytes'] = len(tail.removesuffix(b',\n'))
+        assert stats, 'missing interface catalog in packaged audit report'
     stats['provider_report_bytes'] = len(raw_report)
-    print(mode, '原产品审计体积（未推算压缩收益）：', json.dumps(stats, sort_keys=True), flush=True)
+    print(mode, '紧凑' if compact else '完整排版', json.dumps(stats, sort_keys=True), flush=True)
     assert (report['rid'], report['python_version']) == (rid(), VERSION)
     assert report['execution'] == 'ryupy_compiled_entry' and not report['delegated_local_modules']
     assert report['entry_provider'] == 'ryupy_compiled_source'
@@ -103,6 +115,8 @@ def build(cli, inputs, work, mode, env):
         exe = product.entry
         shutil.copytree(product.root, moved, symlinks=True)
     image_header(moved / exe.name, rid())
+    if observe is not None:
+        observe(data, output / 'app.dist', moved / exe.name, report, stats, build_ns)
     shutil.rmtree(output)
     return moved / exe.name
 
@@ -131,6 +145,10 @@ def invoke(command, work, env, mode, tag, source, width=8):
 
 def inference(command, work, env, mode, source, oracle=None):
     result, cwd, temp = invoke(command, work, env, mode, source, source)
+    return validate_inference(result, cwd, temp, command, work, mode, source, oracle)
+
+
+def validate_inference(result, cwd, temp, command, work, mode, source, oracle):
     checked(result, mode)
     assert not result.stderr, result.stderr
     model, providers, scores, images = json.loads(result.stdout)
@@ -226,6 +244,7 @@ def main():
     if not __debug__:
         raise SystemExit('验收依赖断言，禁止关闭断言')
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--pair-report', type=Path, help='完整双模式的同一 CLI 紧凑审计配对；输出仓库外统计')
     parser.add_argument('--python', type=Path, required=True)
     parser.add_argument('--generator', type=Path, required=True)
     choice = parser.add_mutually_exclusive_group(required=True)
@@ -237,6 +256,8 @@ def main():
     python = args.python.absolute()
     source = python.parent.parent
     assert (source / 'pyvenv.cfg').is_file()
+    if args.pair_report and (args.oracle_only or args.mode):
+        parser.error('--pair-report 要求 --ryupy 且不筛选模式')
     env = {k: v for k, v in environment().items() if not k.startswith(('VIRTUAL_ENV', 'CONDA'))}
     env.update(OPENBLAS_NUM_THREADS='1', COLOREDLOGS_AUTO_INSTALL='1')
     with tempfile.TemporaryDirectory(prefix='ryupy-ort-') as directory:
@@ -258,6 +279,9 @@ def main():
         oracle = verify(command, work, env, 'oracle')
         if args.oracle_only:
             return
+        if args.pair_report:
+            from onnx_cpu.report_pair import paired
+            return paired(sys.modules[__name__], args, inputs, work, env, oracle, command)
         products = {mode: build(args.ryupy.absolute(), inputs, work, mode, env)
                     for mode in dict.fromkeys(args.mode or ['standalone', 'onefile'])}
         shutil.rmtree(inputs)
