@@ -120,7 +120,7 @@ pub fn lower_module_with_stars(
         crate::module_vars::collect_module_vars(parsed, info, &global_scope.deleted_names);
     crate::legacy_star::register(
         parsed,
-        &info.package,
+        info,
         leaves,
         &mut global_scope,
         &mut vars,

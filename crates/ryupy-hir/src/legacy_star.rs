@@ -1,4 +1,6 @@
 //! 只为原生 Legacy 普通源码叶子规划星号导入；真实值与模块初始化一律留到语句执行时。
+mod self_read;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::hir::{ModuleVar, ModuleVarId, Name};
@@ -274,7 +276,7 @@ pub fn facade(
 
 pub(crate) fn register(
     parsed: &ParsedModule,
-    package: &str,
+    info: &crate::ModuleInfo,
     leaves: &Leaves,
     globals: &mut GlobalScope,
     vars: &mut Arena<ModuleVar>,
@@ -295,19 +297,29 @@ pub(crate) fn register(
             _ => {}
         }
     }
+    let package = &info.package;
+    let owner =
+        info.name == *package && leaves.get(package).is_some_and(|p| p.facade && !p.explicit);
     let imports = crate::imports::collect_imports(&parsed.module.body, package);
     for (range, source) in edges(parsed, package) {
         let Some(plan) = leaves.get(&source) else {
             continue;
         };
         // 不可覆盖已经静态解析的函数、类、特例导入身份。其余写回与后续读取使用同一动态槽。
-        // 包前已有同源、同名 from 绑定也走动态槽；不把其它导入（尤其原生特例）解锁。
+        // 同源同名绑定及隐式包内后续的单名自读都走动态槽。不开放其它导入身份。
+        let self_read = owner
+            && plan.facade
+            && !plan.explicit
+            && source.rsplit_once('.').is_some_and(|(p, _)| p == package);
         if plan.names.iter().any(|name| {
             fixed.contains(name)
                 || imports.iter().any(|r| {
                     &r.bind == name
                         && !(plan.facade
-                            && r.module == source
+                            && (r.module == source
+                                || (self_read
+                                    && r.module == *package
+                                    && self_read::single_after(parsed, package, range, name)))
                             && globals.dataclass_markers.is_empty()
                             && !globals
                                 .exception_imports
