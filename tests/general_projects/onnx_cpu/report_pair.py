@@ -97,7 +97,7 @@ def audit(data, root, moved, report, stats, build_ns, reference, compact):
                 outer_file_bytes=moved.stat().st_size if onefile else None)
 
 
-def first(api, command, work, env, mode, tag, oracle, config):
+def first(api, command, work, env, mode, tag, oracle, config, *, stamps=None):
     """在第一组 session.run 后立刻冲刷标记；计到父进程收到标记，另计退出和解包清理。"""
     cwd, temp, child = api.launch(work, env, mode, tag)
     argv = [*command, 'first', '8']
@@ -134,6 +134,8 @@ def first(api, command, work, env, mode, tag, oracle, config):
         root = Path(host['shim_library']).parent
         assert Path(host['shim_library']) == root / config['shim']
         assert Path(host['python_library']) == root / config['library']
+    if stamps is not None:
+        stamps.extend((started, arrived, ended))
     return {'first_ns': arrived - started, 'exit_ns': ended - started}
 
 
