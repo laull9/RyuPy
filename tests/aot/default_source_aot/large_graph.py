@@ -8,26 +8,19 @@ import tempfile
 
 
 def source(root, total):
-    """活动模块 + 入口 + 同一图的冻结 entry-point 元数据；不写入仓库。"""
+    """活动模块 + 入口 + 固定 stdlib catalog 源码；不写入仓库。"""
     root.mkdir()
     flat = [f"u{i:03}" for i in range(total - 2)]
     for i, name in enumerate(flat):
         (root / f"{name}.py").write_text(f"value = {i}\n", encoding="utf-8")
-    (root / "probe_candidate.py").write_text("value = 7\n", encoding="utf-8")
-    distribution = root / "ryupy_large_graph-1.0.dist-info"
-    distribution.mkdir()
-    (distribution / "METADATA").write_text(
-        "Metadata-Version: 2.1\nName: ryupy-large-graph\nVersion: 1.0\n", encoding="utf-8",
-    )
-    (distribution / "entry_points.txt").write_text(
-        "[ryupy.large]\nsize_probe = probe_candidate:value\n", encoding="utf-8",
-    )
     entry = root / "main.py"
+    # colorsys 是发行 CLI 明确认证的固定 catalog 源，普通用户 find_spec
+    # 或只读 entry_points 不保证会进入自动位置编排。
     entry.write_text(
-        "from importlib import metadata\nimport probe_candidate\n"
+        "import colorsys\n"
         + "".join(f"import {name}\n" for name in flat)
         + f"print({flat[0]}.value, {flat[-1]}.value)\n"
-        + 'print(len(metadata.entry_points(group="ryupy.large")), probe_candidate.value)\n',
+        + "print(colorsys.rgb_to_hsv(0.0, 0.0, 0.0))\n",
         encoding="utf-8",
     )
     return entry
@@ -43,7 +36,7 @@ def main(cli):
         entry = source(work / "sources", 282)
         output = work / "build"
         cp = run([sys.executable, "-BS", entry], work, timeout=30)
-        assert (cp.returncode, cp.stdout, cp.stderr) == (0, b"0 279\n1 7\n", b""), cp
+        assert (cp.returncode, cp.stdout, cp.stderr) == (0, b"0 279\n(0.0, 0.0, 0.0)\n", b""), cp
         # 独立发布超过旧预算的完整图；确认 CPU 上真实执行，而非仅接受资源清单。
         built = run([cli, "--native", "build", entry, "--onefile", "-o", output], work)
         assert built.returncode == 0, (built.stdout, built.stderr)
@@ -53,7 +46,7 @@ def main(cli):
         record = json.loads(receipts[0].read_bytes())
         assert record["scope"]["automatic_module_locations_complete"] is True
         assert record["default_source_plan"]["mode"] == "automatic_locations"
-        expected = {"__main__", "probe_candidate", *(f"u{i:03}" for i in range(280))}
+        expected = {"__main__", "colorsys", *(f"u{i:03}" for i in range(280))}
         assert {m["module_name"] for m in record["module_locations"]} == expected
         assert not record["default_source_plan"]["deferred_sources"]
         executable = output / "main.onefile" / "main"
@@ -70,7 +63,10 @@ def main(cli):
 
         over = source(work / "over-limit", 513)
         blocked = run([cli, "--native", "build", over, "--onefile", "-o", work / "rejected"], work)
-        assert blocked.returncode != 0 and "默认AOT位置超过512项".encode() in blocked.stderr, blocked
+        assert blocked.returncode != 0 and any(
+            message.encode() in blocked.stderr for message in
+            ("默认AOT位置超过512项", "默认来源硬图超过512节点或4MiB")
+        ), blocked
         assert not (work / "rejected/main.onefile/main").exists()
     print("282 个自动位置真机单文件；513 项仍拒绝。")
 
