@@ -10,6 +10,7 @@ public static class PyContextLib
     /// <summary>创建生成器上下文装饰器。</summary>
     public static Dictionary<string, object?> CreateAttributes() => new()
     {
+        ["ExitStack"] = PyExitStack.Type,
         ["contextmanager"] = PyNativeFunctions.Create("contextmanager", ["func"], [null], 1, a => Decorate(a[0])),
     };
     private static object? Decorate(object? function)

@@ -62,7 +62,7 @@ C# 重写 Python 对象、异常、参数绑定和系统 API 的适配层，连�
 | 数值与数据，M3.5 | `json` | loads / dumps / load / dump，常用参数 | 大整数、转义、键顺序、非法输入和异常位置；自定义编码器单独登记 |
 | 数值与数据，M3.5 | `re` | compile / match / search / findall / sub，常用 flags | Python 模式语法、分组、Unicode、零宽匹配；.NET Regex 不等价，缺少的构造明确拒绝 |
 | 组织与迭代，M3.6 | `collections`、`collections.abc` | deque、defaultdict、Counter、常用容器协议 | 默认工厂副作用、迭代失效、类型与协议检查；ABC 高级注册另列 |
-| 组织与迭代，M3.6 | `itertools`、`functools`、`contextlib` | chain / islice / repeat、partial / reduce / wraps / lru_cache、contextmanager | 惰性消费、闭包与包装元数据、异常清理；缓存有容量上限且保持强引用规则 |
+| 组织与迭代，M3.6 | `itertools`、`functools`、`contextlib` | chain / islice / repeat、partial / reduce / wraps / lru_cache、contextmanager / 同步 ExitStack | 惰性消费、闭包与包装元数据、异常清理；缓存有容量上限且保持强引用规则 |
 | 组织与迭代，M3.6 | `dataclasses`、`typing` | 字段默认值 / factory、repr / eq / frozen、常用类型别名与运行时元数据 | 扩展现有降级；装饰器返回行为、对象身份；完整泛型反射与 get_type_hints 另列 |
 | 项目入口，M3.7 | `argparse`、`logging`、`unittest` | 常用参数解析、日志等级 / 格式 / handler、基础测试发现与断言 | 解析退出、stderr、格式、日志生命周期；高级插件与 runner 另列 |
 | 项目补齐，M3.7 | `enum`、`copy`、`datetime`、`random`、`string` | 按冻结项目所需 API 建清单 | 特殊类构造、深拷贝循环、时区、随机序列均需验证；未通过项桥接或保持阻塞 |
@@ -220,3 +220,11 @@ pickle 状态、任意自定义 descriptor 或迭代器子类完整兼容。
 编译器对已冻结的动态单基值使用独立冷准备入口，基值不重复求值，已知Generic别名只在旧单基构造核心解析一次。实际普通MI族进入同一C3验证/终结；其它类型继续str/list/dict、typing IO/Generic等既有单基专用布局，不把它们转换成MI。类体、终结或装饰器失败时的旧绑定和类cell由编译链保持。旧MakeClass仍拒绝MI族基类，动态异常继承仍需要编译异常factory，native MI等原有限域不放开。
 
 运行时才识别出的MI继承要求`RuntimeFeature.IsDynamicCodeSupported`为真；NativeAOT及显式关闭动态码能力的JIT均明确报NotImplementedError。此限制只在真实MI分支消费，普通单基布局继续既有AOT能力；内部mode测试不能替代真实NativeAOT验收。
+
+
+### contextlib.ExitStack（同步实例）
+
+支持实例的 `enter_context`、`push`、`callback`、`pop_all`、`close` 和 `with`。
+退出按后进先出执行；进入失败不登记；普通回调不参与异常抑制；已转移的回调只在新栈执行。
+回归还比较重入、异常替换与抑制后的因果链。不实现类反射、继承、AsyncExitStack 或实验 Trace V1，
+也不模拟 Python 标准库内部的 traceback 帧。
