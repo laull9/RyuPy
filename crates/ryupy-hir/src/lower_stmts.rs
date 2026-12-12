@@ -339,8 +339,7 @@ impl StmtLowerCtx<'_> {
                         // 裸局部删除复用原始槽；协程槽由状态机持久化，不要求开放f_locals。
                         ast::Expr::Name(name)
                             if !self.module_scope
-                                && (self.body.function_locals.is_some()
-                                    || self.coroutine_scope)
+                                && self.allow_local_delete
                                 && !self
                                     .func_scope
                                     .cells

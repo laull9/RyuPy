@@ -304,3 +304,33 @@ fn map_fallback_does_not_ignore_explicit_custom_default_builtins() {
             .any(|d| d.message.contains("__builtins__"))
     );
 }
+
+#[test]
+fn deleting_an_unrelated_slot_does_not_publish_the_closure_or_its_cells() {
+    let (module, diagnostics) = lower(
+        "def outer(seed, value):\n    def inner():\n        return seed\n    del value\n    return inner\n",
+        false,
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let outer = module
+        .functions
+        .iter()
+        .find(|(_, f)| f.name.as_str() == "outer")
+        .unwrap()
+        .1;
+    assert!(outer.body.function_locals.is_none());
+
+    for source in [
+        "def outer(seed):\n    def inner():\n        return seed\n    del seed\n",
+        "def outer(seed):\n    def inner():\n        nonlocal seed\n        del seed\n",
+        "def gen(seed):\n    yield seed\n    del seed\n",
+    ] {
+        let (_, diagnostics) = lower(source, false);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message == "暂不支持该 del 目标"),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
