@@ -13,6 +13,11 @@ on:
       - tests/aot/ordinary_mi/dict_marker_release.py
       - tests/aot/ordinary_mi/dict_marker_fixtures/**
       - tests/aot/ordinary_mi/local_dataclass_release.py
+      - runtime/RyuPy.Runtime/PyModuleConstructor.cs
+      - runtime/RyuPy.Runtime/PyTypeCall.cs
+      - tests/e2e/phase3/m3_12_module_constructor.py
+      - tests/e2e/phase2/type_creation_owner.py
+      - tests/e2e/phase2/fixtures/type_owner.py
       - tests/aot/ordinary_mi/click_ranges_release.py
       - crates/ryupy-hir/src/sibling_diamond.rs
       - runtime/RyuPy.Runtime/PySiblingDiamond.cs

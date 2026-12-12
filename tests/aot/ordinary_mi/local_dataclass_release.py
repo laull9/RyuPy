@@ -18,6 +18,8 @@ def check(cli, work, case, lines):
     evidence.mkdir()
     entry = inputs / (case + ".py")
     lane = "stdlib" if case == "functools_cached_property" or case.startswith("dataclasses_slots") else "phase3"
+    if case == "type_creation_owner":
+        lane = "phase2"
     shutil.copyfile(TESTS / "e2e" / lane / entry.name, entry)
     env = {key: val for key, val in os.environ.items()
            if not key.startswith(("RYUPY_", "PYTHON"))}
@@ -28,9 +30,10 @@ def check(cli, work, case, lines):
         "m3_12_named_module": ("__init__.py", "named_state.py", "named_values.py"),
         "m3_12_class_rebinding": ("__init__.py", "rebound_class_slot.py"),
         "m3_12_class_global": ("__init__.py", "global_class_slot.py"),
+        "type_creation_owner": ("__init__.py", "type_owner.py"),
     }
     if case in extras:
-        fixture = TESTS / "e2e/phase3/fixtures"
+        fixture = TESTS / "e2e" / lane / "fixtures"
         (inputs / "fixtures").mkdir()
         for name in extras[case]:
             shutil.copyfile(fixture / name, inputs / "fixtures" / name)
@@ -96,5 +99,7 @@ if __name__ == "__main__":
                             ("m3_1_named_module", 6),
                             ("aot_hex_integer_protocol", 52),
                             ("m3_12_class_global", 11),
-                            ("dataclasses_slots_child", 26)):
+                            ("dataclasses_slots_child", 26),
+                            ("m3_12_module_constructor", 28),
+                            ("type_creation_owner", 8)):
             check(cli, Path(temp) / case, case, lines)

@@ -1,0 +1,90 @@
+# 实验分支上的冻结旧新对照；不在共享 runner 强制速度提升。
+name: NativeAOT OneFile split candidate trial
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-onefile-split.yml
+      - tests/perf/split_trial/**
+permissions:
+  contents: read
+jobs:
+  records:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: 隔离固定 SDK
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/records-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: cp
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: Freeze both CLIs; patch only the disposable B worktree
+        env:
+          CP: ${{ steps.cp.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(dotnet --version)" = 10.0.403
+          "$CP" -IB -c 'import sys; assert sys.version_info[:3] == (3, 12, 13)'
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils
+          out="$RUNNER_TEMP/split-trial"
+          mkdir "$out"
+          a="$RUNNER_TEMP/arm-a"
+          b="$RUNNER_TEMP/arm-b"
+          git worktree add --detach "$a" "$GITHUB_SHA"
+          git worktree add --detach "$b" "$GITHUB_SHA"
+          f=runtime/RyuPy.Runtime/PyTextSplit.cs
+          lane=tests/perf/split_trial
+          echo "088a8d1301c6d561e236c53425e907242bb770f3c2d262188faffe2958b0e646  $b/$f" | sha256sum -c -
+          "$CP" -IB "$lane/candidate.py" "$b/$f"
+          echo "ac54031e1deaf332598ae1018d8960d8668986afbd83322355fbfc6c6eb93e62  $b/$f" | sha256sum -c -
+          test "$(git -C "$b" diff --name-only)" = "$f"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP"; test "$(dotnet --version)" = 10.0.403)
+          git -C "$b" diff --check
+          git -C "$b" diff > "$out/private.patch"
+          git -C "$a" apply --check "$out/private.patch"
+          unset RYUPY_RUNTIME_DIR
+          for arm in a b; do
+            target="$RUNNER_TEMP/target-$arm"
+            CARGO_TARGET_DIR="$target" cargo build --manifest-path "$RUNNER_TEMP/arm-$arm/Cargo.toml" --locked --release -p ryupy-cli
+            cp "$target/release/ryupy" "$RUNNER_TEMP/split-trial-$arm"
+          done
+          if cmp -s "$RUNNER_TEMP/split-trial-a" "$RUNNER_TEMP/split-trial-b"; then exit 1; fi
+          echo "$GITHUB_SHA" > "$out/revision"
+          echo "4827c7745ff004a2d21d55c44db13a792d6ecfb986857acf4efc2873ae2b75bd  tests/benchmarks/records.py" | sha256sum -c -
+          echo "6eb4ae05081bef0506ade9ffe79751598013998f0744bbe16a60d39d6a057c01  tests/benchmarks/strings.py" | sha256sum -c -
+          sha256sum "$a/$f" "$b/$f" "$RUNNER_TEMP/split-trial-a" "$RUNNER_TEMP/split-trial-b" "$CP" tests/benchmarks/{records,strings}.py > "$out/sha256"
+          lscpu > "$out/cpu"
+          df -h "$RUNNER_TEMP" > "$out/storage"
+          "$CP" -IB "$lane/pair.py" "$RUNNER_TEMP/split-trial-a" "$RUNNER_TEMP/split-trial-b" "$out"
+          sha256sum -c "$out/sha256"
+          echo "60e4cff2d7dbcbf30355ddac331fa0e98c021047bbcc2d23135bad7af5512fde  $out/records.stdout" | sha256sum -c -
+          echo "e17b61893a996b4ad27224fa02531edc5e4987c96b032f76efff1c8a0269c328  $out/strings.stdout" | sha256sum -c -
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: split-trial-pair-${{ github.sha }}
+          path: ${{ runner.temp }}/split-trial/
+          if-no-files-found: error
+          retention-days: 14
