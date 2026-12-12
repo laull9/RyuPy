@@ -96,7 +96,7 @@ def wait_port(process, cwd, deadline):
 
 
 @contextlib.contextmanager
-def live(command, mode, cwd, env, db, records):
+def live(command, mode, cwd, env, db, records, *, metrics=None):
     """每个进程使用独立临时目录。强杀只用于回收失败用例，不算通过。"""
     cwd.mkdir()
     temp = cwd / 'tmp'
@@ -117,6 +117,8 @@ def live(command, mode, cwd, env, db, records):
             port = wait_port(process, cwd, started + 90)
             assert request(port, records, 'GET', '/health', 200) == {'status': 'ok'}
             ready = time.monotonic()
+            if metrics is not None:
+                metrics['startup_ms'] = 1000 * (ready - started)
             yield port
             finished = time.monotonic()
             assert process.poll() is None
@@ -244,7 +246,22 @@ def main():
     parser.add_argument('--ryupy', type=Path, help='未指定时只执行 CPython 对照')
     parser.add_argument('--mode', choices=['standalone', 'onefile'], action='append')
     parser.add_argument('--expected-rid', choices=['linux-x64', 'osx-arm64', 'win-x64'])
+    parser.add_argument('--profile', type=Path, help='Linux：原合同结束后另跑六轮独立负载，写入仓库外新 JSON')
     args = parser.parse_args()
+    if args.profile:
+        if sys.platform != 'linux' or args.mode:
+            parser.error('--profile 仅限 Linux；产品对照必须同时运行两种形态')
+        args.profile = args.profile.resolve()
+        if (args.profile.is_relative_to(ROOT) or args.profile.exists()
+                or not args.profile.parent.is_dir()):
+            parser.error('--profile 须为仓库外已有目录下的新文件')
+        sys.path.insert(0, str(HERE))
+        from tcp_load import run_profile
+
+        def copy_entry(target):
+            return copy_project(ROOT / 'tests/fixtures/projects/fastapi-restful',
+                                target, 'fastapi_tcp/server')
+
     if (args.mode or args.expected_rid) and not args.ryupy:
         parser.error('--mode 和 --expected-rid 需要 --ryupy')
     if args.expected_rid:
@@ -269,6 +286,8 @@ def main():
         verify_sigint(oracle, 'oracle', work, env)
         expected = exercise(oracle, 'oracle', work, env)
         if not args.ryupy:
+            if args.profile:
+                run_profile(args.profile, work, python, env, {}, None, live, copy_entry)
             print('仅 CPython TCP 合同通过')
             return
         options = ['--cpython-entry']
@@ -292,6 +311,8 @@ def main():
         polluted = dict(env, PATH=str(empty), PYTHONHOME=str(work / 'missing-home'),
                         PYTHONPATH=str(work / 'missing-path'))
         verify_products(products, work, polluted, expected)
+        if args.profile:
+            run_profile(args.profile, work, python, env, products, polluted, live, copy_entry)
 
 
 if __name__ == '__main__':
