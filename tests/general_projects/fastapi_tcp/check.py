@@ -18,7 +18,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from oracle import ROOT, copy_project
 from run import invoke, relocate_product
-from support import environment, inspect_host_report
+from support import environment, inspect_host_report, rid
+
+sys.path.insert(0, str(ROOT / 'tests/aot'))
+from manifest_verify import image_header
 
 
 def request(port, record, method, path, status, body=None, cache=None):
@@ -79,7 +82,7 @@ def live(command, mode, cwd, env, db, records):
             (cwd / 'stop').touch()
             assert process.wait(timeout=30) == 0
             print(mode, cwd.name, '启动至首次健康响应 ms', round(1000 * (ready - started), 2),
-                  '后续请求合计 ms', round(1000 * (finished - ready), 2))
+                  '后续请求合计 ms', round(1000 * (finished - ready), 2), flush=True)
         except BaseException:
             if process.poll() is None:
                 process.kill()
@@ -147,9 +150,13 @@ def main():
     parser.add_argument('--python', type=Path, required=True)
     parser.add_argument('--ryupy', type=Path, help='未指定时只执行 CPython 对照')
     parser.add_argument('--mode', choices=['standalone', 'onefile'], action='append')
+    parser.add_argument('--expected-rid', choices=['linux-x64', 'osx-arm64', 'win-x64'])
     args = parser.parse_args()
-    if args.mode and not args.ryupy:
-        parser.error('--mode 需要 --ryupy')
+    if (args.mode or args.expected_rid) and not args.ryupy:
+        parser.error('--mode 和 --expected-rid 需要 --ryupy')
+    if args.expected_rid:
+        assert rid() == args.expected_rid, (rid(), args.expected_rid)
+        image_header(args.ryupy, args.expected_rid)
     python = args.python.absolute()
     source = python.parent.parent
     assert (source / 'pyvenv.cfg').is_file()
@@ -180,6 +187,8 @@ def main():
                             work, dict(env, VIRTUAL_ENV=str(venv)), timeout=900)
             products[mode] = relocate_product(result.stderr, output, entry.stem, mode,
                                               work / ('搬迁 空格 ' + mode))
+            if args.expected_rid:
+                image_header(products[mode], args.expected_rid)
             shutil.rmtree(output)
         shutil.rmtree(inputs)
         empty = work / 'empty'
