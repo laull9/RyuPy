@@ -170,9 +170,11 @@ jobs:
           set -euo pipefail
           p="$RUNNER_TEMP/cp/bin/python"
           root=$(mktemp -d "$RUNNER_TEMP/filter-slot.XXXXXX")
-          for name in m2_5_filter m2_5_filter_bind; do
+          for name in m2_5_filter m2_5_filter_bind m3_8_set_contains; do
             fixture="$root/$name.py"
-            cp "tests/e2e/phase2/$name.py" "$fixture"
+            path="tests/e2e/phase2/$name.py"
+            if [ ! -f "$path" ]; then path="tests/e2e/phase3/$name.py"; fi
+            cp "$path" "$fixture"
             "$p" -BS "$fixture" > "$root/$name.cp.out" 2> "$root/$name.cp.err"
             target/debug/ryupy --native run "$fixture" > "$root/$name.native.out" 2> "$root/$name.native.err"
             cmp "$root/$name.cp.out" "$root/$name.native.out"

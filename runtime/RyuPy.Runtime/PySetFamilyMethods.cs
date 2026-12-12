@@ -4,17 +4,28 @@ namespace RyuPy.Runtime;
 public static partial class PyOps
 {
     internal static bool HasSetFamilyMethod(string name) => name is
-        "isdisjoint" or "issubset" or "issuperset" or "copy" or "update"
+        "__contains__" or "isdisjoint" or "issubset" or "issuperset" or "copy" or "update"
         or "union" or "intersection" or "difference" or "symmetric_difference"
         or "intersection_update" or "difference_update" or "symmetric_difference_update";
 
     internal static object? CallSetFamilyMethod(PySet self, string name, object?[] args, string[] names)
     {
         if (names.Length != 0) throw new PyTypeError($"set.{name}() takes no keyword arguments");
-        bool single = name is "isdisjoint" or "issubset" or "issuperset"
+        bool single = name is "__contains__" or "isdisjoint" or "issubset" or "issuperset"
             or "symmetric_difference" or "symmetric_difference_update";
         if (single && args.Length != 1)
             throw new PyTypeError($"set.{name}() takes exactly one argument ({args.Length} given)");
+        if (name == "__contains__")
+        {
+            // set.__contains__ 接受可变 set 探针。只在可证明不重放用户哈希时转成冻结键。
+            object? key = args[0];
+            if (key is PySet probe)
+            {
+                CheckSetCachedSource(probe);
+                key = new PyFrozenSet(probe.Items);
+            }
+            return SetFamilyContains(self, key);
+        }
         if (name == "copy" && args.Length != 0)
             throw new PyTypeError($"set.copy() takes no arguments ({args.Length} given)");
         if (name is "isdisjoint" or "issuperset")
