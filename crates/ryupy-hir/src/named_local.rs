@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn no_other_owners_or_cells() {
         for source in [
-            "(x := 1)\n",
+            "(__name__ := 1)\n",
             "class C:\n    y = (x := 1)\n",
             "def f():\n    global x\n    return (x := 2)\n",
             "def f():\n    x = 0\n    def g():\n        nonlocal x\n        return (x := 3)\n",
@@ -119,7 +119,7 @@ mod tests {
             "def f():\n    yield (x := 5)\n",
             "def f():\n    return lambda: (x := 6)\n",
             "def f():\n    return ((x := i) for i in range(3))\n",
-            "[(x := i) for i in range(3)]\n",
+            "[(len := i) for i in range(3)]\n",
             "def f():\n    global x\n    return [(x := i) for i in range(3)]\n",
             "def f():\n    yield [(x := i) for i in range(3)]\n",
             "def f():\n    return [[[(x := i) for i in r] for j in r] for k in r]\n",

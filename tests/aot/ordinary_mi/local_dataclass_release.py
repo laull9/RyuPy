@@ -22,8 +22,17 @@ def check(cli, work, case, lines):
     env = {key: val for key, val in os.environ.items()
            if not key.startswith(("RYUPY_", "PYTHON"))}
     env.update(NO_COLOR="1", LC_ALL="C.UTF-8")
-    cp = subprocess.run([sys.executable, "-IBS", entry], cwd=work,
-                        capture_output=True, timeout=60, env=env)
+    oracle_env = env
+    oracle_flags = "-IBS"
+    if case == "m3_12_named_module":
+        fixture = TESTS / "e2e/phase3/fixtures"
+        (inputs / "fixtures").mkdir()
+        for name in ("__init__.py", "named_state.py", "named_values.py"):
+            shutil.copyfile(fixture / name, inputs / "fixtures" / name)
+        oracle_env = dict(env, PYTHONPATH=str(inputs))
+        oracle_flags = "-BPS"
+    cp = subprocess.run([sys.executable, oracle_flags, entry], cwd=work,
+                        capture_output=True, timeout=60, env=oracle_env)
     assert cp.returncode == 0 and not cp.stderr and len(cp.stdout.splitlines()) == lines, cp
     row, exe = build(cli, entry, [], inputs / "build", evidence, env)
     assert exe is not None, row
@@ -63,5 +72,6 @@ if __name__ == "__main__":
                             ("m3_12_named_local", 20),
                             ("m3_owner_cell_nested", 4),
                             ("io_read1", 19),
-                            ("m3_12_named_eager", 13)):
+                            ("m3_12_named_eager", 13),
+                            ("m3_12_named_module", 15)):
             check(cli, Path(temp) / case, case, lines)

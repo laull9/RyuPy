@@ -59,6 +59,7 @@ pub mod lower;
 mod lower_fn;
 mod lower_stmt_helpers;
 mod named_local;
+mod named_module;
 pub use lexical_class_lower::LexicalBinding;
 pub use lexical_class_registry::LexicalClassDefinition;
 #[cfg(test)]

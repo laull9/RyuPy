@@ -429,6 +429,11 @@ pub(crate) fn dump_expr(module: &Module, body: &Body, expr_id: ExprId) -> String
             Literal::Unicode(points) => format!("unicode_points {points:x?}"),
             Literal::None => "None".to_string(),
         },
+        ExprKind::NamedModule { slot, value } => format!(
+            "(global.{} := {})",
+            module.vars[*slot].name,
+            dump_expr(module, body, *value)
+        ),
         ExprKind::NamedEager { free, value } => {
             format!("(owner[{}] := {})", free, dump_expr(module, body, *value))
         }

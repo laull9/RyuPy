@@ -47,6 +47,10 @@ pub enum ExprKind {
     Literal(Literal),
     Local(LocalId),
     /// 右侧先求值，成功后才写动态快槽并返回本次值。
+    NamedModule {
+        slot: ModuleVarId,
+        value: ExprId,
+    },
     NamedEager {
         free: usize,
         value: ExprId,

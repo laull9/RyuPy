@@ -77,11 +77,27 @@ impl<'a> ExprLowerCtx<'a> {
                         free,
                         value: self.lower_expr(&named.value),
                     }
+                } else if let Some(&slot) = self.global_scope.named_module.get(&range)
+                    && self.class_names.is_none()
+                    && let ast::Expr::Name(name) = named.target.as_ref()
+                    && !self
+                        .func_scope
+                        .locals
+                        .contains_key(&Name::from(name.id.as_str()))
+                    && !self
+                        .func_scope
+                        .free
+                        .contains_key(&Name::from(name.id.as_str()))
+                {
+                    ExprKind::NamedModule {
+                        slot,
+                        value: self.lower_expr(&named.value),
+                    }
                 } else {
                     self.diagnostics.push(
                         Diagnostic::error(
                             Span::new(self.file, range),
-                            "赋值表达式仅支持普通同步函数的快槽或已验证的急切推导外层局部槽",
+                            "赋值表达式目标并非已验证的模块槽、普通函数快槽或急切推导外层槽",
                         )
                         .with_code("E0100"),
                     );

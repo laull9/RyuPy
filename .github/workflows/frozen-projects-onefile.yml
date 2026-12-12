@@ -37,6 +37,8 @@ on:
       - tests/e2e/phase3/m3_11_generator_named_tuple*.py
       - tests/e2e/phase3/m3_12_named_local.py
       - tests/e2e/phase3/m3_12_named_eager.py
+      - tests/e2e/phase3/m3_12_named_module.py
+      - tests/e2e/phase3/fixtures/named_*.py
       - tests/e2e/phase3/m3_owner_cell_nested.py
       - tests/e2e/phase3/io_read1.py
       - runtime/RyuPy.Runtime/PyTypingIoSubscription.cs

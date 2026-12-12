@@ -126,6 +126,13 @@ pub fn lower_module_with_stars(
         &mut vars,
         &mut module_var_ids,
     );
+    crate::named_module::register(
+        parsed,
+        info,
+        &mut global_scope,
+        &mut vars,
+        &mut module_var_ids,
+    );
     crate::module_deletions::validate_default_builtins(
         &vars,
         info.instance_globals,

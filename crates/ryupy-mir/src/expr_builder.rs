@@ -154,6 +154,20 @@ impl<'a> ExprBuilder<'a> {
             ExprKind::ExceptionTraceback(value) => self.build_exception_traceback(*value),
             ExprKind::AsyncIteration { value, op } => self.build_async_iteration(*value, *op),
             ExprKind::ModuleVar(var) => self.build_module_name(*var),
+            ExprKind::NamedModule { slot, value } => {
+                let rhs = self.build_expr(*value);
+                let dest = self.module_vars[slot];
+                debug_assert!(
+                    self.module_state.is_none()
+                        && self.is_dynamic_context()
+                        && self.globals[dest].ty == MirType::Dynamic
+                );
+                self.push_stmt(Statement::SetGlobal {
+                    dest,
+                    value: rhs.clone(),
+                });
+                rhs
+            }
             ExprKind::NamedEager { free, value } => {
                 let rhs = self.build_expr(*value);
                 let env = self.env_operand();
