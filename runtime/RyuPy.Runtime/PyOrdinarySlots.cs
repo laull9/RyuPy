@@ -97,6 +97,9 @@ public sealed partial class PyClass
 
     private void GuardSlotClassMutation(string name)
     {
+        // 不支持的后置钩子绝不能变成表面改绑成功、实例仍走旧协议的静默错误。
+        if ((DataclassSlotsReplacement || InheritsSlotDataclass) && UnsupportedDataclassHook(name))
+            throw new PyNotImplementedError("slots dataclass protocol mutation is not supported");
         if (HasSlotLayout && name == "__dict__") throw new PyNotImplementedError("slot class __dict__ mutation is not supported");
     }
 }

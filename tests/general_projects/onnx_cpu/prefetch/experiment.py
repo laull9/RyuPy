@@ -44,10 +44,10 @@ def encode(work):
 
 
 def coverage(dist, packed):
-    sizes = [f.stat().st_size for f in dist.rglob('*') if f.is_file()]
-    large = [s for s in sizes if s >= LIMIT]
-    return dict(eligible_files=len(large), eligible_bytes=sum(large), threshold=LIMIT,
-                eligible_fraction=sum(large) / sum(sizes),
+    sizes = {f.relative_to(dist).as_posix(): f.stat().st_size for f in dist.rglob('*') if f.is_file()}
+    large = {name: n for name, n in sizes.items() if n >= LIMIT}
+    return dict(eligible_files=len(large), eligible_bytes=sum(large.values()), threshold=LIMIT,
+                eligible_sizes=large, eligible_fraction=sum(large.values()) / sum(sizes.values()),
                 stream_sha256=hashlib.sha256(packed.read_bytes()).hexdigest())
 
 
@@ -69,21 +69,40 @@ def extra(root, modified, source, project):
     return proof
 
 
-def cancel(api, exe, work, env, arm):
+def cancel(api, exe, work, env, arm, entries):
     cwd, temp, child = api.launch(work, env, 'onefile', 'cancel')
+    # 只用已逐字核对的 OneFile 私有树（通常 flat），不是 standalone 的 internal/。
+    targets = sorted(entries.items(), key=lambda item: -item[1])
+    assert targets and all(size >= LIMIT and not Path(name).is_absolute() and
+                           '..' not in Path(name).parts for name, size in targets)
     deadline = time.monotonic() + 30
+    partial, observed = {}, {}
     with subprocess.Popen([exe, 'first', '8'], cwd=cwd, env=child, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as proc:
         try:
-            # 向真实外壳发信号：至少一个已知大文件已开始写入，但还没写完。
+            proof = None
             while proc.poll() is None and time.monotonic() < deadline:
-                report = next(temp.glob('ryupy-onefile-*/internal/cpython-provider.json'), None)
-                if report and LIMIT // 4 < report.stat().st_size < 48 << 20:
-                    proc.send_signal(signal.SIGTERM)
+                roots = list(temp.glob('ryupy-onefile-*'))
+                assert len(roots) <= 1
+                if roots:
+                    for name, total in targets:
+                        try:
+                            info = (roots[0] / name).stat(follow_symlinks=False)
+                        except FileNotFoundError:
+                            continue  # 尚未创建，或正在清理
+                        key = (name, info.st_dev, info.st_ino)
+                        n = observed[name] = info.st_size
+                        assert 0 <= n <= total and n >= partial.get(key, 0)
+                        if 0 < n < total * 3 // 4:
+                            before = partial.setdefault(key, n)
+                            if before < n:
+                                proc.send_signal(signal.SIGTERM)
+                                proof = dict(path=name, expected_bytes=total, partial_bytes=[before, n])
+                                break
+                if proof:
                     break
-                time.sleep(.001)
-            else:
-                raise AssertionError(('missed interruption', arm))
+                time.sleep(.0005)
+            assert proof, ('missed interruption', arm, observed, targets)
             streams = proc.communicate(timeout=30)
         finally:
             if proc.poll() is None:
@@ -91,7 +110,7 @@ def cancel(api, exe, work, env, arm):
                 proc.wait(timeout=10)
     assert proc.returncode == 143 and streams == (b'', b''), (arm, proc.returncode, streams)
     assert not (cwd / 'host.json').exists() and not any(temp.iterdir())
-    return proc.returncode
+    return dict(exit_code=proc.returncode, **proof)
 
 
 def isolated():

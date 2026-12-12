@@ -13,7 +13,7 @@ public sealed partial class PyClass
     internal void CheckDataclassWrite(string name, bool deleting)
     {
         // CPython 3.12 的冻结方法捕获原类：替代类的非字段写入会在 super 处失败。
-        if (DataclassSlotsReplacement && DataclassFrozen && Array.IndexOf(DataclassFields!, name) < 0)
+        if (DataclassFrozen && (DataclassSlotsReplacement || InheritsSlotDataclass) && Array.IndexOf(DataclassFields!, name) < 0)
             throw new PyTypeError("super(type, obj): obj must be an instance or subtype of type");
         if (DataclassActive && DataclassFrozen)
             throw new PyFrozenInstanceError($"cannot {(deleting ? "delete" : "assign to")} field '{name}'");
@@ -53,6 +53,8 @@ public static partial class PyOps
                 throw new PyTypeError("dataclass field names must be unique strings");
             fields[index] = name;
         }
+        // 普通未装饰的子类也会登记自有注解；不能用它覆盖继承的冻结字段合同。
+        if (target.InheritsSlotDataclass) return;
         target.DataclassFields = fields;
         target.DataclassFrozen = frozen;
     }

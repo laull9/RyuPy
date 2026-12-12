@@ -1852,6 +1852,21 @@ slots/ABCMeta，也不宣称性能零成本：PyInstance 新增一个惰性字�
 `Raw = dc.dataclass(slots=True)(Raw)` 经已支持的动态绑定槽发布新类型，赋值前保留的
 别名仍指向原类。此例不放开任意基类、局部类或动态工厂。见 `stdlib/dataclasses_slots.py`、`PyDataclassSlotsTests.cs`。
 
+#### 未装饰的普通直接子类与固定槽数据类
+
+这里只修复已能经普通表达式基类入口创建的子类，例如模块限定装饰器
+`@dc.dataclass(slots=True)` 生成 `Base` 后的 `class Child(Base): pass`。
+子类不重新装饰、不另声明槽或方法，继承父类的真实成员描述符、构造函数、比较、
+哈希、字段表和冻结检查；新增普通注解不会变成构造参数。子类恢复独立实例字典，
+不复制父类字段表或槽声明。重绑父类的 `__slots__` 不重排已冻结的布局；改绑、恢复
+成员描述符及同名实例字段仍按当前类链解析。冻结子类未知字段沿用 CPython 3.12 的
+`super` 错误。类对象浅深复制保留身份；实例复制仍明确拒绝，不模拟 pickle。
+
+此合同不扩大静态数据类继承标记、动态基类和词法工厂的准入。固定槽数据类及此类
+直接子类不允许后置改绑构造和属性钩子或替换字段表；再次装饰、再次派生及自定义
+构造协议不支持。未声明槽的数据类基类仍不在此合同内。见
+`stdlib/dataclasses_slots_child.py` 和 `PySlotDataclassChildTests.cs`。
+
 #### 精确 set 方法族（ABC 项目验证配套）
 
 `isdisjoint/issubset/issuperset/copy/update/intersection_update/difference_update/symmetric_difference/symmetric_difference_update` 采用统一直接/PIC/保存方法绑定；`union/intersection/difference` 接受零或多个 iterable。非集合源遵守 CPython 3.12 的短路消费，update/difference_update 失败保留前缀，intersection_update 失败不替换原集合。现有 HashSet 未暴露缓存 hash，精确 set/frozenset 源含用户 hash 的复制/查询、以及需复用缓存 hash 的交集/对称差用户对象域明确 NI，不用重复用户回调伪装兼容；一般 iterable 的 update 复用流式 SetExtend。未扩展 frozenset 自身方法表、set 派生、根类型未绑定描述符或 pop，未宣称成本不变。

@@ -22,6 +22,7 @@ on:
       - tests/e2e/stdlib/dataclasses_slots*.py
       - crates/ryupy-hir/src/decorators.rs
       - runtime/RyuPy.Runtime/PyDataclassSlots.cs
+      - runtime/RyuPy.Runtime/PySlotDataclassChild.cs
       - tests/e2e/phase3/io_text_identity.py
       - tests/e2e/phase3/m3_1_named_module.py
       - tests/e2e/phase3/aot_hex_integer_protocol.py
@@ -187,7 +188,7 @@ jobs:
           set -euo pipefail
           p="$RUNNER_TEMP/cp/bin/python"
           root=$(mktemp -d "$RUNNER_TEMP/dataclass-slots.XXXXXX")
-          for name in dataclasses_slots dataclasses_slots_import; do
+          for name in dataclasses_slots dataclasses_slots_import dataclasses_slots_child; do
             fixture="$root/$name.py"
             cp "tests/e2e/stdlib/$name.py" "$fixture"
             "$p" -IBS "$fixture" > "$root/$name.cp.out" 2> "$root/$name.cp.err"

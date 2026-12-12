@@ -62,7 +62,9 @@ def run(api, args, inputs, work, env, oracle, cp, variant=None):
     with api.readonly(exe['A'].parent), api.readonly(exe['B'].parent):
         if variant:
             assert report['archive']['eligible_bytes'] >= variant.LIMIT
-            report['cancellation'] = {a: variant.cancel(api, exe[a], work / a, env, a) for a in 'AB'}
+            sizes = report['archive']['eligible_sizes']
+            report['cancellation'] = {a: variant.cancel(api, exe[a], work / a, env, a, sizes) for a in 'AB'}
+            print('同一文件两次写入后中断', report['cancellation'], flush=True)
         for i, order in enumerate(['AB', 'BA', *orders(SEED)]):
             row = {'order': order}
             for a in order:

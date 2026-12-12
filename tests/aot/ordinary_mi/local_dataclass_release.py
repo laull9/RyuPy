@@ -17,7 +17,7 @@ def check(cli, work, case, lines):
     inputs.mkdir(parents=True)
     evidence.mkdir()
     entry = inputs / (case + ".py")
-    lane = "stdlib" if case in ("functools_cached_property", "dataclasses_slots", "dataclasses_slots_import") else "phase3"
+    lane = "stdlib" if case == "functools_cached_property" or case.startswith("dataclasses_slots") else "phase3"
     shutil.copyfile(TESTS / "e2e" / lane / entry.name, entry)
     env = {key: val for key, val in os.environ.items()
            if not key.startswith(("RYUPY_", "PYTHON"))}
@@ -95,5 +95,6 @@ if __name__ == "__main__":
                             ("io_text_identity", 21),
                             ("m3_1_named_module", 6),
                             ("aot_hex_integer_protocol", 52),
-                            ("m3_12_class_global", 11)):
+                            ("m3_12_class_global", 11),
+                            ("dataclasses_slots_child", 26)):
             check(cli, Path(temp) / case, case, lines)

@@ -67,7 +67,8 @@ public static class PyDataclasses
         {
             PyClass cls = DataclassType(args[0]) is { DataclassActive: true } found ? found
                 : throw new PyTypeError("must be called with a dataclass type or instance");
-            var mapping = cls.Attributes["__dataclass_fields__"] as PyDict
+            var owner = cls.InheritsSlotDataclass ? cls.BaseClass! : cls;
+            var mapping = owner.Attributes["__dataclass_fields__"] as PyDict
                 ?? throw new PyNotImplementedError("custom dataclass field mappings are not supported");
             var fields = new List<object?>();
             foreach (object? key in mapping.Keys) fields.Add(mapping.Get(key));
