@@ -47,6 +47,7 @@ pub struct ExprBuilder<'a> {
     pub current_hir_fn: ryupy_hir::FuncId,
     /// 闭包环境形参（M3.0）：`Free` 读取时从这里取外层 cell。
     pub env: Option<MirLocalId>,
+    pub(crate) eager_delete_slots: &'a [usize],
     /// 每次函数调用独有的懒分配locals字典槽。
     pub function_locals_cache: &'a mut Option<MirLocalId>,
     /// 类体读取只查当前类的原始命名空间，不绑定描述符。
@@ -349,6 +350,19 @@ impl<'a> ExprBuilder<'a> {
                 let name = self.hir.functions[self.current_hir_fn].closure.free[*idx]
                     .as_str()
                     .to_owned();
+                // PEP 709：急切推导中的同帧局部即使内部借用 Env，仍是本地读取。
+                if self.eager_delete_slots.contains(idx) {
+                    let cell = self.runtime_call(
+                        RuntimeFn::ArrayGet,
+                        vec![env, Operand::Const(Constant::I64(*idx as i64))],
+                        MirType::Dynamic,
+                    );
+                    return self.runtime_call(
+                        RuntimeFn::CellGet,
+                        vec![cell, Operand::Const(Constant::Str(name))],
+                        MirType::Dynamic,
+                    );
+                }
                 self.runtime_call(
                     RuntimeFn::CellGetFree,
                     vec![

@@ -213,12 +213,12 @@ impl FunctionBuilder<'_> {
             ryupy_hir::ExprKind::ModuleVar(var) => self.build_module_delete(var, target),
             ryupy_hir::ExprKind::Local(local) => {
                 let slot = self.local_map[&local];
-                if self.locals[slot].ty != MirType::Dynamic || self.locals[slot].is_cell {
+                if self.locals[slot].ty != MirType::Dynamic {
                     let range = self.hir.functions[self.current_hir_fn].body.exprs[target].range;
                     self.diagnostics.push(
                         ryupy_base::Diagnostic::error(
                             ryupy_base::Span::new(self.hir.file, range),
-                            "暂不支持删除静态类型或cell局部槽；仅普通动态局部支持del",
+                            "暂不支持删除静态类型局部槽；仅动态局部支持del",
                         )
                         .with_code("E0305"),
                     );
@@ -227,6 +227,22 @@ impl FunctionBuilder<'_> {
                 let name = self.hir.functions[self.current_hir_fn].body.locals[local]
                     .name
                     .to_string();
+                if self.locals[slot].is_cell {
+                    // 只清空共享容器的值，绝不换掉 cell；读取失败不得执行后续删除。
+                    self.expr_builder().runtime_call(
+                        RuntimeFn::CellGet,
+                        vec![Operand::Local(slot), Operand::Const(Constant::Str(name))],
+                        MirType::Dynamic,
+                    );
+                    let unbound = self.expr_builder().runtime_call(
+                        RuntimeFn::MakeUnbound,
+                        Vec::new(),
+                        MirType::Dynamic,
+                    );
+                    self.assign_local(local, unbound, &MirType::Dynamic);
+                    self.assigned_locals.remove(&local);
+                    return;
+                }
                 // 即使数据流曾标为assigned，第二个del仍须在覆盖哨兵前检查实际绑定。
                 self.expr_builder().runtime_call(
                     RuntimeFn::LoadChecked,

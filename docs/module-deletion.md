@@ -110,3 +110,16 @@ find_spec('html.parser') 因 native/legacy 无 source metadata 明确 NI。
   564d1385fa389813f9713531da0bc8794e864f547cacee108a223e7c9a0e501a。
 - source-reprobe-plan-001/result.json：
   d40e621b21b14699a460b65474b213d97180f231aa4379c9592ad3444303bb9a。
+
+## 普通函数自己的共享局部槽
+
+默认 Legacy 的非生成器、非协程函数可以删除被闭包或推导式捕获的自身局部。删除先用
+`CellGet` 检查是否绑定，再把同一 cell 的内容改成未绑定哨兵，保留既有闭包引用。
+多个目标按语句顺序处理，后项抛错不回滚先前删除。重新赋值后原闭包读到新值。
+删除空槽或在所属函数内读取空槽抛 `UnboundLocalError`，真正自由变量读取抛 `NameError`。
+
+对编译器为急切推导式生成的隐藏函数，只有经连续急切推导调用边捕获同一可删除局部的
+环境槽才按所属帧读取；跨普通函数、lambda 或生成器表达式不传播。这里只对齐固定
+CPython 3.12 的空槽异常，不改变闭包布局或宣称完整内联。显式 nonlocal 删除、类体、
+实例命名空间与挂起函数的 cell 删除不在此次范围内。
+回归：`tests/e2e/phase3/m3_owner_cell_delete.py`。

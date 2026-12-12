@@ -144,6 +144,7 @@ mod dict_unpack;
 #[cfg(test)]
 mod print_tests;
 
+mod eager_delete;
 mod module_bindings;
 mod module_delete;
 mod module_names;

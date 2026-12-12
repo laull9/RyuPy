@@ -417,6 +417,7 @@ pub fn lower_module_with_stars(
         module_scope: true,
         forbid_lexical_class: false,
         allow_local_delete: false,
+        allow_cell_delete: false,
         direct_stmt_index: 0,
         package: &info.package,
         classes: &classes,
@@ -547,6 +548,8 @@ pub(crate) struct StmtLowerCtx<'a> {
     pub(crate) forbid_lexical_class: bool,
     /// 删除普通动态槽不需要暴露 f_locals；生成器仍未准入。
     pub(crate) allow_local_delete: bool,
+    /// 仅普通 Legacy 函数可以删除自己拥有的共享槽，不能删除自由变量。
+    pub(crate) allow_cell_delete: bool,
     /// 当前模块的 `__package__`，用于把相对导入换算成绝对模块名。
     pub(crate) package: &'a str,
     /// 已解析的类（`except` 需要判断用户类是否属于异常家族）。

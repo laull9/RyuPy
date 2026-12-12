@@ -6,6 +6,7 @@ use super::*;
 /// 字段对外开放到 crate 内，是为了把「循环」「异常区域」这些小节的构建逻辑拆到
 /// 独立文件（`build_loops.rs` / `build_try.rs`），避免单文件过长。
 pub(crate) struct FunctionBuilder<'a> {
+    pub(crate) eager_delete_slots: &'a [usize],
     pub(crate) trace_product: bool,
     pub(crate) trace_expressions: Option<Vec<crate::trace_lowering::ExpressionOrigin>>,
     pub(crate) module_state: Option<MirLocalId>,

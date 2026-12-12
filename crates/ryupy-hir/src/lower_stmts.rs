@@ -340,10 +340,11 @@ impl StmtLowerCtx<'_> {
                         ast::Expr::Name(name)
                             if !self.module_scope
                                 && self.allow_local_delete
-                                && !self
-                                    .func_scope
-                                    .cells
-                                    .contains(&Name::from(name.id.as_str()))
+                                && (self.allow_cell_delete
+                                    || !self
+                                        .func_scope
+                                        .cells
+                                        .contains(&Name::from(name.id.as_str())))
                                 && self
                                     .func_scope
                                     .locals

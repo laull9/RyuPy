@@ -115,3 +115,24 @@ fn instance_deletion_uses_explicit_owner_and_survives_pipeline() {
                 .all(|s| !matches!(s, Statement::SetGlobal { .. }))))
     );
 }
+
+#[test]
+fn owner_delete_checks_then_clears_the_same_cell() {
+    let program = compile(
+        "def outer(x):\n    read = lambda: x\n    del x\n    return read\n",
+        false,
+    );
+    let found = program.functions.iter().any(|(_, f)| {
+        f.body.blocks.iter().any(|(_, block)| block.stmts.windows(3).any(|stmts| {
+            let [
+                Statement::Assign { value: Rvalue::Call { callee: Callee::Runtime(RuntimeFn::CellGet), args: checked }, .. },
+                Statement::Assign { dest, value: Rvalue::Call { callee: Callee::Runtime(RuntimeFn::MakeUnbound), .. } },
+                Statement::Eval(Rvalue::Call { callee: Callee::Runtime(RuntimeFn::CellSet), args: written }),
+            ] = stmts else { return false };
+            matches!((&checked[..], &written[..]),
+                ([Operand::Local(a), Operand::Const(Constant::Str(name))], [Operand::Local(b), Operand::Local(value)])
+                if name == "x" && a == b && value == dest)
+        }))
+    });
+    assert!(found, "{}", pretty::dump(&program));
+}

@@ -295,6 +295,7 @@ pub(crate) fn build_program_cores(
         fn_defaults.insert(*hir_fn_id, function.defaults_global);
     }
 
+    let eager_deletes = crate::eager_delete::slots(hir);
     // 2. 逐函数构建函数体
     for (hir_fn_id, mir_fn_id, is_generic) in work {
         let hir_fn = &hir.functions[hir_fn_id];
@@ -314,6 +315,9 @@ pub(crate) fn build_program_cores(
             hir_fn_id,
         );
 
+        if let Some(slots) = eager_deletes.get(&hir_fn_id) {
+            builder.eager_delete_slots = slots;
+        }
         if is_generic {
             builder.types.generic = Some(hir_fn_id);
             builder.ret_ty = MirType::Dynamic;

@@ -138,3 +138,17 @@ jobs:
             cmp "$root/$name.cp.out" "$root/$name.native.out"
             cmp "$root/$name.cp.err" "$root/$name.native.err"
           done
+      - name: 共享局部删除的作用域、偏序与闭包差分
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          root=$(mktemp -d "$RUNNER_TEMP/owner-delete.XXXXXX")
+          cargo test --locked -p ryupy-hir -p ryupy-mir --lib owner_delete
+          for name in m3_owner_cell_delete m3_closure_local_delete m3_0_closures; do
+            fixture="$root/$name.py"
+            cp "tests/e2e/phase3/$name.py" "$fixture"
+            "$p" -BS "$fixture" > "$root/$name.cp.out" 2> "$root/$name.cp.err"
+            target/debug/ryupy --native run "$fixture" > "$root/$name.native.out" 2> "$root/$name.native.err"
+            cmp "$root/$name.cp.out" "$root/$name.native.out"
+            cmp "$root/$name.cp.err" "$root/$name.native.err"
+          done

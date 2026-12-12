@@ -321,7 +321,6 @@ fn deleting_an_unrelated_slot_does_not_publish_the_closure_or_its_cells() {
     assert!(outer.body.function_locals.is_none());
 
     for source in [
-        "def outer(seed):\n    def inner():\n        return seed\n    del seed\n",
         "def outer(seed):\n    def inner():\n        nonlocal seed\n        del seed\n",
         "def gen(seed):\n    yield seed\n    del seed\n",
     ] {
@@ -331,6 +330,43 @@ fn deleting_an_unrelated_slot_does_not_publish_the_closure_or_its_cells() {
                 .iter()
                 .any(|d| d.message == "暂不支持该 del 目标"),
             "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn owner_delete_keeps_the_capture_and_rejects_free_or_suspended_targets() {
+    let src = "def outer(gamma, pairs):\n    table = {k: gamma[k] for k in pairs}\n    del gamma, table\n";
+    let (module, diagnostics) = lower(src, false);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let (_, outer) = module
+        .functions
+        .iter()
+        .find(|(_, f)| f.name.as_str() == "outer")
+        .unwrap();
+    assert_eq!(outer.closure.cells, [Name::from("gamma")]);
+    assert!(outer.body.function_locals.is_none());
+    let (_, inner) = module
+        .functions
+        .iter()
+        .find(|(_, f)| f.is_comprehension)
+        .unwrap();
+    assert_eq!(inner.closure.free, [Name::from("gamma")]);
+    for (src, instance) in [
+        (
+            "def outer(x):\n    def inner(): return x\n    del x\n",
+            true,
+        ),
+        (
+            "def outer(x):\n    def inner():\n        nonlocal x\n        del x\n",
+            false,
+        ),
+        ("def gen(x):\n    yield lambda: x\n    del x\n", false),
+    ] {
+        let (_, errors) = lower(src, instance);
+        assert!(
+            errors.iter().any(|d| d.code == Some("E0100")),
+            "{src}: {errors:?}"
         );
     }
 }

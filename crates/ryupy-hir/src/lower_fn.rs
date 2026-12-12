@@ -418,6 +418,7 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
         vars,
         module_scope: false,
         forbid_lexical_class: is_generator || matches!(&source, FnSource::Def(def) if def.is_async),
+        allow_cell_delete: !is_generator && !global_scope.instance_globals,
         allow_local_delete: !is_generator || (is_coroutine && cfg!(feature = "native-coroutines")),
         direct_stmt_index: 0,
         package,

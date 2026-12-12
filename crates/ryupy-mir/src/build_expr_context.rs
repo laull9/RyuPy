@@ -20,6 +20,7 @@ impl FunctionBuilder<'_> {
             module_bound_flags: self.module_bound_flags,
             current_hir_fn: self.current_hir_fn,
             env: self.env,
+            eager_delete_slots: self.eager_delete_slots,
             function_locals_cache: &mut self.function_locals_cache,
             class_namespace: self.class_namespace.clone(),
             lexical_namespace: self.lexical_namespace,
