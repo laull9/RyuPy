@@ -57,6 +57,18 @@ def validated_source(site, logical, owner):
     return source
 
 
+def validate_manual_page(site, environment, logical, relative, owner):
+    """只排除安装到当前环境标准 man 节目录的普通手册，不接受任意 share 数据或链接。"""
+    if not re.fullmatch(r'share/man/man([1-9])/[a-zA-Z0-9_][a-zA-Z0-9_+.-]*\.\1', relative):
+        fail(f'{owner} 的RECORD手册路径越界或节号不符：{logical}')
+    try:
+        source = (site / logical).resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        fail(f'{owner} 的RECORD手册缺失或链接循环：{logical}；{error}')
+    if source != environment / relative or not source.is_file():
+        fail(f'{owner} 的RECORD手册不是原位普通文件：{logical}')
+
+
 class SharedFiles:
     """以规范目标与真实源身份合并跨发行载荷，逐owner保留审计，禁止同owner重复。"""
     def __init__(self):
@@ -333,6 +345,8 @@ def main(request):
             parsed.marker = None
             queue.append((str(parsed), f'{name}=={dist.version}'))
     supported_tags = set(sys_tags())
+    scheme_prefix = '../' * len(site.relative_to(environment).parts)
+    header_prefix = scheme_prefix + 'include/'
     shared = SharedFiles()
     reports = []
     selected_modules = set()
@@ -365,15 +379,20 @@ def main(request):
             fail(f'{name} 的RECORD未收齐METADATA/WHEEL/RECORD')
         collected = []
         build_headers = []
+        manual_pages = []
         for file in sorted(files, key=str):
             logical = str(file)
             parts = Path(logical).parts
             # wheel的命令行脚本不属于嵌入解释器载荷；其余越界记录必须拒绝。
             if logical.startswith(('../../../bin/', '../../bin/', '../../Scripts/')):
                 continue
+            # 手册和构建头文件都不属于嵌入解释器载荷，单独记录来源而非放开上级目录。
+            if logical.startswith(scheme_prefix + 'share/man/'):
+                validate_manual_page(site, environment, logical, logical[len(scheme_prefix):], name)
+                manual_pages.append(logical)
+                continue
             # wheel 的 headers 安装方案位于环境 include 内；它们仅供扩展构建，
             # 不进入运行期 site-packages。只接受精确方案和真实存在的 C/C++ 头文件。
-            header_prefix = '../' * len(site.relative_to(environment).parts) + 'include/'
             if logical.lower().startswith(header_prefix.lower()):
                 tail = Path(logical[len(header_prefix):])
                 include = (environment / 'include').resolve()
@@ -409,7 +428,7 @@ def main(request):
                                    'wheel_tags': sorted(map(str, tags)),
                                    'installer': dist.read_text('INSTALLER') or '未登记安装器'},
                         'licenses': licenses, 'license_expression': license_text,
-                        'files': collected, 'build_headers': build_headers})
+                        'files': collected, 'build_headers': build_headers, 'manual_pages': manual_pages})
     return {'modules': sorted(selected_modules),
             'payloads': [{'source': source, 'destination': destination}
                          for destination, source in sorted(shared.payloads.items())],

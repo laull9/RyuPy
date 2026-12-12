@@ -1,0 +1,67 @@
+# 官方图库入口的资源/像素合同，只在实验分支验证 Linux，不做发布。
+name: Matplotlib Agg NativeAOT
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/matplotlib-agg-aot.yml
+      - tests/general_projects/matplotlib_agg/**
+      - tests/cpython/dependencies/test_manual_pages.py
+      - crates/ryupy-driver/src/cpython_dependencies.py
+permissions:
+  contents: read
+
+jobs:
+  agg:
+    name: Linux x64 Matplotlib [CPython ${{ matrix.version }}]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '3.9.25'
+            build: '20251031'
+          - version: '3.12.13'
+            build: '20260807'
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定解释器、wheel 与上游原文件
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python "${{ matrix.version }}" "$RUNNER_TEMP/mpl"
+          p="$RUNNER_TEMP/mpl/bin/python"
+          uv pip install --only-binary=:all: --python "$p" -r tests/general_projects/matplotlib_agg/requirements.txt
+          "$p" -B tests/cpython/dependencies/test_manual_pages.py
+          curl -fsSL --retry 3 --retry-all-errors https://raw.githubusercontent.com/matplotlib/matplotlib/v3.9.4/galleries/examples/showcase/stock_prices.py -o "$RUNNER_TEMP/stock_prices.py"
+          echo "37d88e29b418ae2854d0682c0ab1e4297018cd0c8e35755b9d850e4211d07d63  $RUNNER_TEMP/stock_prices.py" | sha256sum -c -
+      - name: 准备官方 PBS 缓存
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          "$RUNNER_TEMP/mpl/bin/python" -IBS -X utf8 tests/cpython/ci_prepare_portable.py
+          --version "${{ matrix.version }}" --build "${{ matrix.build }}"
+      - name: 编译 CLI，验证目录和单文件只读搬迁
+        run: |
+          cargo build --locked --release -p ryupy-cli
+          uv run --no-project --managed-python --python 3.12.13 python -IB             tests/general_projects/matplotlib_agg/run.py --python "$RUNNER_TEMP/mpl/bin/python"             --gallery "$RUNNER_TEMP/stock_prices.py" --ryupy target/release/ryupy

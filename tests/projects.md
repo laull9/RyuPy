@@ -116,3 +116,17 @@ python3 -B tests/test_project_gate.py    # 离线框架单测，已进入make ch
 [Frozen Python projects JIT](../.github/workflows/frozen-projects-jit.yml)
 单独准备锁定原始源码、核验工作树未改合同后运行完整 20 项，日志同时报告保留与晋升结果。
 不把默认 JIT 结果混入桥接、NativeAOT 或完整上游兼容性。
+
+### 2026-12-12：默认原生 JIT 复测
+
+[Ubuntu x64 / f58bb08](https://github.com/laull9/RyuPy/actions/runs/48997200783)
+使用原 20 项锁定源码、CPython 3.12.13、.NET 10.0.403 和 Rust 1.99.1。
+20 个 CPython 对照全部通过；RyuPy 为 **13 native / 6 unsupported / 1 failed**。
+11 项保留和默认晋升门均过，额外通过 `sortedcontainers`、`pyfiglet`。
+距离 16/20 还差 3 个通过；不计入其他 NativeAOT 项目成果。
+
+未通过的原始首个阻断：six 的 `__import__`，python-dateutil 的 `globals`，
+pyparsing / networkx 的星号导入，attrs / click 的 Enum 成员形态；
+markdown 编译后在 `find_spec()` 拒绝没有来源元数据的模块注册。
+之前 [431ef81 的首跑](https://github.com/laull9/RyuPy/actions/runs/48996616498)
+将原流放进原子发布根，触发目录保护；它是无效复测，不是 0/20 兼容结果。

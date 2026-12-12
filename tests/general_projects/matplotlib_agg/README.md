@@ -1,0 +1,43 @@
+# Matplotlib 3.9.4 官方示例的 Agg 搬迁验收
+
+使用上游 [Stock prices over 32 years](https://github.com/matplotlib/matplotlib/blob/v3.9.4/galleries/examples/showcase/stock_prices.py)
+的原始脚本和同版本 wheel 中的 Stocks.csv，不改写绘图逻辑，不把样例当作完整业务项目。
+本地入口与上游脚本默认走 CIL；NumPy、Matplotlib、Pillow 等第三方包由随包 CPython 执行。
+本门不验证交互式 GUI、任意主机字体或全部图库。
+
+在 Linux x64 普通用户环境准备好 RyuPy 的构建依赖后，从仓库根运行。驱动执行前固定校验
+上游脚本 SHA256，不接受改写文件或关闭断言的 `-O` 模式。上游文件、构建目录及报表都放在仓库外。
+
+```bash
+work=$(mktemp -d)
+case_dir=tests/general_projects/matplotlib_agg
+curl -fsSL https://raw.githubusercontent.com/matplotlib/matplotlib/v3.9.4/galleries/examples/showcase/stock_prices.py \
+  -o "$work/stock_prices.py"
+for version in 3.9.25 3.12.13; do
+  uv venv --python "$version" "$work/$version"
+  py="$work/$version/bin/python"
+  uv pip install --only-binary=:all: --python "$py" -r "$case_dir/requirements.txt"
+  "$py" -B tests/cpython/dependencies/test_manual_pages.py
+  python3 -B "$case_dir/run.py" --python "$py" --gallery "$work/stock_prices.py" \
+    --ryupy /absolute/path/to/ryupy
+done
+```
+
+用 `--oracle-only` 替代 `--ryupy PATH` 可单独运行同版本解释器正反例。默认构建
+standalone 和 onefile；可重复指定 `--mode jit`、`--mode standalone` 或 `--mode onefile`。
+驱动检查：
+
+- 安装清单中 fonttools 的 `share/man/man1/ttx.1` 仅登记在 `manual_pages`，不进运行载荷。
+- 删除私有源码、venv 和构建树后，从另一个目录运行搬迁到中文空格路径的只读产品。
+  目录产品的随包依赖只读；单文件以独立可写临时目录解包，退出时检查清理。
+- 每臂独立可写 MPLCONFIGDIR。核对真实 libpython、shim、原生模块、默认配置、样式及字体来源。
+  10 条时序共用 524 行数据；无本地 rc 时输出 600×800，调用方指定 80 DPI 时为 480×640。
+  使用同次 CPython 生成预期，独立解码 PNG，对比所有 RGBA 像素和标准错误。
+- 分别移走默认 matplotlibrc、ggplot 样式、DejaVu Sans 字体或 CSV，要求 CPython 和目录
+  产品报出对应资源并且不生成图像。调用方 rc 不能替代随包默认配置。
+
+本机 Linux x64 已分别用官方 PBS CPython 3.9.25（20251031）、3.12.13（20260807）
+完成目录及单文件 NativeAOT 四臂。两个本地模块均为 CIL，第三方 wheel 仍由原版 CPython
+执行。双配置逐像素匹配，缺资源反证限 CPython 对照和目录包；单文件没有修改载荷做反证。
+CI 的 Linux x64 独立复测由 [Matplotlib Agg NativeAOT](../../../.github/workflows/matplotlib-agg-aot.yml)
+运行。暂不声称 Windows、macOS 或完整 Matplotlib 应用集合通过。
