@@ -59,7 +59,10 @@ case "$(uname -s)" in
       echo "选中发行缺少共享库 libpython$py_version" >&2
       exit 1
     fi
+    # CPython 的断言会把 __FILE__ 写入只读段。保留文件名及行号，不嵌入每次构建的临时目录。
     cc -shared -fPIC -O2 -Wall -Wextra -Werror \
+      "-fmacro-prefix-map=$script_dir/=ryupy-shim/" \
+      "-fmacro-prefix-map=$python_home/include/=cpython-include/" \
       -I"$python_home/include/python$py_version" -I"$python_home/include" \
       "$script_dir/ryupy_cpython.c" \
       "$so_lib" \
