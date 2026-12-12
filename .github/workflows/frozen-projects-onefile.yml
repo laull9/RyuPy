@@ -44,6 +44,9 @@ on:
       - tests/e2e/stdlib/dataclasses_slots*.py
       - crates/ryupy-hir/src/decorators.rs
       - runtime/RyuPy.Runtime/PyDataclassSlots.cs
+      - tests/e2e/phase3/io_text_identity.py
+      - tests/e2e/phase3/m3_1_named_module.py
+      - runtime/RyuPy.Runtime/PyTextStreamIdentity.cs
       - tests/e2e/phase3/fixtures/named_*.py
       - tests/e2e/phase3/m3_owner_cell_nested.py
       - tests/e2e/phase3/io_read1.py

@@ -73,6 +73,7 @@ public sealed class PyStandardStream : PyNativeObject, IPyIterator
     /// <inheritdoc />
     public override object? GetAttr(string name) => name switch
     {
+        "__class__" => PyTextStreamIdentity.Type,
         "name" => _name, "mode" => _reader is null ? "w" : "r", "encoding" => "utf-8",
         "errors" => "strict", "closed" => _closed,
         "write" => PyNativeFunctions.Create("write", ["text"], [null], 1, args =>

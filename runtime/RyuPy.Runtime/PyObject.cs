@@ -58,7 +58,7 @@ public static partial class PyObject
             : native is PyStarMap ? PyStarMap.Type
             : native is PyAttrGetter ? PyAttrGetter.Type
             : native is PyCount ? PyCount.Type
-            : (object?)PyNativeType.LookupByName(native.TypeName) ?? PyType.Get(native.TypeName),
+            : NativeInstanceType(native),
         PyNativeType => PyType.Get("type"),
         PySuper => PyLexicalSuper.Type,
         PyUrlResult result => PyNativeType.LookupByName(result.Parsed ? "ParseResult" : "SplitResult")!,
@@ -79,6 +79,15 @@ public static partial class PyObject
         PyProperty => PyType.Get("property"),
         _ => PyType.Get(PyRepr.TypeName(value)),
     };
+
+    // 短名只选分支，不认证宿主或代理的名义身份；其它原生对象沿用原注册表。
+    private static object NativeInstanceType(PyNativeObject native)
+    {
+        string name = native.TypeName;
+        if (name == "TextIOWrapper")
+            return PyTextStreamIdentity.Accepts(native) ? PyTextStreamIdentity.Type : PyType.Get(name);
+        return (object?)PyNativeType.LookupByName(name) ?? PyType.Get(native.TypeName);
+    }
 
     /// <summary>读取属性；不存在的属性抛 <c>AttributeError</c>。</summary>
     /// <param name="obj">被访问的对象。</param>

@@ -67,13 +67,15 @@ internal sealed class PyGzipFile : PyIOStream
     });
 
     /// <inheritdoc/>
-    public override string TypeName => codec is null ? "GzipFile" : "TextIOWrapper";
+    public override string TypeName => IsText ? "TextIOWrapper" : "GzipFile";
+    internal bool IsText => codec is not null;
     /// <inheritdoc/>
     public override object? GetAttr(string name) => name == "seekable"
         ? PyNativeFunctions.Create(name, [], [], 0, _ => { CheckOpen(); return false; }) : base.GetAttr(name);
     /// <inheritdoc/>
     protected override object? ExtraAttribute(string name) => name switch
     {
+        "__class__" when IsText => PyTextStreamIdentity.Type,
         "name" => path,
         "mode" => codec is null ? CanRead ? 1L : 2L : mode,
         "encoding" when codec is not null => encoding,

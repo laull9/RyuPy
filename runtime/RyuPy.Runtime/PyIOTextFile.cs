@@ -28,6 +28,7 @@ public sealed class PyIOTextFile : PyIOStream
     /// <inheritdoc/>
     protected override object? ExtraAttribute(string name) => name switch
     {
+        "__class__" => PyTextStreamIdentity.Type,
         "name" => _name, "mode" => _mode, "encoding" => _encoding,
         "errors" => "strict", "line_buffering" => _lineBuffering,
         _ => base.ExtraAttribute(name),

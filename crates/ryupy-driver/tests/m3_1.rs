@@ -43,10 +43,36 @@ fn snapshot_m3_1_list() {
 }
 
 #[test]
+fn snapshot_m3_1_eager_module_assignments() {
+    let root = ryupy_driver::runtime::workspace_root();
+    let case = root.join("tests/e2e/phase3/m3_1_named_module.py");
+    for stage in [Stage::Hir, Stage::Types, Stage::Mir, Stage::Cil] {
+        let mut session = Session::default();
+        let output = dump(&mut session, &case, stage).expect("单层急切推导应写入模块槽");
+        if matches!(stage, Stage::Hir) {
+            for token in [
+                ".result.add((global.y := x))",
+                ".result[.key] = (global.y := x)",
+                ".result.append((global.y := x))",
+            ] {
+                assert!(output.contains(token), "缺少外层赋值 {token}：{output}");
+            }
+            assert_eq!(output.matches("print(global.y)").count(), 3, "{output}");
+        }
+    }
+}
+
+#[test]
 fn snapshot_m3_1_unsupported() {
     let cases = [
-        ("集合海象表达式", "print({(y := x) for x in [1]})\n"),
-        ("字典海象表达式", "print({x: (y := x) for x in [1]})\n"),
+        (
+            "集合多重循环海象",
+            "print({(y := x) for x in [1] for z in [2]})\n",
+        ),
+        (
+            "字典多重循环海象",
+            "print({x: (y := x) for x in [1] for z in [2]})\n",
+        ),
         ("字典异步推导式", "print({x: x async for x in []})\n"),
         ("集合异步推导式", "print({x async for x in []})\n"),
         ("生成器海象", "print(((y := x) for x in [1]))\n"),
@@ -56,7 +82,10 @@ fn snapshot_m3_1_unsupported() {
             "生成器lambda默认super",
             "print((lambda x=super(): x for i in [1]))\n",
         ),
-        ("海象表达式", "print([(y := x) for x in [1]])\n"),
+        (
+            "列表多重循环海象",
+            "print([(y := x) for x in [1] for z in [2]])\n",
+        ),
         ("异步推导式", "print([x async for x in []])\n"),
         ("类体作用域", "class C:\n    values = [x for x in [1]]\n"),
     ];
@@ -76,15 +105,15 @@ fn snapshot_m3_1_unsupported() {
 
         // 精确核对出错语法的源码区间，诊断renderer布局由此解耦。
         let marker = match label {
-            "集合海象表达式" => ":=",
-            "字典海象表达式" => ":=",
+            "集合多重循环海象" => ":=",
+            "字典多重循环海象" => ":=",
             "字典异步推导式" => "async",
             "集合异步推导式" => "async",
             "生成器海象" => ":=",
             "生成器异步" => "async",
             "生成器零参super" => "super()",
             "生成器lambda默认super" => "super()",
-            "海象表达式" => ":=",
+            "列表多重循环海象" => ":=",
             "异步推导式" => "async",
             "类体作用域" => "[x",
             _ => unreachable!("用例必须声明其出错位置"),

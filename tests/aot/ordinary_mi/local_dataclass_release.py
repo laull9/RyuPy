@@ -35,14 +35,23 @@ def check(cli, work, case, lines):
             shutil.copyfile(fixture / name, inputs / "fixtures" / name)
         oracle_env = dict(env, PYTHONPATH=str(inputs))
         oracle_flags = "-BPS"
-    cp = subprocess.run([sys.executable, oracle_flags, entry], cwd=work,
-                        capture_output=True, timeout=60, env=oracle_env)
+    cp_cwd = work
+    if case == "io_text_identity":
+        cp_cwd = work / "cp-cwd"
+        cp_cwd.mkdir()
+    cp = subprocess.run([sys.executable, oracle_flags, entry], cwd=cp_cwd,
+                        stdin=subprocess.DEVNULL, capture_output=True, timeout=60, env=oracle_env)
     assert cp.returncode == 0 and not cp.stderr and len(cp.stdout.splitlines()) == lines, cp
+    if case == "io_text_identity":
+        assert not any(cp_cwd.iterdir())
     row, exe = build(cli, entry, [], inputs / "build", evidence, env)
     assert exe is not None, row
     result, streams = relocate(exe, inputs, evidence)
     assert result["exit"] == 0 and result["failure"] is None, result
     assert streams == (cp.stdout, cp.stderr), streams
+    if case == "io_text_identity":
+        assert not any((work / "runtime" / "cwd").iterdir())
+        assert not any((work / "runtime" / "tmp").iterdir())
     print(case, "原生单文件搬迁后与 CPython 一致", flush=True)
 
 
@@ -81,5 +90,7 @@ if __name__ == "__main__":
                             ("m3_12_named_genexpr", 15),
                             ("m3_12_class_rebinding", 13),
                             ("dataclasses_slots", 35),
-                            ("dataclasses_slots_import", 10)):
+                            ("dataclasses_slots_import", 10),
+                            ("io_text_identity", 21),
+                            ("m3_1_named_module", 6)):
             check(cli, Path(temp) / case, case, lines)
