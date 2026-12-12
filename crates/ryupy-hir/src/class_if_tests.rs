@@ -138,3 +138,66 @@ fn typed_dict_doc_keeps_special_expression_protocol() {
     assert!(matches!(class.base, Some(ClassBase::TypedDict { .. })));
     assert!(matches!(class.body[0].kind, ClassItemKind::Expr(_)));
 }
+
+#[test]
+fn doc_copy_uses_current_namespace_not_bound_attributes() {
+    let source =
+        "class C:\n    def a(self): pass\n    def b(self): pass\n    b.__doc__ = a.__doc__\n";
+    let (module, errors) = lower(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let cls = module.classes.iter().next().unwrap().1;
+    assert!(cls.decorated_binding.is_some());
+    let ClassItemKind::StoreDoc { target, value } = cls.body[2].kind else {
+        panic!("文档复制必须保留在方法定义之后");
+    };
+    let exprs = &module.functions[module.main].body.exprs;
+    assert!(matches!(&exprs[target].kind, ExprKind::ClassLocal(name) if name.as_str() == "b"));
+    let ExprKind::Attribute { base, ref name } = exprs[value].kind else {
+        panic!("必须在运行时读取源文档");
+    };
+    assert_eq!(name.as_str(), "__doc__");
+    assert!(matches!(&exprs[base].kind, ExprKind::ClassLocal(name) if name.as_str() == "a"));
+    let mut db = ryupy_base::SourceDb::default();
+    let file = db.add("negative.py", source);
+    let (parsed, _) = ryupy_syntax::parse(file, source);
+    for info in [
+        ModuleInfo {
+            instance_globals: true,
+            ..Default::default()
+        },
+        ModuleInfo {
+            foreign_class_construction: true,
+            ..Default::default()
+        },
+    ] {
+        let (_, errors) = lower_module(&parsed, &info, source);
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.message.contains("只支持给类属性名字赋值")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn doc_copy_rejects_unknown_receivers_other_stores_and_special_classes() {
+    for source in [
+        "a=1\nclass C:\n    b=2\n    b.__doc__=a.__doc__\n",
+        "class B:\n    b=1\nclass C(B):\n    a=2\n    b.__doc__=a.__doc__\n",
+        "class C:\n    a=1\n    if True:\n        b=2\n    b.__doc__=a.__doc__\n",
+        "class C:\n    a=1\n    b=2\n    b.other=a.__doc__\n",
+        "class C:\n    b=2\n    b.__doc__='literal'\n",
+        "class C:\n    a=1\n    b=2\n    b().__doc__=a.__doc__\n",
+        "class C:\n    a=1\n    b=2\n    b.__doc__=a.__name__\n",
+        "from dataclasses import dataclass\n@dataclass\nclass C:\n    a=1\n    b=2\n    b.__doc__=a.__doc__\n",
+    ] {
+        let (_, errors) = lower(source);
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.message.contains("只支持给类属性名字赋值")),
+            "{source}: {errors:?}"
+        );
+    }
+}

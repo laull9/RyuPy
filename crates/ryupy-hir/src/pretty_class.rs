@@ -35,6 +35,15 @@ pub(crate) fn dump_items(
                 )
                 .unwrap();
             }
+            crate::hir::ClassItemKind::StoreDoc { target, value } => {
+                writeln!(
+                    out,
+                    "{pad}    {}.__doc__ = {}",
+                    dump_expr(module, body, *target),
+                    dump_expr(module, body, *value)
+                )
+                .unwrap();
+            }
             crate::hir::ClassItemKind::Attr { name, value } => {
                 writeln!(
                     out,

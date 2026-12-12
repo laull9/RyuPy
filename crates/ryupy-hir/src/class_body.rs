@@ -8,6 +8,36 @@ use rustc_hash::FxHashMap;
 use ryupy_base::{Diagnostic, FileId, Ranged, Span};
 use ryupy_syntax::ast;
 
+/// 写文档时属性访问可以抛错；须与装饰类一样等类体成功才发布公开绑定。
+/// 这里只预留槽，实际准入和名字的必定绑定仍由 lower_items 源序检查。
+pub(crate) fn has_doc_store(statements: &[ast::Stmt]) -> bool {
+    statements.iter().any(|stmt| match stmt {
+        ast::Stmt::Assign(assign) => matches!(assign.targets.as_slice(),
+            [ast::Expr::Attribute(attr)] if attr.attr.as_str() == "__doc__"),
+        ast::Stmt::If(branch) => {
+            has_doc_store(&branch.body)
+                || branch
+                    .elif_else_clauses
+                    .iter()
+                    .any(|clause| has_doc_store(&clause.body))
+        }
+        _ => false,
+    })
+}
+
+/// 只接受当前命名空间已明确写入的名字，不猜测继承、全局回退或名称改写。
+fn doc_owner<'a>(expr: &'a ast::Expr, names: &ClassScope) -> Option<&'a ast::Expr> {
+    if let ast::Expr::Attribute(attr) = expr
+        && attr.attr.as_str() == "__doc__"
+        && let ast::Expr::Name(owner) = attr.value.as_ref()
+        && !owner.id.as_str().starts_with("__")
+        && names.definite(&Name::from(owner.id.as_str()))
+    {
+        return Some(&attr.value);
+    }
+    None
+}
+
 /// 只穿过类体 if，方法体与嵌套类不是同一个命名空间。
 pub(crate) fn methods(statements: &[ast::Stmt]) -> Vec<&ast::StmtFunctionDef> {
     let mut result = Vec::new();
@@ -207,13 +237,47 @@ pub(crate) fn lower_items(
             }
             ast::Stmt::Pass(_) => {}
             ast::Stmt::Assign(assign) => {
-                // 只支持 `name = value` 的类属性；其它目标（属性 / 下标 / 解包）暂缓。
+                // 除已绑定对象间文档复制外，限制为单一名字写入。
                 if assign.targets.len() != 1 {
                     diags.push(unsupported_class_statement(
                         file,
                         assign.range(),
                         "链式赋值",
                     ));
+                    continue;
+                }
+                if !special
+                    && !globals.provider_namespace
+                    && class_names.legacy_class_body
+                    && !class_names.prepared_namespace
+                    && matches!(
+                        base,
+                        None | Some(
+                            ClassBase::User(_) | ClassBase::Runtime(_) | ClassBase::Expr(_)
+                        )
+                    )
+                    && let Some(owner) = doc_owner(&assign.targets[0], class_names)
+                    && doc_owner(&assign.value, class_names).is_some()
+                {
+                    let mut lower = |expr: &ast::Expr| {
+                        lower_class_expr(
+                            Some(class_names),
+                            file,
+                            globals,
+                            module_vars,
+                            nested_funcs,
+                            nested_defaults,
+                            main_body,
+                            diags,
+                            expr,
+                        )
+                    };
+                    let value = lower(&assign.value);
+                    let target = lower(owner);
+                    body.push(ClassItem {
+                        kind: ClassItemKind::StoreDoc { target, value },
+                        range: assign.range(),
+                    });
                     continue;
                 }
                 let ast::Expr::Name(target) = &assign.targets[0] else {

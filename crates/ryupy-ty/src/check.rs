@@ -360,6 +360,10 @@ impl FunctionChecker<'_> {
                 | ryupy_hir::ClassItemKind::Expr(value) => {
                     self.check_expr(*value);
                 }
+                ryupy_hir::ClassItemKind::StoreDoc { target, value } => {
+                    self.check_expr(*value);
+                    self.check_expr(*target);
+                }
                 ryupy_hir::ClassItemKind::Method { func, decorators } => {
                     for parameter in &self.module.functions[*func].params {
                         if let Some(value) = parameter.default {
