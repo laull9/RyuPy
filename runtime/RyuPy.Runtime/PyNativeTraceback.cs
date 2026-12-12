@@ -7,6 +7,23 @@ namespace RyuPy.Runtime;
 /// <summary>真实异常传播链节点；tb_next可写并拒绝循环，节点行号不随后续恢复改变。</summary>
 public sealed class PyNativeTraceback : PyNativeObject
 {
+    // 只接受实际传播产生的节点，帧、显示快照和用户同名类型不构成 traceback。
+    // tb_lasti 没有 CPython 指令偏移，构造入口明确拒绝，不伪造新链。
+    internal static readonly PyNativeType Type = CreateType();
+
+    private static PyNativeType CreateType()
+    {
+        var type = new PyNativeType("traceback", "builtins",
+            static (_, _, _) => throw (PyBaseException)PyErrors.PrepareRaise(
+                new PyNotImplementedError("types.TracebackType construction is not supported")),
+            static value => value is PyNativeTraceback);
+        type.SetAttr("__class__", PyType.Get("type"));
+        type.SetAttr("__base__", PyBaseObject.Type);
+        type.SetAttr("__bases__", new PyTuple([PyBaseObject.Type]));
+        type.SetAttr("__mro__", new PyTuple([type, PyBaseObject.Type]));
+        return type;
+    }
+
     internal PyNativeFrame Frame { get; }
     internal int Line { get; }
     internal PyNativeTraceback? Next { get; private set; }
@@ -21,7 +38,7 @@ public sealed class PyNativeTraceback : PyNativeObject
         "tb_lineno" => (long)Line,
         "tb_frame" => Frame,
         "tb_lasti" => throw new PyNotImplementedError("native traceback has no CPython bytecode offset"),
-        "__class__" => PyType.Get("traceback"),
+        "__class__" => Type,
         _ => throw Missing(name),
     };
     /// <inheritdoc/>

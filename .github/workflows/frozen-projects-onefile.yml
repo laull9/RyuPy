@@ -16,6 +16,8 @@ on:
       - tests/e2e/phase3/m3_11_local_dataclass.py
       - tests/e2e/phase3/m3_11_generator_record*.py
       - tests/e2e/phase3/m3_11_generator_delete*.py
+      - tests/e2e/phase3/operator_attrgetter.py
+      - tests/e2e/phase3/types_traceback_type.py
       - crates/ryupy-hir/src/lexical_class_lower.rs
       - runtime/RyuPy.Runtime/PyLexicalClassFactory.cs
       - crates/ryupy-driver/src/ordinary_mi.rs
@@ -93,7 +95,7 @@ jobs:
           set -euo pipefail
           p="$RUNNER_TEMP/cp/bin/python"
           "$p" -B tests/aot/ordinary_mi/dict_marker_release.py target/release/ryupy third_party/projects
-      - name: 受限词法 dataclass 独立单文件差分
+      - name: 独立语言和标准库用例的单文件差分
         if: ${{ !cancelled() }}
         run: |
           "$RUNNER_TEMP/cp/bin/python" -B tests/aot/ordinary_mi/local_dataclass_release.py target/release/ryupy

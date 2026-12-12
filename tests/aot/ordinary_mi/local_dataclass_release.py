@@ -1,4 +1,4 @@
-"""词法 dataclass 及同步生成器局部记录的原生单文件搬迁差分。"""
+"""独立语言和标准库用例的原生单文件搬迁差分。"""
 import os
 from pathlib import Path
 import shutil
@@ -43,5 +43,7 @@ if __name__ == "__main__":
                             ("m3_11_generator_record", 10),
                             ("m3_11_generator_record_failure", 4),
                             ("m3_11_generator_delete", 9),
-                            ("m3_11_generator_delete_recovery", 11)):
+                            ("m3_11_generator_delete_recovery", 11),
+                            ("operator_attrgetter", 31),
+                            ("types_traceback_type", 17)):
             check(cli, Path(temp) / case, case, lines)

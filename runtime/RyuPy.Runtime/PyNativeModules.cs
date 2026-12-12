@@ -112,6 +112,7 @@ public static class PyNativeModules
         PyModules.RegisterNative("types", new Dictionary<string, object?>
         {
             ["MappingProxyType"] = PyMappingProxy.Type,
+            ["TracebackType"] = PyNativeTraceback.Type,
         });
         PyModules.RegisterNative("itertools", PyItertools.CreateAttributes());
         PyModules.RegisterNative("functools", PyFunctools.CreateAttributes());

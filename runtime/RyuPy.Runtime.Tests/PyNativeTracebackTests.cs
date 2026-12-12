@@ -27,6 +27,32 @@ public sealed class PyNativeTracebackTests : IDisposable
     }
 
     [Fact]
+    public void ExportIsCanonicalOnlyForActualPropagationNodes()
+    {
+        var error = new PyValueError("failure");
+        PyTraceback.PushFrameWithOrigin("trace.py", "operation", Origin("operation"));
+        PyTraceback.SetLine(17);
+        PyTraceback.Attach(error);
+        Assert.NotEmpty(error.Frames);
+        Assert.Same(PyNone.Instance, PyErrors.ExceptionTraceback(error));
+        var type = PyNativeTraceback.Type;
+        Assert.False(type.Accepts(error));
+        Assert.False(type.Accepts(error.Frames[0]));
+        Assert.False(type.Accepts(new PyInstance(new PyClass("traceback"))));
+        PyErrors.PrepareExplicitRaise(error);
+        var chain = Trace(error);
+        Assert.True(type.Accepts(chain));
+        Assert.Same(type, PyObject.TypeOf(chain));
+        Assert.Same(type, PyObject.GetAttr(chain, "__class__"));
+        Assert.False(type.Accepts(Frame(chain)));
+        Assert.False(type.Accepts(Code(Frame(chain))));
+        Assert.Throws<PyNotImplementedError>(() =>
+            PyOps.CallValue(type, [chain, Frame(chain), 0L, 5L], [], []));
+        Assert.Throws<PyNotImplementedError>(() => PyObject.SetAttr(error, "__traceback__", PyNone.Instance));
+        Assert.Same(chain, Trace(error));
+    }
+
+    [Fact]
     public void RealReceiverExcludesUnwoundDriversAndKeepsHeadIdentity()
     {
         PyTraceback.PushFrame("trace.py", "driver");
