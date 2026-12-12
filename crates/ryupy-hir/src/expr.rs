@@ -318,6 +318,10 @@ impl<'a> ExprLowerCtx<'a> {
     }
 
     pub(crate) fn lower_name(&mut self, name_expr: &ast::ExprName) -> ExprKind {
+        // 当前没有 Python -O，不能用宿主的 debug_assertions 或可变 globals 选择值。
+        if name_expr.id.as_str() == "__debug__" && name_expr.ctx == ast::ExprContext::Load {
+            return ExprKind::Literal(Literal::Bool(true));
+        }
         let name = Name::from(name_expr.id.as_str());
         if let Some(kind) = self.lower_lexical_name(name_expr) {
             return kind;

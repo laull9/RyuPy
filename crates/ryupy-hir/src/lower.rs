@@ -69,6 +69,7 @@ pub fn lower_module_with_native_exceptions(
         }
     }
     let mut diagnostics = crate::lexical_private::validate(parsed.file, &parsed.module.body);
+    crate::debug_constant::validate(parsed.file, &parsed.module.body, &mut diagnostics);
     crate::future_imports::validate(&parsed.module.body, parsed.file, &mut diagnostics);
     let line_starts = crate::source_lines::line_starts(source);
     let mut functions = Arena::default();

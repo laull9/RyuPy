@@ -33,6 +33,7 @@ mod comparisons;
 mod comprehension_ast;
 mod comprehensions;
 mod control_flow;
+mod debug_constant;
 mod decorators;
 mod definition_metadata;
 mod enum_class;

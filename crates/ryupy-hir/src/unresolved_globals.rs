@@ -84,7 +84,6 @@ pub(crate) fn unsupported_builtin(name: &str) -> bool {
             | "hex"
             | "slice"
             | "Ellipsis"
-            | "__debug__"
             | "__doc__"
             | "__loader__"
             | "__spec__"
