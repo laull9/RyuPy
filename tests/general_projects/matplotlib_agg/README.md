@@ -39,5 +39,6 @@ standalone 和 onefile；可重复指定 `--mode jit`、`--mode standalone` 或 
 本机 Linux x64 已分别用官方 PBS CPython 3.9.25（20251031）、3.12.13（20260807）
 完成目录及单文件 NativeAOT 四臂。两个本地模块均为 CIL，第三方 wheel 仍由原版 CPython
 执行。双配置逐像素匹配，缺资源反证限 CPython 对照和目录包；单文件没有修改载荷做反证。
-CI 的 Linux x64 独立复测由 [Matplotlib Agg NativeAOT](../../../.github/workflows/matplotlib-agg-aot.yml)
-运行。暂不声称 Windows、macOS 或完整 Matplotlib 应用集合通过。
+[Linux x64 独立 CI](https://github.com/laull9/RyuPy/actions/runs/48997795362) 再次通过四臂。
+实验矩阵另加入 macOS arm64 / CPython 3.12.13，结果需独立确认；尚无 Windows 或完整
+Matplotlib 应用集合的通过结论。
