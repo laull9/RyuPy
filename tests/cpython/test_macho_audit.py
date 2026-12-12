@@ -69,11 +69,20 @@ class MachoAuditTests(unittest.TestCase):
                 elif fault == 'identity':
                     images[target] = image(library('@rpath/other.4'))
                 elif fault == 'abi':
-                    images[target] = image(library(name, current=(3, 0, 0)))
+                    images[target] = image(library(name, current=(10, 0, 0), compatibility=(3, 0, 0)))
                 elif fault == 'architecture':
                     images[target] = image(library(name), architectures=['x86_64'])
                 with self.assertRaises((AssertionError, FileNotFoundError)):
                     audit_images(root, images)
+
+    def test_pillow_openjpeg_release_version_is_not_the_abi_version(self):
+        with tempfile.TemporaryDirectory(prefix='ryupy-macho-audit-') as tmp:
+            root = Path(tmp).resolve()
+            caller = self.file(root, 'PIL/_imaging.so')
+            target = self.file(root, 'PIL/.dylibs/libopenjp2.2.5.3.dylib')
+            name = '@loader_path/.dylibs/libopenjp2.2.5.3.dylib'
+            recorded = library(name, current=(2, 5, 3), compatibility=(7, 0, 0))
+            audit_images(root, {caller: image(dependencies=[recorded]), target: image(recorded)})
 
     def test_parser_retains_real_versions_spaces_rpath_order_and_self_load(self):
         name = '@rpath/with spaces/harbor.4'

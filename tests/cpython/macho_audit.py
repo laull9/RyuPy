@@ -125,7 +125,7 @@ def audit_images(root, images):
             actual = images[target]
             assert actual.identity, ('加载目标没有LC_ID', path, name, target)
             assert actual.identity.name.startswith(('@rpath/', '@loader_path/')), ('加载目标LC_ID不可搬迁', target, actual.identity)
-            assert actual.identity.current >= dependency.compatibility, ('加载边ABI兼容版本不足', path, dependency, target, actual.identity)
+            assert actual.identity.compatibility >= dependency.compatibility, ('加载边ABI兼容版本不足', path, dependency, target, actual.identity)
             assert info.architectures <= actual.architectures, ('加载目标缺少调用方架构', path, target)
 
 

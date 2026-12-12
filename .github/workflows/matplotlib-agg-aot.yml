@@ -8,6 +8,8 @@ on:
       - tests/general_projects/matplotlib_agg/**
       - tests/cpython/dependencies/test_manual_pages.py
       - crates/ryupy-driver/src/cpython_dependencies.py
+      - crates/ryupy-driver/src/cpython_macho*.rs
+      - tests/cpython/macho_audit.py
 permissions:
   contents: read
 

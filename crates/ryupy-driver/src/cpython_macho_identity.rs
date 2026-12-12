@@ -186,13 +186,15 @@ pub(crate) fn require_compatible(dependency: &Dylib, candidate: &Dylib) -> Resul
         dependency.name,
         candidate.name
     );
-    // Apple动态加载器比较实际库current与链接时引用compat；原前缀替换仍要求同一ABI身份。
+    // dyld 的 ImageLoaderMachO 分别从 LC_LOAD_DYLIB、LC_ID_DYLIB 读出
+    // compatibility_version，再由递归依赖加载比较；current_version 是发行版本。
     ensure!(
-        candidate.current >= dependency.compatibility,
-        "Mach-O版本不兼容：{}需要{}，{}实际{}",
+        candidate.compatibility >= dependency.compatibility,
+        "Mach-O版本不兼容：{}需要兼容版本{}，{}提供{}（发行版本{}）",
         dependency.name,
         dependency.compatibility,
         candidate.name,
+        candidate.compatibility,
         candidate.current
     );
     Ok(())
@@ -292,9 +294,27 @@ mod tests {
             current: Version([3, 7, 0]),
         };
         require_compatible(&dep, &candidate).unwrap();
-        candidate.current = Version([2, 9, 0]);
+        candidate.compatibility = Version([2, 9, 0]);
         assert!(require_compatible(&dep, &candidate).is_err());
+        candidate.compatibility = Version([3, 0, 0]);
         candidate.name = "/private/another.3.dylib".into();
         assert!(require_compatible(&dep, &candidate).is_err());
+    }
+
+    #[test]
+    fn accepts_pillow_openjpeg_when_abi_version_exceeds_release_version() {
+        let requested = Dylib {
+            name: "@loader_path/.dylibs/libopenjp2.2.5.3.dylib".into(),
+            compatibility: Version([7, 0, 0]),
+            current: Version([2, 5, 3]),
+        };
+        let mut provided = Dylib {
+            name: "/DLC/PIL/.dylibs/libopenjp2.2.5.3.dylib".into(),
+            ..requested.clone()
+        };
+        require_compatible(&requested, &provided).unwrap();
+        provided.compatibility = Version([6, 9, 9]);
+        provided.current = Version([10, 0, 0]);
+        assert!(require_compatible(&requested, &provided).is_err());
     }
 }

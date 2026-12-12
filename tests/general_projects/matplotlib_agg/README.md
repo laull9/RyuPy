@@ -42,3 +42,11 @@ standalone 和 onefile；可重复指定 `--mode jit`、`--mode standalone` 或 
 [Linux x64 独立 CI](https://github.com/laull9/RyuPy/actions/runs/48997795362) 再次通过四臂。
 实验矩阵另加入 macOS arm64 / CPython 3.12.13，结果需独立确认；尚无 Windows 或完整
 Matplotlib 应用集合的通过结论。
+
+macOS 初次 stock CI 的解释器对照通过，但原打包器把 Pillow 自带 OpenJPEG 的
+发行版本 2.5.3 当成 ABI 版本，错误拒绝 LP64 `compatibility_version=7.0.0`。
+核查 PyPI 的 11.3.0 CPython 3.12 arm64 wheel（SHA-256
+`921bd305b10e82b4d1f5e802b6850677f965d8394203d182f078873851dada69`）：
+消费端的 LC_LOAD_DYLIB 和库自身的 LC_ID_DYLIB 都声明兼容版本 7.0.0。
+现在按 [dyld 的兼容字段](https://github.com/opensource-apple/dyld/blob/master/src/ImageLoaderMachO.cpp#L1101-L1125)
+检查同名的实际 ABI，保留低兼容版本、名称和架构拒绝；独立审计同样检查该字段。
