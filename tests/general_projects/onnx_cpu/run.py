@@ -274,6 +274,8 @@ def main():
     report.add_argument('--balanced-report', type=Path, help='Linux 正式 CLI 默认与 balanced 配对')
     report.add_argument('--brotli-report', type=Path, help='Linux 同一真实归档的四种 Brotli 压缩对照')
     report.add_argument('--stage-report', type=Path, help='Linux 新进程 OneFile 分项诊断，输出至仓库外')
+    report.add_argument('--stream-report', type=Path, help='Linux 私有流对照；不测应用启动')
+    report.add_argument('--header-report', type=Path, help='Linux 同载荷 OneFile 常宽节点头对照')
     report.add_argument('--pair-report', type=Path, help='完整双模式的同一 CLI 紧凑审计配对；输出仓库外统计')
     parser.add_argument('--python', type=Path, required=True)
     parser.add_argument('--generator', type=Path, required=True)
@@ -286,8 +288,8 @@ def main():
     python = args.python.absolute()
     source = python.parent.parent
     assert (source / 'pyvenv.cfg').is_file()
-    if (args.pair_report or args.stage_report or args.brotli_report or args.balanced_report) and (args.oracle_only or args.mode):
-        parser.error('--pair-report / --stage-report / --brotli-report / --balanced-report 要求 --ryupy 且不筛选模式')
+    if any(k.endswith('_report') and v for k, v in vars(args).items()) and (args.oracle_only or args.mode):
+        parser.error('报告模式要求 --ryupy 且不筛选模式')
     env = {k: v for k, v in environment().items() if not k.startswith(('VIRTUAL_ENV', 'CONDA'))}
     env.update(OPENBLAS_NUM_THREADS='1', COLOREDLOGS_AUTO_INSTALL='1')
     with tempfile.TemporaryDirectory(prefix='ryupy-ort-') as directory:
@@ -320,6 +322,12 @@ def main():
             return run(sys.modules[__name__], args, inputs, work, env, oracle, command)
         if args.stage_report:
             from onnx_cpu.stages.trace import run
+            return run(sys.modules[__name__], args, inputs, work, env, oracle, command)
+        if args.stream_report:
+            from onnx_cpu.streams.experiment import run
+            return run(sys.modules[__name__], args, inputs, work, env, oracle, command)
+        if args.header_report:
+            from onnx_cpu.headers.trace import run
             return run(sys.modules[__name__], args, inputs, work, env, oracle, command)
         if args.pair_report:
             from onnx_cpu.report_pair import paired
