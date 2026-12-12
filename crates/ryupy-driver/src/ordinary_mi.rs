@@ -2,6 +2,85 @@
 use ryupy_base::{Diagnostic, Ranged, Span};
 use ryupy_mir::{Callee, RuntimeFn, Rvalue, Statement};
 
+/// 仅重定向原构造调用；原冻结表达式、类体、类 cell 和延迟发布不变。
+/// 任何成员缺失、签名不符或重复均整图放弃，沿用原 MI 拒绝。
+pub(crate) fn select_sibling_classes(
+    source: &crate::modules::SourceModule,
+    program: &mut ryupy_mir::Program,
+) {
+    use ryupy_mir::{Constant, Operand};
+    let body = &mut program.functions[program.entry].body;
+    let mut calls = Vec::new();
+    for (_, block) in body.blocks.iter_mut() {
+        for stmt in &mut block.stmts {
+            let Statement::Assign {
+                value:
+                    Rvalue::Call {
+                        callee: Callee::Runtime(op),
+                        args,
+                    },
+                ..
+            } = stmt
+            else {
+                continue;
+            };
+            if matches!(
+                op,
+                RuntimeFn::MakeClass
+                    | RuntimeFn::PrepareRuntimeDerivedClass
+                    | RuntimeFn::PrepareOrdinaryMiClass
+            ) {
+                calls.push((op, args));
+            }
+        }
+    }
+    if !calls
+        .iter()
+        .any(|(op, _)| **op == RuntimeFn::PrepareOrdinaryMiClass)
+    {
+        return;
+    }
+    let plan = ryupy_hir::aot_sibling_candidates(&source.parsed.module.body);
+    if plan.is_empty() {
+        return;
+    }
+    let mut selected = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (op, args) in calls {
+        let [
+            Operand::Const(Constant::Str(name)),
+            Operand::Array(bases),
+            tail @ ..,
+        ] = args.as_slice()
+        else {
+            continue;
+        };
+        let Some(expected) = plan.get(name) else {
+            continue;
+        };
+        let valid = match *op {
+            RuntimeFn::MakeClass => {
+                bases.len() <= 1 && matches!(tail, [Operand::Const(Constant::Null)])
+            }
+            RuntimeFn::PrepareRuntimeDerivedClass => bases.len() == 1 && tail.is_empty(),
+            RuntimeFn::PrepareOrdinaryMiClass => bases.len() == 2 && tail.is_empty(),
+            _ => false,
+        };
+        if !valid || !seen.insert(name.clone()) || expected.len() != bases.len() {
+            return;
+        }
+        selected.push((op, args, expected.join(",")));
+    }
+    if selected.len() != plan.len() {
+        return;
+    }
+    for (op, args, expected) in selected {
+        *op = RuntimeFn::PrepareSiblingClass;
+        args.truncate(2);
+        args.push(Operand::Const(Constant::Str(expected)));
+    }
+}
+
 pub(crate) fn reject_emitted_aot(
     session: &mut crate::Session,
     source: &crate::modules::SourceModule,
@@ -109,3 +188,7 @@ pub(crate) fn lexical_dict_markers(module: &ryupy_hir::Module) -> bool {
     }
     found
 }
+
+#[cfg(test)]
+#[path = "sibling_diamond_tests.rs"]
+mod sibling_diamond_tests;

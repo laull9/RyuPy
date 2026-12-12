@@ -401,6 +401,7 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         | RuntimeFn::EnumerateCurrentValue
         | RuntimeFn::IterValue
         | RuntimeFn::MakeClass
+        | RuntimeFn::PrepareSiblingClass
         | RuntimeFn::PrepareOrdinaryMiClass
         | RuntimeFn::PrepareRuntimeDerivedClass
         | RuntimeFn::DelAttr

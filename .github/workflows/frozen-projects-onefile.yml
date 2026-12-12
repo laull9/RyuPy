@@ -13,6 +13,9 @@ on:
       - tests/aot/ordinary_mi/dict_marker_release.py
       - tests/aot/ordinary_mi/dict_marker_fixtures/**
       - tests/aot/ordinary_mi/local_dataclass_release.py
+      - tests/aot/ordinary_mi/click_ranges_release.py
+      - crates/ryupy-hir/src/sibling_diamond.rs
+      - runtime/RyuPy.Runtime/PySiblingDiamond.cs
       - tests/e2e/phase3/m3_11_local_dataclass.py
       - tests/e2e/phase3/m3_11_generator_record*.py
       - tests/e2e/phase3/m3_11_generator_delete*.py
@@ -113,6 +116,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           "$RUNNER_TEMP/cp/bin/python" -B tests/aot/ordinary_mi/local_dataclass_release.py target/release/ryupy
+      - name: 原版 Click 范围类型与受限 C3 多继承单文件差分
+        if: ${{ !cancelled() }}
+        run: |
+          "$RUNNER_TEMP/cp/bin/python" -B tests/aot/ordinary_mi/click_ranges_release.py target/release/ryupy third_party/projects
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -98,7 +98,9 @@ mod sequence_target;
 
 mod abc_bases;
 mod ordinary_mi;
+mod sibling_diamond;
 pub use ordinary_mi::aot_abc_candidates;
+pub use sibling_diamond::aot_sibling_candidates;
 mod runtime_bases;
 
 mod unresolved_globals;

@@ -30,7 +30,8 @@ public partial class PyTraceStateArtifactTests
             .Concat(RuntimeDerivedPublicAdditions()).Concat(ResourceContextPublicAdditions())
             .Concat(NativeAbiPublicAdditions()).Concat(CompressionPublicAdditions())
             .Concat(BinaryCryptoPublicAdditions()).Concat(ProviderPublicAdditions()).Concat(GeneratorSumPublicAdditions())
-            .Concat(ApplicationLayoutPublicAdditions()).Append(CompiledLexicalPrepare).ToArray();
+            .Concat(ApplicationLayoutPublicAdditions()).Append(CompiledLexicalPrepare)
+            .Append("M:RyuPy.Runtime.PyOps:PrepareSiblingClass:150:[0;0;3](String,Object[],String)->Object:").ToArray();
         Assert.Equal(required.Length, required.Distinct(StringComparer.Ordinal).Count());
         foreach (string signature in required) Assert.Contains(signature, actual);
     }

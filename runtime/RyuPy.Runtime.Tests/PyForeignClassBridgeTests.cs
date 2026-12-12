@@ -82,7 +82,12 @@ public class PyForeignClassBridgeTests
         public List<MockForeignObject> CreatedClasses { get; } = [];
         public Dictionary<PyClass, MockForeignObject> Mirrors { get; } = [];
 
-        public bool IsType(IPyForeignObject value) => value is MockForeignObject { IsTypeFlag: true };
+        public int TypeChecks { get; private set; }
+        public bool IsType(IPyForeignObject value)
+        {
+            TypeChecks++;
+            return value is MockForeignObject { IsTypeFlag: true };
+        }
         public bool IsPlainType(object? typeObject) => ReferenceEquals(typeObject, PyType.Get("type"));
         public bool IsSubclass(object? child, object? parent)
         {
@@ -332,6 +337,38 @@ public class PyForeignClassBridgeTests
         }
         finally
         {
+            PyForeignClassBridge.Remove(bridge);
+        }
+    }
+
+    [Fact]
+    public void CompiledSiblingReplacementNeverConsultsAnInstalledForeignBridge()
+    {
+        var bridge = new MockForeignClassBridge();
+        var depth = PyTraceback.CaptureDepth();
+        var code = PyTraceback.CreateCodeSource("m", "m.py", _ => "m");
+        var token = PyTraceback.CreateModuleExecutionSourceWithCode(code, null);
+        PyForeignClassBridge.Install(bridge);
+        try
+        {
+            PyTraceback.PushFrameWithOrigin("m.py", "<module>", token);
+            var root = PyOps.PrepareSiblingClass("Root", [], "");
+            PyOps.FinalizeOrdinaryClass(root);
+            var left = PyOps.PrepareSiblingClass("Left", [root], "Root");
+            var right = PyOps.PrepareSiblingClass("Right", [root], "Root");
+            PyOps.FinalizeOrdinaryClass(left);
+            PyOps.FinalizeOrdinaryClass(right);
+            var fake = new MockForeignObject("Right", isType: true);
+            Assert.Throws<PyNotImplementedError>(() => PyOps.PrepareSiblingClass("Leaf", [left, fake], "Left,Right"));
+            Assert.Throws<PyNotImplementedError>(() => PyOps.PrepareSiblingClass("Leaf", [fake, right], "Left,Right"));
+            var leaf = PyOps.PrepareSiblingClass("Leaf", [left, right], "Left,Right");
+            PyOps.FinalizeOrdinaryClass(leaf);
+            Assert.Equal(0, bridge.TypeChecks);
+            Assert.Empty(bridge.CreatedClasses);
+        }
+        finally
+        {
+            PyTraceback.PopTo(depth + 1);
             PyForeignClassBridge.Remove(bridge);
         }
     }

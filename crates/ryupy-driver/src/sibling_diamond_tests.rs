@@ -1,0 +1,115 @@
+//! 同模块普通菱形冷入口审计：只验证编译路由，真 C3/调用另有差分与运行时门。
+use ryupy_mir::{Callee, Constant, Operand, RuntimeFn, Rvalue, Statement};
+
+const FIXTURE: &str = include_str!("../../../tests/aot/ordinary_mi/sibling.py");
+
+#[test]
+fn native_sibling_diamond_tags_only_the_closed_family() {
+    for aot in [false, true] {
+        let root = crate::test_temp::Root::new("sibling");
+        let path = root.join("entry.py");
+        std::fs::write(&path, format!("class Other: pass\n{FIXTURE}")).unwrap();
+        let mut session = crate::Session::default();
+        let (linked, _, _) =
+            crate::compile_linked_locations(&mut session, &path, &[], aot, None, aot)
+                .unwrap_or_else(|error| panic!("{error:?}: {:?}", session.diagnostics));
+        let mut actual = std::collections::BTreeMap::new();
+        let mut ordinary = 0;
+        for (_, function) in linked.functions.iter() {
+            for (_, block) in function.body.blocks.iter() {
+                for statement in &block.stmts {
+                    let Statement::Assign {
+                        value:
+                            Rvalue::Call {
+                                callee: Callee::Runtime(op),
+                                args,
+                            },
+                        ..
+                    } = statement
+                    else {
+                        continue;
+                    };
+                    if *op == RuntimeFn::PrepareOrdinaryMiClass {
+                        ordinary += 1;
+                    }
+                    if *op != RuntimeFn::PrepareSiblingClass {
+                        continue;
+                    }
+                    let [
+                        Operand::Const(Constant::Str(key)),
+                        Operand::Array(bases),
+                        Operand::Const(Constant::Str(plan)),
+                    ] = args.as_slice()
+                    else {
+                        panic!("wrong ABI {args:?}");
+                    };
+                    assert_eq!(
+                        bases.len(),
+                        plan.split(',').filter(|s| !s.is_empty()).count()
+                    );
+                    assert!(actual.insert(key.as_str(), plan.as_str()).is_none());
+                }
+            }
+        }
+        if aot {
+            assert_eq!(ordinary, 0);
+            assert_eq!(
+                actual,
+                [
+                    ("Base", ""),
+                    ("Scalar", "Base"),
+                    ("Bounds", "Scalar"),
+                    ("Whole", "Scalar"),
+                    ("Decimal", "Scalar"),
+                    ("WholeBand", "Bounds,Whole"),
+                    ("DecimalBand", "Bounds,Decimal")
+                ]
+                .into_iter()
+                .collect()
+            );
+        } else {
+            assert_eq!(ordinary, 2);
+            assert!(actual.is_empty());
+        }
+    }
+}
+
+#[test]
+fn native_sibling_diamond_refuses_special_layout_rebindings_and_hooks() {
+    let plain = "class A: pass\nclass B(A): pass\nclass C(A): pass\nclass D(B,C): pass\n";
+    for source in [
+        plain.replace("class A:", "class A(dict):"),
+        plain.replace("class A:", "class A(list):"),
+        plain.replace("class C(A)", "class C(B)"),
+        plain.replace("class D(B,C)", "class D(B,B)"),
+        plain.replace("class D(B,C)", "class D(C,B,A)"),
+        plain.replace("class D", "B = C\nclass D"),
+        plain.replace("class D", "def mutate():\n    global C\n    C = B\nclass D"),
+        plain.replace("class D", "def keep(cls): return cls\n@keep\nclass D"),
+        plain.replace("class B(A): pass", "class B(A): __slots__ = ()"),
+        plain.replace(
+            "class A: pass",
+            "class A:\n    def __init_subclass__(cls): pass",
+        ),
+        plain.replace("class D(B,C): pass", "class D(B,C): __mro__ = ()"),
+        plain.replace(
+            "class B(A): pass",
+            "class B(A):\n    def __mro_entries__(self, bases): return ()",
+        ),
+        plain.replace("class D", "class B(A): pass\nclass D"),
+        plain
+            .replace("class D", "Alias = B\nclass D")
+            .replace("(B,C)", "(Alias,C)"),
+        format!("{plain}class E(D): pass\n"),
+    ] {
+        let root = crate::test_temp::Root::new("sibling-refuse");
+        let path = root.join("entry.py");
+        std::fs::write(&path, &source).unwrap();
+        let mut session = crate::Session::default();
+        assert!(
+            crate::compile_linked_locations(&mut session, &path, &[], true, None, true).is_err(),
+            "{source}"
+        );
+        assert!(!session.diagnostics.is_empty(), "{source}");
+    }
+}

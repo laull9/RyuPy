@@ -195,7 +195,7 @@ pub(super) fn compile_linked_traced(
         let Some(CompiledModule {
             lexical_dict_markers,
             trace_proof,
-            program,
+            mut program,
             exports,
             protected_exports,
         }) = compiled
@@ -215,6 +215,13 @@ pub(super) fn compile_linked_traced(
             }
         }
         if aot_locations {
+            if !plan.instance_globals()
+                && trace_proof.is_none()
+                && sess.cpython_provider.is_none()
+                && sess.cpython_provider_state.plan.is_none()
+            {
+                ordinary_mi::select_sibling_classes(module, &mut program);
+            }
             ordinary_mi::reject_emitted_aot(
                 sess,
                 module,

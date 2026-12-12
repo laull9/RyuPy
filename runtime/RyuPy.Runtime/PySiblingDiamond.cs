@@ -1,0 +1,58 @@
+// 编译器仅为同模块普通菱形发射该冷入口。身份键是静态串常量，不读取可写类名或 globals。
+using System;
+using System.Collections.Generic;
+
+namespace RyuPy.Runtime;
+
+public static partial class PyOps
+{
+    /// <summary>建立同次模块执行内经静态选择的普通菱形成员；仍由既有终结协议计算 C3。</summary>
+    public static object PrepareSiblingClass(string name, object?[] bases, string expected)
+    {
+        if (PyTraceback.CallerSource(1).Origin is not ModuleExecutionSource { Source.IsInstance: false } owner)
+            throw SiblingError();
+        var members = owner.NativeSiblingBases ??= new(StringComparer.Ordinal);
+        string[] keys = expected.Length == 0 ? [] : expected.Split(',');
+        if (members.ContainsKey(name) || keys.Length != bases.Length || keys.Length > 2) throw SiblingError();
+        for (int i = 0; i < keys.Length; i++)
+        {
+            if (!members.TryGetValue(keys[i], out PyClass? expectedBase) || !ReferenceEquals(expectedBase, bases[i]))
+                throw SiblingError();
+            ValidateSibling(expectedBase, members);
+        }
+        PyClass cls;
+        if (bases is [PyClass left, PyClass right])
+        {
+            if (ReferenceEquals(left, right) || left.BaseClass is null || !ReferenceEquals(left.BaseClass, right.BaseClass))
+                throw SiblingError();
+            cls = new PyClass(name);
+            cls.PrepareMultipleBases(bases);
+            PyClassNamespaceMetadata.Capture(cls);
+        }
+        else
+        {
+            if (bases is [PyClass { BaseClass.BaseClass: not null }]) throw SiblingError();
+            cls = (PyClass)MakeClass(name, bases, null);
+        }
+        members.Add(name, cls);
+        return cls;
+    }
+
+    private static void ValidateSibling(PyClass parent, Dictionary<string, PyClass> members)
+    {
+        int depth = 0;
+        for (PyClass? current = parent; current is not null; current = current.BaseClass)
+        {
+            if (++depth > 3 || !current.IsCompletedOrdinaryLexicalBase || current.HasMultipleInheritance
+                || current.HasForeignHierarchy || PyAbc.IsAbc(current) || !members.ContainsValue(current))
+                throw SiblingError();
+            foreach (string key in current.Attributes.Keys)
+                if (key is "__base__" or "__bases__" or "__mro__" or "__slots__" or "__new__" or "__class__")
+                    throw SiblingError();
+        }
+        PyLexicalClassFactory.ValidateFamily(parent);
+    }
+
+    private static PyNotImplementedError SiblingError() =>
+        new("native sibling diamond requires the frozen plain classes of this module execution");
+}
