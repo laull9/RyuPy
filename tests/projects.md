@@ -66,14 +66,14 @@ cargo run -p ryupy-e2e --bin projects    # 用 RyuPy 跑同一入口并对照基
 ## P0：按项目 ID 的保留与默认晋升门禁
 
 `tests/projects/protected.json` 是显式审阅的保护合同，不是第二份可变选集。它记录固定20个ID、
-manifest/lock/入口/golden的hash、当前九项成功集合及历史回归阻断。任何新通过只报告，
+manifest/lock/入口的冻结口径、现有十一项保留集合及历史回归阻断。任何新通过只报告，
 不会自动改写该文件。版本、依赖与入口仍来自原 manifest；禁止裁剪源、缩分母或重录答案求绿。
 
-- **保留门**：tomli、docopt、tabulate、texttable、chardet、wcwidth、colorama、termcolor、binaryornot
-  每一项都必须 native。丢一项同时增加另一项仍失败，不能只比较总数。
-- **默认晋升门**：保留门通过，而且历史默认通过的 progress 必须恢复 native。
-  db866ead 的真实默认矩阵是 **9 native / 8 unsupported / 3 failed**；progress 因显式 super
-  失败，是开放回归，不是 XFAIL。保留门可以通过而默认晋升门必须失败。
+- **保留门**：tomli、docopt、tabulate、texttable、chardet、wcwidth、colorama、termcolor、
+  binaryornot、progress、toml 每一项都必须 native。丢一项同时增加另一项仍失败，不能只比较总数。
+- **默认晋升门**：保留门通过，而且晋升列表中的 progress 必须 native。历史 db866ead 的真实默认
+  矩阵是 **9 native / 8 unsupported / 3 failed**，当时 progress 因显式 super 失败；
+  后续已把通过的 progress 与 toml 纳入保留合同。新增逐项目证据不代替完整矩阵复验。
 - 两门都运行完整20项原入口并保留每项状态。通过只涵盖这些入口，不等于完整库兼容、16/20目标
   或最终产品发布验收；性能、AOT及其它发布条件另验。显式字体/模块实例配置不混入默认结果。
 
@@ -111,5 +111,7 @@ python3 -B tests/test_project_gate.py    # 离线框架单测，已进入make ch
 源码诊断仍记unsupported；正常Python运行异常仍记failed且不增加分子，受保护/历史阻断按ID判定。
 `make projects`仍是进度报告，不是这两个门；其--only定向输出不得拿来宣称默认准入。
 
-CI目前只随既有make test执行离线门禁测试；网络项目任务尚未接线。未来若单独接CI，应先获取并
-核验锁定归档，再构建候选、运行完整门并保存所有证据；progress未恢复前不得把promotion改成可忽略。
+通用 CI 在 `make test` 中执行离线门禁测试。实验分支的
+[Frozen Python projects JIT](../.github/workflows/frozen-projects-jit.yml)
+单独准备锁定原始源码、核验工作树未改合同后运行完整 20 项，日志同时报告保留与晋升结果。
+不把默认 JIT 结果混入桥接、NativeAOT 或完整上游兼容性。
