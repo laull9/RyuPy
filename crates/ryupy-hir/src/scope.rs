@@ -358,6 +358,7 @@ pub fn resolve_builtin(name: &str) -> Option<Builtin> {
         "input" => Builtin::Dynamic("input"),
         "object" => Builtin::Dynamic("object"),
         "pow" => Builtin::Dynamic("pow"),
+        "divmod" => Builtin::Dynamic("divmod"),
         "int" => Builtin::Int,
         "float" => Builtin::Float,
         "abs" => Builtin::Abs,

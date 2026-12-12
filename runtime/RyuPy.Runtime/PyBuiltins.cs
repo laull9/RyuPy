@@ -30,6 +30,7 @@ public static partial class PyOps
         "len" => BuiltinLen(args, kwNames),
         "format" => PyBuiltinFormat.Invoke(args, kwNames),
         "pow" => PyPowerBuiltin.Invoke(args, kwNames, kwValues),
+        "divmod" => PyDivmodBuiltin.Invoke(args, kwNames),
         "ord" => WithKeywords(name, args, kwNames, () => UnicodeOrd(Single(name, args))),
         "chr" => WithKeywords(name, args, kwNames, () => UnicodeChr(Single(name, args))),
         "oct" => PyOctBuiltin.Invoke(args, kwNames),

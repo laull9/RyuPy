@@ -43,7 +43,6 @@ pub(crate) fn unsupported_builtin(name: &str) -> bool {
             | "copyright"
             | "delattr"
             | "dir"
-            | "divmod"
             | "eval"
             | "exec"
             | "filter"

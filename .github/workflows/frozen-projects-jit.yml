@@ -17,6 +17,7 @@ on:
       - crates/ryupy-hir/src/lower_stmts.rs
       - crates/ryupy-mir/src/call_builtins.rs
       - runtime/RyuPy.Runtime/PyNativeModules.cs
+      - runtime/RyuPy.Runtime/PyDivmodBuiltin.cs
       - runtime/RyuPy.Runtime/PyEnum.cs
 permissions:
   contents: read
