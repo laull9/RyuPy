@@ -61,6 +61,7 @@ pub struct ExprBuilder<'a> {
     pub current_bb: &'a mut crate::mir::BlockId,
     pub local_map: &'a FxHashMap<HirLocalId, MirLocalId>,
     pub assigned_locals: &'a mut FxHashSet<HirLocalId>,
+    pub generator_delete_slots: &'a FxHashSet<HirLocalId>,
     pub reported_unbound: &'a mut FxHashSet<HirLocalId>,
     pub diagnostics: &'a mut Vec<Diagnostic>,
 }
@@ -172,7 +173,10 @@ impl<'a> ExprBuilder<'a> {
                 // - 动态槽位无法用 CLR 默认值区分「未赋值」与「值为 0/None」，
                 //   所以对「可能未赋值」的读取插入运行时检查，抛 UnboundLocalError；
                 // - 静态槽位（i64/f64）没有额外表示空间，仍作为编译期错误报出。
-                if !self.assigned_locals.contains(loc) {
+                // 生成器恢复、throw、close 可跳过后续重绑，不能将直线末尾的已赋值事实
+                // 外推到回边、handler 或 finally。仅对真正有 DELETE_FAST 的槽核实运行时绑定。
+                if !self.assigned_locals.contains(loc) || self.generator_delete_slots.contains(loc)
+                {
                     let var_name = hir_body.locals[*loc].name.to_string();
                     // 只有动态函数才走运行时检查：静态函数的槽位是 i64/f64，
                     // 类型旁表认为它是静态类型，插入动态检查会让后续运算错误地走动态路径。

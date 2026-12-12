@@ -136,3 +136,29 @@ fn owner_delete_checks_then_clears_the_same_cell() {
     });
     assert!(found, "{}", pretty::dump(&program));
 }
+
+#[test]
+fn suspended_delete_checks_only_the_deletable_slot_after_rebinding() {
+    let mut program = compile(
+        "def gen(value, keep):\n    yield keep\n    del value\n    value = keep\n    yield value\n",
+        false,
+    );
+    passes::run_pipeline(&mut program, &passes::default_pipeline()).unwrap();
+    let mut names = Vec::new();
+    for (_, f) in program.functions.iter() {
+        for (_, block) in f.body.blocks.iter() {
+            for stmt in &block.stmts {
+                if let Statement::Assign { value, .. } | Statement::Eval(value) = stmt
+                    && let Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::LoadChecked),
+                        args,
+                    } = value
+                    && let Some(Operand::Const(Constant::Str(name))) = args.get(1)
+                {
+                    names.push(name.as_str());
+                }
+            }
+        }
+    }
+    assert_eq!(names, ["value", "value"], "{}", pretty::dump(&program));
+}

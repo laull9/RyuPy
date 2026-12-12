@@ -52,6 +52,7 @@ impl<'a> FunctionBuilder<'a> {
             local_map: FxHashMap::default(),
             function_locals_cache: None,
             assigned_locals: FxHashSet::default(),
+            generator_delete_slots: generator_delete_slots(&hir.functions[current_hir_fn]),
             reported_unbound: FxHashSet::default(),
             loop_stack: Vec::new(),
             diagnostics: Vec::new(),
@@ -102,4 +103,21 @@ impl FunctionBuilder<'_> {
             self.blocks[self.current_bb].terminator = term;
         }
     }
+}
+
+fn generator_delete_slots(function: &ryupy_hir::Function) -> FxHashSet<ryupy_hir::LocalId> {
+    let mut deleted = FxHashSet::default();
+    if function.is_generator && !function.is_coroutine {
+        // 只看本帧的语句 arena，不按名字扫描其它函数或闭包。
+        for (_, stmt) in function.body.stmts.iter() {
+            if let ryupy_hir::StmtKind::Delete(targets) = &stmt.kind {
+                for &target in targets {
+                    if let ryupy_hir::ExprKind::Local(local) = function.body.exprs[target].kind {
+                        deleted.insert(local);
+                    }
+                }
+            }
+        }
+    }
+    deleted
 }

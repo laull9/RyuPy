@@ -322,7 +322,7 @@ fn deleting_an_unrelated_slot_does_not_publish_the_closure_or_its_cells() {
 
     for source in [
         "def outer(seed):\n    def inner():\n        nonlocal seed\n        del seed\n",
-        "def gen(seed):\n    yield seed\n    del seed\n",
+        "def gen(seed, other):\n    yield lambda: other\n    del seed\n",
     ] {
         let (_, diagnostics) = lower(source, false);
         assert!(
@@ -367,6 +367,43 @@ fn owner_delete_keeps_the_capture_and_rejects_free_or_suspended_targets() {
         assert!(
             errors.iter().any(|d| d.code == Some("E0100")),
             "{src}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn generator_fast_delete_does_not_open_nested_or_instance_owners() {
+    let source = "def gen(seed):\n    yield seed\n    del seed\n";
+    let (module, diagnostics) = lower(source, false);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let (_, f) = module
+        .functions
+        .iter()
+        .find(|(_, f)| f.name.as_str() == "gen")
+        .unwrap();
+    assert!(f.is_generator && !f.is_coroutine && f.body.function_locals.is_none());
+    assert!(f.body.stmts.iter().any(|(_, stmt)| matches!(&stmt.kind,
+        StmtKind::Delete(items) if matches!(f.body.exprs[items[0]].kind, ExprKind::Local(id) if id == f.params[0].local))));
+    for (text, instance) in [
+        (source, true),
+        (
+            "def outer():\n    def gen(seed):\n        yield seed\n        del seed\n",
+            false,
+        ),
+        (
+            "def outer(value):\n    def gen():\n        nonlocal value\n        yield value\n        del value\n",
+            false,
+        ),
+    ] {
+        let (_, diagnostics) = lower(text, instance);
+        assert!(
+            diagnostics.iter().any(|d| d.message
+                == if instance {
+                    "实例模块首切暂不支持非模块/global裸名del目标"
+                } else {
+                    "暂不支持该 del 目标"
+                }),
+            "{text}: {diagnostics:?}"
         );
     }
 }

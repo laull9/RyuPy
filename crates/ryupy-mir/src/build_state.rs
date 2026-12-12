@@ -38,6 +38,7 @@ pub(crate) struct FunctionBuilder<'a> {
     pub(crate) local_map: FxHashMap<HirLocalId, MirLocalId>,
     pub(crate) function_locals_cache: Option<MirLocalId>,
     pub(crate) assigned_locals: FxHashSet<HirLocalId>,
+    pub(crate) generator_delete_slots: FxHashSet<HirLocalId>,
     pub(crate) reported_unbound: FxHashSet<HirLocalId>,
     pub(crate) loop_stack: Vec<(BlockId, BlockId)>, // (continue_bb, break_bb)
     pub(crate) diagnostics: Vec<Diagnostic>,

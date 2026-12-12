@@ -41,5 +41,7 @@ if __name__ == "__main__":
         cli = Path(sys.argv[1]).resolve(strict=True)
         for case, lines in (("m3_11_local_dataclass", 11),
                             ("m3_11_generator_record", 10),
-                            ("m3_11_generator_record_failure", 4)):
+                            ("m3_11_generator_record_failure", 4),
+                            ("m3_11_generator_delete", 9),
+                            ("m3_11_generator_delete_recovery", 11)):
             check(cli, Path(temp) / case, case, lines)

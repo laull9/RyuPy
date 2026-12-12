@@ -15,6 +15,7 @@ on:
       - tests/aot/ordinary_mi/local_dataclass_release.py
       - tests/e2e/phase3/m3_11_local_dataclass.py
       - tests/e2e/phase3/m3_11_generator_record*.py
+      - tests/e2e/phase3/m3_11_generator_delete*.py
       - crates/ryupy-hir/src/lexical_class_lower.rs
       - runtime/RyuPy.Runtime/PyLexicalClassFactory.cs
       - crates/ryupy-driver/src/ordinary_mi.rs

@@ -408,6 +408,16 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
         body.function_locals = crate::function_locals::collect(&source, &body, &params);
     }
 
+    // 同步生成器仅开放 Legacy 非嵌套 def 的纯快槽。动态槽经 LoadChecked 再写未绑定哨兵，
+    // 跨 yield 由既有两种生成器帧保存；不能由此开放捕获槽、实例或 provider 路径。
+    let generator_fast_delete = contains_yield
+        && matches!(&source, FnSource::Def(def) if !def.is_async)
+        && !is_nested
+        && !global_scope.instance_globals
+        && !global_scope.provider_namespace
+        && info.cells.is_empty()
+        && info.free.is_empty();
+
     // 降级函数体
     let mut lower_ctx = StmtLowerCtx {
         file,
@@ -425,7 +435,9 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
             crate::lexical_class_lower::Owner::Ordinary
         },
         allow_cell_delete: !is_generator && !global_scope.instance_globals,
-        allow_local_delete: !is_generator || (is_coroutine && cfg!(feature = "native-coroutines")),
+        allow_local_delete: !is_generator
+            || generator_fast_delete
+            || (is_coroutine && cfg!(feature = "native-coroutines")),
         direct_stmt_index: 0,
         package,
         classes,

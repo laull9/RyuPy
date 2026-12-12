@@ -546,7 +546,7 @@ pub(crate) struct StmtLowerCtx<'a> {
     /// 是否位于模块顶层；函数导入仍在原语句位置执行。
     pub(crate) module_scope: bool,
     pub(crate) lexical_owner: crate::lexical_class_lower::Owner,
-    /// 删除普通动态槽不需要暴露 f_locals；生成器仍未准入。
+    /// 动态局部删除无须暴露 f_locals；同步生成器只开放无闭包的 Legacy 快槽。
     pub(crate) allow_local_delete: bool,
     /// 仅普通 Legacy 函数可以删除自己拥有的共享槽，不能删除自由变量。
     pub(crate) allow_cell_delete: bool,
