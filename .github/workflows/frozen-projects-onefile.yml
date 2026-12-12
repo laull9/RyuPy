@@ -1,0 +1,62 @@
+# 仅记录同一批原入口的显式原生单文件结果，不参与默认 JIT 门或发布。
+name: Frozen Python projects NativeAOT onefile
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/frozen-projects-onefile.yml
+      - tests/run_projects_onefile.py
+      - tests/test_projects_onefile.py
+permissions:
+  contents: read
+
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定 SDK、解释器与上游归档
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python "$(cat tests/pinned-python.txt)" "$RUNNER_TEMP/cp"
+          "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py
+          "$RUNNER_TEMP/cp/bin/python" -B tests/test_projects_onefile.py
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo build --locked --release -p ryupy-cli
+      - name: 原样跑完 20 个入口和实际单文件
+        run: |
+          "$RUNNER_TEMP/cp/bin/python" -B tests/run_projects_onefile.py \
+            --cli target/release/ryupy --output "$RUNNER_TEMP/onefile-evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-onefile-projects-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/onefile-evidence/*.json
+            ${{ runner.temp }}/onefile-evidence/*/evidence/*
+          if-no-files-found: warn
+          retention-days: 14

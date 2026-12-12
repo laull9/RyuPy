@@ -136,3 +136,15 @@ markdown 编译后在 `find_spec()` 拒绝没有来源元数据的模块注册�
 Markdown 3.5.2 的原入口和原扩展元数据均保留，与 CPython 的 stdout 77 字节、空
 stderr 完全一致；仅认证源码直调及明确的字面组生效，局部或模块重绑不生成提示，
 不是对任意动态模块、普通包的自动搜寻。独立 CI 复测仍使用相同固定合同。
+
+### 原生 NativeAOT 单文件矩阵（Linux x64，独立观察）
+
+[Frozen Python projects NativeAOT onefile](../.github/workflows/frozen-projects-onefile.yml)
+固定相同的 20 个入口、发行归档、依赖和 CPython，但使用发布 CLI 的显式
+`--native build --onefile`，不是默认 JIT 或自动 CPython provider 的结果。
+每个项目单独构建：校验本轮原生 ELF 及发布布局，仅复制公开可执行文件，
+移到中文和空格路径后删除原构建目录及其项目源码副本。使用独立 cwd、
+HOME、临时目录和空 PATH 运行，仍依赖正常的 Linux 系统动态库。
+仅在退出码和原始输出满足同轮 CPython 合同时记通过；保留每项编译、运行原流。
+源码诊断、工具链失败、运行错误和原流不符分别记录；完整报告不等于 20 项通过。
+此门不发布文件，不改 JIT 保护合同，也不代表整体项目或跨平台兼容率。
