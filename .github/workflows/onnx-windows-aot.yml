@@ -27,10 +27,13 @@ jobs:
       DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
       UseSharedCompilation: 'false'
       CARGO_HOME: D:\c
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: 允许 Git 读取 Ruff 的长文件名
+        run: git config --global core.longpaths true
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
