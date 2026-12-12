@@ -36,19 +36,25 @@ def sample(exe, root, expected):
     return dict(first_ns=first-start, exit_ns=end-start)
 
 
-def measure(api, exe, root, expected):
+def measure(api, exe, root, expected, variant=None):
+    startup = {}
     rows = []
     with api.readonly(exe['A'].parent), api.readonly(exe['B'].parent):
         for i, order in enumerate(['AB', 'BA', *orders(SEED)]):
             row = {'order': order}
             for a in order:
                 row[a] = sample(exe[a], root / f'{i}-{a}', expected)
+                if variant and i == 0:
+                    startup[a] = row[a]
             if i >= 2:
                 rows.append(row)
-    return dict(rows=rows, paired={k: summarize(rows, k) for k in ('first_ns', 'exit_ns')})
+    result = dict(rows=rows, paired={k: summarize(rows, k) for k in ('first_ns', 'exit_ns')})
+    if variant:
+        result['first_launch_AB'] = startup  # 进程首次运行；不是清空页缓存的冷盘
+    return result
 
 
-def run(api, cli, root, env):
+def run(api, cli, root, env, variant=None):
     root.mkdir()
     inputs = root / 'inputs'
     inputs.mkdir()
@@ -56,11 +62,12 @@ def run(api, cli, root, env):
     entry.write_text('print(101, flush=True)\n')
     cp = api.checked(api.execute([sys.executable, '-IBS', entry], cwd=root, env=env), '小程序 CPython')
     assert not cp.stderr and cp.stdout
-    api.checked(api.execute([cli, '--native', 'build', entry, '--onefile', '-o', out],
+    options = ['--onefile-compression', 'balanced'] if variant else []
+    api.checked(api.execute([cli, '--native', 'build', entry, '--onefile', *options, '-o', out],
                             cwd=root, env=env, timeout=1200), '小程序单文件')
     exe = {a: root / a / 'app' for a in 'AB'}
     exe['A'].parent.mkdir()
     shutil.copy2(api.audit_onefile_output(out, 'app'), exe['A'])
-    stats = publish(api.ROOT / 'runtime/RyuPy.OneFile', out / 'app.dist', exe['A'], root / 'mirror', exe['B'])
+    stats = publish(api.ROOT / 'runtime/RyuPy.OneFile', out / 'app.dist', exe['A'], root / 'mirror', exe['B'], variant)
     shutil.rmtree(inputs)
-    return dict(archive=stats, **measure(api, exe, root, cp.stdout))
+    return dict(archive=stats, **measure(api, exe, root, cp.stdout, variant))

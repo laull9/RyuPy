@@ -23,13 +23,14 @@ def candidate(source, target):
                       encoding='utf-8')
 
 
-def checks(source, work):
+def checks(source, work, variant=None):
+    transform = variant.candidate if variant else candidate
     work.mkdir()
     modified = work / 'modified'
     modified.mkdir()
     for name in ['Tests.cs', 'DecodedPayloadStream.cs']:
         shutil.copy2(source / name, modified)
-    candidate(source / 'Payload.cs', modified / 'Payload.cs')
+    transform(source / 'Payload.cs', modified / 'Payload.cs')
     original = parser(work / 'stock', source)
     assert original == parser(work / 'candidate', modified)
     project = ('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType>'
@@ -46,18 +47,27 @@ def checks(source, work):
         dotnet(root, 'build', 'Probe.csproj', '-c', 'Release')
         results.append(dotnet(root, 'bin/Release/net10.0/Probe.dll'))
     assert results[0] == results[1] and results[0].startswith('parity '), results
+    result = dict(existing=original, additional=results[0].splitlines()[0])
+    if variant:
+        result['large'] = variant.extra(work, modified, source, project)
     shutil.rmtree(work)
-    return dict(existing=original, additional=results[0].splitlines()[0])
+    return result
 
 
-def publish(source, dist, original, work, dest):
+def publish(source, dist, original, work, dest, variant=None):
+    transform = variant.candidate if variant else candidate
     work.mkdir()
     for name in ['Program.cs', 'DecodedPayloadStream.cs', 'Pack.cs', 'Pack.csproj', 'Launcher.csproj']:
         shutil.copy2(source / name, work)
-    candidate(source / 'Payload.cs', work / 'Payload.cs')
+    transform(source / 'Payload.cs', work / 'Payload.cs')
     raw, packed = work / 'payload.raw', work / 'payload.br'
     stats = mirror(dist, raw)
-    dotnet(work, 'run', '--project', 'Pack.csproj', '-c', 'Release', '-p:BaseIntermediateOutputPath=obj-pack/')
+    # 直接运行 Pack.dll，避免将 MSBuild 参数传给 balanced 入口。
+    if variant:
+        variant.encode(work)
+        stats.update(variant.coverage(dist, packed))
+    else:
+        dotnet(work, 'run', '--project', 'Pack.csproj', '-c', 'Release', '-p:BaseIntermediateOutputPath=obj-pack/')
     raw.unlink()
     stats.update(stock_offset=unique(original, packed), compressed=packed.stat().st_size)
     dotnet(work, 'publish', 'Launcher.csproj', '-c', 'Release', '-r', 'linux-x64',

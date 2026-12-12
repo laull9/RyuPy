@@ -275,6 +275,7 @@ def main():
     report.add_argument('--brotli-report', type=Path, help='Linux 同一真实归档的四种 Brotli 压缩对照')
     report.add_argument('--stage-report', type=Path, help='Linux 新进程 OneFile 分项诊断，输出至仓库外')
     report.add_argument('--stream-report', type=Path, help='Linux 私有流对照；不测应用启动')
+    report.add_argument('--prefetch-report', type=Path, help='Linux q6 临时外壳逐文件预读对照')
     report.add_argument('--header-report', type=Path, help='Linux 同载荷 OneFile 常宽节点头对照')
     report.add_argument('--pair-report', type=Path, help='完整双模式的同一 CLI 紧凑审计配对；输出仓库外统计')
     parser.add_argument('--python', type=Path, required=True)
@@ -326,6 +327,10 @@ def main():
         if args.stream_report:
             from onnx_cpu.streams.experiment import run
             return run(sys.modules[__name__], args, inputs, work, env, oracle, command)
+        if args.prefetch_report:
+            from onnx_cpu.headers.trace import run
+            from onnx_cpu.prefetch import experiment
+            return run(sys.modules[__name__], args, inputs, work, env, oracle, command, variant=experiment)
         if args.header_report:
             from onnx_cpu.headers.trace import run
             return run(sys.modules[__name__], args, inputs, work, env, oracle, command)
