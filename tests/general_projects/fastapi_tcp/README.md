@@ -29,3 +29,9 @@ Linux x64 [首次 CI](https://github.com/laull9/RyuPy/actions/runs/48988938740)
 协作退出时，Uvicorn 恢复上一任信号处理器收到无效值，进程非零退出。
 首轮未完成重启与单文件运行，不能记为产品通过。保留未修改的 Uvicorn
 信号生命周期，避免用测试专用绕路掩盖宿主行为。
+
+Linux 的独立 NativeAOT 委派入口现在借用 SIGINT：通过原版 CPython
+`_signal` 安装 `default_int_handler`，Finalize 后还原宿主的原生处理器；
+保留继承的 `SIG_IGN`，不接管 SIGTERM 或 SIGQUIT。新增两个独立启动
+校验实际递送、替换和恢复，以及进程继承忽略；HTTP 用例仍运行未修改的
+Uvicorn。此变更不覆盖 JIT、普通嵌入或外层启动器收到系统信号后的转发策略。

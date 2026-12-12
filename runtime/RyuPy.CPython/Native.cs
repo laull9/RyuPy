@@ -56,6 +56,7 @@ internal static unsafe partial class Native
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rp_set_env([MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string? value);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rp_start([MarshalAs(UnmanagedType.LPUTF8Str)] string home, nint* paths, int pathCount, nint* argv, int argc, delegate* unmanaged[Cdecl]<nint, int, nint, nint, nint, long, nint, nint> callback);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern nint rp_init_error();
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rp_adopt_command_sigint();
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rp_gil();
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void rp_gil_release(int state);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rp_stop();

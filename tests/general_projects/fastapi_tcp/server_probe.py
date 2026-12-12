@@ -3,6 +3,36 @@ import asyncio
 from pathlib import Path
 import sys
 
+
+def probe_sigint(mode):
+    """独立短进程验证 Python 接管、收到中断和恢复，不打开 TCP。"""
+    import signal
+
+    initial = signal.getsignal(signal.SIGINT)
+    if mode == 'ignore':
+        assert initial == signal.SIG_IGN
+        signal.raise_signal(signal.SIGINT)
+        assert signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+    else:
+        assert initial is signal.default_int_handler, initial
+        calls = []
+        previous = signal.signal(signal.SIGINT, lambda number, frame: calls.append(number))
+        signal.raise_signal(signal.SIGINT)
+        assert calls == [signal.SIGINT] and previous is initial
+        signal.signal(signal.SIGINT, previous)
+        try:
+            signal.raise_signal(signal.SIGINT)
+        except KeyboardInterrupt:
+            pass
+        else:
+            raise AssertionError('恢复后未收到 KeyboardInterrupt')
+    print(f'SIGINT {mode}: ok')
+
+
+if sys.argv[1:] in (['--probe-sigint-default'], ['--probe-sigint-ignore']):
+    probe_sigint(sys.argv[1].rsplit('-', 1)[-1])
+    sys.exit(0)
+
 import uvicorn
 from databases.player_database import Base, async_engine
 from main import app

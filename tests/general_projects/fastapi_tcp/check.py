@@ -102,6 +102,25 @@ def live(command, mode, cwd, env, db, records):
             assert not any(temp.iterdir()), list(temp.iterdir())
 
 
+def verify_sigint(command, mode, work, env):
+    """同一包和对照在独立子进程中验证真实中断及 exec 继承忽略设置。"""
+    if sys.platform != 'linux':
+        return
+    cwd = work / ('sigint-' + mode)
+    cwd.mkdir()
+    temp = cwd / 'tmp'
+    temp.mkdir()
+    child = dict(env, TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
+    for action in ('default', 'ignore'):
+        argv = [*command, '--probe-sigint-' + action]
+        if action == 'ignore':
+            argv = ['/bin/sh', '-c', 'trap "" INT; exec "$@"', 'sigint', *argv]
+        completed = invoke(argv, cwd, child, timeout=30)
+        assert completed.stdout == f'SIGINT {action}: ok\n'.encode() and not completed.stderr
+        if mode == 'onefile':
+            assert not any(temp.iterdir()), list(temp.iterdir())
+
+
 def check_db(db, expected):
     """独立只读连接证明确实写入指定外部库，且两次启动之间 UUID 未变。"""
     with contextlib.closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as con:
@@ -171,7 +190,9 @@ def main():
         venv = inputs / 'venv'
         shutil.copytree(source, venv, symlinks=True)
         private = venv / python.relative_to(source)
-        expected = exercise([private, '-B', entry], 'oracle', work, env)
+        oracle = [private, '-B', entry]
+        verify_sigint(oracle, 'oracle', work, env)
+        expected = exercise(oracle, 'oracle', work, env)
         if not args.ryupy:
             print('仅 CPython TCP 合同通过')
             return
@@ -196,6 +217,7 @@ def main():
         polluted = dict(env, PATH=str(empty), PYTHONHOME=str(work / 'missing-home'),
                         PYTHONPATH=str(work / 'missing-path'))
         for mode, exe in products.items():
+            verify_sigint([exe], mode, work, polluted)
             actual = exercise([exe], mode, work, polluted)
             assert actual == expected, mode + ' 与 CPython HTTP 记录不一致'
             print(mode, '搬迁后 TCP、跨进程持久化和关闭合同通过')

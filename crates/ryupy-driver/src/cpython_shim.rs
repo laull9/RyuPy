@@ -73,6 +73,10 @@ pub(super) fn build(
                 include_str!("../../../runtime/RyuPy.CPython/native/module_namespace.h"),
             ),
             (
+                "command_signals.h",
+                include_str!("../../../runtime/RyuPy.CPython/native/command_signals.h"),
+            ),
+            (
                 "ryupy_cpython.c",
                 include_str!("../../../runtime/RyuPy.CPython/native/ryupy_cpython.c"),
             ),

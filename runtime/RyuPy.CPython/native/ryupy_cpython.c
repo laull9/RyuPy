@@ -229,6 +229,7 @@ static PyType_Spec managed_spec = {"ryupy.ManagedObject", sizeof(Managed), 0, Py
 #include "managed_descriptor.h"
 #include "managed_coroutine.h"
 #include "dict_snapshot.h"
+#include "command_signals.h"
 
 static int fail_status(PyStatus status) {
     if (!PyStatus_Exception(status)) return 0;
@@ -313,6 +314,7 @@ API int rp_stop(void) {
     Py_CLEAR(native_method_type); Py_CLEAR(native_static_method_type); Py_CLEAR(managed_descriptor_type);
     Py_CLEAR(managed_coroutine_type); Py_CLEAR(managed_await_iterator_type);
     int result = Py_FinalizeEx();
+    if (rp_restore_command_sigint() != 0 && result == 0) result = -1;
     rp_reference_closed = 1; rp_thin_program_closed();
     inspect_bridge_closed_aliases();
     audit_finalized = audit_enabled;
