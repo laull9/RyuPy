@@ -54,7 +54,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--list", action="store_true", help="只列出基准清单")
     parser.add_argument("--aot", action="store_true", help="NativeAOT：每例 ILC 构建后直接运行原生程序（POSIX）")
     parser.add_argument("--native", action=argparse.BooleanOptionalAction, default=True, help="强制纯 RyuPy 原生执行域（默认开启）")
-    parser.add_argument("--cli", metavar="PATH", help="指定预编译的 CLI 二进制路径（跳过 cargo build）")
+    parser.add_argument("--cli", metavar="PATH", help="指定预编译的 CLI 二进制路径（无需 Cargo）")
     parser.add_argument("--profile", action="store_true", help="对选中的基准做 dotnet-trace 采样剖析")
     args = parser.parse_args(argv)
     if args.aot and args.profile:
@@ -116,7 +116,6 @@ def main(argv: list[str]) -> int:
             return 2
 
     python = os.environ.get("PYTHON", sys.executable)
-    target = measure.target_dir(ROOT)
     backend = "aot" if args.aot else "jit"
     cli_path = Path(args.cli) if args.cli else None
 
@@ -147,6 +146,8 @@ def main(argv: list[str]) -> int:
                 return 2
 
     # 先验证比较/保存合同，再允许构建；失败不能产生无关构建和运行。
+    # 冻结 CLI 由调用方提供，不需要源码工作区或 Cargo 元数据。
+    target = None if cli_path is not None else measure.target_dir(ROOT)
     cli = measure.build_cli(ROOT, target, cli_override=cli_path)
     # 创建本轮独占且完全位于仓库外的临时工作根，退出时仅清理本轮独占根
     external_base = measure.get_safe_external_dir(ROOT)

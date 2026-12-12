@@ -1,4 +1,4 @@
-"""NativeAOT 发布产物识别与原生入口验证。
+"""JIT 托管入口定位与 NativeAOT 发布产物核验。
 
 严格限制于本次运行独占的 root 目录内，按预期模式（standalone 或 onefile）唯一定位真实普通原生入口。
 严禁接受 root 外路径、严禁跟随符号链接逃逸、严禁跨 mode 混淆。
@@ -16,6 +16,7 @@ import sys
 AOT_TOOLS = Path(__file__).resolve().parents[1] / "aot"
 if str(AOT_TOOLS) not in sys.path:
     sys.path.insert(0, str(AOT_TOOLS))
+from application_layout import application_layout  # noqa: E402
 from manifest_verify import MANIFEST_NAME, image_header, require  # noqa: E402
 
 
@@ -49,6 +50,24 @@ def _is_safe_regular_file(path: Path, root: Path) -> bool:
     if not path.is_file():
         return False
     return True
+
+
+def _checked_layout(root: Path, stem: str, kind: str):
+    # 带 internal 的新版产物不可在标记缺失/损坏时降级为旧式平铺目录。
+    internal = root / "internal"
+    layout = application_layout(root, require_canonical=internal.exists() or internal.is_symlink())
+    if layout.canonical:
+        require(layout.entry_kind == kind, f"基准入口类型不匹配：期望 {kind}")
+        layout.check_public_root(root / stem)
+    return layout
+
+
+def verified_managed(root: Path, stem: str) -> Path:
+    """保持 dotnet <dll> 采样口径；兼容旧 CLI 的平铺产物。"""
+    layout = _checked_layout(root, stem, "apphost")
+    dll = layout.dependencies / f"{stem}.dll"
+    require(_is_safe_regular_file(dll, layout.root), f"缺少有效的托管基准入口：{dll}")
+    return dll
 
 
 def _find_candidate_from_log(stderr: str, root: Path, stem: str, mode: str) -> Path | None:
@@ -129,8 +148,10 @@ def verified_native(
         raise ValueError(f"原生二进制头核验失败（非有效 {rid} 可执行文件）：{exc}") from exc
 
     # 5. 若伴随生成清单文件，核验清单基础结构（跳过文件哈希）
-    manifest_path = native.parent / MANIFEST_NAME
-    if manifest_path.is_file():
+    layout = _checked_layout(native.parent, bench.name, "native_aot")
+    manifest_path = layout.dependencies / MANIFEST_NAME
+    if layout.canonical or manifest_path.exists() or manifest_path.is_symlink():
+        require(_is_safe_regular_file(manifest_path, root_path), "缺少有效的产物清单")
         try:
             data = json.loads(manifest_path.read_text(encoding="utf-8"))
             version = data.get("schema_version")

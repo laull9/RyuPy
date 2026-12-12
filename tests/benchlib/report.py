@@ -9,7 +9,7 @@
 
 # 结果文件
 
-每次运行写入 `<target>/bench/results/latest.json`；`--save NAME` 另存一份 `NAME.json`，
+默认仅展示结果；`--save NAME` 显式保存一份仓库外的 `NAME.json`，
 `--compare NAME` 读取后逐项对比 RyuPy 的墙钟时间。结果包含机器、工具链、提交号与参数，
 不同机器之间的结果不应直接比较。
 """
@@ -154,9 +154,11 @@ def summary(results: list[Result]) -> list[str]:
 
 def startup_line(results: list[Result]) -> list[str]:
     for result in results:
-        if result.bench.is_startup and result.cpython and result.ryupy:
+        if (result.bench.is_startup and result.status in ("ok", "ready")
+                and result.cpython and result.ryupy and result.ryupy.wall_ms
+                and len(result.cpython.wall_ms) == len(result.ryupy.wall_ms)):
             return [
-                f"启动成本（{result.bench.name}，1warm5 墙钟中位数）：CPython {fmt_ms(median(result.cpython.wall_ms))} ms，"
+                f"启动成本（{result.bench.name}，{len(result.ryupy.wall_ms)} 次计时的墙钟中位数）：CPython {fmt_ms(median(result.cpython.wall_ms))} ms，"
                 f"RyuPy {fmt_ms(median(result.ryupy.wall_ms))} ms；「执行 ms」为独立 instrumented 轮从 MarkMainStart 至统计点，含模块执行/JIT/GC，不含此前 host/注册。"
             ]
     return []
@@ -195,9 +197,10 @@ def environment(root: Path, python: str, runs: int, warmup: int, backend: str = 
 
 def environment_lines(env: dict) -> list[str]:
     mode_str = "native" if env.get("native", True) else "default"
+    command = "原生二进制" if env.get("backend") == "aot" else "dotnet <dll>"
     return [
         f"口径：{env['cpu']}，{env['platform']}；CPython {env['python']}，.NET {env['dotnet']}，"
-        f"后端 {env.get('backend', 'jit')}（{mode_str}）；提交 {env['commit']}；{env['warmup']} 次热身 + {env['runs']} 次计时取中位数（各次为全新进程，主表为纯净无外壳直接脚本 vs 原生二进制）。",
+        f"后端 {env.get('backend', 'jit')}（{mode_str}）；提交 {env['commit']}；{env['warmup']} 次热身 + {env['runs']} 次计时取中位数（各次为全新进程，主表为纯净无外壳直接脚本 vs {command}）。",
         "正式轮循环轮换CPython、主实现与各变体的执行起点，预热单独计数；每轮实际顺序保存在sampling_order。",
         "执行ms为独立 instrumented 轮从 MarkMainStart 至统计点，含模块执行/JIT/GC、不含此前 host/注册；资源分配/GC/JIT 取该轮内部统计，RSS 取各进程峰值中位数；MiB=2^20字节。",
         "编译ms是整次 build 耗时，NativeAOT 包含 ILC；AOT 下 JIT 指标不适用。"

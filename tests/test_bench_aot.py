@@ -71,6 +71,61 @@ class TestBenchAotArtifact(unittest.TestCase):
             with self.assertRaises(ValueError):
                 artifact.host_rid()
 
+    @staticmethod
+    def _canonical(root, kind):
+        from application_layout import CANONICAL, MARKER
+        internal = root / 'internal'
+        internal.mkdir(parents=True)
+        (root / MARKER).write_text(json.dumps({**CANONICAL, 'entry': 'hello', 'entry_kind': kind}))
+        _make_dummy_binary(root / 'hello', 'linux-x64')
+        return internal
+
+    def test_jit_canonical_or_legacy_flat(self):
+        """只按合法布局选择托管入口，不误用缺失标记、符号链接或混放的 DLL。"""
+        from benchlib import measure
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as temp, patch.object(measure.subprocess, 'run',
+                return_value=SimpleNamespace(returncode=0, stderr="")):
+            root = Path(temp).resolve()
+            bench = Benchmark('hello', root / 'hello.py')
+            out = root / 'bench/hello'
+            out.mkdir(parents=True)
+            def build():
+                return measure.build_case(root, Path('cli'), bench, root)
+            flat = out / 'hello.dll'
+            flat.touch()
+            self.assertEqual(build()[0], flat)
+            flat.unlink()
+            internal = self._canonical(out, 'apphost')
+            dll = internal / 'hello.dll'
+            dll.touch()
+            self.assertEqual(build()[0], dll)
+            flat.touch()
+            self.assertIsNone(build()[0])
+            flat.unlink()
+            dll.unlink()
+            dll.symlink_to(out / 'hello')
+            self.assertIsNone(build()[0])
+            (internal / '.ryupy-layout.json').unlink()
+            flat.touch()
+            self.assertIsNone(build()[0])
+
+    def test_canonical_native_checks_internal_manifest(self):
+        """新版清单位于 internal，损坏不能静默按旧版无清单模式通过。"""
+        with tempfile.TemporaryDirectory() as temp, patch.object(artifact, 'host_rid', return_value='linux-x64'):
+            root = Path(temp).resolve()
+            bench = Benchmark('hello', root / 'hello.py')
+            dist = root / 'hello.dist'
+            internal = self._canonical(dist, 'native_aot')
+            _make_dummy_manifest(internal, 'hello')
+            self.assertEqual(artifact.verified_native(root, bench, ''), dist / 'hello')
+            _make_dummy_manifest(internal, 'other')
+            with self.assertRaises(ValueError):
+                artifact.verified_native(root, bench, '')
+            (internal / 'ryupy-artifact.json').unlink()
+            with self.assertRaises(ValueError):
+                artifact.verified_native(root, bench, '')
+
     def test_verified_native_standalone_layout_and_log(self):
         """标准 standalone 模式下，能正确识别 dist 布局并支持免哈希清单。"""
         with tempfile.TemporaryDirectory() as temp, patch.object(artifact, "host_rid", return_value="osx-arm64"):
@@ -302,6 +357,36 @@ class BenchAotTests(unittest.TestCase):
                     self.assertEqual(entry.main(["--aot", "--save", str(saved), "hello"]), 2)
                     build.assert_not_called()
                 self.assertEqual(saved.read_text(), original)
+
+    def test_frozen_cli_runs_without_cargo_metadata(self):
+        """独立分发的 CLI 不要求基准机安装 Cargo，预检与正式轮都用同一份。"""
+        import contextlib
+        import io
+        import run_benchmarks as entry
+        from benchlib import measure
+        cli = Path(sys.executable).resolve()
+        runs = []
+
+        def measured(plan, compiler, target, bench):
+            runs.append((compiler, bench.name))
+            return measure.Result(bench, backend=plan.backend)
+
+        with patch.object(artifact, "host_rid", return_value="linux-x64"), \
+             patch.object(measure, "target_dir", side_effect=AssertionError("不得探测 Cargo")), \
+             patch.object(measure, "measure_bench", side_effect=measured), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(entry.main(["--cli", str(cli), "--aot", "records"]), 0)
+        self.assertEqual(runs, [(cli, "hello"), (cli, "records")])
+
+    def test_startup_summary_uses_actual_sample_count(self):
+        """非默认轮数不得被打印成固定的五轮；失败的部分样本不能报告启动成本。"""
+        from benchlib import measure, report
+        case = Benchmark("hello", Path("hello.py"), category="startup")
+        samples = measure.Series([1.5, 2.0, 3.0])
+        result = measure.Result(case, cpython=samples, ryupy=samples)
+        self.assertIn("3 次计时", report.startup_line([result])[0])
+        result.status = "mismatch"
+        self.assertEqual(report.startup_line([result]), [])
 
     def test_aot_failure_does_not_return_old_artifact(self):
         from types import SimpleNamespace

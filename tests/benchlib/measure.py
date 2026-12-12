@@ -107,7 +107,7 @@ def target_dir(root: Path) -> Path:
     return Path(json.loads(output)["target_directory"])
 
 
-def build_cli(root: Path, target: Path, cli_override: Path | None = None) -> Path:
+def build_cli(root: Path, target: Path | None, cli_override: Path | None = None) -> Path:
     """获取或构建 Release CLI。若显式传入 cli_override 则直接使用冻结副本。"""
     if cli_override is not None:
         cli = cli_override.resolve()
@@ -118,6 +118,8 @@ def build_cli(root: Path, target: Path, cli_override: Path | None = None) -> Pat
         subprocess.run([str(cli), "--help"], cwd=root, capture_output=True)
         return cli
 
+    if target is None:
+        raise ValueError("从源码构建 CLI 时需要 Cargo 的 target 目录")
     cli = target / "release" / "ryupy"
     # 普通入口始终让 Cargo 检查源码新鲜度；冻结二进制仅由 --cli 显式选择。
     print("构建 Release CLI ...", flush=True)
@@ -186,10 +188,12 @@ def build_case(
             # 原生识别/核验失败单列状态 artifact-failed
             return None, elapsed, f"AOT发布验证失败：{error}\n完整CLI输出：\n{result.stderr}", "artifact-failed"
 
-    dll = out_dir / f"{bench.name}.dll"
-    if not dll.is_file():
-        return None, elapsed, "成功构建未产生 DLL", "build-failed"
-    return dll, elapsed, "", "ok"
+    from .artifact import verified_managed
+
+    try:
+        return verified_managed(out_dir, bench.name), elapsed, "", "ok"
+    except (ValueError, OSError) as error:
+        return None, elapsed, f"JIT 发布验证失败：{error}\n完整CLI输出：\n{result.stderr}", "artifact-failed"
 
 
 def _normalize_rss(raw: int) -> int:
@@ -258,7 +262,7 @@ def _base_env() -> dict[str, str]:
     return env
 
 
-def measure_bench(plan: Plan, cli: Path, target: Path, bench: Benchmark) -> Result:
+def measure_bench(plan: Plan, cli: Path, target: Path | None, bench: Benchmark) -> Result:
     result = Result(bench, backend=plan.backend, native=plan.native)
     if bench.pending and not plan.include_pending:
         result.status = "pending"
