@@ -36,6 +36,39 @@ public class PyLegacyFacadeTests
     }
 
     [Fact]
+    public void NestedPackagePreservesChildInsertionAndOnlyForwardsTheOriginalSnapshot()
+    {
+        string outer = SourceImportFixture.Unique(), inner = outer + ".inner", target = SourceImportFixture.Unique();
+        var writes = new List<(string, object?)>();
+        object first = new(), replacement = new();
+        _ = new SourceImportFixture(inner + ".late", false);
+        _ = new SourceImportFixture(inner, true, () =>
+        {
+            var child = (PyModule)PyModules.OpenFacade(inner);
+            child.SetAttr("z", first);
+            child.SetAttr("a", PyNone.Instance);
+        });
+        _ = new SourceImportFixture(outer, true, () =>
+        {
+            var owner = (PyModule)PyModules.OpenFacade(outer);
+            PyModules.ImportStar(outer, inner, "", false, ["a", "late", "z"]);
+            owner.SetAttr("a", replacement);
+        });
+        PyModules.Import(outer);
+        Assert.False(SourceImportFixture.Cached(inner + ".late"));
+        PyModules.Import(inner + ".late");
+        PyModules.Import(inner).SetAttr("z", replacement);
+        PyModules.RegisterSourceLocated(target, "", "main.py", 1, SourceImportFixture.Location(target, false),
+            false, false, () => PyModules.ImportStar(target, outer, "", false, ["a", "inner", "late", "z"]),
+            key => throw new PyAttributeError(key), (_, key, value) => writes.Add((key, value)));
+        PyModules.Import(target);
+        Assert.Equal(["inner", "z", "a"], writes.Select(pair => pair.Item1).ToArray());
+        Assert.Same(PyModules.Import(inner), writes[0].Item2);
+        Assert.Same(first, writes[1].Item2);
+        Assert.Same(replacement, writes[2].Item2);
+    }
+
+    [Fact]
     public void MissingPublishedKeyRejectsBeforeAnyWrites()
     {
         string source = SourceImportFixture.Unique(), target = SourceImportFixture.Unique();

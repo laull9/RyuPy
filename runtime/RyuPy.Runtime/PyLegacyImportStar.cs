@@ -77,6 +77,8 @@ public static partial class PyModules
     {
         private readonly HashSet<string> seen = new(StringComparer.Ordinal);
         private readonly List<string> order = [];
+        // 子包执行星号导出时尚未挂接的候选键，不是绑定；之后子包的改动不追溯到父包。
+        private HashSet<string>? skippedChildren;
 
         internal void Record(string key)
         {
@@ -90,7 +92,8 @@ public static partial class PyModules
             foreach (string key in names)
             {
                 if (seen.Contains(key)) tracked++;
-                else if (!Registry.ContainsKey(source.Name + "." + key) || ReadStar(source, key, out _))
+                else if ((!Registry.ContainsKey(source.Name + "." + key) && skippedChildren?.Contains(key) != true)
+                    || ReadStar(source, key, out _))
                     throw UnsupportedStar("untracked package export");
             }
             if (tracked != order.Count) throw UnsupportedStar("unknown package export");
@@ -108,6 +111,9 @@ public static partial class PyModules
                 if (values[i] is PyModule m && (m.State != 2 || !LegacySource(m, m.Name)))
                     throw UnsupportedStar("unverified module export");
             }
+            if (tracked != names.Length && target.Publications is { } parent)
+                foreach (string key in names)
+                    if (!seen.Contains(key)) (parent.skippedChildren ??= new(StringComparer.Ordinal)).Add(key);
             for (int i = 0; i < order.Count; i++) target.SetAttr(order[i], values[i]);
         }
     }

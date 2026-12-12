@@ -165,8 +165,8 @@ pub fn plan(parsed: &ParsedModule) -> Option<StarExports> {
     })
 }
 
-/// 一层纯导入包：只给目标预留候选槽，不用图顺序或语法顺序猜测子模块何时挂接。
-/// 不递归证明其他包，也不推测隐式叶子在重绑定后的插入顺序。
+/// 纯导入包：只给目标预留候选槽，不用图顺序或语法顺序猜测子模块何时挂接。
+/// 只组合已认证的直系子包或显式叶子。兄弟、祖先、自身包边均不参与证明。
 pub fn facade(
     parsed: &ParsedModule,
     package: &str,
@@ -195,11 +195,21 @@ pub fn facade(
         imported = true;
         for a in &i.names {
             if a.name.as_str() == "*" {
-                let leaf = leaves.get(&source)?;
-                if !leaf.explicit {
+                let exports = leaves.get(&source)?;
+                let child = exports.facade
+                    && source
+                        .rsplit_once('.')
+                        .is_some_and(|(parent, _)| parent == package);
+                if !exports.explicit && !child {
                     return None;
                 }
-                names.extend(leaf.names.iter().filter(|n| !n.starts_with('_')).cloned());
+                names.extend(
+                    exports
+                        .names
+                        .iter()
+                        .filter(|n| !n.starts_with('_'))
+                        .cloned(),
+                );
             } else {
                 let key = a.asname.as_ref().unwrap_or(&a.name).as_str();
                 if matches!(key, "__all__" | "__path__" | "__getattr__") {
@@ -354,7 +364,7 @@ mod tests {
         }
     }
     #[test]
-    fn facade_only_reserves_candidates_for_explicit_one_hop() {
+    fn facade_only_composes_certified_direct_children_and_explicit_leaves() {
         let mut leaves = Leaves::new();
         leaves.insert(
             "p.leaf".into(),
@@ -375,14 +385,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.names, ["alias", "late", "leaf", "z"]);
-        leaves.insert("p.inner".into(), result);
+        leaves.insert("p".into(), result);
+        assert!(facade(&parse("from p import *"), "p", &leaves, &users).is_none());
+        assert!(facade(&parse("from p import *"), "p.inner", &leaves, &users).is_none());
+        leaves.insert(
+            "p.inner".into(),
+            facade(&parse("from p.leaf import *"), "p.inner", &leaves, &users).unwrap(),
+        );
+        let mut users = users;
+        users.insert("p.inner".into());
+        let nested = facade(&parse("from .inner import *"), "p", &leaves, &users).unwrap();
+        assert_eq!(nested.names, ["inner", "late", "leaf", "z"]);
+        assert!(
+            facade(
+                &parse("from p.inner import *"),
+                "p.sibling",
+                &leaves,
+                &users
+            )
+            .is_none()
+        );
         for src in [
             "from .plain import *",
-            "from .inner import *",
             "from .leaf import __all__",
             "from .leaf import z as len",
             "from .leaf import *\nx=1",
             "if True: from .leaf import *",
+            "for i in (1, 2):\n from .leaf import *",
+            "async def f(): return 1\nfrom .leaf import *",
+            "from .leaf import *\nglobals()['added']=1",
         ] {
             assert!(facade(&parse(src), "p", &leaves, &users).is_none(), "{src}");
         }
