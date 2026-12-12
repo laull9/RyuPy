@@ -63,10 +63,12 @@ def live(command, mode, cwd, env, db, records):
     temp = cwd / 'tmp'
     temp.mkdir()
     report = cwd / 'host.json'
+    shutdown = cwd / 'host-shutdown'
     child = dict(env, DATABASE_URL='sqlite+aiosqlite:///' + db.as_posix(),
                  TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
     if mode != 'oracle':
         child['RYUPY_CPYTHON_REPORT'] = str(report)
+        child['RYUPY_CPYTHON_SHUTDOWN_TRACE'] = str(shutdown)
     started = time.monotonic()
     log = cwd / 'server.log'
     with log.open('wb') as stream:
@@ -91,20 +93,25 @@ def live(command, mode, cwd, env, db, records):
                 process.wait(timeout=10)
             stage = cwd / 'lifecycle'
             milestones = stage.read_text(encoding='ascii').splitlines() if stage.is_file() else []
-            print(f'{mode}/{cwd.name}: returncode={code!r}, '
-                  f'lifecycle={milestones!r}, host_report={report.is_file()}',
+            host_stages = shutdown.read_text(encoding='ascii').splitlines() if shutdown.is_file() else []
+            print(f'{mode}/{cwd.name}: pid={process.pid}, returncode={code!r}, '
+                  f'lifecycle={milestones!r}, host_shutdown={host_stages!r}, host_report={report.is_file()}',
                   file=sys.stderr)
             output = log.read_text(encoding='utf-8', errors='replace')
             print(output or '(无子进程输出)', file=sys.stderr)
             raise
     stages = (cwd / 'lifecycle').read_text(encoding='ascii').splitlines()
     assert stages == ['stop-observed', 'uvicorn-returned', 'dispose-started',
-                      'dispose-finished', 'event-loop-closed'], stages
+                      'dispose-finished', 'event-loop-closed', 'python-atexit'], stages
     assert log.read_bytes().splitlines() == [b'lifespan closed; database disposed'], log.read_bytes()
     with socket.socket() as sock:
         sock.settimeout(2)
         assert sock.connect_ex(('127.0.0.1', port)) != 0, '退出后仍在监听'
     if mode != 'oracle':
+        host_stages = shutdown.read_text(encoding='ascii').splitlines()
+        assert host_stages == ['host-drained', 'gil-acquired', 'module-collection-returned',
+                               'gil-released', 'native-stop-entered', 'native-stop-returned',
+                               'host-cleared', 'host-report-returned'], host_stages
         root = temp if mode == 'onefile' else command[0].parent / 'internal'
         host = inspect_host_report(report, root)
         for name in ('uvicorn', 'h11', 'fastapi', 'aiosqlite', 'sqlalchemy', 'pydantic_core._pydantic_core'):

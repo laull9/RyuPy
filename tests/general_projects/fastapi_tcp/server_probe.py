@@ -1,5 +1,6 @@
 """在临时项目内启动上游 FastAPI；仅测试进程通过私有工作目录协作退出。"""
 import asyncio
+import atexit
 from pathlib import Path
 import sys
 
@@ -84,6 +85,7 @@ async def serve():
         mark('dispose-finished')
 
 
+atexit.register(mark, 'python-atexit')
 asyncio.run(serve())
 mark('event-loop-closed')
 print('lifespan closed; database disposed', flush=True)

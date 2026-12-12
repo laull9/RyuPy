@@ -220,6 +220,8 @@ public sealed partial class CPythonHost : IDisposable, IPyModuleProvider, IPyFor
             // Wait释放gate；现存外部调用和回调可以完成并通知。
             while (active != 0) Monitor.Wait(gate);
         }
+        string? shutdownTrace = Environment.GetEnvironmentVariable("RYUPY_CPYTHON_SHUTDOWN_TRACE");
+        TraceShutdown(shutdownTrace, "host-drained");
         Exception? observationError = null;
         try
         {
@@ -235,16 +237,24 @@ public sealed partial class CPythonHost : IDisposable, IPyModuleProvider, IPyFor
         try
         {
             using Lease lease = Enter();
+            TraceShutdown(shutdownTrace, "gil-acquired");
             if (executionAuditEnabled) Native.rp_execution_audit_phase(2);
             try { CaptureModulePaths(); } catch (Exception error) { observationError = error; }
+            TraceShutdown(shutdownTrace, "module-collection-returned");
             ReleaseClassBridgeResources();
             Drain(); lock (gate) liveHandlesAtShutdown = handles.Count;
             // 活代理可能被atexit回调再次使用，保留其owned引用与身份缓存到Finalize结束。
         }
         catch (Exception error) { observationError ??= error; }
+        TraceShutdown(shutdownTrace, "gil-released");
         lock (gate) state = 4;
+        TraceShutdown(shutdownTrace, "native-stop-entered");
         int result;
-        try { result = Native.rp_stop(); }
+        try
+        {
+            result = Native.rp_stop();
+            TraceShutdown(shutdownTrace, "native-stop-returned");
+        }
         finally
         {
             // Finalize期间的C代理析构/atexit仍可访问Roots；完成后才清除托管根并恢复进程Tcl/Tk环境。
@@ -252,7 +262,9 @@ public sealed partial class CPythonHost : IDisposable, IPyModuleProvider, IPyFor
             Roots.Clear(); imported.Clear(); objects.Clear(); transfers.Clear(); transferIndex.Clear(); lock (gate) { state = 3; handles.Clear(); } Instance = null;
             tclTkEnvironment?.TryRestore();
         }
+        TraceShutdown(shutdownTrace, "host-cleared");
         WriteReport();
+        TraceShutdown(shutdownTrace, "host-report-returned");
         if (observationError is not null) throw new InvalidOperationException("CPython关闭观测失败", observationError);
         if (result != 0) throw new InvalidOperationException("CPython关闭时标准流刷新失败");
     }
