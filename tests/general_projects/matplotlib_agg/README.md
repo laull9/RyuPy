@@ -50,3 +50,14 @@ macOS 初次 stock CI 的解释器对照通过，但原打包器把 Pillow 自�
 消费端的 LC_LOAD_DYLIB 和库自身的 LC_ID_DYLIB 都声明兼容版本 7.0.0。
 现在按 [dyld 的兼容字段](https://github.com/opensource-apple/dyld/blob/master/src/ImageLoaderMachO.cpp#L1101-L1125)
 检查同名的实际 ABI，保留低兼容版本、名称和架构拒绝；独立审计同样检查该字段。
+
+## Windows x64 验收边界
+
+实验矩阵的 Windows Server 2022 臂使用 CPython 3.12.13（PBS 20260807）和相同上游脚本。
+在 VS 2022 x64 开发者终端中使用 `Scripts/python.exe`、`target/release/ryupy.exe`，
+其余驱动参数不变。只验证 Agg，不启动 Tk 或其他 GUI；完成与否以该臂实际结果为准。
+
+- 通过已有的签名验证工具从 VS 2022 Redist 声明 MSVCP140.dll，校验随包副本及 NumPy
+  OpenBLAS 的搜索目录。系统 PSAPI.dll 只按完整名称匹配，禁止随包附带同名副本。
+- Windows 目录的只读属性不能禁止创建文件。驱动对私有副本临时设置当前用户的写入拒绝，
+  先反证新建文件与追加现有文件都失败，再执行对照或产品，最后恢复权限再清理。

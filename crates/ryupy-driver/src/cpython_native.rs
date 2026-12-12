@@ -278,6 +278,28 @@ mod tests {
     }
 
     #[test]
+    fn windows_psapi_only_allows_system_basename() {
+        let deps = PlatformKind::WindowsX64.system_dependencies();
+        assert!(platform_relocate::windows_system_import("PsApi.DLL", deps));
+        for name in [
+            "PSAPI-helper.dll",
+            "PSAPI.dll.bak",
+            r"vendor\PSAPI.dll",
+            "C:/Windows/System32/PSAPI.dll",
+        ] {
+            assert!(
+                !platform_relocate::windows_system_import(name, deps),
+                "{name}"
+            );
+        }
+        // 以同名 shim 作为载荷输入，必须在尝试加载或读取 PE 前拒绝。
+        let error =
+            platform_relocate::relocate_windows(Path::new("absent-psapi-input"), "pSaPi.DLL", deps)
+                .unwrap_err();
+        assert!(error.to_string().contains("PSAPI.dll 不允许随包同名副本"));
+    }
+
+    #[test]
     fn test_all_platforms_metadata() {
         for rid_str in ["osx-arm64", "linux-x64", "win-x64"] {
             let p = PlatformKind::from_rid(rid_str).unwrap();

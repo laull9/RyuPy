@@ -388,6 +388,14 @@ pub(super) fn relocate_windows(output: &Path, shim_name: &str, system_deps: &[&s
     collect_images(&output.join("python"), &mut all)?;
     all.push(output.join(shim_name));
 
+    let named = |path: &Path, name: &str| {
+        path.file_name()
+            .is_some_and(|file| file.eq_ignore_ascii_case(std::ffi::OsStr::new(name)))
+    };
+    ensure!(
+        !all.iter().any(|path| named(path, "PSAPI.dll")),
+        "Windows 系统 PSAPI.dll 不允许随包同名副本"
+    );
     for image in &all {
         super::platform_abi::check_architecture(image, super::rid()?)?;
         let imported = read_pe_imports(image)
@@ -396,16 +404,9 @@ pub(super) fn relocate_windows(output: &Path, shim_name: &str, system_deps: &[&s
             if windows_system_import(&dep, system_deps) {
                 continue;
             }
-            let matches: Vec<_> = all
-                .iter()
-                .filter(|c| {
-                    c.file_name()
-                        .and_then(|f| f.to_str())
-                        .is_some_and(|name| name.eq_ignore_ascii_case(&dep))
-                })
-                .collect();
+            let matches = all.iter().filter(|path| named(path, &dep)).count();
             ensure!(
-                matches.len() == 1,
+                matches == 1,
                 "Windows CPython 原生依赖未封闭：{} 依赖 {}，但不在系统白名单或随包分发中",
                 image.display(),
                 dep

@@ -10,6 +10,10 @@ on:
       - crates/ryupy-driver/src/cpython_dependencies.py
       - crates/ryupy-driver/src/cpython_macho*.rs
       - tests/cpython/macho_audit.py
+      - crates/ryupy-driver/src/cpython_platform*.rs
+      - crates/ryupy-driver/src/cpython_native.rs
+      - tests/general_projects/duckdb_report/prepare_msvc.ps1
+      - tests/general_projects/duckdb_report/run.py
 permissions:
   contents: read
 
@@ -34,6 +38,10 @@ jobs:
             arch: arm64
             version: '3.12.13'
             build: '20260807'
+          - os: windows-2022
+            arch: AMD64
+            version: '3.12.13'
+            build: '20260807'
     env:
       RUSTUP_TOOLCHAIN: '1.99.1'
       MSBUILDDISABLENODEREUSE: '1'
@@ -43,6 +51,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: 缩短 Windows 构建路径
+        if: runner.os == 'Windows'
+        run: |
+          "CARGO_HOME=D:\c" >> $env:GITHUB_ENV
+          git config --global core.longpaths true
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
         with:
           toolchain: '1.99.1'
@@ -54,6 +71,7 @@ jobs:
           version: '0.13.4'
           enable-cache: false
       - name: 固定解释器、wheel 与上游原文件
+        if: runner.os != 'Windows'
         run: |
           test "$(uname -m)" = "${{ matrix.arch }}"
           if [ "${{ runner.os }}" = Linux ]; then
@@ -71,12 +89,51 @@ jobs:
           curl -fsSL --retry 3 --retry-all-errors https://raw.githubusercontent.com/matplotlib/matplotlib/v3.9.4/galleries/examples/showcase/stock_prices.py -o "$RUNNER_TEMP/stock_prices.py"
           echo "37d88e29b418ae2854d0682c0ab1e4297018cd0c8e35755b9d850e4211d07d63  $RUNNER_TEMP/stock_prices.py" | shasum -a 256 -c -
       - name: 准备官方 PBS 缓存
+        if: runner.os != 'Windows'
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
           "$RUNNER_TEMP/mpl/bin/python" -IBS -X utf8 tests/cpython/ci_prepare_portable.py
           --version "${{ matrix.version }}" --build "${{ matrix.build }}"
       - name: 编译 CLI，验证目录和单文件只读搬迁
+        if: runner.os != 'Windows'
         run: |
           cargo build --locked --release -p ryupy-cli
           uv run --no-project --managed-python --python 3.12.13 python -IB             tests/general_projects/matplotlib_agg/run.py --python "$RUNNER_TEMP/mpl/bin/python"             --gallery "$RUNNER_TEMP/stock_prices.py" --ryupy target/release/ryupy
+      - name: Windows x64 固定解释器、wheel 与上游原文件
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw '需要 Windows x64 runner' }
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$env:RUNNER_TEMP"
+          uv venv --managed-python --python "${{ matrix.version }}" "$env:RUNNER_TEMP/mpl"
+          $p = "$env:RUNNER_TEMP/mpl/Scripts/python.exe"
+          uv pip install --only-binary=:all: --python "$p" -r tests/general_projects/matplotlib_agg/requirements.txt
+          & $p -B -X utf8 tests/cpython/dependencies/test_manual_pages.py
+          curl.exe -fsSL --retry 3 --retry-all-errors https://raw.githubusercontent.com/matplotlib/matplotlib/v3.9.4/galleries/examples/showcase/stock_prices.py -o "$env:RUNNER_TEMP/stock_prices.py"
+      - name: Windows 预热官方 PBS 缓存
+        if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          & "$env:RUNNER_TEMP/mpl/Scripts/python.exe" -IBS -X utf8 tests/cpython/ci_prepare_portable.py
+          --version "${{ matrix.version }}" --build "${{ matrix.build }}"
+      - name: Windows 编译 CLI 与 PSAPI 精确名称检查
+        if: runner.os == 'Windows'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked --release -p ryupy-driver --lib -- windows_psapi
+          cargo build --locked --release -p ryupy-cli
+      - name: Windows x64 目录及单文件 NativeAOT 只读搬迁
+        if: runner.os == 'Windows'
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        run: >-
+          uv run --no-project --managed-python --python 3.12.13 python -IB -X utf8
+          tests/general_projects/matplotlib_agg/run.py --python "$env:RUNNER_TEMP/mpl/Scripts/python.exe"
+          --gallery "$env:RUNNER_TEMP/stock_prices.py" --ryupy target/release/ryupy.exe
+          --mode standalone --mode onefile

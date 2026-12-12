@@ -7,7 +7,9 @@ import json
 import os
 from pathlib import Path
 from agg_stderr import matching_stderr
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -18,6 +20,11 @@ from support import (ROOT, built_product, check_generated_entry, checked, enviro
                      execute, inspect_host_report, provider_data, rid)
 sys.path.insert(0, str(ROOT / 'tests/aot'))
 from manifest_verify import image_header
+
+if sys.platform == 'win32':
+    # 复用既有 VS 2022 签名校验、声明与清单门；不从 PATH 或系统目录复制 CRT。
+    sys.path.insert(0, str(HERE.parent))
+    from duckdb_report.run import check_msvc, prepare_msvc
 
 # 只校验下载的外部可执行测试输入身份；不改变产品的普通文件清单策略。
 GALLERY_SHA256 = '37d88e29b418ae2854d0682c0ab1e4297018cd0c8e35755b9d850e4211d07d63'
@@ -56,8 +63,34 @@ with Image.open('chart.png') as image:
 
 
 @contextmanager
+def windows_readonly(root):
+    """Windows chmod 不能禁止目录中新建文件；只对私有副本临时拒绝当前 SID 写入。"""
+    tools = Path(os.environ['SystemRoot']) / 'System32'
+    identity = subprocess.check_output([tools / 'whoami.exe', '/user', '/fo', 'csv', '/nh'], timeout=30)
+    sid = '*' + re.search(rb'S-1-\d+(?:-\d+)+', identity).group().decode('ascii')
+    acl = [tools / 'icacls.exe', root]
+    existing = next(p for p in root.rglob('*') if p.is_file() and p.resolve() == p)
+    try:
+        subprocess.run([*acl, '/deny', sid + ':(OI)(CI)(WD,AD)'], check=True, timeout=120)
+        # 不能因 Windows runner 权限过高而把一次可写运行算成只读验收。
+        for target, operation in ((root / 'must-not-create', 'xb'), (existing, 'ab')):
+            try:
+                with target.open(operation):
+                    raise AssertionError(('Windows 仍可写入', target))
+            except PermissionError:
+                pass
+        yield
+    finally:
+        subprocess.run([*acl, '/remove:d', sid], check=True, timeout=120)
+
+
+@contextmanager
 def readonly(root):
     """只改测试自己复制的目录，绝不跟随符号链接修改源 venv 或宿主解释器。"""
+    if sys.platform == 'win32':
+        with windows_readonly(root):
+            yield
+        return
     modes = {}
     try:
         for path in [root, *root.rglob('*')]:
@@ -75,6 +108,8 @@ def build(cli, mode, work, inputs, env, version, site, pins):
     """用户入口：自动环境，单文件用默认模式，仅复制真正交付给用户的目录或入口。"""
     output = work / ('build-' + mode)
     options = [] if mode == 'onefile' else ['--mode', mode]
+    if sys.platform == 'win32':
+        options.extend(['--bundle-data', inputs / 'vc-bundle.json'])
     built = checked(execute([cli, inputs / 'app.py', *options, '-o', output], cwd=work,
                             env=dict(env, VIRTUAL_ENV=str(inputs / 'venv')), timeout=900), mode)
     data = provider_data(output, 'app', mode)
@@ -82,6 +117,15 @@ def build(cli, mode, work, inputs, env, version, site, pins):
     assert (report['rid'], report['python_version']) == (rid(), version)
     assert report['execution'] == 'ryupy_compiled_entry' and not report['delegated_local_modules']
     owners = {r['name']: r for r in report['dependency_collection']['distributions']}
+    if sys.platform == 'win32':
+        check_msvc(inputs, data, report)
+        config = json.loads((data / 'ryupy-cpython.json').read_text(encoding='utf-8'))
+        # NumPy 自带独立 OpenBLAS；只有随包 DLL 登记在实际搜索路径中才算闭包。
+        libs = Path('python') / site / 'numpy.libs'
+        assert libs in map(Path, config['native_search_paths'])
+        blas, = (data / libs).glob('libopenblas*.dll')
+        assert blas.is_file() and 'numpy.libs/' + blas.name in owners['numpy']['files']
+        assert not list(data.rglob('PSAPI.dll'))
     assert {name: row['version'] for name, row in owners.items()} == pins
     manual = '../' * len(site.parts) + 'share/man/man1/ttx.1'
     assert owners['fonttools']['manual_pages'] == [manual]
@@ -178,7 +222,11 @@ def main():
         parser.error('--gallery 必须是 Matplotlib v3.9.4 上游原版 stock_prices.py，SHA256 不符')
     python = args.python.absolute()
     source = python.parent.parent
-    assert (source / 'pyvenv.cfg').is_file() and os.name == 'posix'
+    assert (source / 'pyvenv.cfg').is_file()
+    if sys.platform == 'win32':
+        assert rid() == 'win-x64', rid()
+        if args.ryupy:
+            image_header(args.ryupy, rid())
     env = {k: v for k, v in environment().items()
            if not k.startswith(('MPL', 'VIRTUAL_ENV', 'CONDA', 'MATPLOTLIB', 'DISPLAY'))}
     env.update(OPENBLAS_NUM_THREADS='1')
@@ -196,9 +244,13 @@ def main():
                                    cwd=work, env=env), '固定解释器和轮子版本')
         version, pins = json.loads(identify.stdout)
         assert version in ('3.9.25', '3.12.13'), version
-        site = Path('lib/python' + version.rsplit('.', 1)[0] + '/site-packages')
+        if sys.platform == 'win32':
+            assert version == '3.12.13'
+            site = Path('Lib/site-packages')
+        else:
+            site = Path('lib/python' + version.rsplit('.', 1)[0] + '/site-packages')
         assert (venv / site).resolve() == venv / site
-        command = [private, '-B', inputs / 'app.py']
+        command = [private, '-B', '-X', 'utf8', inputs / 'app.py']
         with readonly(venv / site):
             oracle = [positive(command, work / f'oracle-{caller}', env, caller, 'oracle', venv / site, python)
                       for caller in (False, True)]
@@ -206,6 +258,8 @@ def main():
         print(version, 'CPython：上游 10 条时序，默认/调用方 rc 与四种缺资源反证通过', flush=True)
         if args.oracle_only:
             return
+        if sys.platform == 'win32':
+            prepare_msvc(inputs, env)
         products = {mode: build(args.ryupy.absolute(), mode, work, inputs, env, version, site, pins)
                     for mode in dict.fromkeys(args.mode or ['standalone', 'onefile'])}
         shutil.rmtree(inputs)

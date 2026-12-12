@@ -288,6 +288,8 @@ impl PlatformKind {
                 "IPHLPAPI.dll",
                 "NETAPI32.dll",
                 "PROPSYS.dll",
+                // Windows 进程状态 API；若随包出现同名副本则拒绝，不能由应用目录替代。
+                "PSAPI.dll",
                 "RPCRT4.dll",
                 "USERENV.dll",
                 "VERSION.dll",
