@@ -119,3 +119,30 @@ fn actual_graph_boundary_cannot_be_overridden_by_standalone_intent() {
         trace_product::Request::Legacy
     );
 }
+
+#[test]
+fn exit_stack_stays_outside_trace_v1_before_emission() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/trace_exit_stack.py");
+    for aot in [false, true] {
+        let mut auto = Session {
+            trace_entry: TraceEntry::StandaloneMain,
+            ..Default::default()
+        };
+        let (program, _, _) = compile_linked(&mut auto, &path, &[], aot, None).unwrap();
+        assert_eq!(
+            ryupy_mir::generator_product::validate_emission(&program),
+            Ok(None)
+        );
+        assert!(!auto.diagnostics.has_errors());
+
+        let mut required = Session {
+            trace_product_v1: true,
+            ..Default::default()
+        };
+        assert!(compile_linked(&mut required, &path, &[], aot, None).is_err());
+        let diagnostic = required.render_diagnostics(false);
+        assert!(diagnostic.contains("E0310"), "{diagnostic}");
+        assert!(diagnostic.contains("导入"), "{diagnostic}");
+    }
+}

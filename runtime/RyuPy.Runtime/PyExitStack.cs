@@ -14,8 +14,8 @@ internal sealed class PyExitStack : PyNativeObject
     {
         if (args.Length != 0 || names.Length != 0)
             throw new PyTypeError("ExitStack() takes no arguments");
-        if (PyTraceProduct.Enabled)
-            throw new PyNotImplementedError("ExitStack does not support experimental trace V1");
+        // trace V1 只接受闭合能力域；contextlib 导入已在 trace_domain_transfer 拒绝。
+        // 此处是 Legacy 回调退栈，不引入访问 V1 owner 的新桥。
         return new PyExitStack();
     }
 

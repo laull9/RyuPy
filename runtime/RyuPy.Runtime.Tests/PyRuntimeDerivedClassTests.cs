@@ -35,7 +35,8 @@ public class PyRuntimeDerivedClassTests
             PyTraceback.PushFrameWithOrigin("same.py", "<module>", retry);
             Assert.Throws<PyNotImplementedError>(() => PyAbc.GuardNativeSequenceBases(child, [parent]));
         }
-        finally { PyTraceback.PopTo(depth); }
+        finally { PyTraceback.PopTo(depth + 1); }
+        Assert.Equal(depth, PyTraceback.CaptureDepth());
     }
     [Fact]
     public void DynamicMiDescendantKeepsC3AndFrozenBaseIdentity()
