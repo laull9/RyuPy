@@ -109,7 +109,10 @@ def live(command, mode, cwd, env, db, records):
         assert sock.connect_ex(('127.0.0.1', port)) != 0, '退出后仍在监听'
     if mode != 'oracle':
         host_stages = shutdown.read_text(encoding='ascii').splitlines()
-        assert host_stages == ['host-drained', 'gil-acquired', 'module-collection-returned',
+        assert host_stages == ['entry-native-entered', 'entry-eval-returned', 'entry-python-refs-released',
+                               'entry-native-returned', 'entry-module-returned',
+                               'finish-entered', 'finish-exit-returned', 'stop-entered',
+                               'host-drained', 'gil-acquired', 'module-collection-returned',
                                'gil-released', 'native-stop-entered', 'native-stop-returned',
                                'host-cleared', 'host-report-returned'], host_stages
         root = temp if mode == 'onefile' else command[0].parent / 'internal'

@@ -12,7 +12,14 @@ public sealed partial class CPythonHost
         {
             entryStarted = true;
             string source = File.ReadAllText(entryScript);
-            if (Native.rp_run_entry(entryScript, source) != 0) ThrowError();
+            string? trace = Environment.GetEnvironmentVariable("RYUPY_CPYTHON_SHUTDOWN_TRACE");
+            TraceShutdown(trace, "entry-native-entered");
+            int result = Native.rp_run_entry(entryScript, source);
+            TraceShutdown(trace, "entry-native-returned");
+            if (result != 0) ThrowError();
+            PyModule main = ModuleFromOwned(Check(Native.rp_op(1, s: name)), name);
+            TraceShutdown(trace, "entry-module-returned");
+            return main;
         }
         return ModuleFromOwned(Check(Native.rp_op(1, s: name)), name);
     });

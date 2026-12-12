@@ -60,10 +60,17 @@ public static class Bootstrap
     public static int Finish(int code)
     {
         int result = code;
-        try { result = Builtins.FinishExit(code); }
+        string? trace = Environment.GetEnvironmentVariable("RYUPY_CPYTHON_SHUTDOWN_TRACE");
+        CPythonHost.TraceShutdown(trace, "finish-entered");
+        try
+        {
+            result = Builtins.FinishExit(code);
+            CPythonHost.TraceShutdown(trace, "finish-exit-returned");
+        }
         catch (Exception error) { Console.Error.WriteLine("RyuPy退出失败：" + error.Message); if (result == 0) result = 1; }
         finally
         {
+            CPythonHost.TraceShutdown(trace, "stop-entered");
             try { Stop(); Builtins.Flush(); }
             catch (Exception error) { Console.Error.WriteLine("CPython关闭失败：" + error.Message); if (result == 0) result = 1; }
         }

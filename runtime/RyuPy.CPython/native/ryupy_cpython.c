@@ -230,6 +230,7 @@ static PyType_Spec managed_spec = {"ryupy.ManagedObject", sizeof(Managed), 0, Py
 #include "managed_coroutine.h"
 #include "dict_snapshot.h"
 #include "command_signals.h"
+#include "command_trace.h"
 
 static int fail_status(PyStatus status) {
     if (!PyStatus_Exception(status)) return 0;
@@ -577,9 +578,11 @@ API int rp_run_entry(const char *path, const char *source) {
     Py_DECREF(filename);
     if (!code) return -1;
     PyObject *result = PyEval_EvalCode(code, globals, globals);
+    rp_trace_command_stage("entry-eval-returned");
     Py_DECREF(code);
     if (!result) return -1;
     Py_DECREF(result);
+    rp_trace_command_stage("entry-python-refs-released");
     return 0;
 }
 /* 跨域类继承支持原语：类型判定、继承查询、容器成员测试、dir() 与借用类型指针。 */

@@ -10,7 +10,7 @@ public sealed partial class CPythonHost
     private int liveHandlesAtShutdown;
 
     // 仅显式启用时落盘；崩溃前最后一个阶段可见，写入失败不改变宿主语义。
-    private static void TraceShutdown(string? path, string stage)
+    internal static void TraceShutdown(string? path, string stage)
     {
         if (string.IsNullOrEmpty(path)) return;
         try { File.AppendAllText(path, stage + "\n"); }
