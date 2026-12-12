@@ -46,7 +46,6 @@ pub(crate) fn unsupported_builtin(name: &str) -> bool {
             | "dir"
             | "eval"
             | "exec"
-            | "filter"
             | "globals"
             | "help"
             | "license"

@@ -392,6 +392,7 @@ pub fn resolve_builtin(name: &str) -> Option<Builtin> {
         "range" => Builtin::Dynamic("range"),
         "enumerate" => Builtin::Dynamic("enumerate"),
         "zip" => Builtin::Dynamic("zip"),
+        "filter" => Builtin::Dynamic("filter"),
         "map" => Builtin::Dynamic("map"),
         "exit" => Builtin::Dynamic("exit"),
         "quit" => Builtin::Dynamic("quit"),

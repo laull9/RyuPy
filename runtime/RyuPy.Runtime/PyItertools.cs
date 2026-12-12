@@ -69,6 +69,21 @@ public static class PyItertools
 /// <summary>原生惰性迭代器共享 Python 入口；Current 与耗尽状态分离。</summary>
 public abstract class PyToolIterator : PyNativeObject, IPyIterator
 {
+    // 显式 next 保留原始 StopIteration.value；不能用仅返回 bool 的循环协议替代。
+    internal static object? ReadItem(IPyIterator iterator)
+    {
+        if (iterator is PyGenerator generator) return generator.Next(null, false);
+        if (iterator is PyFilter filter) return filter.Next();
+        if (iterator is PyMap map) return map.Next();
+        if (iterator is PyStarMap starMap) return starMap.Next();
+        if (iterator is PyInstanceIterator user)
+        {
+            if (PyObject.TryMethod(user.Instance, "__next__", [], out object? value)) return value;
+            throw new PyTypeError("object is not an iterator");
+        }
+        return iterator.MoveNext() ? iterator.Current() : throw new PyStopIteration();
+    }
+
     /// <inheritdoc />
     public override object? GetAttr(string name) => name switch
     {

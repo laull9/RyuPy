@@ -30,26 +30,13 @@ internal sealed class PyStarMap : PyToolIterator
     {
         try
         {
-            object? row = ReadNext(source);
+            object? row = ReadItem(source);
             // 每轮独立数组，用户解包或 callable 重入不覆盖外层实参。
             object?[] arguments = PyOps.ToSequence(row);
             current = PyOps.CallValue(function, arguments, [], []);
             return current;
         }
         catch (PyStopIteration) when (hasFallback) { return fallback; }
-    }
-
-    private static object? ReadNext(IPyIterator iterator)
-    {
-        if (iterator is PyGenerator generator) return generator.Next(null, false);
-        if (iterator is PyMap map) return map.Next();
-        if (iterator is PyStarMap starMap) return starMap.Next();
-        if (iterator is PyInstanceIterator user)
-        {
-            if (PyObject.TryMethod(user.Instance, "__next__", [], out object? value)) return value;
-            throw new PyTypeError("object is not an iterator");
-        }
-        return iterator.MoveNext() ? iterator.Current() : throw new PyStopIteration();
     }
 
     public override bool MoveNext()

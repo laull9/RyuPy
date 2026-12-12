@@ -53,6 +53,7 @@ public static partial class PyOps
         "reversed" => BuiltinReversed(args, kwNames),
         "enumerate" => BuiltinEnumerate(args, kwNames, kwValues),
         "zip" => BuiltinZip(args, kwNames),
+        "filter" => PyFilter.Create(args, kwNames, kwValues),
         "map" => PyMap.Create(args, kwNames, kwValues),
         "memoryview" => PyMemoryView.Create(args, kwNames, kwValues),
         "Ellipsis" => throw new PyTypeError("'ellipsis' object is not callable"),
@@ -475,6 +476,8 @@ public static partial class PyOps
             return coroutine.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
         if (args[0] is PyGenerator generator)
             return generator.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
+        if (args[0] is PyFilter filter)
+            return filter.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
         if (args[0] is PyMap map)
             return map.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
         if (args[0] is PyStarMap starMap)
