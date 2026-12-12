@@ -24,10 +24,14 @@ def check(cli, work, case, lines):
     env.update(NO_COLOR="1", LC_ALL="C.UTF-8")
     oracle_env = env
     oracle_flags = "-IBS"
-    if case == "m3_12_named_module":
+    extras = {
+        "m3_12_named_module": ("__init__.py", "named_state.py", "named_values.py"),
+        "m3_12_class_rebinding": ("__init__.py", "rebound_class_slot.py"),
+    }
+    if case in extras:
         fixture = TESTS / "e2e/phase3/fixtures"
         (inputs / "fixtures").mkdir()
-        for name in ("__init__.py", "named_state.py", "named_values.py"):
+        for name in extras[case]:
             shutil.copyfile(fixture / name, inputs / "fixtures" / name)
         oracle_env = dict(env, PYTHONPATH=str(inputs))
         oracle_flags = "-BPS"
@@ -74,5 +78,6 @@ if __name__ == "__main__":
                             ("io_read1", 19),
                             ("m3_12_named_eager", 13),
                             ("m3_12_named_module", 15),
-                            ("m3_12_named_genexpr", 15)):
+                            ("m3_12_named_genexpr", 15),
+                            ("m3_12_class_rebinding", 13)):
             check(cli, Path(temp) / case, case, lines)

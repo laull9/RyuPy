@@ -1,4 +1,4 @@
-//! 定义预登记前统一公开动态槽：保留装饰/运行时类路径，只扩模块函数名碰撞。
+//! 定义预登记前统一公开动态槽：保留装饰/运行时类路径，区分可重绑的公开名字与内部定义身份。
 //! FuncId/ClassId是内部身份；公开名称只有源码定义成功后才写入对应模块槽。
 
 use la_arena::Arena;
@@ -96,6 +96,21 @@ pub(crate) fn register(
             ensure_slot(name, def.range(), vars, slots);
         }
     }
+    // 基类/MI 探测完成后才登记普通根类的赋值碰撞，不改变基类族的准入。
+    if !class_names.is_empty()
+        && !globals.instance_globals
+        && !globals.provider_namespace
+        && !globals.foreign_class_construction
+    {
+        for name in rebound_roots(&parsed.module.body) {
+            if !globals.deleted_names.contains(&name)
+                && let Some(&slot) = slots.get(&name)
+            {
+                globals.dynamic_names.insert(name);
+                vars[slot].is_global = true;
+            }
+        }
+    }
     // 删除class名称同样必须公开真实槽；内部ClassId仅保留编译器身份。
     // 放在原准入登记之后，区分旧已支持的装饰类与仅因删除扩出的绑定。
     for stmt in &definitions {
@@ -131,4 +146,40 @@ fn ensure_slot(
     });
     // 既有赋值/for槽也必须装箱，不能依第一次整数写入把未来函数对象槽推成I64。
     vars[binding].is_global = true;
+}
+
+// 仅模块直属、唯一、无基且未装饰的普通类与同作用域赋值。不能因为同名导入、
+// 函数局部遮蔽或重复定义而把其它类静默纳入已允许重定义的装饰类协议。
+fn rebound_roots(body: &[ast::Stmt]) -> Vec<Name> {
+    let assigned: FxHashSet<_> = crate::scope::collect_assigned_names(body)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    let mut unique = FxHashSet::default();
+    let mut repeated = FxHashSet::default();
+    for name in crate::closures_find::collect_def_names(body) {
+        if !unique.insert(name.clone()) {
+            repeated.insert(name);
+        }
+    }
+    body.iter()
+        .filter_map(|stmt| {
+            let ast::Stmt::ClassDef(class) = stmt else {
+                return None;
+            };
+            let name = Name::from(class.name.as_str());
+            (assigned.contains(&name)
+                && !repeated.contains(&name)
+                && class.decorator_list.is_empty()
+                && class.type_params.is_none()
+                && class
+                    .arguments
+                    .as_ref()
+                    .is_none_or(|args| args.args.is_empty() && args.keywords.is_empty())
+                && !name.as_str().starts_with("__")
+                && crate::scope::resolve_builtin(name.as_str()).is_none()
+                && !crate::unresolved_globals::unsupported_builtin(name.as_str()))
+            .then_some(name)
+        })
+        .collect()
 }

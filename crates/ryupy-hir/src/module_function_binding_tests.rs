@@ -192,3 +192,65 @@ fn module_function_binding_preserves_clean_helpers_and_class_admission() {
             .all(|(_, class)| class.decorated_binding.is_some())
     );
 }
+
+#[test]
+fn ordinary_class_assignment_uses_one_public_slot_without_erasing_the_internal_class() {
+    let module = lower(
+        "class Root:\n    pass\nclass Fresh:\n    pass\ndef read(): return Root\nold = Root\nRoot = Fresh\nprint(Root, Fresh)\n",
+    );
+    let (root, cls) = module
+        .classes
+        .iter()
+        .find(|(_, c)| c.name.as_str() == "Root")
+        .unwrap();
+    let slot = cls.decorated_binding.unwrap();
+    assert!(module.vars[slot].is_global);
+    assert_eq!(module.vars[slot].name.as_str(), "Root");
+    assert_eq!(
+        module
+            .vars
+            .iter()
+            .filter(|(_, v)| v.name.as_str() == "Root")
+            .count(),
+        1
+    );
+    let mut reads = 0;
+    for (_, f) in module.functions.iter() {
+        for (_, expr) in f.body.exprs.iter() {
+            assert!(!matches!(expr.kind,ExprKind::Class(id) if id==root));
+            reads += usize::from(matches!(expr.kind,ExprKind::ModuleVar(id) if id==slot));
+        }
+    }
+    assert_eq!(reads, 3);
+    let (fresh, cls) = module
+        .classes
+        .iter()
+        .find(|(_, c)| c.name.as_str() == "Fresh")
+        .unwrap();
+    assert!(cls.decorated_binding.is_none());
+    assert!(
+        module.functions[module.main]
+            .body
+            .exprs
+            .iter()
+            .any(|(_, e)| matches!(e.kind,ExprKind::Class(id) if id==fresh))
+    );
+    let local = lower("class C:\n    pass\ndef f():\n    C = 2\n    return C\n");
+    assert!(
+        local
+            .classes
+            .iter()
+            .all(|(_, c)| c.decorated_binding.is_none())
+    );
+    for source in [
+        "class C: pass\nclass C: pass\nC=2\n",
+        "class C: pass\nC=1\ndef C(): pass\n",
+    ] {
+        assert!(
+            lower_result(source)
+                .1
+                .iter()
+                .any(|d| d.code == Some("E0102"))
+        );
+    }
+}
