@@ -32,6 +32,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
         with:
           toolchain: '1.99.1'
+      - name: 独立安装固定 SDK
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/ort-pair-dotnet" >> "$GITHUB_ENV"
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.403'
@@ -60,7 +62,13 @@ jobs:
         run: |
           "$RUNNER_TEMP/ort/bin/python" -IBS -X utf8 tests/cpython/ci_prepare_portable.py --version 3.11.14 --build 20260211
       - name: 同一 Release CLI 与原版轮子，完整和紧凑排版交替配对
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: |
+          set -euo pipefail
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          test "$(dotnet --version)" = 10.0.403
+          (cd "$TMPDIR"; test "$(dotnet --version)" = 10.0.403)
           cargo test --locked --release -p ryupy-cli -p ryupy-driver --lib --bins compact_provider_report
           cargo build --locked --release -p ryupy-cli
           lane=tests/general_projects/onnx_cpu

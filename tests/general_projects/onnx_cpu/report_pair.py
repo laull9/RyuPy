@@ -76,7 +76,7 @@ def audit(data, root, moved, report, stats, build_ns, reference, compact):
         assert '/20260211/cpython-3.11.14+20260211-x86_64-unknown-linux-gnu' in unquote(source[key])
     public = inventory(root)
     manifest = json.loads((data / MANIFEST).read_bytes())
-    assert manifest['toolchain']['sdk_version'] == '10.0.403'
+    assert manifest['toolchain']['sdk_version'] == '10.0.403', manifest['toolchain']
     listed = {a['relative_path']: a['size'] for a in manifest['artifacts']}
     assert len(listed) == len(manifest['artifacts'])
     assert listed == {k: v for k, v in public.items() if k != (data / MANIFEST).relative_to(root).as_posix()}
