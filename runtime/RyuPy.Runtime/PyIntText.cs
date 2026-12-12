@@ -22,6 +22,21 @@ public static class PyIntText
     /// <summary>actual 文本解析共用冷入口，单参数和带 base 构造都记录原调用现场错误帧。</summary>
     public static object Parse(object original, int radix)
     {
+        // 1～18 位纯 ASCII 十进制的上界是 10^18-1，所有中间值都可装进 long。
+        // 只在完整匹配后返回；符号、空白、下划线、Unicode 数字、其他进制和长文本
+        // 交由原解析器处理，保留位数限制、异常原文与调用现场。与 Normalize 一样直接装箱。
+        if (radix == 10 && original is string { Length: > 0 and <= 18 } text)
+        {
+            long value = 0;
+            int i = 0;
+            for (; i < text.Length; i++)
+            {
+                int digit = text[i] - '0';
+                if ((uint)digit > 9) break;
+                value = value * 10 + digit;
+            }
+            if (i == text.Length) return value;
+        }
         try { return ParseCore(original, radix); }
         catch (PyBaseException error) { throw (PyBaseException)PyErrors.PrepareRaise(error); }
     }
