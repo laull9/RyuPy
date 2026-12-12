@@ -68,6 +68,7 @@ public static partial class PyOps
         if (cls.DataclassActive) throw new PyNotImplementedError("reapplying dataclass is not supported yet");
         if (cls.BaseClass is not null || cls.BuiltinBase is not null)
             throw new PyNotImplementedError("runtime dataclass inheritance is not supported yet");
+        string? localName = cls.TakeLocalDataclassOrigin(frozen);
         string[] fields = cls.DataclassFields ?? [];
         PyDict? annotations = null;
         if (cls.Attributes.TryGetValue("__annotations__", out object? annotationObject))
@@ -135,7 +136,7 @@ public static partial class PyOps
             }
             var kinds = new string[parameters.Count];
             Array.Fill(kinds, "pos");
-            var signature = PySignature.Create(cls.Name + ".__init__", parameters.ToArray(), kinds, flags.ToArray());
+            var signature = PySignature.Create((localName ?? cls.Name) + ".__init__", parameters.ToArray(), kinds, flags.ToArray());
             // CPython在生成方法时决定是否包含post-init调用；之后只动态解析已生成的调用。
             bool hasPostInit = cls.TryLookup("__post_init__", out _, out _);
             var generatedInit = new PyFunction("__init__", signature, (self, args, names, values) =>
@@ -197,6 +198,7 @@ public static partial class PyOps
         cls.SetAttr("__dataclass_fields__", fieldMap);
         cls.DataclassActive = true;
         cls.ConstructionLayoutChanged();
+        if (localName is not null) cls.SealLocalDataclass(localName);
         return cls;
     }
 
@@ -235,7 +237,7 @@ public static partial class PyOps
             var parts = new string[fields.Length];
             for (int index = 0; index < fields.Length; index++)
                 parts[index] = fields[index] + "=" + PyRepr.Repr(PyObject.GetAttr(instance, fields[index]));
-            return instance.Class.Name + "(" + string.Join(", ", parts) + ")";
+            return instance.Class.DataclassDisplayName + "(" + string.Join(", ", parts) + ")";
         }
         finally { active.Remove(instance); }
     }

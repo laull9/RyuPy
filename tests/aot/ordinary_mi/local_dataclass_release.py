@@ -1,0 +1,41 @@
+"""普通函数内 dataclass 的原生单文件搬迁差分。"""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+TESTS = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(TESTS))
+from run_projects_onefile import build, relocate
+
+
+def check(cli, work):
+    inputs = work / "inputs"
+    evidence = work / "evidence"
+    inputs.mkdir()
+    evidence.mkdir()
+    entry = inputs / "leaf.py"
+    shutil.copyfile(TESTS / "e2e/phase3/m3_11_local_dataclass.py", entry)
+    env = {key: val for key, val in os.environ.items()
+           if not key.startswith(("RYUPY_", "PYTHON"))}
+    env.update(NO_COLOR="1", LC_ALL="C.UTF-8")
+    cp = subprocess.run([sys.executable, "-IBS", entry], cwd=work,
+                        capture_output=True, timeout=60, env=env)
+    assert cp.returncode == 0 and not cp.stderr and len(cp.stdout.splitlines()) == 11, cp
+    row, exe = build(cli, entry, [], inputs / "build", evidence, env)
+    assert exe is not None, row
+    result, streams = relocate(exe, inputs, evidence)
+    assert result["exit"] == 0 and result["failure"] is None, result
+    assert streams == (cp.stdout, cp.stderr), streams
+    print("普通函数内 dataclass：原生单文件搬迁后与 CPython 一致", flush=True)
+
+
+if __name__ == "__main__":
+    if (not __debug__ or sys.platform != "linux" or len(sys.argv) != 2
+            or sys.implementation.name != "cpython"
+            or ".".join(map(str, sys.version_info[:3])) != (TESTS / "pinned-python.txt").read_text().strip()):
+        raise SystemExit("用启用断言的 Linux 固定 CPython 指定 Release CLI")
+    with tempfile.TemporaryDirectory(prefix="ryupy-local-dataclass-") as temp:
+        check(Path(sys.argv[1]).resolve(strict=True), Path(temp))

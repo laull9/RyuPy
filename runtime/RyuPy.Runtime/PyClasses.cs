@@ -131,6 +131,7 @@ public sealed partial class PyClass
     /// <summary>写入 / 替换类属性。</summary>
     public void SetAttr(string name, object? value)
     {
+        GuardLocalDataclassWrite();
         if (ForeignClass is null && PyForeignClassConstruction.TryGet(this, out IPyForeignClassDefinition definition))
         {
             GuardConstructionSet(name, value);
@@ -166,6 +167,7 @@ public sealed partial class PyClass
     /// <summary>删除类属性；不存在时返回 <c>false</c>。</summary>
     public bool DeleteAttr(string name)
     {
+        GuardLocalDataclassWrite();
         if (ForeignClass is null && PyForeignClassConstruction.TryGet(this, out IPyForeignClassDefinition definition))
         {
             GuardConstructionDelete(name);
@@ -253,7 +255,11 @@ public sealed partial class PyClass
         slot = InstanceSlotCount++;
         _instanceSlots[name] = slot;
         // 新增槽位可能让 `name` 从「类属性」变成「可被实例遮蔽」，方法缓存需要失效。
+        long before = Version;
         Touch();
+        // 仅追加实例存储不改变类字典；绝不能借此重新认证此前失效的版本。
+        if (_localDataclass is { Sealed: true } proof && proof.Version == before)
+            _localDataclass = proof with { Version = Version };
         return slot;
     }
 

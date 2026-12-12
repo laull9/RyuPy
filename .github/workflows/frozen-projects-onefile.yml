@@ -12,6 +12,8 @@ on:
       - tests/aot/ordinary_mi/sequence_abc_release.py
       - tests/aot/ordinary_mi/dict_marker_release.py
       - tests/aot/ordinary_mi/dict_marker_fixtures/**
+      - tests/aot/ordinary_mi/local_dataclass_release.py
+      - tests/e2e/phase3/m3_11_local_dataclass.py
       - runtime/RyuPy.Runtime/PyLexicalClassFactory.cs
       - crates/ryupy-driver/src/ordinary_mi.rs
       - runtime/RyuPy.Runtime/PyAbc.cs
@@ -85,6 +87,10 @@ jobs:
           set -euo pipefail
           p="$RUNNER_TEMP/cp/bin/python"
           "$p" -B tests/aot/ordinary_mi/dict_marker_release.py target/release/ryupy third_party/projects
+      - name: 受限词法 dataclass 独立单文件差分
+        if: ${{ !cancelled() }}
+        run: |
+          "$RUNNER_TEMP/cp/bin/python" -B tests/aot/ordinary_mi/local_dataclass_release.py target/release/ryupy
       - uses: actions/upload-artifact@v4
         if: always()
         with:

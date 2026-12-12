@@ -18,6 +18,8 @@ public static class PyLexicalClassFactory
         { ["__module__"] = module ?? PyNone.Instance, ["__qualname__"] = qualname };
         // 0正文、1终结中、2完成、3失败；所有失败frame都不能重试成另一个类。
         internal byte Phase;
+        // 只记录编译器传入的原始作用域与真实空基类表，不能从可改写的类字典倒推。
+        internal string? LocalOrigin;
     }
 
     // 只有原生词法二基标记类可获得这个私有 frame，不能从公开普通 MI ABI 构造。
@@ -131,7 +133,10 @@ public static class PyLexicalClassFactory
                 if (parent.HasMultipleInheritance) throw Unsupported("MI at lexical definition positions");
                 ValidateAncestors(parent);
             }
-            return CreateFrame(name, parent, module, qualname, initializeMetadata: initializeMetadata);
+            var frame = CreateFrame(name, parent, module, qualname, initializeMetadata: initializeMetadata);
+            if (initializeMetadata && bases.Length == 0 && qualname.EndsWith(".<locals>." + name, StringComparison.Ordinal))
+                frame.LocalOrigin = qualname;
+            return frame;
         }
         catch (PyBaseException error) { throw (PyBaseException)PyErrors.PrepareRaise(error); }
     }
@@ -214,6 +219,7 @@ public static class PyLexicalClassFactory
                 result.FinalizeOrdinaryConstruction();
             }
             result.EnableLexicalFactoryFamily();
+            if (current.LocalOrigin is string origin) result.RememberLocalDataclassOrigin(origin);
             current.Phase = 2;
             return result;
         }
@@ -250,6 +256,8 @@ public static class PyLexicalClassFactory
         try
         {
             if (cls.HasDictC3Layout) { cls.RequireDictReady(); cls.ValidateDictC3Family(); return; }
+            // 只能消费这个已装饰的叶；用作基类仍必须走未放宽的 ValidateAncestors。
+            if (cls.IsSealedLocalDataclass) { ValidateNamespace(cls.Attributes, cls); return; }
             ValidateAncestors(cls);
             if (cls.HasMultipleInheritance) cls.ValidateMiStructuralMetadata();
         }
