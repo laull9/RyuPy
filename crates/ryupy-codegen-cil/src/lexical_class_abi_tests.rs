@@ -22,9 +22,11 @@ fn lexical_class_factory_references_have_exact_clr_signatures() {
             msig! { static object(string, object[]) },
         ),
         (
-            "Prepare",
+            "PrepareLexical",
             msig! { static object(string, string, object, object[]) },
         ),
+        ("Begin", msig! { static object(string, string, object[]) }),
+        ("Abort", msig! { static void(object) }),
         ("Finish", msig! { static object(object) }),
         ("NamespaceContains", msig! { static bool(object, string) }),
         ("NamespaceGet", msig! { static object(object, string) }),
@@ -40,4 +42,9 @@ fn lexical_class_factory_references_have_exact_clr_signatures() {
             "{name}"
         );
     }
+    // The compiled lexical operation must not fall back to the generic public factory.
+    assert!(
+        !res.method_references.iter().any(|method| method.name == "Prepare"),
+        "generic Prepare must not be emitted by the compiled lexical product"
+    );
 }
