@@ -78,7 +78,7 @@ public static partial class PyHash
         PyDictInstance dict => throw PyDictLayout.Own(new PyTypeError($"unhashable type: '{dict.Class.Name}'")),
         PyOrderedDict => throw Unhashable("collections.OrderedDict"),
         PyOrderedDictView odView when odView.Kind != PyDictViewKind.Values => throw Unhashable(odView.TypeName),
-        IPyNativeMapping or PyDeque => throw Unhashable(PyRepr.TypeName(value)),
+        IPyNativeMapping or PyWeakKeyDictionary or PyDeque => throw Unhashable(PyRepr.TypeName(value)),
         PySet => throw Unhashable("set"),
         PyByteArray => throw Unhashable("bytearray"),
         // 普通对象：有 __hash__ 就用它，否则按身份哈希（与 CPython 默认一致）。
@@ -105,7 +105,7 @@ public static partial class PyHash
         value is long or string
         || value?.GetType() == typeof(PyTuple)
         || (value is not (PyList or PyListInstance or PyDict or PyDictInstance or PySet or PyByteArray
-            or IPyNativeMapping or PyDeque or PyOrderedDict)
+            or IPyNativeMapping or PyWeakKeyDictionary or PyDeque or PyOrderedDict)
             && value is not PyOrderedDictView { Kind: not PyDictViewKind.Values }
             && value is not PyDictView { UseLayoutProtocol: true, Kind: not PyDictViewKind.Values });
 

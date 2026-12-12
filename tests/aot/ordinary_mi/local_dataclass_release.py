@@ -50,5 +50,6 @@ if __name__ == "__main__":
                             ("m3_7_stat", 105),
                             ("functools_cached_property", 18),
                             ("m3_11_class_doc_copy", 7),
-                            ("m3_11_class_doc_failure", 8)):
+                            ("m3_11_class_doc_failure", 8),
+                            ("weak_key_dictionary", 26)):
             check(cli, Path(temp) / case, case, lines)

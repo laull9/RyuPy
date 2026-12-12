@@ -110,6 +110,10 @@ public static class PyNativeModules
         PyModules.RegisterNative("collections.abc", PyAbc.CreateAttributes());
         PyModules.Import("collections.abc");
         // 只登记已闭合的真实类型，不提前导入，保留源码同名模块覆盖和普通属性重绑定。
+        PyModules.RegisterNative("weakref", new Dictionary<string, object?>
+        {
+            ["WeakKeyDictionary"] = PyWeakKeyDictionary.Type,
+        });
         PyModules.RegisterNative("types", new Dictionary<string, object?>
         {
             ["MappingProxyType"] = PyMappingProxy.Type,

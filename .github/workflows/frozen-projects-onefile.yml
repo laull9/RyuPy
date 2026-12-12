@@ -23,6 +23,8 @@ on:
       - tests/e2e/stdlib/functools_cached_property.py
       - runtime/RyuPy.Runtime/PyCachedProperty.cs
       - tests/e2e/phase3/m3_11_class_doc_*.py
+      - tests/e2e/phase3/weak_key_dictionary.py
+      - runtime/RyuPy.Runtime/PyWeakKeyDictionary.cs
       - crates/ryupy-hir/src/lexical_class_lower.rs
       - runtime/RyuPy.Runtime/PyLexicalClassFactory.cs
       - crates/ryupy-driver/src/ordinary_mi.rs
