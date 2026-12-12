@@ -21,6 +21,17 @@ for separator, expected in [(42,TypeError),('',ValueError)]:
 assert 'a\ud83db'.split('\ud83d')==['a','b']
 assert '😀x😀'.split('\ud83d')==['😀x😀']
 assert '😀x😀'.split('😀')==['','x','']
+# 省略 maxsplit 与显式 -1 等价；显式 None 则必须走 index 校验。
+assert '  a  b  '.split()==['a','b']
+assert '  a  b  '.split(maxsplit=-1)==['a','b']
+assert 'a=b=c'.split(sep='=')==['a','b','c']
+assert 'a=b=c'.split('=',-1)==['a','b','c']
+assert 'a=b=c'.split('=',0)==['a=b=c']
+assert 'a=b=c'.split('=',1)==['a','b=c']
+for fn in [lambda: 'a=b'.split('=',None), lambda: 'a=b'.split(sep='=',maxsplit=None)]:
+    try: fn()
+    except TypeError: pass
+    else: raise AssertionError()
 assert 'a,,'.split(',')==['a','','']
 assert '  a  b  '.split(None,1)==['a','b  ']
 assert '  a  b  '.split(None,0)==['a  b  ']

@@ -11,7 +11,7 @@ internal static class PyTextSplit
         string text = PyStringLayout.RequireRaw(receiver);
         if (args.Length + names.Length > 2) throw Own(new PyTypeError($"split() takes at most 2 {(args.Length == 0 ? "keyword arguments" : "arguments")} ({args.Length + names.Length} given)"));
         object? separator = args.Length > 0 ? args[0] : PyNone.Instance;
-        object? maximum = args.Length > 1 ? args[1] : -1L;
+        object? maximum = args.Length > 1 ? args[1] : null;
         bool hasSeparator = args.Length > 0, hasMaximum = args.Length > 1;
         for (int i = 0; i < names.Length; i++)
         {
@@ -27,7 +27,7 @@ internal static class PyTextSplit
             }
         }
         // 在用户index回调之前冻结引用；回调重入不得导致实参数组重读。
-        long limit = Index(maximum);
+        long limit = hasMaximum ? Index(maximum) : -1L;
         if (separator is null or PyNone) return Whitespace(text, limit);
         if (!PyStringLayout.TryGet(separator, out string part))
             throw Own(new PyTypeError($"must be str or None, not {PyRepr.TypeName(separator)}"));
