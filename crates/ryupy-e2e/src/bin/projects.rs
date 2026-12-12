@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
 use project_manifest::{Options, Project, read_manifest, search_paths};
-use ryupy_driver::{BuildOptions, HasErrors, Session, dotnet, runtime::workspace_root};
+use ryupy_driver::{BuildOptions, HasErrors, Session, runtime::workspace_root};
 use ryupy_e2e::json_escape;
 
 struct Outcome {
@@ -214,9 +214,11 @@ fn run_project(options: &Options, project: &Project, out: &Path) -> Result<Outco
     if !project.entry.is_file() {
         return Err("入口缺失".to_owned());
     }
+    // 证据目录含同次 CPython 原流。JIT 发布是原子替换，不能把含证据的目录当成应用根。
+    let product = out.join("jit-product");
     let opts = BuildOptions {
         input: project.entry.clone(),
-        out_dir: out.to_path_buf(),
+        out_dir: product.clone(),
         aot: false,
         search_paths: search_paths(&options.store, project)?,
     };
@@ -256,14 +258,11 @@ fn run_project(options: &Options, project: &Project, out: &Path) -> Result<Outco
     let stderr_file = std::fs::File::create(out.join("jit.stderr")).map_err(|e| e.to_string())?;
     let jit_cwd = out.join("jit-cwd");
     std::fs::create_dir(&jit_cwd).map_err(|e| e.to_string())?;
-    let mut command = if let Some(entry) = &artifacts.native_exe {
-        Command::new(entry)
-    } else {
-        let mut command = Command::new(dotnet::dotnet_exe());
-        command.arg(&artifacts.dll);
-        command
-    };
-    let status = command
+    let entry = artifacts.native_exe.ok_or("缺少本轮 JIT 公开入口")?;
+    if entry.parent() != Some(product.as_path()) {
+        return Err("JIT 公开入口不在本轮发布根".into());
+    }
+    let status = Command::new(entry)
         .current_dir(&jit_cwd)
         .stdin(Stdio::null())
         .stdout(stdout_file)

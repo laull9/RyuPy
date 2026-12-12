@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 import tarfile
 import zipfile
 
+from cpython.support import product_layout
 from run_projects_baseline import read_manifest, source_dirs
 
 
@@ -132,6 +133,8 @@ def audit_sources(root, store, rows):
 
 def validate_result(row, project, run_id, directory, oracle, runtime_bytes):
     """不只相信 native 标签：核对运行身份、退出码、完整原 stdout 和本轮产物。"""
+    if not __debug__:
+        raise GateError("门禁布局检查要求启用断言")
     if oracle.get("exit") != 0:
         raise GateError("同次CPython oracle未成功，禁止比较产品")
     identity = {key: project[key] for key in ("id", "pypi", "version", "scope", "deps")}
@@ -146,16 +149,26 @@ def validate_result(row, project, run_id, directory, oracle, runtime_bytes):
     if status == "unsupported":
         if not diagnostics or not (directory / "compile.error.txt").is_file() or row.get("run_exit") is not None:
             raise GateError("编译未支持缺少完整错误证据")
-        if (directory / "jit.stdout").exists():
-            raise GateError("编译失败却混入运行结果")
+        if (directory / "jit.stdout").exists() or (directory / "jit-product").exists():
+            raise GateError("编译失败却混入产物或运行结果")
         return
     if (directory / "compile.error.txt").exists():
         raise GateError("运行标签与编译错误矛盾")
     stem = Path(project["entry"]).stem
-    for artifact in (f"{stem}.dll", f"{stem}.runtimeconfig.json"):
-        if not (directory / artifact).is_file() or not (directory / artifact).stat().st_size:
+    product = directory / "jit-product"
+    try:
+        if product.is_symlink():
+            raise GateError("JIT 发布根不是本轮普通目录")
+        layout = product_layout(product)
+    except (AssertionError, OSError, ValueError) as error:
+        raise GateError(f"本轮 JIT 布局不完整：{error}") from error
+    if layout.kind != "apphost" or layout.entry.name != stem or not layout.entry.stat().st_size:
+        raise GateError("缺少本轮 JIT 公开入口")
+    for artifact in (f"{stem}.dll", f"{stem}.runtimeconfig.json", "RyuPy.Runtime.dll"):
+        path = layout.data / artifact
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
             raise GateError("缺少本轮编译产物")
-    if (directory / "RyuPy.Runtime.dll").read_bytes() != runtime_bytes:
+    if (layout.data / "RyuPy.Runtime.dll").read_bytes() != runtime_bytes:
         raise IdentityError("执行产物的 runtime 与本轮冻结工具不符")
     stdout = (directory / "jit.stdout").read_bytes()
     stderr = (directory / "jit.stderr").read_bytes()

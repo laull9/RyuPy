@@ -97,7 +97,8 @@ python3 -B tests/test_project_gate.py    # 离线框架单测，已进入make ch
 
 默认证据写入 `target/e2e/project-gates/<随机ID>/`，可指定不存在的目录。包含：
 `run.json`（候选HEAD+工作树、工具hash、合同、完成标记）、`sources.json`、`matrix.json`、
-`summary.json`，以及每项目CP/运行器/编译诊断/JIT原流与产物。未完成只有partial或invalid摘要，
+`summary.json`，以及每项目CP/运行器/编译诊断/JIT原流；发布文件在独立的 `jit-product/`，用 canonical
+布局和随包 Runtime 字节核验，不把 CPython 原流放进原子发布根。未完成只有partial或invalid摘要，
 不能把它当有效矩阵；已存在目录一律拒绝，不覆盖或复用旧结果。退出码0只表示所选门通过，
 1表示完整有效矩阵未达所选门，2表示证据/输入/运行器无效。`summary.json`始终分别列出两门结果。
 

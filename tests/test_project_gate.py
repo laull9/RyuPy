@@ -24,6 +24,21 @@ from run_projects_gate import main, run_process
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def write_product(directory, stem, runtime):
+    product = directory / 'jit-product'
+    data = product / 'internal'
+    data.mkdir(parents=True)
+    (product / stem).write_bytes(b'synthetic apphost')
+    (data / '.ryupy-layout.json').write_text(json.dumps({
+        'schema_version': 1, 'kind': 'ryupy-application-layout',
+        'payload_mode': 'canonical-v1', 'entry': stem, 'entry_kind': 'apphost',
+    }))
+    (data / (stem + '.dll')).write_bytes(b'synthetic assembly')
+    (data / (stem + '.runtimeconfig.json')).write_bytes(b'{}')
+    (data / 'RyuPy.Runtime.dll').write_bytes(runtime)
+    return data
+
+
 class ProjectGateTests(unittest.TestCase):
     def test_only_current_oracle_warnings_may_be_omitted(self):
         expected = b'/source.py:4: SyntaxWarning: known\n  x is 1\nbusiness\n'
@@ -111,13 +126,13 @@ class ProjectGateTests(unittest.TestCase):
         directory = root / "native"
         directory.mkdir()
         for name, content in {"compile.diagnostics.txt": b"", "jit.stdout": b"original\r\n",
-                              "jit.stderr": b"", "tomli_sample.dll": b"assembly",
-                              "tomli_sample.runtimeconfig.json": b"{}", "RyuPy.Runtime.dll": b"runtime"}.items():
+                              "jit.stderr": b""}.items():
             (directory / name).write_bytes(content)
+        write_product(directory, "tomli_sample", b"runtime")
         row = {key: project[key] for key in ("id", "pypi", "version", "scope", "deps")}
         row.update(entry=str(root / "tests/projects" / project["entry"]), status="native", failure_kind="",
                    run_exit=0, run_id="fresh", mode="default-jit")
-        return row, project, directory, oracle, (directory / "RyuPy.Runtime.dll").read_bytes()
+        return row, project, directory, oracle, b"runtime"
 
     def test_result_rejects_stale_or_explicit_and_false_native(self):
         changes = ({"run_id": "old"}, {"mode": "explicit-jit"}, {"mode": "aot"}, {"id": "six"},
@@ -132,14 +147,17 @@ class ProjectGateTests(unittest.TestCase):
                     validate_result(row, project, "fresh", directory, golden, sha)
 
     def test_original_bytes_and_complete_artifacts_are_required(self):
-        changes = ("jit.stdout", "jit.stderr", "compile.diagnostics.txt", "tomli_sample.dll", "tomli_sample.runtimeconfig.json")
+        changes = ("jit.stdout", "jit.stderr", "compile.diagnostics.txt", "jit-product/tomli_sample",
+                   "jit-product/internal/.ryupy-layout.json", "jit-product/internal/tomli_sample.dll",
+                   "jit-product/internal/tomli_sample.runtimeconfig.json")
         for name in changes:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 row, project, directory, golden, sha = self.evidence(Path(tmp))
                 (directory / name).unlink()
                 with self.assertRaises((GateError, OSError)):
                     validate_result(row, project, "fresh", directory, golden, sha)
-        for name, data in (("jit.stdout", b"original\n"), ("RyuPy.Runtime.dll", b"other runtime"),
+        for name, data in (("jit.stdout", b"original\n"), ("jit-product/internal/RyuPy.Runtime.dll", b"other runtime"),
+                           ("jit-product/cpython.stdout", b"misplaced evidence"),
                            ("compile.error.txt", b"error")):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 row, project, directory, golden, sha = self.evidence(Path(tmp))
@@ -287,9 +305,7 @@ class WrapperInjectionTests(unittest.TestCase):
                     (directory / 'compile.error.txt').write_bytes(b'HasErrors')
                 else:
                     stem = Path(project['entry']).stem
-                    for name in (stem + '.dll', stem + '.runtimeconfig.json'):
-                        (directory / name).write_bytes(b'synthetic artifact')
-                    (directory / 'RyuPy.Runtime.dll').write_bytes(runtime.read_bytes())
+                    write_product(directory, stem, runtime.read_bytes())
                     (directory / 'jit.stdout').write_bytes(expected if native else b'')
                     (directory / 'jit.stderr').write_bytes(b'' if native else b'Traceback (most recent call last):\nNotImplementedError: synthetic\n')
                 if scenario == 'malformed-status-early' and pid == 'six':

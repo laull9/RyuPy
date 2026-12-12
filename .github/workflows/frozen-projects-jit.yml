@@ -5,6 +5,9 @@ on:
     branches: [wip/real-project-aot-20261212]
     paths:
       - .github/workflows/frozen-projects-jit.yml
+      - crates/ryupy-e2e/src/bin/projects.rs
+      - tests/project_gate_contract.py
+      - tests/test_project_gate.py
 permissions:
   contents: read
 
