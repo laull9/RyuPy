@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from agg_stderr import matching_stderr
 import re
 import shutil
 import subprocess
@@ -14,6 +13,8 @@ import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from agg_stderr import matching_stderr
 sys.path.insert(0, str(HERE.parents[1] / 'cpython'))
 from onefile_support import audit_onefile_output
 from support import (ROOT, built_product, check_generated_entry, checked, environment,
@@ -39,7 +40,6 @@ import json, platform, sys
 from importlib.metadata import version
 from packaging.requirements import Requirement
 from pathlib import Path
-from agg_stderr import matching_stderr
 pins = {}
 for line in Path(sys.argv[1]).read_text(encoding='utf-8').splitlines():
     req = Requirement(line)
