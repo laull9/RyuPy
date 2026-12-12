@@ -358,9 +358,30 @@ fn module_and_global_deletion_validate_through_hir_types_and_mir() {
 }
 
 #[test]
+fn ordinary_owner_deletion_preserves_the_nested_cell_and_failure_kinds() {
+    // 保留原先的完整源码；删除定义者的值不应替换内层捕获的 cell。
+    run(
+        "owner-delete-original",
+        "def f():\n    value = 1\n    def inner():\n        return value\n    del value\n",
+        "",
+    );
+    run(
+        "owner-delete-visible",
+        include_str!("../../../tests/e2e/phase3/m3_owner_cell_nested.py"),
+        concat!(
+            "nested cannot access free variable 'value' where it is not associated with a value in enclosing scope\n",
+            "owner cannot access local variable 'value' where it is not associated with a value\n",
+            "same True\n",
+            "escaped cannot access free variable 'value' where it is not associated with a value in enclosing scope\n",
+        ),
+    );
+}
+
+#[test]
 fn deletion_retains_explicit_scope_and_static_storage_boundaries() {
     for source in [
-        "def f():\n    value = 1\n    def inner():\n        return value\n    del value\n",
+        "def f():\n    value = 1\n    def inner():\n        nonlocal value\n        del value\n",
+        "def f(value):\n    yield lambda: value\n    del value\n",
         "def f(value: int) -> int:\n    del value\n    return 1\n",
         "def f():\n    x = 1\n    y = 2\n    del (x, y)\n",
     ] {

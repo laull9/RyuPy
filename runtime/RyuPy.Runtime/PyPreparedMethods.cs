@@ -79,6 +79,8 @@ public sealed class PyBuiltinMethod
             return PyOps.CallSetClear(set, args, names);
         if (_receiver is PyDict dict && _name == "update")
             return PyOps.CallDictUpdate(dict, args, names, values);
+        // 二进制 read1 先拒绝关键字，参数协议由真实流类型决定。
+        if (_receiver is PyIOBinary && _name == "read1") return _call(_receiver, _name, args, names, values);
         PyOps.ValidatePreparedArity(_receiver, _name, args.Length);
         return _call(_receiver, _name, args, names, values);
     }
