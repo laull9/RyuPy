@@ -72,6 +72,9 @@ public static partial class PyPic
         // 单一语法实参仍可能是*标记；只有普通值才能直接进入原容器正文。
         if (Enabled && !PyOps.IsStarredArgument(a0))
         {
+            // 精确 str 接收者与分隔符无需展开或验证类型；空分隔符仍由共享正文报错。
+            if (obj is string text && name == "split" && a0 is string separator)
+                return PyTextSplit.Explicit(text, separator, -1);
             if (obj is PyList exactList && name == "append")
             { exactList.Append(a0); return PyNone.Instance; }
             if (obj is PyDict exactDict && name == "get")

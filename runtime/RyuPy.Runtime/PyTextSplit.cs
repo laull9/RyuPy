@@ -31,7 +31,15 @@ internal static class PyTextSplit
         if (separator is null or PyNone) return Whitespace(text, limit);
         if (!PyStringLayout.TryGet(separator, out string part))
             throw Own(new PyTypeError($"must be str or None, not {PyRepr.TypeName(separator)}"));
+        return Explicit(text, part, limit);
+    }
+
+    // 仅实参已绑定且 maxsplit 已转换后进入；普通方法、PIC、保存方法和根描述符共用。
+    internal static PyList Explicit(string text, string part, long limit)
+    {
         if (part.Length == 0) throw Own(new PyValueError("empty separator"));
+        if (limit < 0 && part.Length == 1 && !char.IsSurrogate(part[0]))
+            return SplitUnit(text, part[0]);
         var result = new PyList();
         int start = 0, scan = 0;
         while (limit != 0 && scan <= text.Length - part.Length)
@@ -41,11 +49,28 @@ internal static class PyTextSplit
             int found = scan + relative;
             if (!PyTextPartition.Boundary(text, found) || !PyTextPartition.Boundary(text, found + part.Length))
             { scan = found + 1; continue; }
-            result.Append(text[start..found]);
+            result.Append(PyUnicodePoints.Substring(text, start, found - start));
             start = scan = found + part.Length;
             if (limit > 0) limit--;
         }
-        result.Append(text[start..]);
+        result.Append(PyUnicodePoints.Substring(text, start, text.Length - start));
+        return result;
+    }
+
+    // 非代理分隔符不可能命中补充码点内部。按单码元查找，连续及末尾空字段照常保留。
+    // 仍用码点感知的切片复制显式代理边界；无命中时沿用原文本身份。
+    private static PyList SplitUnit(string text, char separator)
+    {
+        var result = new PyList();
+        int start = 0;
+        while (true)
+        {
+            int found = text.IndexOf(separator, start);
+            if (found < 0) break;
+            result.Append(PyUnicodePoints.Substring(text, start, found - start));
+            start = found + 1;
+        }
+        result.Append(PyUnicodePoints.Substring(text, start, text.Length - start));
         return result;
     }
 

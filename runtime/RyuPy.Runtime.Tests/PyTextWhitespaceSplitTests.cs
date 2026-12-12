@@ -51,6 +51,44 @@ public class PyTextWhitespaceSplitTests
     }
 
     [Fact]
+    public void SingleUnitSplitPreservesFieldsAndRejectsSurrogateShortcuts()
+    {
+        const int site = 3907;
+        foreach (string separator in new[] { ",", "\0", "界", "\n", "\uffff" })
+        {
+            string text = separator + "😀" + separator + separator + "x" + separator;
+            Parts(PyPic.CallMethod1(site, text, "split", separator), "", "😀", "", "x", "");
+            Parts(Bound(text, "split", [separator, -2L], [], []), "", "😀", "", "x", "");
+            Parts(Root("split", [text], ["sep", "maxsplit"], [separator, 1L]), "", text[1..]);
+            Parts(PyPic.CallMethod2(site, text, "split", separator, 0L), text);
+        }
+        string noMatch = new('字', 5);
+        Assert.Same(noMatch, Assert.IsType<PyList>(PyPic.CallMethod1(site, noMatch, "split", ",")).GetItem(0L));
+        Parts(PyPic.CallMethod1(site, "😀", "split", "\ud83d"), "😀");
+        Parts(PyPic.CallMethod1(site, "😀", "split", "\ude00"), "😀");
+        Parts(PyPic.CallMethod1(site, "a\ud83db", "split", "\ud83d"), "a", "b");
+        Parts(PyPic.CallMethod1(site, "a::b::", "split", "::"), "a", "b", "");
+        Parts(PyPic.CallMethod1(site, "  a  b ", "split", PyNone.Instance), "a", "b");
+        Assert.Throws<PyValueError>(() => PyPic.CallMethod1(site, "x", "split", ""));
+        Assert.Throws<PyTypeError>(() => PyPic.CallMethod1(site, "x", "split", 1L));
+    }
+
+    [Fact]
+    public void ExplicitSplitDoesNotFuseIndependentSurrogateCodePoints()
+    {
+        const string points = "\0\ud83d\0\ude00";
+        string text = PyOps.UnicodeFromCodePoints(points + "\0,\0x");
+        foreach (object? result in new[] { PyPic.CallMethod1(3908, text, "split", ","),
+                                          Call(text, "split", [","]),
+                                          Call(text, "split", [",", 1L]),
+                                          PyPic.CallMethod1(3908, text, "split", ",x") })
+        {
+            string first = Assert.IsType<string>(Assert.IsType<PyList>(result).GetItem(0L));
+            Assert.Equal(points, PyOps.UnicodeCodePoints(first));
+        }
+    }
+
+    [Fact]
     public void InvalidArgumentsAreNotIgnored()
     {
         Assert.Throws<PyValueError>(() => Call("", "split", ["", 0L]));
