@@ -42,6 +42,12 @@
 
 沿用 M3.3 元数据边界：原始函数具备 `__name__`、`__doc__`、`__annotations__` 与用户属性字典；尚未由编译器提供的完整 `__qualname__`、`__module__`、类型参数元数据不能通过 wraps 凭空补齐。用户显式提供的同名属性可以按上述协议复制。
 
+### cached_property
+
+- 普通原生类只对类体最终自有的 `cached_property` 命名；不同名称复用同一描述符报 `TypeError`。类后赋值不自动补名。类读取返回描述符，支持 `func`、`attrname`、可写 `__doc__`、显式 `__get__` 和字符串 `__set_name__`。
+- 普通类声明该描述符后，其实例与派生实例复用现有真实字典布局；普通数组布局的属性快速路径不再适用于此族。非数据描述符让位于同名实例字段。仅成功的调用把结果（含 None）写入调用前捕获的实例字典；覆盖、删除、字典别名和替换均可见。不加跨实例锁，不保证并发首次访问只执行一次。
+- 无字典的空 slots 实例在调用前报 `TypeError`。不支持给已冻结的普通数组布局事后补建缓存字典、特殊布局、任意自定义描述符、手工修改 `func` 或 `attrname`；非空用户 slots 沿用原限制。配套测试：`PyCachedPropertyTests.cs`、`stdlib/functools_cached_property.py`。
+
 ### lru_cache
 
 支持 `@lru_cache`、`@lru_cache()`、`@lru_cache(maxsize=128, typed=False)`，也可先调用返回装饰器再应用于目标函数。
@@ -74,7 +80,7 @@
 - `cache_clear()` 删除所有条目并将 hits/misses 归零。
 - `cache_parameters()` 每次返回新 dict；修改返回字典不改变缓存配置。bool maxsize 在参数字典中保留 bool，在 cache_info 中显示规范整数容量。
 - 使用 update_wrapper 规则复制可用元数据；`__wrapped__` 可直接调用以绕过缓存。用户属性字典可变，普通方法属性可被显式用户属性遮蔽。
-- 不包含 `cached_property`、`cache` 别名、`singledispatch`、`cmp_to_key` 等未列 API，也未实现缓存对象序列化或任意自定义描述符协议。
+- 不包含 `cache` 别名、`singledispatch`、`cmp_to_key` 等未列 API，也未实现缓存对象序列化或任意自定义描述符协议。
 
 #### 缓存成本与重入
 

@@ -20,6 +20,8 @@ on:
       - tests/e2e/phase3/types_traceback_type.py
       - tests/e2e/phase3/m3_7_stat.py
       - runtime/RyuPy.Runtime/PyStat.cs
+      - tests/e2e/stdlib/functools_cached_property.py
+      - runtime/RyuPy.Runtime/PyCachedProperty.cs
       - crates/ryupy-hir/src/lexical_class_lower.rs
       - runtime/RyuPy.Runtime/PyLexicalClassFactory.cs
       - crates/ryupy-driver/src/ordinary_mi.rs

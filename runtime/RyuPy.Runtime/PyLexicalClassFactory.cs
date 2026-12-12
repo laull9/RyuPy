@@ -194,7 +194,7 @@ public static class PyLexicalClassFactory
             PyClass result;
             if (current is ForeignFrame foreign)
             {
-                ValidateNamespace(current.Namespace);
+                ValidateNamespace(current.Namespace, allowCached: false);
                 result = foreign.Owner;
                 result.FinalizeOrdinaryConstruction();
             }
@@ -215,7 +215,7 @@ public static class PyLexicalClassFactory
             }
             else if (current.ForeignBase is { } foreignBase)
             {
-                ValidateNamespace(current.Namespace);
+                ValidateNamespace(current.Namespace, allowCached: false);
                 result = new PyClass(current.Name) { ForeignBase = foreignBase };
                 foreach (var pair in current.Namespace) result.Attributes[pair.Key] = pair.Value;
                 result.FinalizeOrdinaryConstruction();
@@ -297,7 +297,7 @@ public static class PyLexicalClassFactory
         }
     }
 
-    private static void ValidateNamespace(Dictionary<string, object?> attributes, PyClass? cls = null, bool frozenSlotMetadata = false)
+    private static void ValidateNamespace(Dictionary<string, object?> attributes, PyClass? cls = null, bool frozenSlotMetadata = false, bool allowCached = true)
     {
         foreach (var pair in attributes)
         {
@@ -310,6 +310,7 @@ public static class PyLexicalClassFactory
                 or "__getattribute__" or "__setattr__" or "__delattr__")
                 throw Unsupported($"class protocol {pair.Key}");
             if (pair.Value is PyProperty or PyStaticMethod or PyClassMethod) continue;
+            if (allowCached && !frozenSlotMetadata && pair.Value is PyCachedProperty) continue;
             if (pair.Value is IPyNativeDescriptor || HasDescriptorProtocol(pair.Value))
                 throw Unsupported("custom descriptor");
         }

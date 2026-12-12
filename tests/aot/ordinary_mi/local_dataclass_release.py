@@ -17,7 +17,8 @@ def check(cli, work, case, lines):
     inputs.mkdir(parents=True)
     evidence.mkdir()
     entry = inputs / (case + ".py")
-    shutil.copyfile(TESTS / "e2e/phase3" / entry.name, entry)
+    lane = "stdlib" if case == "functools_cached_property" else "phase3"
+    shutil.copyfile(TESTS / "e2e" / lane / entry.name, entry)
     env = {key: val for key, val in os.environ.items()
            if not key.startswith(("RYUPY_", "PYTHON"))}
     env.update(NO_COLOR="1", LC_ALL="C.UTF-8")
@@ -46,5 +47,6 @@ if __name__ == "__main__":
                             ("m3_11_generator_delete_recovery", 11),
                             ("operator_attrgetter", 31),
                             ("types_traceback_type", 17),
-                            ("m3_7_stat", 105)):
+                            ("m3_7_stat", 105),
+                            ("functools_cached_property", 18)):
             check(cli, Path(temp) / case, case, lines)

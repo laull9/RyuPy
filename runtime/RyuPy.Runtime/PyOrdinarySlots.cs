@@ -71,7 +71,15 @@ public sealed partial class PyClass
                 _fixedSlotOwners[pair.Key] = pair.Value;
             }
         }
-        HasSlotLayout = own || inherited;
+        // 仅此类及派生链复用既有真实字典布局，避免数组槽和 __dict__ 分裂；只命名最终自有项。
+        bool cached = false;
+        foreach (var pair in Attributes)
+        {
+            if (pair.Value is not PyCachedProperty descriptor) continue;
+            descriptor.SetName(pair.Key);
+            cached = true;
+        }
+        HasSlotLayout = own || inherited || cached;
         if (HasSlotLayout)
         {
             if (Attributes.ContainsKey("__dict__")) throw new PyNotImplementedError("slot class __dict__ override is not supported");
