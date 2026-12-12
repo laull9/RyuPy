@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/duckdb-project-aot.yml
       - tests/general_projects/duckdb_report/**
+      - tests/cpython/ci_prepare_portable.py
       - tests/cpython/support.py
       - tests/cpython/onefile_support.py
       - tests/**
@@ -82,6 +83,20 @@ jobs:
         run: |
           uv venv --managed-python --python 3.9.25 "${{ runner.temp }}/duck"
           uv pip install --only-binary=:all: --python "${{ runner.temp }}/duck/${{ matrix.python }}" duckdb==1.4.4 Jinja2==3.1.6 MarkupSafe==3.0.3 packaging==25.0
+      - name: 准备官方 PBS 缓存（Windows）
+        if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          & "${{ runner.temp }}/duck/${{ matrix.python }}"
+          -IBS -X utf8 tests/cpython/ci_prepare_portable.py --version 3.9.25 --build 20251031
+      - name: 准备官方 PBS 缓存（POSIX）
+        if: runner.os != 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          "${{ runner.temp }}/duck/${{ matrix.python }}"
+          -IBS -X utf8 tests/cpython/ci_prepare_portable.py --version 3.9.25 --build 20251031
       - name: 验证公开入口路径合同
         run: >-
           uv run --no-project --managed-python --python 3.9.25
