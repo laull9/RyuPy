@@ -112,4 +112,36 @@ public class PyLexicalClassMutationTests
         Assert.Throws<PyNotImplementedError>(() => pending.Invoke([], [], []));
     }
 
+
+    [Fact]
+    public void WarmFieldsObservePropertyAndLateParentRejectionAtTheSameSites()
+    {
+        var (parent, _, instance) = Pair();
+        object? Read() => PyPic.GetAttr(740, instance, "field");
+        void Write(long value) => PyPic.SetAttr(741, instance, "field", value);
+        Write(6L);
+        Assert.Equal(6L, Read());
+        int reads = 0, writes = 0;
+        object? stored = 0L;
+        var getter = PyRuntimeDataclassTests.Fn("get", ["self"], _ => { reads++; return stored; });
+        var setter = PyRuntimeDataclassTests.Fn("set", ["self", "value"], args =>
+        {
+            writes++;
+            stored = args[1];
+            return PyNone.Instance;
+        });
+        parent.SetAttr("field", new PyProperty(getter, setter));
+        Write(9L);
+        Assert.Equal(9L, Read());
+        Assert.Equal(9L, Read());
+        parent.SetAttr("__init_subclass__", PyNone.Instance);
+        Assert.Throws<PyNotImplementedError>(() => Read());
+        Assert.Throws<PyNotImplementedError>(() => Write(13L));
+        Assert.Equal((2, 1), (reads, writes));
+        parent.DeleteAttr("__init_subclass__");
+        Assert.Equal(9L, Read());
+        Assert.Equal((3, 1), (reads, writes));
+        parent.DeleteAttr("field");
+        Assert.Equal(6L, Read());
+    }
 }

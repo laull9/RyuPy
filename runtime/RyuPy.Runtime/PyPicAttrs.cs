@@ -56,7 +56,7 @@ public static partial class PyPic
         {
             return PyObject.GetAttr(obj, name);
         }
-        PyLexicalClassGuard.Receiver(obj);
+        instance.Class.RequireLexicalFactoryReady();
         long classVersion = PyClass.GlobalVersion;
         int baseIndex = site * EntriesPerSite;
         for (int i = 0; i < EntriesPerSite; i++)
@@ -155,7 +155,7 @@ public static partial class PyPic
             PyObject.SetAttr(obj, name, value);
             return;
         }
-        PyLexicalClassGuard.Receiver(obj);
+        instance.Class.RequireLexicalFactoryReady();
         long classVersion = PyClass.GlobalVersion;
         int baseIndex = site * EntriesPerSite;
         for (int i = 0; i < EntriesPerSite; i++)
