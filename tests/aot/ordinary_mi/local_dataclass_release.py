@@ -73,5 +73,6 @@ if __name__ == "__main__":
                             ("m3_owner_cell_nested", 4),
                             ("io_read1", 19),
                             ("m3_12_named_eager", 13),
-                            ("m3_12_named_module", 15)):
+                            ("m3_12_named_module", 15),
+                            ("m3_12_named_genexpr", 15)):
             check(cli, Path(temp) / case, case, lines)

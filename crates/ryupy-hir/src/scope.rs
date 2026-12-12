@@ -67,7 +67,7 @@ pub struct GlobalScope {
 #[derive(Debug, Default)]
 pub struct FunctionScope {
     /// 仅本函数正文中的赋值表达式。按源码位置登记，不能误认同名的缺省参数或推导式目标。
-    pub(crate) eager_writes: FxHashSet<TextRange>,
+    pub(crate) outer_writes: FxHashSet<TextRange>,
     pub(crate) named_candidates: FxHashSet<TextRange>,
     /// 当前函数直属稳定导入；每函数独立，不传播free/cell身份或保护模块导出。
     pub(crate) exception_imports:

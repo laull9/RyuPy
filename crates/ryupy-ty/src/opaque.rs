@@ -45,7 +45,7 @@ pub(crate) fn safe_uses(function: &Function, facts: &TypeckResults) -> bool {
             | ExprKind::Starred(operand)
             | ExprKind::YieldFrom(operand)
             | ExprKind::NamedModule { value: operand, .. }
-            | ExprKind::NamedEager { value: operand, .. }
+            | ExprKind::NamedOuter { value: operand, .. }
             | ExprKind::NamedLocal { value: operand, .. }
             | ExprKind::ExceptionTraceback(operand)
             | ExprKind::AsyncIteration { value: operand, .. }

@@ -225,7 +225,7 @@ pub enum TypeRef {
 
 #[derive(Debug, Default)]
 pub struct Body {
-    /// 仅本函数实际拥有、由同步急切推导写入的局部槽。
+    /// 仅本函数实际拥有、由推导写入的局部槽；只对急切读取恢复本地未绑定语义。
     pub eager_named_cells: Vec<LocalId>,
     /// AST零参直接Name globals调用的源码事实；MIR仍须独立能力/context。
     pub direct_globals_calls: Vec<(ExprId, ExprId)>,

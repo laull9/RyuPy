@@ -152,7 +152,7 @@ pub(crate) fn walk_function_scope(
         collector.push_assigned(name);
     }
     for target in crate::named_local::candidates(body) {
-        if target.eager.is_some() {
+        if target.comprehension.is_some() {
             collector.push_assigned(target.name);
         }
     }
@@ -284,7 +284,7 @@ fn register_discovered(
                 }
                 collector.visit_expr(comp.elt);
                 // 推导中 := 写真实外层；即使没有显式读也必须捕获该槽。
-                for target in crate::named_local::eager(comp) {
+                for target in crate::named_local::comp_writes(comp) {
                     collector.assigned.retain(|name| name != &target.name);
                     collector.reads.push((target.name, target.range));
                 }

@@ -45,6 +45,9 @@ pub(crate) fn register(
         return;
     }
     for target in targets {
+        if target.delayed {
+            continue;
+        }
         let name = target.name;
         // 不绕过内建回退、定义直接调用或导入身份（尤其 typed catch）的专用机制。
         if name.as_str().starts_with("__")

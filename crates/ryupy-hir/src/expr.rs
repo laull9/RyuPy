@@ -69,11 +69,11 @@ impl<'a> ExprLowerCtx<'a> {
                         target,
                         value: self.lower_expr(&named.value),
                     }
-                } else if self.func_scope.eager_writes.contains(&range)
+                } else if self.func_scope.outer_writes.contains(&range)
                     && let ast::Expr::Name(name) = named.target.as_ref()
                     && let Some(free) = self.func_scope.free_index(&Name::from(name.id.as_str()))
                 {
-                    ExprKind::NamedEager {
+                    ExprKind::NamedOuter {
                         free,
                         value: self.lower_expr(&named.value),
                     }
@@ -97,7 +97,7 @@ impl<'a> ExprLowerCtx<'a> {
                     self.diagnostics.push(
                         Diagnostic::error(
                             Span::new(self.file, range),
-                            "赋值表达式目标并非已验证的模块槽、普通函数快槽或急切推导外层槽",
+                            "赋值表达式目标并非已验证的模块槽、普通函数快槽或推导外层槽",
                         )
                         .with_code("E0100"),
                     );

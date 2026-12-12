@@ -168,7 +168,7 @@ impl<'a> ExprBuilder<'a> {
                 });
                 rhs
             }
-            ExprKind::NamedEager { free, value } => {
+            ExprKind::NamedOuter { free, value } => {
                 let rhs = self.build_expr(*value);
                 let env = self.env_operand();
                 let cell = self.runtime_call(

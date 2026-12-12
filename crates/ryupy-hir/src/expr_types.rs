@@ -51,7 +51,7 @@ pub enum ExprKind {
         slot: ModuleVarId,
         value: ExprId,
     },
-    NamedEager {
+    NamedOuter {
         free: usize,
         value: ExprId,
     },

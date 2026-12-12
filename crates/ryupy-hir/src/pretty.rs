@@ -434,7 +434,7 @@ pub(crate) fn dump_expr(module: &Module, body: &Body, expr_id: ExprId) -> String
             module.vars[*slot].name,
             dump_expr(module, body, *value)
         ),
-        ExprKind::NamedEager { free, value } => {
+        ExprKind::NamedOuter { free, value } => {
             format!("(owner[{}] := {})", free, dump_expr(module, body, *value))
         }
         ExprKind::NamedLocal { target, value } => format!(

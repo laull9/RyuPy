@@ -9,25 +9,29 @@ use crate::comprehension_ast::{Comprehension, ComprehensionKind};
 pub(crate) struct Candidate {
     pub name: Name,
     pub range: TextRange,
-    pub eager: Option<TextRange>,
+    pub comprehension: Option<TextRange>,
+    pub delayed: bool,
 }
 
 #[derive(Default)]
 struct Scan {
     found: Vec<Candidate>,
-    chain: Vec<TextRange>,
+    chain: Vec<(TextRange, bool)>,
 }
 impl Scan {
     fn enter(&mut self, comp: Comprehension<'_>) {
         // 仅证明两层同步急切推导，每层一个 for；iterable 中的 := 不能由此准入。
-        if comp.kind == ComprehensionKind::Generator
+        // 生成器表达式限直接归普通函数的一层，不能穿过其它推导或嵌套生成器。
+        let delayed = comp.kind == ComprehensionKind::Generator;
+        if (delayed && !self.chain.is_empty())
+            || self.chain.last().is_some_and(|(_, lazy)| *lazy)
             || self.chain.len() >= 2
             || comp.generators.len() != 1
             || comp.generators[0].is_async
         {
             return;
         }
-        self.chain.push(comp.range);
+        self.chain.push((comp.range, delayed));
         let start = self.found.len();
         for cond in &comp.generators[0].ifs {
             self.visit_expr(cond);
@@ -48,7 +52,7 @@ impl Scan {
         }
     }
 }
-pub(crate) fn eager(comp: Comprehension<'_>) -> Vec<Candidate> {
+pub(crate) fn comp_writes(comp: Comprehension<'_>) -> Vec<Candidate> {
     let mut scan = Scan::default();
     scan.enter(comp);
     scan.found
@@ -67,8 +71,11 @@ impl<'a> Visitor<'a> for Scan {
     }
     fn visit_expr(&mut self, expr: &'a ast::Expr) {
         match expr {
-            ast::Expr::Lambda(_) | ast::Expr::Generator(_) => {}
-            ast::Expr::ListComp(_) | ast::Expr::SetComp(_) | ast::Expr::DictComp(_) => {
+            ast::Expr::Lambda(_) => {}
+            ast::Expr::ListComp(_)
+            | ast::Expr::SetComp(_)
+            | ast::Expr::DictComp(_)
+            | ast::Expr::Generator(_) => {
                 if let Some(comp) = Comprehension::from_expr(expr) {
                     self.enter(comp);
                 }
@@ -78,7 +85,8 @@ impl<'a> Visitor<'a> for Scan {
                     self.found.push(Candidate {
                         name: Name::from(name.id.as_str()),
                         range: named.range,
-                        eager: self.chain.last().copied(),
+                        comprehension: self.chain.last().map(|(range, _)| *range),
+                        delayed: self.chain.last().is_some_and(|(_, lazy)| *lazy),
                     });
                 }
                 self.visit_expr(&named.value);
@@ -118,7 +126,13 @@ mod tests {
             "def f():\n    def g(): return x\n    return (x := 4)\n",
             "def f():\n    yield (x := 5)\n",
             "def f():\n    return lambda: (x := 6)\n",
-            "def f():\n    return ((x := i) for i in range(3))\n",
+            "def f():\n    global x\n    return ((x := i) for i in range(3))\n",
+            "def f():\n    yield ((x := i) for i in range(3))\n",
+            "def f():\n    return [((x := i) for i in r) for j in a]\n",
+            "def f():\n    return ([(x := i) for i in r] for j in a)\n",
+            "def f():\n    return ((x := i) for i in r for j in a)\n",
+            "def f():\n    return lambda: ((x := i) for i in r)\n",
+            "def f():\n    x = 0\n    def g():\n        nonlocal x\n        return ((x := i) for i in r)\n",
             "[(len := i) for i in range(3)]\n",
             "def f():\n    global x\n    return [(x := i) for i in range(3)]\n",
             "def f():\n    yield [(x := i) for i in range(3)]\n",
@@ -137,6 +151,7 @@ mod tests {
     fn cannot_overwrite_iteration_slots_or_write_from_a_class() {
         for source in [
             "def f():\n    return [(x := i) for x in r]\n",
+            "def f():\n    return ((x := i) for x in r)\n",
             "def f():\n    return [[(x := i) for i in r] for x in r]\n",
             "def f():\n    return [i for i in (x := r)]\n",
             "class Owner:\n    rows = [(x := i) for i in r]\n",
@@ -170,6 +185,7 @@ mod tests {
         ] {
             refused("def f():\n    return (x := 1)\n", &info);
             refused("def f():\n    return [(x := i) for i in r]\n", &info);
+            refused("def f():\n    return ((x := i) for i in r)\n", &info);
         }
     }
 }
