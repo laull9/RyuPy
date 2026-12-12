@@ -8,6 +8,20 @@ use dotnetdll::prelude::*;
 use rustc_hash::FxHashMap;
 use ryupy_mir::{Constant as MirConstant, GlobalId, RuntimeFn};
 
+pub(crate) fn string_refs(
+    res: &mut Resolution<'static>,
+    builtins: &MethodType,
+) -> (MethodRefIndex, MethodRefIndex) {
+    (
+        res.push_method_reference(
+            method_ref! { static string @builtins::StrConcat(string, string) },
+        ),
+        res.push_method_reference(
+            method_ref! { static string @builtins::StrConcat3(string, string, string) },
+        ),
+    )
+}
+
 pub struct RuntimeRefs {
     pub(crate) stock_thin: Option<crate::stock_thin::Refs>,
     pub(crate) iteration: crate::iteration_refs::IterationRefs,
@@ -37,6 +51,7 @@ pub struct RuntimeRefs {
     pub prepare_method: MethodRefIndex,
     pub context_method: MethodRefIndex,
     pub str_concat: MethodRefIndex,
+    pub str_concat3: MethodRefIndex,
     pub floor_div_i64: MethodRefIndex,
     pub mod_i64: MethodRefIndex,
     pub pow_i64: MethodRefIndex,

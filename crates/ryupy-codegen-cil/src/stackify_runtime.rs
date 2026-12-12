@@ -90,6 +90,7 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         RuntimeFn::WriteNewline => ins.push(Instruction::call(system.write_newline)),
         RuntimeFn::WriteSep => ins.push(Instruction::call(system.write_sep)),
         RuntimeFn::StrConcat => ins.push(Instruction::call(ctx.runtime_refs.str_concat)),
+        RuntimeFn::StrConcat3 => ins.push(Instruction::call(ctx.runtime_refs.str_concat3)),
         RuntimeFn::FloorDivI64 => ins.push(Instruction::call(ctx.runtime_refs.floor_div_i64)),
         RuntimeFn::ModI64 => ins.push(Instruction::call(ctx.runtime_refs.mod_i64)),
         RuntimeFn::PowI64 => ins.push(Instruction::call(ctx.runtime_refs.pow_i64)),

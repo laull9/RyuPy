@@ -421,13 +421,14 @@ impl<'a> ExprBuilder<'a> {
         }
     }
 
-    /// f-string：逐段格式化成字符串，再用 `StrConcat` 拼接。
+    /// f-string：按原顺序逐段格式化；一次拼接最多三个已生成字符串。
     ///
     /// 动态函数里结果是装箱的 `object`（与 `str()` 的处理一致），否则是一个 `Str` 临时量。
     fn build_fstring(&mut self, parts: &[ryupy_hir::FStringPart]) -> Operand {
         use ryupy_hir::FStringPart;
 
-        let mut acc: Option<Operand> = None;
+        // 只延后纯字符串拼接；保留每个字段、规格及转换的求值位置和异常顺序。
+        let mut pieces = Vec::with_capacity(3);
         for part in parts {
             let piece = match part {
                 FStringPart::Unicode(points) => Operand::Const(Constant::Unicode(points.to_vec())),
@@ -465,14 +466,20 @@ impl<'a> ExprBuilder<'a> {
                     )
                 }
             };
-            acc = Some(match acc {
-                None => piece,
-                Some(previous) => {
-                    self.call_runtime_binary(RuntimeFn::StrConcat, previous, piece, MirType::Str)
-                }
-            });
+            pieces.push(piece);
+            if pieces.len() == 3 {
+                let joined = self.runtime_call(RuntimeFn::StrConcat3, pieces, MirType::Str);
+                pieces = Vec::with_capacity(3);
+                pieces.push(joined);
+            }
         }
-        let result = acc.unwrap_or(Operand::Const(Constant::Str(String::new())));
+        let result = if pieces.len() == 2 {
+            self.runtime_call(RuntimeFn::StrConcat, pieces, MirType::Str)
+        } else {
+            pieces
+                .pop()
+                .unwrap_or(Operand::Const(Constant::Str(String::new())))
+        };
         if self.is_dynamic_context() {
             let dest = self.alloc_temp(MirType::Dynamic);
             self.push_stmt(Statement::Assign {

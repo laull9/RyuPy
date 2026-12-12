@@ -128,6 +128,7 @@ pub enum RuntimeFn {
     WriteSep,
     WriteNewline,
     StrConcat,
+    StrConcat3,
     FloorDivI64,
     ModI64,
     TrueDivF64,

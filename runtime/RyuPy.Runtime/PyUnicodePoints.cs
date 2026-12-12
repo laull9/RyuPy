@@ -83,6 +83,15 @@ internal static class PyUnicodePoints
         return boundary || Has(left) || Has(right) ? FromPoints(Points(left) + Points(right)) : string.Concat(left, right);
     }
 
+    internal static string Concat(string a, string b, string c)
+    {
+        // 空段可能透传原对象或跨段相邻代理；带旁表的文本也不能直接按 UTF-16 拼接。
+        if (a.Length == 0 || b.Length == 0 || c.Length == 0
+            || Edge(a) || Edge(b) || Edge(c) || Has(a) || Has(b) || Has(c))
+            return Concat(Concat(a, b), c);
+        return string.Concat(a, b, c);
+    }
+
     internal static string Repeat(string text, int count)
     {
         if (count == 0 || text.Length == 0) return string.Empty;

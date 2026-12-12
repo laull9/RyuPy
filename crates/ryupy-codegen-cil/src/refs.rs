@@ -36,9 +36,7 @@ pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs,
     let builtins_ref =
         res.push_type_reference(type_ref! { RyuPy.Runtime.Builtins in #ryupy_runtime });
     let builtins_type: MethodType = BaseType::class(builtins_ref).into();
-    let str_concat = res.push_method_reference(
-        method_ref! { static string @builtins_type::StrConcat(string, string) },
-    );
+    let (str_concat, str_concat3) = crate::stackify_refs::string_refs(res, &builtins_type);
     // 保留旧Flush ABI引用；入口改用FinishExit，运行时报告等内部路径仍可直接刷新。
     let _flush_stdout =
         res.push_method_reference(method_ref! { static void @builtins_type::Flush() });
@@ -449,6 +447,7 @@ pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs,
         prepare_method,
         context_method,
         str_concat,
+        str_concat3,
         floor_div_i64,
         mod_i64,
         pow_i64,
