@@ -1832,6 +1832,23 @@ NotImplementedError，非 dict 为 TypeError。删除 `__dict__` 重置字典，
 构造计划不准入新族。旧 typing.IO/Generic 专用布局合同不因此改变。此切不宣称完整
 slots/ABCMeta，也不宣称性能零成本：PyInstance 新增一个惰性字典引用字段。
 
+#### 运行时数据类的固定槽（CPython 3.12）
+
+`import dataclasses as dc` 后，普通模块级纯字段根类可用 `@dc.dataclass(slots=True)`
+或 `New = dc.dataclass(slots=True)(Raw)`。先在旧类生成方法和字段表，再用相同的
+基类创建新类型，不继承旧类。新类持有自己的字段描述符，没有实例字典；原类仍
+沿用旧布局与既有反射限制。两类共享生成函数和字段表，不共享实例或类型身份。
+支持普通布尔 `init/eq/frozen/kw_only/match_args`、默认值与工厂，沿用默认 repr；
+不生成冻结类的完整反射方法。冻结替代类对未知字段写删按 3.12 的 super 错误处理。
+
+仅接收非双下划线开头的 ASCII 字段名和已解析的普通类型注解。显式槽、继承、
+词法工厂、特殊布局、自定义方法（含捕获原类的词法 cell、零参 super）、描述符和
+构造钩子不在此合同内。不会依据名称为第三方工厂模拟 `__new__` 或 `__init_subclass__`。
+静态导入别名在 `slots=True` 和上述选项均为布尔字面量时也走真实工厂，仍拒绝
+继承数据类和重复标记。见 `stdlib/dataclasses_slots_import.py`。模块顶层普通根类的同名赋值
+`Raw = dc.dataclass(slots=True)(Raw)` 经已支持的动态绑定槽发布新类型，赋值前保留的
+别名仍指向原类。此例不放开任意基类、局部类或动态工厂。见 `stdlib/dataclasses_slots.py`、`PyDataclassSlotsTests.cs`。
+
 #### 精确 set 方法族（ABC 项目验证配套）
 
 `isdisjoint/issubset/issuperset/copy/update/intersection_update/difference_update/symmetric_difference/symmetric_difference_update` 采用统一直接/PIC/保存方法绑定；`union/intersection/difference` 接受零或多个 iterable。非集合源遵守 CPython 3.12 的短路消费，update/difference_update 失败保留前缀，intersection_update 失败不替换原集合。现有 HashSet 未暴露缓存 hash，精确 set/frozenset 源含用户 hash 的复制/查询、以及需复用缓存 hash 的交集/对称差用户对象域明确 NI，不用重复用户回调伪装兼容；一般 iterable 的 update 复用流式 SetExtend。未扩展 frozenset 自身方法表、set 派生、根类型未绑定描述符或 pop，未宣称成本不变。

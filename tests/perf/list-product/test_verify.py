@@ -86,6 +86,30 @@ class BuildEvidence(unittest.TestCase):
             '{"toolchain":{"sdk_version":"10.0.403","target_framework_major":10}}')
         self.assertTrue(save_manifest(exe, self.root / "evidence", "B", "case").is_file())
 
+    def test_current_layout_preserves_exact_manifest(self):
+        exe = self.root / "app" / "main"
+        internal = exe.parent / "internal"
+        internal.mkdir(parents=True)
+        data = b'{"toolchain":{"sdk_version":"10.0.403","target_framework_major":10}}\n'
+        (internal / "ryupy-artifact.json").write_bytes(data)
+        saved = save_manifest(exe, self.root / "evidence", "B", "case")
+        self.assertEqual(saved.read_bytes(), data)
+
+    def test_ambiguous_missing_and_linked_manifest_reject(self):
+        exe = self.root / "app" / "main"
+        internal = exe.parent / "internal"
+        internal.mkdir(parents=True)
+        evidence = self.root / "evidence"
+        with self.assertRaises(FileNotFoundError): save_manifest(exe, evidence, "A", "case")
+        inner, legacy = internal / "ryupy-artifact.json", exe.parent / "ryupy-artifact.json"
+        inner.write_bytes(b'{}')
+        legacy.write_bytes(b'{}')
+        with self.assertRaises(ValueError): save_manifest(exe, evidence, "A", "case")
+        legacy.unlink()
+        legacy.symlink_to(inner)
+        with self.assertRaises(ValueError): save_manifest(exe, evidence, "A", "case")
+        self.assertFalse(evidence.exists())
+
     def test_space_limit_rejects(self):
         with patch("aot_pair_evidence.shutil.disk_usage") as usage:
             usage.return_value.free = 100

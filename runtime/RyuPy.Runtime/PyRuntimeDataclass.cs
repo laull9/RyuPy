@@ -7,10 +7,14 @@ public sealed partial class PyClass
 {
     internal string[]? DataclassFields { get; set; }
     internal bool DataclassFrozen { get; set; }
+    internal bool DataclassSlotsReplacement { get; set; }
     internal bool DataclassActive { get; set; }
 
     internal void CheckDataclassWrite(string name, bool deleting)
     {
+        // CPython 3.12 的冻结方法捕获原类：替代类的非字段写入会在 super 处失败。
+        if (DataclassSlotsReplacement && DataclassFrozen && Array.IndexOf(DataclassFields!, name) < 0)
+            throw new PyTypeError("super(type, obj): obj must be an instance or subtype of type");
         if (DataclassActive && DataclassFrozen)
             throw new PyFrozenInstanceError($"cannot {(deleting ? "delete" : "assign to")} field '{name}'");
     }
@@ -56,7 +60,9 @@ public static partial class PyOps
     /// <summary>在装饰器逆序应用位置激活当前类自己的声明，不借用被替换类的字段。</summary>
     /// <param name="current">下层装饰器返回的当前对象。</param>
     /// <param name="frozen">当前 dataclass 标记的选项，与字段声明所属类分开。</param>
-    public static object ApplyDataclass(object current, bool frozen)
+    public static object ApplyDataclass(object current, bool frozen) => ApplyDataclassCore(current, frozen, null);
+
+    internal static object ApplyDataclassCore(object current, bool frozen, PyDataclassSlots? slots)
     {
         if (current is not PyClass cls) throw new PyTypeError("dataclass decorator requires a class");
         // 普通带注解的类仍可 Declare；真正装饰前拒绝，不能留下字段或快计划半变更。
@@ -68,6 +74,8 @@ public static partial class PyOps
         if (cls.DataclassActive) throw new PyNotImplementedError("reapplying dataclass is not supported yet");
         if (cls.BaseClass is not null || cls.BuiltinBase is not null)
             throw new PyNotImplementedError("runtime dataclass inheritance is not supported yet");
+        if (slots.HasValue) PyDataclassSlots.Validate(cls);
+        bool keywordOnly = slots?.KeywordOnly == true;
         string? localName = cls.TakeLocalDataclassOrigin(frozen);
         string[] fields = cls.DataclassFields ?? [];
         PyDict? annotations = null;
@@ -90,11 +98,12 @@ public static partial class PyOps
             var metadata = value as PyDataclassField ?? new PyDataclassField(value,
                 PyDataclasses.Missing, true, true, true);
             metadata.Name = field;
+            metadata.KeywordOnly = keywordOnly;
             metadata.Annotation = annotations?.GetOrDefault(field, PyNone.Instance) ?? PyNone.Instance;
             declarations[index] = metadata;
             bool optional = !ReferenceEquals(metadata.Default, PyDataclasses.Missing)
                 || !ReferenceEquals(metadata.Factory, PyDataclasses.Missing);
-            if (metadata.Init && hasDefault && !optional)
+            if (slots?.Init != false && !keywordOnly && metadata.Init && hasDefault && !optional)
                 throw new PyTypeError($"non-default argument '{field}' follows default argument");
             hasDefault |= metadata.Init && optional;
             // 真实list派生的根hash为None；不借类名字或普通用户hash策略猜测可变布局。
@@ -120,7 +129,7 @@ public static partial class PyOps
             && !((declaredHash is null or PyNone) && cls.Attributes.ContainsKey("__eq__"));
         // 装饰器选项属于此次应用，不能因下层替换了类而丢失或借用替换类的旧选项。
         cls.DataclassFrozen = frozen;
-        if (!cls.Attributes.ContainsKey("__init__"))
+        if (slots?.Init != false && !cls.Attributes.ContainsKey("__init__"))
         {
             var parameters = new List<string> { "__dataclass_self__" };
             while (Array.IndexOf(fields, parameters[0]) >= 0) parameters[0] += "_";
@@ -135,7 +144,8 @@ public static partial class PyOps
                 flags.Add(factory || !ReferenceEquals(field.Default, PyDataclasses.Missing) ? "1" : "0");
             }
             var kinds = new string[parameters.Count];
-            Array.Fill(kinds, "pos");
+            Array.Fill(kinds, keywordOnly ? "kwonly" : "pos");
+            kinds[0] = "pos";
             var signature = PySignature.Create((localName ?? cls.Name) + ".__init__", parameters.ToArray(), kinds, flags.ToArray());
             // CPython在生成方法时决定是否包含post-init调用；之后只动态解析已生成的调用。
             bool hasPostInit = cls.TryLookup("__post_init__", out _, out _);
@@ -149,8 +159,11 @@ public static partial class PyOps
                     object? value = field.Init ? bound[next++] : DataclassFactoryDefault;
                     if (ReferenceEquals(value, DataclassFactoryDefault))
                     {
-                        if (ReferenceEquals(field.Factory, PyDataclasses.Missing)) continue;
-                        value = PyOps.CallValue(field.Factory, [], [], []);
+                        if (!ReferenceEquals(field.Factory, PyDataclasses.Missing))
+                            value = PyOps.CallValue(field.Factory, [], [], []);
+                        else if (slots.HasValue && !ReferenceEquals(field.Default, PyDataclasses.Missing))
+                            value = field.Default;
+                        else continue;
                     }
                     if (cls.DataclassFrozen) PyObject.InitializeDataclassField(instance, field.Name!, value);
                     else PyObject.SetAttr(instance, field.Name!, value);
@@ -160,14 +173,14 @@ public static partial class PyOps
                 return PyNone.Instance;
             }, defaults.ToArray(), false);
             cls.SetAttr("__init__", generatedInit);
-            cls.RegisterDataclassConstructor(generatedInit, declarations, hasPostInit);
+            if (!slots.HasValue) cls.RegisterDataclassConstructor(generatedInit, declarations, hasPostInit);
         }
         string[] reprFields = Array.ConvertAll(Array.FindAll(declarations, field => field.Repr), field => field.Name!);
         string[] compareFields = Array.ConvertAll(Array.FindAll(declarations, field => field.Compare), field => field.Name!);
         if (!cls.Attributes.ContainsKey("__repr__"))
             cls.SetAttr("__repr__", DataclassMethod(cls.Name + ".__repr__", ["self"], bound =>
                 DataclassRepr(DataclassInstance(bound[0]), reprFields)));
-        if (!cls.Attributes.ContainsKey("__eq__"))
+        if (slots?.Eq != false && !cls.Attributes.ContainsKey("__eq__"))
             cls.SetAttr("__eq__", DataclassMethod(cls.Name + ".__eq__", ["self", "other"], bound =>
             {
                 PyInstance self = DataclassInstance(bound[0]);
@@ -182,8 +195,8 @@ public static partial class PyOps
                     right[index] = PyObject.GetAttr(other, compareFields[index]);
                 return PyHash.Equal(new PyTuple(left), new PyTuple(right));
             }));
-        if (!hasExplicitHash && !frozen) cls.SetAttr("__hash__", PyNone.Instance);
-        if (!hasExplicitHash && frozen)
+        if (slots?.Eq != false && !hasExplicitHash && !frozen) cls.SetAttr("__hash__", PyNone.Instance);
+        if (slots?.Eq != false && !hasExplicitHash && frozen)
             cls.SetAttr("__hash__", DataclassMethod(cls.Name + ".__hash__", ["self"], bound =>
             {
                 if (!cls.DataclassFrozen) throw new PyTypeError($"unhashable type: '{cls.Name}'");
@@ -192,14 +205,16 @@ public static partial class PyOps
                     values[index] = PyObject.GetAttr(bound[0], compareFields[index]);
                 return PyHash.Of(new PyTuple(values));
             }));
-        if (!cls.Attributes.ContainsKey("__match_args__")) cls.SetAttr("__match_args__", new PyTuple(Array.ConvertAll(Array.FindAll(declarations, field => field.Init), field => field.Name!)));
+        if (slots?.MatchArgs != false && !cls.Attributes.ContainsKey("__match_args__"))
+            cls.SetAttr("__match_args__", new PyTuple(Array.ConvertAll(
+                Array.FindAll(declarations, field => field.Init && !field.KeywordOnly), field => field.Name!)));
         var fieldMap = new PyDict();
         foreach (var field in declarations) fieldMap.Set(field.Name!, field);
         cls.SetAttr("__dataclass_fields__", fieldMap);
         cls.DataclassActive = true;
         cls.ConstructionLayoutChanged();
         if (localName is not null) cls.SealLocalDataclass(localName);
-        return cls;
+        return slots.HasValue ? PyDataclassSlots.Replace(cls, fields) : cls;
     }
 
     /// <summary>读取当前类命名空间原始属性，不进行描述符绑定或继承查找。</summary>

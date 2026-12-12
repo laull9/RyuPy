@@ -8,6 +8,7 @@ public sealed class PyDataclassField : PyNativeObject
 {
     internal object? Default { get; }
     internal object? Factory { get; }
+    internal bool KeywordOnly { get; set; }
     internal bool Init { get; }
     internal bool Repr { get; }
     internal bool Compare { get; }
@@ -23,7 +24,7 @@ public sealed class PyDataclassField : PyNativeObject
         "name" => Name is null ? PyNone.Instance : Name,
         "type" => Annotation,
         "default" => Default, "default_factory" => Factory,
-        "init" => Init, "repr" => Repr, "compare" => Compare,
+        "kw_only" => KeywordOnly, "init" => Init, "repr" => Repr, "compare" => Compare,
         _ => throw Missing(name),
     };
 }
@@ -40,15 +41,25 @@ public static class PyDataclasses
             [PyNone.Instance, true, true, true, false, false, false, true, false, false, false], 0,
             args =>
             {
-                if (!PyOps.Truthy(args[1]) || !PyOps.Truthy(args[2]) || !PyOps.Truthy(args[3])
+                bool slots = args[9] is true;
+                if (slots)
+                {
+                    if (Array.Exists(args[1..], option => option is not bool))
+                        throw new PyNotImplementedError("slots dataclass requires boolean options");
+                    if (args[2] is false || args[4] is true || args[5] is true || args[10] is true)
+                        throw new PyNotImplementedError("unsupported dataclass option");
+                }
+                else if (!PyOps.Truthy(args[1]) || !PyOps.Truthy(args[2]) || !PyOps.Truthy(args[3])
                     || PyOps.Truthy(args[4]) || PyOps.Truthy(args[5]) || !PyOps.Truthy(args[7])
                     || PyOps.Truthy(args[8]) || PyOps.Truthy(args[9]) || PyOps.Truthy(args[10]))
                     throw new PyNotImplementedError("dataclass currently supports only the frozen option");
                 bool frozen = PyOps.Truthy(args[6]);
+                PyDataclassSlots? options = slots ? new PyDataclassSlots(PyOps.Truthy(args[1]), PyOps.Truthy(args[3]),
+                    PyOps.Truthy(args[7]), PyOps.Truthy(args[8])) : null;
                 return args[0] is null or PyNone
                     ? PyNativeFunctions.Create("dataclass decorator", ["cls"], [null], 1,
-                        bound => PyOps.ApplyDataclass(bound[0]!, frozen))
-                    : PyOps.ApplyDataclass(args[0]!, frozen);
+                        bound => PyOps.ApplyDataclassCore(bound[0]!, frozen, options))
+                    : PyOps.ApplyDataclassCore(args[0]!, frozen, options);
             }, ["pos", "kwonly", "kwonly", "kwonly", "kwonly", "kwonly", "kwonly", "kwonly", "kwonly", "kwonly", "kwonly"]),
         ["is_dataclass"] = PyNativeFunctions.Create("is_dataclass", ["obj"], [null], 1,
             args => DataclassType(args[0]) is { DataclassActive: true }),

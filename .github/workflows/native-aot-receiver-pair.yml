@@ -4,7 +4,10 @@ on:
   workflow_dispatch:
   push:
     branches: [wip/real-project-aot-20261212]
-    paths: [.github/workflows/native-aot-receiver-pair.yml]
+    paths:
+      - .github/workflows/native-aot-receiver-pair.yml
+      - tests/perf/aot_pair_evidence.py
+      - tests/perf/list-product/test_verify.py
 permissions:
   contents: read
 jobs:
@@ -81,6 +84,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/receiver"
+          "$CP" -B tests/perf/list-product/test_verify.py
           "$CP" -IB tests/perf/aot_hotspot_pair.py \
             --old "$RUNNER_TEMP/receiver-a" --new "$RUNNER_TEMP/receiver-b" --python "$CP" \
             --output "$out/pair.json" --only records,attrs --balanced-order --runs 30 \

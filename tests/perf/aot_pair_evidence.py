@@ -8,7 +8,19 @@ SDK = "10.0.403"
 
 
 def save_manifest(executable: Path, evidence: Path, arm: str, case: str):
-    source = executable.parent / MANIFEST
+    # Current products place the manifest inside internal/. Historical reference
+    # CLIs can still put it beside the executable. Never choose between two.
+    dist = executable.parent
+    internal = dist / "internal"
+    candidates = (internal / MANIFEST, dist / MANIFEST)
+    if internal.is_symlink() or any(path.is_symlink() for path in candidates):
+        raise ValueError("AOT清单路径不能使用符号链接")
+    matches = [path for path in candidates if path.is_file()]
+    if not matches:
+        raise FileNotFoundError(f"AOT清单未找到：{candidates}")
+    if len(matches) != 1:
+        raise ValueError("AOT清单位置不唯一")
+    source, = matches
     destination = evidence / case / arm / MANIFEST
     destination.parent.mkdir(parents=True, exist_ok=True)
     # 先保全原始清单，再校验，错误SDK仍有可审查证据。
