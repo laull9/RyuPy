@@ -18,6 +18,8 @@ on:
       - tests/e2e/phase3/m3_11_generator_delete*.py
       - tests/e2e/phase3/operator_attrgetter.py
       - tests/e2e/phase3/types_traceback_type.py
+      - tests/e2e/phase3/m3_7_stat.py
+      - runtime/RyuPy.Runtime/PyStat.cs
       - crates/ryupy-hir/src/lexical_class_lower.rs
       - runtime/RyuPy.Runtime/PyLexicalClassFactory.cs
       - crates/ryupy-driver/src/ordinary_mi.rs

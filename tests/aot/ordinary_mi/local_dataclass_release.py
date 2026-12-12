@@ -45,5 +45,6 @@ if __name__ == "__main__":
                             ("m3_11_generator_delete", 9),
                             ("m3_11_generator_delete_recovery", 11),
                             ("operator_attrgetter", 31),
-                            ("types_traceback_type", 17)):
+                            ("types_traceback_type", 17),
+                            ("m3_7_stat", 105)):
             check(cli, Path(temp) / case, case, lines)
