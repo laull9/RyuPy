@@ -542,6 +542,7 @@ impl<'a> ExprBuilder<'a> {
             Builtin::Dynamic("object") => "object",
             Builtin::Dynamic("list") => "list",
             Builtin::Dynamic("tuple") => "tuple",
+            Builtin::Dynamic("complex") => "complex",
             Builtin::Dynamic("dict") => "dict",
             Builtin::Dynamic("set") => "set",
             Builtin::Dynamic("frozenset") => "frozenset",

@@ -44,7 +44,9 @@ fn lexical_class_factory_references_have_exact_clr_signatures() {
     }
     // The compiled lexical operation must not fall back to the generic public factory.
     assert!(
-        !res.method_references.iter().any(|method| method.name == "Prepare"),
+        !res.method_references
+            .iter()
+            .any(|method| method.name == "Prepare"),
         "generic Prepare must not be emitted by the compiled lexical product"
     );
 }

@@ -29,6 +29,8 @@ internal static class PyAttributeDeletion
         if (value is PyModule module && !PyModuleInstances.IsInstance(module)
             && module.ForeignObject is not PyNativeObject)
             throw Unsupported("module attribute deletion requires global-slot synchronization");
+        if (value is PyComplex && name is "real" or "imag")
+            throw Error(new PyAttributeError("readonly attribute"));
         if (value is PyType type)
             throw Error(new PyTypeError($"cannot set '{name}' attribute of immutable type '{type.Name}'"));
         // __qualname__交给真实函数元数据处理TypeError；typing.IO仍由自身修改守卫拒绝。

@@ -86,6 +86,7 @@ public static partial class PyObject
     public static object? GetAttr(object? obj, string name) => obj switch
     {
         PyBaseException { ForeignObject: PyNativeObject origin } => origin.GetAttr(name),
+        PyComplex number => number.Attribute(name),
         PySlice slice => slice.GetAttribute(name),
         PyNativeType native => native.GetAttr(name),
         PyNativeObject native => native.GetAttr(name),
@@ -129,6 +130,8 @@ public static partial class PyObject
                 origin.SetAttr(name, value); error.ForeignObject.SynchronizeException(error, false); return;
             case PyBaseException when name == "__traceback__":
                 throw new PyNotImplementedError("native exception traceback assignment is not supported");
+            case PyComplex when name is "real" or "imag":
+                throw new PyAttributeError("readonly attribute");
             case PySlice:
                 PySliceMembers.RejectMutation(name, value, deleting: false);
                 return;

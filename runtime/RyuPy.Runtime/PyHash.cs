@@ -61,6 +61,7 @@ public static partial class PyHash
         bool b => b ? 1 : 0,
         int i => NormalizeHashSentinel(i),
         BigInteger big => BigIntegerHash(big),
+        PyComplex z => NormalizeHashSentinel(unchecked(DoubleHash(z.Real) + 1000003L * DoubleHash(z.Imag))),
         double d => DoubleHash(d),
         PyStringInstance s => StringHash(s.Value),
         PyTuple tuple => TupleHash(tuple),
@@ -135,6 +136,9 @@ public static partial class PyHash
         if ((a is PyStringInstance || b is PyStringInstance)
             && PyStringLayout.TryGet(a, out string subleft) && PyStringLayout.TryGet(b, out string subright))
             return PyUnicodePoints.Equal(subleft, subright);
+        // 只接已知精确数值，保留另一侧自定义比较的机会。
+        if (a is PyComplex x && (b is PyComplex or double || PyInt.IsInt(b))) return x.SameNumber(b);
+        if (b is PyComplex y && (a is double || PyInt.IsInt(a))) return y.SameNumber(a);
         // NaN 必须排在身份判断之前：即使是同一个 nan 对象，Python 里 nan == nan 也是 False。
         // 字典/集合查询用的身份兜底单独放在 <see cref="PyKeyComparer"/> 里，与 CPython 一致。
         if (a is double na && double.IsNaN(na))

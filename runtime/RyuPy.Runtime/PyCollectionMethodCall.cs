@@ -35,7 +35,7 @@ public static partial class PyOps
             || obj is PyType dictType && ReferenceEquals(dictType, PyType.Get("dict"))))
             return CallValue(PyObject.GetAttr(obj, name), rawArgs, rawNames, rawValues);
         // wrapper的真实__func__也须先捕获；缺属性不能被后续*实参展开错误抢先覆盖。
-        if (obj is PySlice or PyStaticMethod or PyClassMethod || ReferenceEquals(obj, PySlice.Type))
+        if (obj is PyComplex or PySlice or PyStaticMethod or PyClassMethod || ReferenceEquals(obj, PySlice.Type))
             return CallValue(PyObject.GetAttr(obj, name), rawArgs, rawNames, rawValues);
         if (obj is PyNamedTupleInstance || obj is PyClass { NamedTupleLayout: not null })
             return CallValue(CaptureModuleTarget(obj, name), rawArgs, rawNames, rawValues);

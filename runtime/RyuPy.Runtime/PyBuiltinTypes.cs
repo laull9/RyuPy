@@ -17,6 +17,7 @@ public static partial class PyOps
         PyTypedDictType => PyTypedDictType.RejectRuntimeCheck(),
         // 到这里第二参数已经是合法的真实根类型；tuple短路仍由调用方逐项执行。
         PyType root when ReferenceEquals(root, PyBaseObject.Type) => true,
+        PyType { Name: "complex" } => value is PyComplex,
         PyType root when ReferenceEquals(root, PySlice.Type) => value is PySlice,
         PyNativeType native => native.Accepts(value),
         PyClass protocol when ReferenceEquals(protocol, PyDateTimeTzInfo.Root) => value is PyDateTimeZone || PyObject.IsInstance(value, protocol),

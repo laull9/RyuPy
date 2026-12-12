@@ -24,7 +24,7 @@ internal static class PyDivmodBuiltin
     }
 
     // BigInteger 显式转换可能直接截尾；混合运算要求先舍入至最近偶数。
-    private static double AsFloat(object value)
+    internal static double AsFloat(object value)
     {
         if (value is not BigInteger n) return PyOps.ToDouble(value);
         BigInteger magnitude = BigInteger.Abs(n);

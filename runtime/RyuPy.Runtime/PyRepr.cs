@@ -32,6 +32,7 @@ public static partial class PyRepr
         PyUnbound => "NoneType",
         bool => "bool",
         long or int or BigInteger => "int",
+        PyComplex => "complex",
         double or float => "float",
         string => "str",
         PyUrlResult result => result.Parsed ? "ParseResult" : "SplitResult",
@@ -79,6 +80,7 @@ public static partial class PyRepr
         bool b => b ? "True" : "False",
         long l => l.ToString(CultureInfo.InvariantCulture),
         BigInteger big => big.ToString(CultureInfo.InvariantCulture),
+        PyComplex z => z.Display(),
         double d => PyFormat.FloatRepr(d),
         string s => s,
         // str(异常) 是消息本身，不含类型名（与 CPython 一致）

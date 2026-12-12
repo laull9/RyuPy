@@ -5,7 +5,7 @@ internal static class PyModuleBuiltins
     internal static readonly PyDict Default = Create();
     // 默认有限域中已知但未实现的builtin必须明确拒绝；不影响用户字典缺键的NameError。
     internal static bool IsUnsupported(string name) => name is
-        "aiter" or "anext" or "breakpoint" or "compile" or "complex" or
+        "aiter" or "anext" or "breakpoint" or "compile" or
         "credits" or "copyright" or "eval" or "exec" or
         "help" or "license" or "vars" or "BaseExceptionGroup" or "ExceptionGroup" or
         "BlockingIOError" or "BrokenPipeError" or "ChildProcessError" or "ConnectionAbortedError" or
@@ -22,6 +22,7 @@ internal static class PyModuleBuiltins
         values.Set("__import__", PyModuleImport.Function);
         values.Set("__build_class__", PyInstanceClassHook.Function);
         values.Set("int", PyOps.TypeObject("int"));
+        values.Set("complex", PyOps.TypeObject("complex"));
         values.Set("float", PyOps.TypeObject("float"));
         values.Set("str", PyOps.TypeObject("str"));
         values.Set("type", PyOps.TypeObject("type"));

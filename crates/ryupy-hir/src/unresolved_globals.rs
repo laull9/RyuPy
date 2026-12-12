@@ -39,7 +39,6 @@ pub(crate) fn unsupported_builtin(name: &str) -> bool {
             | "anext"
             | "breakpoint"
             | "compile"
-            | "complex"
             | "credits"
             | "copyright"
             | "delattr"
@@ -134,6 +133,30 @@ mod tests {
         let (_, diagnostics) = lower("def locals():\n    return 1\nprint(locals())\n");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
     }
+    #[test]
+    fn complex_type_is_a_value_without_stealing_shadowed_bindings_or_literals() {
+        for (source, active) in [
+            ("kind = {'c': complex}\n", true),
+            ("def f(complex):\n    return complex(1)\n", false),
+            ("complex = str\nprint(complex(2))\n", false),
+        ] {
+            let (module, diagnostics) = lower(source);
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+            assert_eq!(
+                module
+                    .functions
+                    .iter()
+                    .any(|(_, f)| f.body.exprs.iter().any(|(_, e)| matches!(
+                        &e.kind,
+                        ExprKind::Builtin(crate::Builtin::Dynamic("complex"))
+                    ))),
+                active
+            );
+        }
+        let (_, errors) = lower("z = 1j\n");
+        assert!(errors.iter().any(|e| e.code == Some("E0100")));
+    }
+
     #[test]
     fn site_quitters_are_dynamic_builtins_but_user_bindings_win() {
         let (module, diagnostics) = lower("saved = exit\nother = quit\nexit(code=None)\nquit()\n");

@@ -71,6 +71,7 @@ public static partial class PyOps
         "str" => PyStringConstructor.Invoke(args, kwNames, kwValues),
         "bool" => BuiltinBool(args, kwNames),
         "int" => PyIntConstructor.Invoke(args, kwNames, kwValues),
+        "complex" => PyComplex.Construct(args, kwNames, kwValues),
         "float" => PyFloatConstructor.Invoke(args, kwNames, kwValues),
         "abs" => BuiltinAbs(args, kwNames),
         "iter" => WithKeywords(name, args, kwNames, () =>

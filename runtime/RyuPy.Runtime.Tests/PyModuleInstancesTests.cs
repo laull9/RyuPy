@@ -179,6 +179,11 @@ public class PyModuleInstancesTests
         var module = PyModuleInstances.Create(Register(s => observed = PyModuleInstances.LoadName(s, key)));
         module.SetAttr("complex", 17L); PyModuleInstances.Execute(module); Assert.Equal(17L, observed);
         Globals(module).Delete("complex");
+        PyModuleInstances.Execute(module); Assert.Same(PyOps.TypeObject("complex"), observed);
+        // complex 已接通；仍用明确未支持的内建检查默认字典与自定义字典的边界。
+        key = "compile";
+        module.SetAttr(key, 19L); PyModuleInstances.Execute(module); Assert.Equal(19L, observed);
+        Globals(module).Delete(key);
         Assert.Throws<PyNotImplementedError>(() => PyModuleInstances.Execute(module));
         module.SetAttr("__builtins__", new PyDict());
         Assert.Throws<PyNameError>(() => PyModuleInstances.Execute(module));

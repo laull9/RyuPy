@@ -23,6 +23,7 @@ public static partial class PyOps
         long l => l != 0,
         int i => i != 0,
         BigInteger big => !big.IsZero,
+        PyComplex z => z.Real != 0 || z.Imag != 0,
         double d => d != 0.0,
         string s => s.Length > 0,
         PyStringInstance s => s.Value.Length > 0,

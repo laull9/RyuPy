@@ -138,6 +138,9 @@ public static partial class PyOps
         bool bInt = PyInt.IsInt(b);
         bool aNum = aInt || a is double;
         bool bNum = bInt || b is double;
+        if (!(aNum && bNum) && op is Add or Sub or Mul or TrueDiv or Pow
+            && (aNum || a is PyComplex) && (bNum || b is PyComplex))
+            return PyComplex.Binary(op, a, b);
 
         switch (op)
         {
@@ -380,6 +383,10 @@ public static partial class PyOps
         if (value is PyInstance { ForeignInstance: { } derivedForeign }) return derivedForeign.Unary(op);
         switch (op)
         {
+            case Neg when value is PyComplex z:
+                return z.Negate();
+            case Pos when value is PyComplex:
+                return value;
             case Neg:
                 if (PyInt.IsInt(value))
                 {
@@ -456,6 +463,7 @@ public static partial class PyOps
         {
             return Math.Abs(d);
         }
+        if (value is PyComplex z) return z.Magnitude();
         if (PyObject.TryMethod(value, "__abs__", [], out object? result)) return result ?? PyNone.Instance;
         throw (PyBaseException)PyErrors.PrepareRaise(
             new PyTypeError($"bad operand type for abs(): '{PyRepr.TypeName(value)}'"));
