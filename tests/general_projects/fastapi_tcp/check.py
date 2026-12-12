@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import uuid
 
 HERE = Path(__file__).resolve().parent
@@ -22,6 +23,44 @@ from support import environment, inspect_host_report, rid
 
 sys.path.insert(0, str(ROOT / 'tests/aot'))
 from manifest_verify import image_header
+
+HOST_STAGES = [
+    'entry-native-entered', 'entry-eval-entered', 'entry-eval-returned',
+    'entry-python-refs-released', 'entry-native-returned', 'entry-module-returned',
+    'finish-entered', 'finish-exit-returned', 'stop-entered', 'dispose-entered',
+    'host-drained', 'gil-acquired', 'module-collection-returned', 'gil-released',
+    'native-stop-entered', 'native-stop-returned', 'host-cleared', 'host-report-returned',
+]
+
+
+def stages(path):
+    return path.read_text(encoding='ascii').splitlines() if path.is_file() else []
+
+
+def verify_plain_return(command, mode, work, env):
+    "同一包的独立短对照；无 TCP、数据库或第三方导入。"
+    cwd = work / ('plain-return-' + mode)
+    cwd.mkdir()
+    temp = cwd / 'tmp'
+    temp.mkdir()
+    shutdown = cwd / 'host-shutdown'
+    child = dict(env, TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
+    if mode != 'oracle':
+        child['RYUPY_CPYTHON_SHUTDOWN_TRACE'] = str(shutdown)
+    result = subprocess.run([*command, '--probe-entry-return'], cwd=cwd, env=child,
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+    lifecycle = stages(cwd / 'lifecycle')
+    hosting = stages(shutdown)
+    code = result.returncode
+    assert (code == 0 and result.stdout.splitlines() == [b'plain delegated entry returned']
+            and not result.stderr and lifecycle == ['entry-only-return', 'python-atexit']
+            and hosting == ([] if mode == 'oracle' else HOST_STAGES)), (
+        mode, '仅返回对照', code, f'0x{code & 0xffffffff:08X}',
+        lifecycle, hosting, result.stdout, result.stderr)
+    if mode == 'onefile':
+        assert not any(temp.iterdir()), list(temp.iterdir())
+    print(mode, '仅返回对照通过', flush=True)
+
 
 
 def request(port, record, method, path, status, body=None, cache=None):
@@ -91,30 +130,24 @@ def live(command, mode, cwd, env, db, records):
             if code is None:
                 process.kill()
                 process.wait(timeout=10)
-            stage = cwd / 'lifecycle'
-            milestones = stage.read_text(encoding='ascii').splitlines() if stage.is_file() else []
-            host_stages = shutdown.read_text(encoding='ascii').splitlines() if shutdown.is_file() else []
+            milestones = stages(cwd / 'lifecycle')
+            host_stages = stages(shutdown)
             print(f'{mode}/{cwd.name}: pid={process.pid}, returncode={code!r}, '
                   f'lifecycle={milestones!r}, host_shutdown={host_stages!r}, host_report={report.is_file()}',
                   file=sys.stderr)
             output = log.read_text(encoding='utf-8', errors='replace')
             print(output or '(无子进程输出)', file=sys.stderr)
             raise
-    stages = (cwd / 'lifecycle').read_text(encoding='ascii').splitlines()
-    assert stages == ['stop-observed', 'uvicorn-returned', 'dispose-started',
-                      'dispose-finished', 'event-loop-closed', 'python-atexit'], stages
+    observed = stages(cwd / 'lifecycle')
+    assert observed == ['stop-observed', 'uvicorn-returned', 'dispose-started',
+                        'dispose-finished', 'event-loop-closed', 'python-atexit'], observed
     assert log.read_bytes().splitlines() == [b'lifespan closed; database disposed'], log.read_bytes()
     with socket.socket() as sock:
         sock.settimeout(2)
         assert sock.connect_ex(('127.0.0.1', port)) != 0, '退出后仍在监听'
     if mode != 'oracle':
-        host_stages = shutdown.read_text(encoding='ascii').splitlines()
-        assert host_stages == ['entry-native-entered', 'entry-eval-returned', 'entry-python-refs-released',
-                               'entry-native-returned', 'entry-module-returned',
-                               'finish-entered', 'finish-exit-returned', 'stop-entered',
-                               'host-drained', 'gil-acquired', 'module-collection-returned',
-                               'gil-released', 'native-stop-entered', 'native-stop-returned',
-                               'host-cleared', 'host-report-returned'], host_stages
+        host_stages = stages(shutdown)
+        assert host_stages == HOST_STAGES, host_stages
         root = temp if mode == 'onefile' else command[0].parent / 'internal'
         host = inspect_host_report(report, root)
         for name in ('uvicorn', 'h11', 'fastapi', 'aiosqlite', 'sqlalchemy', 'pydantic_core._pydantic_core'):
@@ -183,6 +216,26 @@ def exercise(command, mode, work, env):
     return json.dumps(records, ensure_ascii=False).replace(identity, '<uuid>')
 
 
+def verify_products(products, work, env, expected):
+    failures = []
+    for mode, exe in products.items():
+        # 已构建和搬迁的模式独立验收。一项失败不跳过另一项，但整次验证仍失败。
+        for label, check in [('仅返回', verify_plain_return), ('SIGINT', verify_sigint)]:
+            try:
+                check([exe], mode, work, env)
+            except Exception:
+                failures.append((mode, label))
+                traceback.print_exc()
+        try:
+            actual = exercise([exe], mode, work, env)
+            assert actual == expected, mode + ' 与 CPython HTTP 记录不一致'
+            print(mode, '搬迁后 TCP、跨进程持久化和关闭合同通过', flush=True)
+        except Exception:
+            failures.append((mode, 'TCP'))
+            traceback.print_exc()
+    assert not failures, ('产物验证失败', failures)
+
+
 def main():
     if not __debug__:
         raise RuntimeError('验收禁止关闭断言')
@@ -212,6 +265,7 @@ def main():
         shutil.copytree(source, venv, symlinks=True)
         private = venv / python.relative_to(source)
         oracle = [private, '-B', entry]
+        verify_plain_return(oracle, 'oracle', work, env)
         verify_sigint(oracle, 'oracle', work, env)
         expected = exercise(oracle, 'oracle', work, env)
         if not args.ryupy:
@@ -237,11 +291,7 @@ def main():
         empty.mkdir()
         polluted = dict(env, PATH=str(empty), PYTHONHOME=str(work / 'missing-home'),
                         PYTHONPATH=str(work / 'missing-path'))
-        for mode, exe in products.items():
-            verify_sigint([exe], mode, work, polluted)
-            actual = exercise([exe], mode, work, polluted)
-            assert actual == expected, mode + ' 与 CPython HTTP 记录不一致'
-            print(mode, '搬迁后 TCP、跨进程持久化和关闭合同通过')
+        verify_products(products, work, polluted, expected)
 
 
 if __name__ == '__main__':

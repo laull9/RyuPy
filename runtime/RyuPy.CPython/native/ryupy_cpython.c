@@ -12,7 +12,6 @@
 #else
 #define API __attribute__((visibility("default")))
 #endif
-
 #if PY_VERSION_HEX < 0x03090000 || PY_VERSION_HEX >= 0x03100000
 #error "RyuPy CPython shim requires CPython 3.9 or higher"
 #endif
@@ -577,6 +576,7 @@ API int rp_run_entry(const char *path, const char *source) {
     PyObject *code = Py_CompileStringObject(source, filename, Py_file_input, NULL, -1);
     Py_DECREF(filename);
     if (!code) return -1;
+    rp_trace_command_stage("entry-eval-entered");
     PyObject *result = PyEval_EvalCode(code, globals, globals);
     rp_trace_command_stage("entry-eval-returned");
     Py_DECREF(code);

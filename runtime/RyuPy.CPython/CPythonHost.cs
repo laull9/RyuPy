@@ -208,6 +208,8 @@ public sealed partial class CPythonHost : IDisposable, IPyModuleProvider, IPyFor
     /// <summary>停止外部租约，等待已进入的调用，所属线程终止解释器一次。</summary>
     public void Dispose()
     {
+        string? shutdownTrace = Environment.GetEnvironmentVariable("RYUPY_CPYTHON_SHUTDOWN_TRACE");
+        TraceShutdown(shutdownTrace, "dispose-entered");
         if (leaseDepth != 0) throw new InvalidOperationException("持有CPython租约时禁止关闭宿主");
         if (Environment.CurrentManagedThreadId != ownerThread) throw new InvalidOperationException("CPython必须在初始化线程关闭");
         lock (gate)
@@ -220,7 +222,6 @@ public sealed partial class CPythonHost : IDisposable, IPyModuleProvider, IPyFor
             // Wait释放gate；现存外部调用和回调可以完成并通知。
             while (active != 0) Monitor.Wait(gate);
         }
-        string? shutdownTrace = Environment.GetEnvironmentVariable("RYUPY_CPYTHON_SHUTDOWN_TRACE");
         TraceShutdown(shutdownTrace, "host-drained");
         Exception? observationError = null;
         try
