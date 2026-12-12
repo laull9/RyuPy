@@ -104,7 +104,7 @@ def live(command, mode, cwd, env, db, records):
 
 def verify_sigint(command, mode, work, env):
     """同一包和对照在独立子进程中验证真实中断及 exec 继承忽略设置。"""
-    if sys.platform != 'linux':
+    if sys.platform not in ('linux', 'darwin'):
         return
     cwd = work / ('sigint-' + mode)
     cwd.mkdir()

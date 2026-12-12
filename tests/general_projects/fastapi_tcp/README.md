@@ -30,8 +30,21 @@ Linux x64 [首次 CI](https://github.com/laull9/RyuPy/actions/runs/48988938740)
 首轮未完成重启与单文件运行，不能记为产品通过。保留未修改的 Uvicorn
 信号生命周期，避免用测试专用绕路掩盖宿主行为。
 
-Linux 的独立 NativeAOT 委派入口现在借用 SIGINT：通过原版 CPython
+Linux/macOS 的独立 NativeAOT 委派入口现在借用 SIGINT：通过原版 CPython
 `_signal` 安装 `default_int_handler`，Finalize 后还原宿主的原生处理器；
 保留继承的 `SIG_IGN`，不接管 SIGTERM 或 SIGQUIT。新增两个独立启动
 校验实际递送、替换和恢复，以及进程继承忽略；HTTP 用例仍运行未修改的
 Uvicorn。此变更不覆盖 JIT、普通嵌入或外层启动器收到系统信号后的转发策略。
+
+[首次三平台运行](https://github.com/laull9/RyuPy/actions/runs/48989598495)
+在 macOS 观察到同一退出异常；Windows 的首个阻断发生在产物构建，
+Pydantic 原生扩展导入 [Windows 的 BCryptPrimitives.dll](https://learn.microsoft.com/en-us/windows/win32/seccng/processprng)。
+仅将这个已知系统 DLL 的完整名称纳入 Windows 系统依赖，不复制系统文件。
+离线读取这组固定 Windows wheel 的 9 个 PE 映像，除 Python 自身和系统 DLL 外，
+仅需 `VCRUNTIME140.dll` / `VCRUNTIME140_1.dll`；同版官方 PBS 安装包含两者。
+这说明包清单闭包，不代替 Windows 上的实际加载测试。
+
+Linux x64 本机用 [修复提交 8712401](https://github.com/laull9/RyuPy/commit/8712401becee60dfc09d8a34a0d8bb3bdd831998)
+重建 Release CLI。CPython 3.13.3 的目录版与单文件版均通过本页 TCP 及新增 SIGINT
+合同；另用 CPython 3.9.25 构建最小委派入口，目录版删除输入后搬迁通过 SIGINT
+默认与继承忽略两臂。后者不是 FastAPI 3.9 兼容证明。

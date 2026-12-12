@@ -114,9 +114,9 @@ public sealed partial class CPythonHost : IDisposable, IPyModuleProvider, IPyFor
             }
             finally { foreach (nint item in paths) Marshal.FreeCoTaskMem(item); foreach (nint item in args) Marshal.FreeCoTaskMem(item); }
             host.state = 1;
-            // Linux NativeAOT 对 SIGINT 安装本机处理器，stock Python 会读为不可恢复的 None。
+            // Linux/macOS NativeAOT 对 SIGINT 安装本机处理器，stock Python 会读为不可恢复的 None。
             // 仅委派命令入口拥有进程键盘中断；普通嵌入侧和其它平台继续原政策。
-            if (configuration.EntryScript is not null && OperatingSystem.IsLinux()
+            if (configuration.EntryScript is not null && (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
                 && !System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
             {
                 using Lease lease = host.Enter();

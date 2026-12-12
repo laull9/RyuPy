@@ -257,15 +257,19 @@ mod tests {
     }
 
     #[test]
-    fn windows_restart_manager_requires_exact_system_name() {
+    fn windows_restart_manager_and_cng_require_exact_system_names() {
         let deps = PlatformKind::WindowsX64.system_dependencies();
         let allowed = |name| platform_relocate::windows_system_import(name, deps);
         assert!(allowed("RstrtMgr.DLL"));
+        assert!(allowed("bcryptprimitives.DLL"));
         assert!(allowed("API-MS-WIN-CRT-HEAP-L1-1-0.DLL"));
         for name in [
             "Rstrtmgr.dll.bak",
             "Rstrtmgr-helper.dll",
             r"vendor\Rstrtmgr.dll",
+            "bcryptprimitives.dll.bak",
+            "bcryptprimitives-helper.dll",
+            r"vendor\bcryptprimitives.dll",
             "MSVCP140.dll",
             "VCRUNTIME140.dll",
         ] {

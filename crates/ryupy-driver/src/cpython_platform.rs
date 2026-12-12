@@ -300,6 +300,8 @@ impl PlatformKind {
                 "msvcrt.dll",
                 "ntdll.dll",
                 "bcrypt.dll",
+                // Windows CNG 的 ProcessPrng：系统 DLL，不属于可再分发 CRT。
+                "BCryptPrimitives.dll",
                 "msi.dll",
                 "ucrtbase.dll",
                 "api-ms-win-",

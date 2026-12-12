@@ -1,5 +1,5 @@
-/* 独立 Linux NativeAOT 的委派命令借用 SIGINT；普通嵌入宿主和其它信号不变。 */
-#if defined(__linux__)
+/* 独立 Linux/macOS NativeAOT 的委派命令借用 SIGINT；普通嵌入宿主和其它信号不变。 */
+#if defined(__linux__) || defined(__APPLE__)
 #include <signal.h>
 
 static struct sigaction rp_previous_command_sigint;
