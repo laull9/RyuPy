@@ -19,13 +19,15 @@ pub struct LoweredClass {
     pub decorators: Vec<Decorator>,
     pub body: Vec<ClassItem>,
     pub target: LexicalBinding,
+    pub named_tuple: bool,
     pub annotations: bool,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum Owner {
     Ordinary,
-    Generator,
+    // 直接前驱是绝对 from 导入的候选顶层类；仍须核对导入模块与实际槽。
+    Generator(Option<ryupy_base::TextRange>),
     Async,
 }
 
@@ -45,21 +47,68 @@ fn generator_record(class: &ast::StmtClassDef) -> bool {
 }
 
 impl crate::lower::StmtLowerCtx<'_> {
+    fn generator_named_tuple(&self, class: &ast::StmtClassDef) -> bool {
+        if !matches!(self.lexical_owner, Owner::Generator(Some(range)) if range == class.range)
+            || self.global_scope.instance_globals
+            || self.global_scope.provider_namespace
+            || self.global_scope.foreign_class_construction
+            || self.global_scope.postponed_annotations
+            || !class.decorator_list.is_empty()
+            || class.type_params.is_some()
+            || class.body.is_empty()
+        {
+            return false;
+        }
+        let Some(args) = &class.arguments else {
+            return false;
+        };
+        let [ast::Expr::Name(base)] = args.args.as_slice() else {
+            return false;
+        };
+        let Some(binding @ Binding::Local(_)) = self.resolve_binding(&Name::from(base.id.as_str()))
+        else {
+            return false;
+        };
+        let Some(&previous) = self.body.root.last() else {
+            return false;
+        };
+        let StmtKind::ImportFrom {
+            module,
+            names,
+            star_explicit: None,
+            relative: None,
+        } = &self.body.stmts[previous].kind
+        else {
+            return false;
+        };
+        // 不允许同一导入后项覆盖前项取得的根；装载值还要在准备 namespace 时核实真正身份。
+        let mut imported = names.iter().filter(|(_, slot)| *slot == binding);
+        args.keywords.is_empty() && module == "typing"
+            && matches!(imported.next(),Some((name,_)) if name=="NamedTuple")
+            && imported.next().is_none()
+            && class.body.iter().all(|stmt| matches!(stmt, ast::Stmt::AnnAssign(field)
+                if field.simple && field.value.is_none()
+                && matches!(field.target.as_ref(),ast::Expr::Name(name) if !name.id.as_str().starts_with("__"))
+                && matches!(field.annotation.as_ref(),ast::Expr::Name(ty) if !ty.id.as_str().starts_with("__"))))
+    }
+
     pub(crate) fn lower_lexical_class(&mut self, class: &ast::StmtClassDef) -> Option<StmtId> {
         let name = Name::from(class.name.as_str());
         let target = self.resolve_binding(&name);
+        let named_tuple = self.generator_named_tuple(class);
         let accepted = match self.lexical_owner {
             Owner::Ordinary => true,
             Owner::Async => false,
-            Owner::Generator => {
-                matches!(target, Some(Binding::Local(_))) && generator_record(class)
+            Owner::Generator(_) => {
+                matches!(target, Some(Binding::Local(_)))
+                    && (generator_record(class) || named_tuple)
             }
         };
         if !accepted {
             self.diagnostics.push(
                 Diagnostic::error(
                     Span::new(self.file, class.range),
-                    "异步定义者不支持词法类；同步生成器仅支持本地单装饰器纯注解记录类",
+                    "异步定义者不支持词法类；同步生成器仅支持本地单装饰器或紧邻导入的NamedTuple纯注解记录类",
                 )
                 .with_code("E0100"),
             );
@@ -84,6 +133,9 @@ impl crate::lower::StmtLowerCtx<'_> {
             &mut expr,
             LexicalBinding::Outer(target),
         )?;
+        if let Some(definition) = self.nested_defaults.lexical_classes.get_mut(&id) {
+            definition.named_tuple = named_tuple;
+        }
         let line = self.line_of(class.range.start().to_usize());
         Some(self.body.stmts.alloc(Stmt {
             kind: StmtKind::ClassDef(id),
@@ -192,6 +244,7 @@ pub(crate) fn lower_definition(
             decorators,
             body: items,
             target,
+            named_tuple: false,
             annotations,
         },
     );
@@ -394,6 +447,7 @@ pub(crate) fn apply(
         class.body = definition.body;
         class.has_annotations = definition.annotations;
         if let Some(lexical) = &mut class.lexical {
+            lexical.named_tuple = definition.named_tuple;
             lexical.target = Some(definition.target);
         }
     }

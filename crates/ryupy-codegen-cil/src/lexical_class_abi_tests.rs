@@ -31,6 +31,10 @@ fn lexical_class_factory_references_have_exact_clr_signatures() {
         ),
         ("Begin", msig! { static object(string, string, object[]) }),
         ("Abort", msig! { static void(object) }),
+        (
+            "PrepareNamedTuple",
+            msig! { static object(string, string, object, object) },
+        ),
         ("Finish", msig! { static object(object) }),
         ("NamespaceContains", msig! { static bool(object, string) }),
         ("NamespaceGet", msig! { static object(object, string) }),

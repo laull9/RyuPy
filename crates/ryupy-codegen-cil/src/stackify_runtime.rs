@@ -14,6 +14,9 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         RuntimeFn::LexicalClassPrepare => {
             ins.push(Instruction::call(ctx.runtime_refs.classes.lexical_prepare))
         }
+        RuntimeFn::LexicalNamedTuplePrepare => ins.push(Instruction::call(
+            ctx.runtime_refs.classes.lexical_named_tuple,
+        )),
         RuntimeFn::LexicalClassFinish => {
             ins.push(Instruction::call(ctx.runtime_refs.classes.lexical_finish))
         }

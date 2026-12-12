@@ -6,13 +6,15 @@ public partial class PyTraceStateArtifactTests
     // 当前产物增量，不改写历史 Trace V1 六项词法许可。
     private const string CompiledLexicalPrepare =
         "M:RyuPy.Runtime.PyLexicalClassFactory:PrepareLexical:150:[0;0;4](String,String,Object,Object[])->Object:";
+    private const string CompiledNamedTuplePrepare =
+        "M:RyuPy.Runtime.PyLexicalClassFactory:PrepareNamedTuple:150:[0;0;4](String,String,Object,Object)->Object:";
 
     [Fact]
     public void CompiledLexicalEntryPreservesTheOrdinaryAndProviderContracts()
     {
         var actual = PublicAbi(typeof(PyLexicalClassFactory).Assembly.Location)
             .Where(item => item.Contains(":RyuPy.Runtime.PyLexicalClassFactory:", StringComparison.Ordinal));
-        var expected = LexicalClassFactoryPublicAdditions().Append(CompiledLexicalPrepare)
+        var expected = LexicalClassFactoryPublicAdditions().Append(CompiledLexicalPrepare).Append(CompiledNamedTuplePrepare)
             .Append("M:RyuPy.Runtime.PyLexicalClassFactory:Begin:150:[0;0;3](String,String,Object[])->Object:")
             .Append("M:RyuPy.Runtime.PyLexicalClassFactory:Abort:150:[0;0;1](Object)->Void:");
         Assert.Equal(expected.Order(StringComparer.Ordinal), actual.Order(StringComparer.Ordinal));
@@ -30,7 +32,7 @@ public partial class PyTraceStateArtifactTests
             .Concat(RuntimeDerivedPublicAdditions()).Concat(ResourceContextPublicAdditions())
             .Concat(NativeAbiPublicAdditions()).Concat(CompressionPublicAdditions())
             .Concat(BinaryCryptoPublicAdditions()).Concat(ProviderPublicAdditions()).Concat(GeneratorSumPublicAdditions())
-            .Concat(ApplicationLayoutPublicAdditions()).Append(CompiledLexicalPrepare)
+            .Concat(ApplicationLayoutPublicAdditions()).Append(CompiledLexicalPrepare).Append(CompiledNamedTuplePrepare)
             .Append("M:RyuPy.Runtime.PyOps:PrepareSiblingClass:150:[0;0;3](String,Object[],String)->Object:").ToArray();
         Assert.Equal(required.Length, required.Distinct(StringComparer.Ordinal).Count());
         foreach (string signature in required) Assert.Contains(signature, actual);

@@ -529,6 +529,7 @@ pub(super) fn validate_eval(func: &Function, value: &Rvalue, errors: &mut Vec<St
         Rvalue::Call {
             callee: Callee::Runtime(
                 RuntimeFn::LexicalClassPrepare
+                    | RuntimeFn::LexicalNamedTuplePrepare
                     | RuntimeFn::ForeignClassPrepare
                     | RuntimeFn::LexicalClassFinish
                     | RuntimeFn::LexicalNamespaceContains

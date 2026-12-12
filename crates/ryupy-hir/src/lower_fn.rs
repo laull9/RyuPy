@@ -430,7 +430,7 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
         lexical_owner: if matches!(&source, FnSource::Def(def) if def.is_async) {
             crate::lexical_class_lower::Owner::Async
         } else if is_generator {
-            crate::lexical_class_lower::Owner::Generator
+            crate::lexical_class_lower::Owner::Generator(None)
         } else {
             crate::lexical_class_lower::Owner::Ordinary
         },
@@ -453,6 +453,18 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
         FnSource::Def(fn_def) => {
             for (index, stmt) in fn_def.body.iter().enumerate() {
                 lower_ctx.direct_stmt_index = index;
+                if let crate::lexical_class_lower::Owner::Generator(candidate) =
+                    &mut lower_ctx.lexical_owner
+                {
+                    *candidate = match (fn_def.body.get(index.wrapping_sub(1)), stmt) {
+                        (Some(ast::Stmt::ImportFrom(from)), ast::Stmt::ClassDef(class))
+                            if !is_nested && from.level == 0 =>
+                        {
+                            Some(class.range)
+                        }
+                        _ => None,
+                    };
+                }
                 lower_ctx.lower_stmt_to_root(stmt);
             }
         }

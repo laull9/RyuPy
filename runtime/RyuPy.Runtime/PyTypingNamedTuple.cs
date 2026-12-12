@@ -43,7 +43,7 @@ internal static partial class PyTypingNamedTuple
         return new RootFunctions(root, mro);
     }
 
-    internal static PyClass BeginDefinition(string name, object? originalBase)
+    private static void ValidateDefinitionRoot(object? originalBase)
     {
         if (!IsRoot(originalBase)) throw PyNamedTupleLayout.Unsupported("NamedTuple definition requires the original root");
         object? mro;
@@ -53,8 +53,24 @@ internal static partial class PyTypingNamedTuple
             throw PyNamedTupleLayout.Unsupported("replaced NamedTuple mro_entries is not supported");
         CheckCurrentRoot();
         RejectTypingOverride("_NamedTuple");
+    }
+
+    internal static PyClass BeginDefinition(string name, object? originalBase)
+    {
+        ValidateDefinitionRoot(originalBase);
         if (!PyClassNamespaceMetadata.TryGetModule(out object? module))
             throw PyNamedTupleLayout.Unsupported("NamedTuple class has no supported globals origin");
+        return BeginChecked(name, originalBase!, module);
+    }
+
+    internal static PyClass BeginLexical(string name, object? originalBase, object? module)
+    {
+        ValidateDefinitionRoot(originalBase);
+        return BeginChecked(name, originalBase!, module);
+    }
+
+    private static PyClass BeginChecked(string name, object originalBase, object? module)
+    {
         PyClass shell = PyTypingNamedTupleShell.Begin(name, module);
         Definitions.Add(shell, new Definition(originalBase!));
         return shell;

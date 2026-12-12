@@ -23,6 +23,7 @@ impl FunctionBuilder<'_> {
         let Some(target) = definition.target.clone() else {
             return;
         };
+        let named_tuple = definition.named_tuple;
         let name = class.name.to_string();
         let qualname = definition.qualname.clone();
         let items = class.body.clone();
@@ -99,13 +100,29 @@ impl FunctionBuilder<'_> {
                     self.globals[self.module_vars[&module_name]].ty.clone()
                 };
             let module = self.coerce_mir(module, &module_type, &MirType::Dynamic);
+            let (prepare, input) = if named_tuple {
+                let [root] = bases.as_slice() else {
+                    self.module_state = outer_state;
+                    self.diagnostics.push(
+                        ryupy_base::Diagnostic::error(
+                            ryupy_base::Span::new(self.hir.file, class.range),
+                            "词法NamedTuple必须有唯一基值",
+                        )
+                        .with_code("E0300"),
+                    );
+                    return;
+                };
+                (RuntimeFn::LexicalNamedTuplePrepare, root.clone())
+            } else {
+                (RuntimeFn::LexicalClassPrepare, Operand::Array(bases))
+            };
             (
-                RuntimeFn::LexicalClassPrepare,
+                prepare,
                 vec![
                     Operand::Const(Constant::Str(name)),
                     Operand::Const(Constant::Str(qualname.clone())),
                     module,
-                    Operand::Array(bases),
+                    input,
                 ],
             )
         };

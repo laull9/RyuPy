@@ -9,6 +9,8 @@ use ryupy_syntax::ast::visitor::{Visitor, walk_stmt};
 
 #[derive(Debug)]
 pub struct LexicalClassDefinition {
+    /// 只选择独立的真实 typing.NamedTuple 单根校验；不是普通类布局证明。
+    pub named_tuple: bool,
     pub qualname: String,
     pub owner_range: TextRange,
     pub owner: Option<FuncId>,
@@ -91,6 +93,7 @@ impl<'a> Visitor<'a> for Registry<'_> {
                     let id = self.classes.alloc(Class {
                         lexical: Some(LexicalClassDefinition {
                             qualname: qualname.clone(),
+                            named_tuple: false,
                             owner_range: self.owner,
                             owner: None,
                             target: None,

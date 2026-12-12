@@ -79,6 +79,25 @@ public static class PyLexicalClassFactory
         PrepareForMode(name, qualname, module, bases, RuntimeFeature.IsDynamicCodeSupported);
 
     // 同样初始化元数据并不代表同一种编译来源；普通跨域构造不能被当作字典标记类。
+    // 单根槽专门走已有 NamedTuple 私壳，不允许退回普通基、provider 或装饰器。
+    private sealed class NamedTupleFrame(string name, PyClass shell)
+        : Frame(name, null, null, name, prepared: shell.Attributes)
+    {
+        internal readonly PyClass Shell = shell;
+    }
+
+    /// <summary>按本次词法定义位置的模块和真实基对象准备；类名仍未发布。</summary>
+    public static object PrepareNamedTuple(string name, string qualname, object? module, object? root)
+    {
+        try
+        {
+            PyClass shell = PyTypingNamedTuple.BeginLexical(name, root, module);
+            shell.SetAttr("__qualname__", qualname);
+            return new NamedTupleFrame(name, shell);
+        }
+        catch (PyBaseException error) { throw (PyBaseException)PyErrors.PrepareRaise(error); }
+    }
+
     private enum Preparation { Ordinary, Provider, Lexical }
 
     /// <summary>编译器 LexicalClassPrepare 专用入口。原生词法多基只接受已审计的字典标记布局。</summary>
@@ -172,6 +191,8 @@ public static class PyLexicalClassFactory
     public static void NamespaceSet(object frame, string name, object? value)
     {
         Frame current = Open(frame);
+        if (current is NamedTupleFrame && (name != "__annotations__" || value is not PyDict))
+            throw (PyBaseException)PyErrors.PrepareRaise(Unsupported("non-annotation write to a lexical NamedTuple"));
         if (current is ForeignFrame foreign) foreign.Owner.SetAttr(name, value);
         else current.Namespace[name] = value;
     }
@@ -191,6 +212,13 @@ public static class PyLexicalClassFactory
         current.Phase = 1;
         try
         {
+            if (current is NamedTupleFrame record)
+            {
+                if (!PyTypingNamedTuple.TryFinishDefinition(record.Shell))
+                    throw Unsupported("invalid NamedTuple namespace");
+                current.Phase = 2;
+                return record.Shell; // 不能为 tuple 布局启用普通词法类族。
+            }
             PyClass result;
             if (current is ForeignFrame foreign)
             {

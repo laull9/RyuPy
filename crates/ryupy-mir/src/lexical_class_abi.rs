@@ -8,7 +8,9 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
         }
         RuntimeFn::PrepareSiblingClass => (&[Str, Dynamic, Str], Dynamic),
         RuntimeFn::ForeignClassPrepare => (&[Str, Str, Dynamic], Dynamic),
-        RuntimeFn::LexicalClassPrepare => (&[Str, Str, Dynamic, Dynamic], Dynamic),
+        RuntimeFn::LexicalClassPrepare | RuntimeFn::LexicalNamedTuplePrepare => {
+            (&[Str, Str, Dynamic, Dynamic], Dynamic)
+        }
         RuntimeFn::LexicalClassFinish => (&[Dynamic], Dynamic),
         RuntimeFn::ClassDefinitionAbort => (&[Dynamic], Unit),
         RuntimeFn::LexicalNamespaceContains => (&[Dynamic, Str], Bool),

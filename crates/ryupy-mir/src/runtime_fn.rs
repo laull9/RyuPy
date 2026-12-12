@@ -376,6 +376,8 @@ pub enum RuntimeFn {
     FunctionMetadata,
     /// 新词法类事务的固定ABI；Prepare只建namespace，Finish才得到类。
     LexicalClassPrepare,
+    /// 仅单个冻结的根对象，不接收普通基类数组。
+    LexicalNamedTuplePrepare,
     /// provider 三参数前言：先完成真实 prepare，再由 CIL 查询并初始化元数据。
     ForeignClassPrepare,
     LexicalClassFinish,

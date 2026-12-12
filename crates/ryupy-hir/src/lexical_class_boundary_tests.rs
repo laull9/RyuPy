@@ -144,3 +144,51 @@ fn generator_record_requires_local_non_suspending_annotation_only_body() {
         );
     }
 }
+
+#[test]
+fn typed_generator_record_requires_an_unambiguous_adjacent_local_import() {
+    let source = "def gen():\n    yield 0\n    from typing import Any, NamedTuple as Base\n    class T(Base):\n        field: Any\n    yield T\n";
+    assert!(diagnostics(source).is_empty(), "{:?}", diagnostics(source));
+    for negative in [
+        source.replace("typing", "other"),
+        source.replace("NamedTuple as Base", "NamedTuple as Base, Any as Base"),
+        source.replace("class T", "Base = object\n    class T"),
+        source.replace("class T", "@other\n    class T"),
+        source.replace("class T(Base)", "class T(Base, object)"),
+        source.replace("class T(Base)", "class T(object)"),
+        source.replace("field: Any", "field: Any = 1"),
+        source.replace("field: Any", "field: call()"),
+        source.replace("field: Any", "def f(self): pass"),
+        source.replace("yield 0", "global T\n    yield 0"),
+        source.replace("yield 0", "global Base\n    yield 0"),
+        source.replace("def gen()", "async def gen()"),
+        format!("from __future__ import annotations\n{source}"),
+    ] {
+        assert!(
+            diagnostics(&negative)
+                .iter()
+                .any(|d| d.code == Some("E0100")),
+            "{negative}"
+        );
+    }
+    let mut db = ryupy_base::SourceDb::default();
+    let file = db.add("boundary.py", source);
+    let (parsed, _) = ryupy_syntax::parse(file, source);
+    for info in [
+        crate::ModuleInfo {
+            instance_globals: true,
+            ..Default::default()
+        },
+        crate::ModuleInfo {
+            foreign_class_construction: true,
+            ..Default::default()
+        },
+        crate::ModuleInfo {
+            instance_capabilities: crate::provider_namespace_capabilities(),
+            ..Default::default()
+        },
+    ] {
+        let (_, errors) = crate::lower_module(&parsed, &info, source);
+        assert!(errors.iter().any(|d| d.code == Some("E0100")), "{errors:?}");
+    }
+}

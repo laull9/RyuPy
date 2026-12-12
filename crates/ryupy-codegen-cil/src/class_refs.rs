@@ -6,6 +6,7 @@ pub(crate) struct ClassRefs {
     pub prepare_runtime_derived: MethodRefIndex,
     pub foreign_prepare: MethodRefIndex,
     pub lexical_prepare: MethodRefIndex,
+    pub lexical_named_tuple: MethodRefIndex,
     pub lexical_finish: MethodRefIndex,
     pub definition_abort: MethodRefIndex,
     pub lexical_contains: MethodRefIndex,
@@ -38,6 +39,9 @@ impl ClassRefs {
             ),
             lexical_prepare: res.push_method_reference(
                 method_ref! { static object @factory::PrepareLexical(string, string, object, object[]) },
+            ),
+            lexical_named_tuple: res.push_method_reference(
+                method_ref! { static object @factory::PrepareNamedTuple(string, string, object, object) },
             ),
             lexical_finish: res
                 .push_method_reference(method_ref! { static object @factory::Finish(object) }),
