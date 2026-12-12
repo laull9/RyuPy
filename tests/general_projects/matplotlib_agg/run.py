@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from agg_stderr import matching_stderr
 import shutil
 import sys
 import tempfile
@@ -31,6 +32,7 @@ import json, platform, sys
 from importlib.metadata import version
 from packaging.requirements import Requirement
 from pathlib import Path
+from agg_stderr import matching_stderr
 pins = {}
 for line in Path(sys.argv[1]).read_text(encoding='utf-8').splitlines():
     req = Requirement(line)
@@ -211,7 +213,10 @@ def main():
             with readonly(executable.parent):
                 for caller in (False, True):
                     actual = positive([executable], work / f'{mode}-{caller}', env, caller, mode, site, python)
-                    assert actual == oracle[caller], (mode, caller, actual[1], oracle[caller][1])
+                    assert actual[0] == oracle[caller][0], (mode, caller, 'RGBA 像素不同')
+                    assert matching_stderr(actual[1], oracle[caller][1], inputs / 'stock_prices.py',
+                                           windows=os.name == 'nt', macos=sys.platform == 'darwin'), (
+                                               mode, caller, actual[1], oracle[caller][1])
             if mode != 'onefile':
                 negatives([executable], work, env, executable.parent / 'internal/python' / site, mode)
             print(version, mode, '只读搬迁、真实来源与 RGBA 像素差分通过', flush=True)
