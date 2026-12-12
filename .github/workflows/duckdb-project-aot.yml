@@ -114,6 +114,13 @@ jobs:
           --python "${{ runner.temp }}/duck/${{ matrix.python }}"
           --ryupy "${{ matrix.cli }}" --expected-rid "${{ matrix.rid }}"
           --mode standalone --mode onefile
+      - name: 缺模块与缺成员 traceback 匹配固定 CPython（JIT、搬迁 AOT）
+        if: runner.os == 'Linux'
+        run: |
+          uv python install 3.12.13
+          python_path="$(uv python find --managed-python 3.12.13)"
+          "$python_path" -BS tests/aot/import_traceback.py target/release/ryupy
+          "$python_path" -BS tests/aot/import_traceback.py target/release/ryupy --aot
       - name: Rust、托管运行时与 Python 差分全套检查
         if: runner.os == 'Linux'
         run: |

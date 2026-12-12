@@ -258,7 +258,8 @@ public static partial class PyModules
         {
             RejectCacheAliasDescendant(name);
             _ = ThrowUnavailableImport(name, parent, childName);
-            throw new PyModuleNotFoundError($"No module named '{name}'");
+            // 只在缺模块异常诞生处记录现场；不得在模块初始化 catch 中重挂外来异常。
+            throw PyErrors.FromClr(new PyModuleNotFoundError($"No module named '{name}'"));
         }
 
         RequireSourceImportPath(name, parent, childName, registration);

@@ -98,7 +98,8 @@ public static partial class PyModules
             error.UserAttributes["path"] = source.Anchor;
             return ImportPathError(error);
         }
-        return new PyImportError(message);
+        // 原生模块没有源定位，但调用方仍有真实 Python 帧和异常上下文。
+        return PyErrors.FromClr(new PyImportError(message));
     }
 
     private static PyModuleNotFoundError ImportPathMissing(string name, string message)
