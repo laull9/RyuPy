@@ -59,7 +59,7 @@ public sealed class PyTypingAlias(string name, object origin, object?[] argument
         "__origin__" => Origin, "__args__" => ArgumentTuple,
         "__parameters__" => Parameters,
         "__module__" => "typing", "__name__" => Name,
-        "__qualname__" when Name is "ClassVar" or "IO" => Name,
+        "__qualname__" when Name is "ClassVar" or "IO" or "Type" => Name,
         "__eq__" => PyNativeFunctions.Create("__eq__", ["other"], [null], 1, args => Equal(args[0])),
         "__hash__" => PyNativeFunctions.Create("__hash__", [], [], 0, _ => Hash()),
         "__getitem__" => PyNativeFunctions.Create("__getitem__", ["parameters"], [null], 1,
@@ -130,7 +130,7 @@ public sealed class PyTypingAlias(string name, object origin, object?[] argument
 
     private long Hash()
     {
-        if (Name is "ClassVar" or "IO") return PyHash.Of(new PyTuple([Origin, ArgumentTuple]));
+        if (Name is "ClassVar" or "IO" or "Type") return PyHash.Of(new PyTuple([Origin, ArgumentTuple]));
         if (Name == "Literal")
         {
             PyTyping.GuardHelper("_value_and_type_iter");
@@ -146,6 +146,7 @@ public sealed class PyTypingAlias(string name, object origin, object?[] argument
     public object? Invoke(object?[] args, string[] names, object?[] values)
     {
         if (Name == "ClassVar") throw PyTypingClassVar.Error(new PyTypeError("Cannot instantiate typing.ClassVar"));
+        if (Name == "Type") throw PyTypingClassVar.Error(new PyTypeError("Type Type cannot be instantiated; use type() instead"));
         if (Name == "IO") throw PyTypingIo.Unsupported("constructing an instance through a typing.IO alias is not supported");
         if (!char.IsLower(Name[0])) throw new PyTypeError($"Cannot instantiate typing.{Name}");
         return PyOps.CallValue(Origin, args, names, values);

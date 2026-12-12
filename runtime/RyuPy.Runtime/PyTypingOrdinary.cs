@@ -1,4 +1,4 @@
-// 11 个普通 legacy typing 根共享 _SpecialGenericAlias 的原始键池。
+// 12 个普通 legacy typing 根共享 _SpecialGenericAlias 的原始键池。
 // 类型转换、arity 和构造 helper 仅在真冷正文消费；Tuple/Callable/native 仍走原入口。
 namespace RyuPy.Runtime;
 
