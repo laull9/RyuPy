@@ -15,7 +15,8 @@ from oracle import ROOT, copy_project
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tests/cpython'))
-from support import built_product
+from onefile_support import audit_onefile_output
+from support import built_product, check_generated_entry
 
 
 def invoke(command, cwd, env, timeout=600):
@@ -31,6 +32,20 @@ def stderr_contract(data):
     lines = data.splitlines(keepends=True)
     marker = b'/fastapi/testclient.py:1: StarletteDeprecationWarning:'
     return b''.join(line[line.index(marker):] if marker in line else line for line in lines)
+
+
+def relocate_product(stderr, output, stem, mode, relocated):
+    """先用共用合同核验公开入口，再仅搬迁该模式的产品。"""
+    if mode == 'onefile':
+        executable = audit_onefile_output(output, stem)
+        check_generated_entry(stderr, executable)
+        relocated.mkdir()
+        shutil.copy2(executable, relocated / executable.name)
+    else:
+        layout = built_product(stderr, output, stem, mode)
+        executable = layout.entry
+        shutil.copytree(layout.root, relocated, symlinks=True)
+    return relocated / executable.name
 
 
 def main():
@@ -85,20 +100,8 @@ def main():
         for mode in args.mode or ['jit', 'standalone', 'onefile']:
             output = work / ('build-' + mode)
             result = invoke([cli, entry, '--mode', mode, '-o', output, *options], work, build_env)
-            reported = [Path(line[len('已生成 '):]) for line in result.stderr.decode().splitlines()
-                        if line.startswith('已生成 ')]
-            assert reported, result.stderr.decode()
-            executable = reported[-1]
-            if mode != 'onefile':
-                assert built_product(result.stderr, output, entry.stem, mode).entry == executable.resolve()
             relocated = work / ('搬迁 空格 ' + mode)
-            # OneFile只搬唯一入口；公开目录产品搬整个marker根，保留internal相对关系。
-            if mode == 'onefile':
-                relocated.mkdir()
-                shutil.copy2(executable, relocated / executable.name)
-            else:
-                shutil.copytree(executable.parent, relocated, symlinks=True)
-            products.append((mode, relocated / executable.name))
+            products.append((mode, relocate_product(result.stderr, output, entry.stem, mode, relocated)))
             shutil.rmtree(output)
         shutil.rmtree(inputs)
         empty_path = work / 'empty-path'
