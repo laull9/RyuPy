@@ -10,7 +10,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / 'cpython'))
 from onefile_support import audit_onefile_output
-from support import ROOT, built_product, checked, environment, execute, generated_entry, inspect_host_report, provider_data, rid
+from support import ROOT, built_product, check_generated_entry, checked, environment, execute, inspect_host_report, provider_data, rid
 
 sys.path.insert(0, str(ROOT / 'tests/aot'))
 from manifest_verify import image_header
@@ -78,7 +78,7 @@ def relocate(cli, inputs, work, env, mode):
     moved = work / ('搬迁 空格 ' + mode)
     if mode == 'onefile':
         executable = audit_onefile_output(output, entry.stem)
-        assert generated_entry(built.stderr) == executable
+        check_generated_entry(built.stderr, executable)
         moved.mkdir()
         shutil.copy2(executable, moved)
     else:

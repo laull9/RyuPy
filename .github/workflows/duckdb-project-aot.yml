@@ -82,6 +82,10 @@ jobs:
         run: |
           uv venv --managed-python --python 3.9.25 "${{ runner.temp }}/duck"
           uv pip install --only-binary=:all: --python "${{ runner.temp }}/duck/${{ matrix.python }}" duckdb==1.4.4 Jinja2==3.1.6 MarkupSafe==3.0.3 packaging==25.0
+      - name: 验证公开入口路径合同
+        run: >-
+          uv run --no-project --managed-python --python 3.9.25
+          python -B -X utf8 tests/cpython/test_product_layout.py
       - name: 构建内嵌运行时的发布 CLI
         run: cargo build --locked --release -p ryupy-cli
       - name: 目录与单文件 NativeAOT 搬迁、来源、报表差分及缺失扩展负例

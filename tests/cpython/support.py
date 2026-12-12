@@ -1,7 +1,7 @@
 """CPython provider 验收共用版本、环境、进程及分发声明合同。"""
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import platform
 import shutil
 import subprocess
@@ -30,12 +30,50 @@ class ProductLayout(NamedTuple):
         return self.data / 'ryupy-cpython.json'
 
 
+def _generated_record(stderr):
+    output = stderr.decode('utf-8') if isinstance(stderr, bytes) else stderr
+    records = [line for line in output.splitlines() if line.startswith('已生成 ')]
+    assert len(records) == 1, ('公开入口报告不是唯一记录', records)
+    return records[0]
+
+
 def generated_entry(stderr):
-    """CLI唯一生成记录必须指向实际公开入口，JIT也通过apphost直接启动。"""
-    generated = [Path(line[len('已生成 '):]) for line in (stderr.decode('utf-8') if isinstance(stderr, bytes) else stderr).splitlines()
-                 if line.startswith('已生成 ')]
-    assert len(generated) == 1, ('公开入口报告不是唯一记录', generated)
-    return generated[0].resolve()
+    """CLI唯一生成记录的路径，JIT也通过apphost直接启动。"""
+    return Path(_generated_record(stderr)[len('已生成 '):]).resolve()
+
+
+def _windows_entry_spelling(resolved):
+    """仅归一化已解析的 Windows 盘符或 UNC 别名，不归一化设备命名空间。"""
+    spelling = str(resolved)
+    if spelling[:8].lower() == '\\\\?\\unc\\':
+        return PureWindowsPath('\\\\' + spelling[8:])
+    if spelling.startswith('\\\\?\\') and spelling[4:5].isascii() and spelling[4:5].isalpha() and spelling[5:7] == ':\\':
+        return PureWindowsPath(spelling[4:])
+    return PureWindowsPath(spelling)
+
+
+def check_generated_entry(stderr, expected):
+    """两侧都严格解析真实入口；不接受仅同名或不同路径下的硬链接。"""
+    record = _generated_record(stderr)
+    reported = Path(record[len('已生成 '):])
+    expected = Path(expected)
+    try:
+        reported_real = reported.resolve(strict=True)
+        expected_real = expected.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise AssertionError(('无法解析CLI或发布布局入口', record, reported, expected, str(error))) from error
+    if reported_real == expected_real:
+        return
+    # CPython/Windows 可能保留一侧原有的扩展路径前缀。只接受前缀
+    # 归一化后仍是同一路径且 Windows 也确认是同一文件的情况。
+    if os.name == 'nt' and _windows_entry_spelling(reported_real) == _windows_entry_spelling(expected_real):
+        try:
+            if reported_real.samefile(expected_real):
+                return
+        except OSError:
+            pass
+    raise AssertionError(('CLI入口与发布布局不一致',
+                          record, reported, expected, reported_real, expected_real))
 
 
 def product_layout(root):
@@ -75,7 +113,7 @@ def built_product(stderr, output, stem, mode):
     root = Path(output) if mode == 'jit' else Path(output) / (stem + '.dist')
     layout = product_layout(root)
     assert layout.kind == ('apphost' if mode == 'jit' else 'native_aot'), layout
-    assert generated_entry(stderr) == layout.entry, ('CLI入口与marker不一致', layout)
+    check_generated_entry(stderr, layout.entry)
     return layout
 
 
