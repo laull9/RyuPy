@@ -26,7 +26,6 @@ jobs:
       MSBUILDDISABLENODEREUSE: '1'
       DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
       UseSharedCompilation: 'false'
-      XDG_CACHE_HOME: ${{ runner.temp }}/isolated-cache
       PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v4
@@ -44,6 +43,7 @@ jobs:
           enable-cache: false
       - name: 固定宿主 SDK 并安装 Linux 原生工具链
         run: |
+          printf 'XDG_CACHE_HOME=%s/isolated-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
           dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
           sudo apt-get update
