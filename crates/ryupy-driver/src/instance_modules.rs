@@ -6,6 +6,19 @@ use crate::{
 use anyhow::Result;
 use ryupy_base::{Diagnostic, Span, TextRange};
 
+impl Session {
+    /// CLI 与嵌入式调用共用；静态名字只筛空段和重复，包身份仍须由完整来源图证明。
+    pub fn valid_package_selection(names: &[String]) -> bool {
+        let mut unique = std::collections::HashSet::new();
+        !names.is_empty()
+            && names.iter().all(|name| {
+                name.split('.')
+                    .all(|part| !part.is_empty() && !part.chars().any(char::is_whitespace))
+                    && unique.insert(name)
+            })
+    }
+}
+
 pub(crate) fn validate_selection(
     sess: &mut Session,
     sources: &[SourceModule],
@@ -15,6 +28,24 @@ pub(crate) fn validate_selection(
     roots: &[std::path::PathBuf],
 ) -> Result<()> {
     // 选择检查只负责自己的诊断，不能提前消费解析阶段已有的错误。
+    if sess.experimental_package_globals
+        && (!Session::valid_package_selection(&sess.instance_modules)
+            || sess.instance_modules.iter().any(|name| {
+                !sources.iter().any(|m| {
+                    &m.name == name
+                        && crate::module_environments::package_globals_allowed(sess, m, aot)
+                })
+            }))
+    {
+        sess.diagnostics.push(
+            Diagnostic::error(
+                Span::new(sources[entry].parsed.file, TextRange::default()),
+                "实验包globals仅允许原生JIT图中已确认的普通源码包",
+            )
+            .with_code("E0100"),
+        );
+        return Err(HasErrors.into());
+    }
     if sess.instance_modules.is_empty() {
         return Ok(());
     }

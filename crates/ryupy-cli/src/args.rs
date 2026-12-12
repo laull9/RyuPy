@@ -36,6 +36,9 @@ pub(super) struct Cli {
     /// 显式普通Instance的直接globals冷路；不支持推导式或间接builtin调用
     #[arg(long, global = true, hide = true)]
     pub(super) instance_direct_globals: bool,
+    /// 仅选择实际源码图中的原生JIT包，启用权威字典和急切推导式环境。
+    #[arg(long, global = true, hide = true)]
+    pub(super) experimental_package_globals: bool,
     /// 实验：将受守卫循环累加展开成直接 CIL（不保证更快；默认使用 holder）
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_direct_accumulator: bool,
@@ -136,6 +139,69 @@ pub(super) enum Mode {
 impl Cli {
     /// 新入口以交付应用为默认；旧子命令继续使用原执行域和输出约定。
     pub(super) fn take_command(&mut self) -> Result<Command> {
+        self.take_checked_command(std::env::args_os().skip(1))
+    }
+
+    fn take_checked_command(
+        &mut self,
+        argv: impl IntoIterator<Item = std::ffi::OsString>,
+    ) -> Result<Command> {
+        let command = self.resolve_command()?;
+        // subcommand_negates_reqs 会跳过子命令前全局参数的 requires；只看最终解析结果。
+        if self.experimental_package_globals {
+            // clap 合并子命令两侧的 global 参数时可能覆盖整组值，包括重复/空值。
+            // 不二次绑定参数，只对照实际出现次数，发生丢失即拒绝，避免选择错误的包。
+            let mut counts = [0usize; 3];
+            for arg in argv.into_iter().take_while(|arg| arg != "--") {
+                match arg.to_str() {
+                    Some("--experimental-package-globals") => counts[0] += 1,
+                    Some("--native") => counts[1] += 1,
+                    Some(s) if s == "--instance-module" || s.starts_with("--instance-module=") => {
+                        counts[2] += 1
+                    }
+                    _ => {}
+                }
+            }
+            anyhow::ensure!(
+                counts == [1, 1, self.instance_modules.len()],
+                "实验包模式要求显式 --native，标志不可重复，全部 --instance-module 请放在子命令同一侧"
+            );
+            anyhow::ensure!(
+                self.native
+                    && self.cpython_provider.is_none()
+                    && !self.cpython_entry
+                    && self.cpython_modules.is_empty()
+                    && self.cpython_dynamic_modules.is_empty()
+                    && self.cpython_native_components.is_none()
+                    && self.bundle_data.is_none()
+                    && !self.experimental_stock_module_namespaces
+                    && !self.experimental_stock_thin_functions,
+                "--experimental-package-globals 必须显式使用 --native，不能混用 provider"
+            );
+            anyhow::ensure!(
+                matches!(
+                    &command,
+                    Command::Run { .. }
+                        | Command::Build {
+                            aot: false,
+                            onefile: false,
+                            macos_app: None,
+                            resources: None,
+                            native_binding: None,
+                            ..
+                        }
+                ),
+                "--experimental-package-globals 仅支持原生 JIT build/run"
+            );
+            anyhow::ensure!(
+                ryupy_driver::Session::valid_package_selection(&self.instance_modules),
+                "--experimental-package-globals 需要非空且不重复的 --instance-module 包名"
+            );
+        }
+        Ok(command)
+    }
+
+    fn resolve_command(&mut self) -> Result<Command> {
         if let Some(command) = self.command.take() {
             return Ok(command);
         }

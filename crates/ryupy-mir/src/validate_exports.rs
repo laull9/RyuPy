@@ -29,6 +29,14 @@ pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String
         {
             errors.push(format!("模块 `{}` 的计划能力与实际入口不一致", module.name));
         }
+        if module.instance_capabilities.package_globals
+            && (!module.is_package
+                || module.name != module.package
+                || !module.instance_capabilities.direct_globals
+                || module.execution != crate::ModuleExecutionKind::InstanceGlobals)
+        {
+            errors.push(format!("模块 `{}` 的实验包能力没有实例包身份", module.name));
+        }
         if (module.instance_capabilities.direct_globals
             || module.instance_capabilities.relative_from_import
             || module.instance_capabilities.ordinary_name_handlers)

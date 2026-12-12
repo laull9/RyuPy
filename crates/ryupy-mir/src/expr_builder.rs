@@ -384,7 +384,8 @@ impl<'a> ExprBuilder<'a> {
                 let module = self.capture_function_module();
                 // PEP709急切推导式继承执行frame，不按普通def重读已重绑的__builtins__。
                 let target = &self.hir.functions[*func_id];
-                let instance_context = if self.hir.info.instance_capabilities.provider_namespace
+                let instance_context = if (self.hir.info.instance_capabilities.provider_namespace
+                    || self.hir.info.instance_capabilities.package_globals)
                     && target.is_comprehension
                     && !target.is_generator
                 {

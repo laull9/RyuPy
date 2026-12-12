@@ -1,6 +1,8 @@
 //! 编译会话的实例语义能力；默认集合保留旧自动试点边界，不依赖模块名称。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct InstanceCapabilities {
+    /// 显式原生JIT包：PEP709急切推导式必须继承正在执行的实例环境。
+    pub package_globals: bool,
     /// 固定provider真实模块命名空间：所有编译模块共享实际D与定义/执行环境合同。
     pub provider_namespace: bool,
     /// stock权威字典入口首切：无自定义callable，允许普通类的急切注解。

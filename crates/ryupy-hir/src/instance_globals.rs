@@ -14,6 +14,7 @@ pub(crate) fn validate(
         scope: Default::default(),
         generator: false,
         direct_globals: capabilities.direct_globals,
+        package_globals: capabilities.package_globals,
         entry_namespace: capabilities.entry_namespace,
         provider_namespace: capabilities.provider_namespace,
     };
@@ -55,6 +56,7 @@ struct Check {
     scope: crate::module_deletions::DeleteScope,
     generator: bool,
     direct_globals: bool,
+    package_globals: bool,
     entry_namespace: bool,
     provider_namespace: bool,
 }
@@ -185,9 +187,9 @@ impl<'a> Visitor<'a> for Check {
                 if self.direct_globals
                     && name.id.as_str() == "globals"
                     && !matches!(name.ctx, ast::ExprContext::Load) => {}
-            // CP3.12急切推导式沿用当前frame builtins；现synthetic函数协议尚未接好。
+            // 只有能证明急切推导式继承当前frame builtins的两条路径可准入。
             ast::Expr::ListComp(_) | ast::Expr::SetComp(_) | ast::Expr::DictComp(_)
-                if !self.provider_namespace =>
+                if !self.provider_namespace && !self.package_globals =>
             {
                 self.reject(expression.range(), "急切推导式的frame环境继承")
             }

@@ -17,6 +17,20 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                 function.name
             ));
         }
+        let caps = function.instance_capabilities;
+        if caps.package_globals
+            && (!caps.direct_globals
+                || caps.provider_namespace
+                || caps.entry_namespace
+                || caps.aot_class_guards
+                || !caps.relative_from_import
+                || !caps.ordinary_name_handlers)
+        {
+            errors.push(format!(
+                "函数 `{}` 的实验包能力不完整或混用了其它执行域",
+                function.name
+            ));
+        }
         if (function.instance_capabilities.provider_namespace
             || function.instance_capabilities.direct_globals
             || function.instance_capabilities.relative_from_import
@@ -201,7 +215,7 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                     } = value
                     {
                         // 急切推导式是PEP709当前frame的内部降级，不是新的普通def环境捕获点。
-                        let inherited = function.instance_capabilities.provider_namespace
+                        let inherited = (caps.provider_namespace || caps.package_globals)
                             && program.functions[*target].is_comprehension
                             && matches!(context,Operand::Local(state) if Some(*state)==function.module_state
                                 && context_dominates(function,*state,block_id,statement_index));
@@ -222,7 +236,11 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                         } else {
                             false
                         };
-                        if !produced && !inherited {
+                        if !inherited
+                            && (!produced
+                                || (caps.package_globals
+                                    && program.functions[*target].is_comprehension))
+                        {
                             errors.push(format!(
                                 "函数 `{}` 的定义context必须来自唯一显式捕获",
                                 function.name

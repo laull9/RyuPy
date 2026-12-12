@@ -38,6 +38,7 @@ fn audit_external_instance_graph() {
         modules::load_build_graph(&mut sess, &request.entry, &request.search_paths, true).unwrap();
     stop_if_errors(&sess).unwrap();
     let capabilities = ryupy_base::InstanceCapabilities {
+        package_globals: false,
         provider_namespace: false,
         entry_namespace: true,
         aot_class_guards: true,

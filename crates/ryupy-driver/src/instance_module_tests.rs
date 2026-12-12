@@ -183,3 +183,98 @@ fn direct_globals_original_thirteen_fixtures_reject_in_real_session() {
         println!("A1_REJECT {id}: HasErrors/E0100");
     }
 }
+
+#[test]
+fn package_globals_prove_package_ownership_and_frame_inheritance() {
+    use ryupy_mir::{Operand, Rvalue, Statement};
+    let input =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/cases/package_globals/main.py");
+    let mut session = Session {
+        instance_modules: vec!["orbit".into(), "outer.inner".into()],
+        experimental_package_globals: true,
+        ..Default::default()
+    };
+    let (mut program, _, _) = compile_linked(&mut session, &input, &[], false, None).unwrap();
+    let mut selected = 0;
+    for (_, m) in program.modules.iter() {
+        let expected = matches!(m.name.as_str(), "orbit" | "outer.inner");
+        assert_eq!(m.instance_capabilities.package_globals, expected);
+        if expected {
+            selected += 1;
+            assert!(m.is_package && m.name == m.package && m.exports.is_empty());
+            assert!(!m.instance_capabilities.provider_namespace);
+        }
+    }
+    assert_eq!(selected, 2);
+    let mut eager = 0;
+    for (_, f) in program
+        .functions
+        .iter()
+        .filter(|(_, f)| f.instance_capabilities.package_globals)
+    {
+        for s in f.body.blocks.iter().flat_map(|(_, b)| &b.stmts) {
+            if let Statement::Assign {
+                value:
+                    Rvalue::MakeFunction {
+                        func,
+                        instance_context,
+                        ..
+                    },
+                ..
+            } = s
+                && program.functions[*func].is_comprehension
+            {
+                assert_eq!(*instance_context, f.module_state.map(Operand::Local));
+                eager += 1;
+            }
+        }
+    }
+    assert!(eager >= 8);
+    let (_, forged) = program
+        .modules
+        .iter_mut()
+        .find(|(_, m)| m.name == "orbit")
+        .unwrap();
+    forged.is_package = false;
+    assert!(ryupy_mir::validate::validate_linked_exports(&program).is_err());
+}
+
+#[test]
+fn package_globals_do_not_admit_entry_module_aot_or_lazy_frame() {
+    let tree = Tree::new();
+    std::fs::create_dir(tree.0.join("pkg")).unwrap();
+    tree.write("main.py", "import pkg\nimport other\n");
+    tree.write("other.py", "value = 1\n");
+    tree.write("pkg/__init__.py", "value = 1\n");
+    for (name, aot) in [
+        ("__main__", false),
+        ("other", false),
+        ("missing", false),
+        ("pkg", true),
+    ] {
+        let mut session = Session {
+            instance_modules: vec![name.into()],
+            experimental_package_globals: true,
+            ..Default::default()
+        };
+        assert!(
+            compile_linked_locations(&mut session, &tree.0.join("main.py"), &[], false, None, aot)
+                .is_err()
+        );
+        assert!(session.render_diagnostics(false).contains("实验包globals"));
+    }
+    for source in [
+        "def f():\n    return (x for x in globals())\n",
+        "if False:\n    exec('pass')\n",
+        "alias = globals\n",
+    ] {
+        tree.write("pkg/__init__.py", source);
+        let mut session = Session {
+            instance_modules: vec!["pkg".into()],
+            experimental_package_globals: true,
+            ..Default::default()
+        };
+        assert!(compile_linked(&mut session, &tree.0.join("main.py"), &[], false, None).is_err());
+        assert!(session.render_diagnostics(false).contains("E0100"));
+    }
+}

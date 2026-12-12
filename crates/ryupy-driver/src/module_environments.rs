@@ -51,6 +51,20 @@ pub(crate) fn plan(session: &Session, source: &SourceModule, aot: bool) -> Modul
     plan_validated(session, source, aot, usize::MAX, None)
 }
 
+// 身份只取本次闭图事实，绝不迁移子模块、入口、候选来源、AOT或provider。
+pub(crate) fn package_globals_allowed(session: &Session, source: &SourceModule, aot: bool) -> bool {
+    !aot && !session.fixed_binding_build
+        && session.cpython_provider.is_none()
+        && session.cpython_provider_state.plan.is_none()
+        && !session.experimental_stock_module_namespaces
+        && !session.experimental_stock_thin_functions
+        && source.kind == SourceKind::Package
+        && source.hard
+        && !source.candidate
+        && source.name == source.package
+        && source.catalog.is_none()
+}
+
 pub(crate) fn plan_validated(
     session: &Session,
     source: &SourceModule,
@@ -88,23 +102,21 @@ pub(crate) fn plan_validated(
     }
     let admitted = !aot || validated.is_some_and(|v| v.selects(index));
     if session.instance_modules.contains(&source.name) && admitted {
+        let package_globals =
+            session.experimental_package_globals && package_globals_allowed(session, source, aot);
+        let ordinary = source.kind == SourceKind::ModuleFile && !session.fixed_binding_build;
         return ModuleEnvironmentPlan {
             capabilities: ryupy_base::InstanceCapabilities {
+                package_globals,
                 provider_namespace: false,
                 entry_namespace: false,
                 aot_class_guards: aot
                     && source.kind == SourceKind::ModuleFile
                     && !session.fixed_binding_build
                     && validated.is_some_and(|v| v.selects(index)),
-                direct_globals: session.instance_direct_globals
-                    && source.kind == SourceKind::ModuleFile
-                    && !session.fixed_binding_build,
-                ordinary_name_handlers: source.kind == SourceKind::ModuleFile
-                    && admitted
-                    && !session.fixed_binding_build,
-                relative_from_import: source.kind == SourceKind::ModuleFile
-                    && admitted
-                    && !session.fixed_binding_build,
+                direct_globals: package_globals || (session.instance_direct_globals && ordinary),
+                ordinary_name_handlers: package_globals || ordinary,
+                relative_from_import: package_globals || ordinary,
             },
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: false,
@@ -113,6 +125,7 @@ pub(crate) fn plan_validated(
     }
     // 令牌只证明来源；角色与完整Instance AST能力分别准入，不catch后重编或授新协议。
     let catalog_capabilities = ryupy_base::InstanceCapabilities {
+        package_globals: false,
         provider_namespace: false,
         entry_namespace: false,
         aot_class_guards: aot && validated.is_some_and(|v| v.selects(index)),
@@ -190,6 +203,8 @@ pub struct ModuleEnvironmentDecision {
     pub direct_globals: bool,
     #[serde(skip_serializing_if = "direct_globals_disabled")]
     pub provider_namespace: bool,
+    #[serde(skip_serializing_if = "direct_globals_disabled")]
+    pub package_globals: bool,
 }
 pub(crate) fn record(
     session: &mut Session,
@@ -214,6 +229,7 @@ pub(crate) fn record(
             ordinary_name_handlers: plan.capabilities.ordinary_name_handlers,
             direct_globals: plan.capabilities.direct_globals,
             provider_namespace: plan.capabilities.provider_namespace,
+            package_globals: plan.capabilities.package_globals,
         })
         .collect();
 }

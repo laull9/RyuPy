@@ -145,3 +145,44 @@ fn cpython_delegation_flags_parse_and_conflict_with_native() {
         assert!(Cli::try_parse_from(bad).is_err());
     }
 }
+
+#[test]
+fn package_globals_require_explicit_native_before_and_after_commands() {
+    let flag = "--experimental-package-globals";
+    let pkg = "--instance-module";
+    let native = "--native";
+    let ok = |args: &[&str]| {
+        Cli::try_parse_from(["ryupy"].into_iter().chain(args.iter().copied())).is_ok_and(
+            |mut cli| {
+                cli.take_checked_command(args.iter().map(std::ffi::OsString::from))
+                    .is_ok()
+            },
+        )
+    };
+    for command in ["run", "build"] {
+        assert!(ok(&[flag, native, pkg, "p", command, "m.py"]));
+        assert!(ok(&[command, "m.py", flag, native, pkg, "p"]));
+        assert!(ok(&[native, command, "m.py", flag, pkg, "p", pkg, "q.s"]));
+        assert!(!ok(&[flag, pkg, "p", command, "m.py"]));
+        assert!(!ok(&[command, "m.py", flag, pkg, "p"]));
+        assert!(!ok(&[native, flag, command, "m.py"]));
+        assert!(!ok(&[native, flag, command, "m.py", pkg, "p", pkg, "p"]));
+        for bad in ["", "  ", "p..q", "p.", ".p", "p q"] {
+            assert!(!ok(&[native, flag, pkg, bad, command, "m.py"]));
+        }
+    }
+    for hidden in ["", "p", "q"] {
+        assert!(!ok(&[native, flag, pkg, hidden, "build", "m.py", pkg, "p"]));
+    }
+    assert!(!ok(&[native, flag, pkg, "p", "build", "m.py", flag]));
+    assert!(!ok(&[native, flag, pkg, "p", "build", "m.py", native]));
+    assert!(ok(&[native, flag, "--instance-module=p", "build", "m.py"]));
+    for mode in ["--aot", "--onefile"] {
+        assert!(!ok(&[native, flag, pkg, "p", "build", "m.py", mode]));
+        assert!(!ok(&["build", "m.py", mode, native, flag, pkg, "p"]));
+    }
+    assert!(!ok(&[native, flag, pkg, "p", "dump", "m.py"]));
+    assert!(!ok(&[native, flag, pkg, "p", "probe", "m.py"]));
+    assert!(!ok(&[native, flag, pkg, "p", "m.py"]));
+    assert!(ok(&[native, flag, pkg, "p", "m.py", "--mode", "jit"]));
+}

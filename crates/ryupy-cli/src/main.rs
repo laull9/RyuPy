@@ -51,6 +51,7 @@ fn main() -> ExitCode {
         trace_product_v1: cli.trace_product_v1,
         instance_modules: cli.instance_modules,
         instance_direct_globals: cli.instance_direct_globals,
+        experimental_package_globals: cli.experimental_package_globals,
         experimental_direct_accumulator: cli.experimental_direct_accumulator,
         experimental_records_increment: cli.experimental_records_increment,
         experimental_leaf_inline: cli.experimental_leaf_inline,
