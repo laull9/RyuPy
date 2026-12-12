@@ -139,7 +139,7 @@ pub(super) fn record(path: &Path, name: &str, budget: &mut Budget) -> Result<Rec
     Ok(Record {
         path: name.to_owned(),
         size: bytes.len(),
-        sha256: crate::manifest_files::hash_bytes(&bytes),
+        sha256: super::snapshot_digest(&bytes),
         hex,
     })
 }

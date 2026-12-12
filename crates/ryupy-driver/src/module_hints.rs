@@ -3,6 +3,9 @@
 use ast::visitor::{Visitor, walk_expr};
 use ryupy_syntax::{ParsedModule, ast};
 use std::collections::{BTreeMap, BTreeSet};
+#[path = "catalog_hints.rs"]
+mod defaults;
+pub(crate) use defaults::catalog;
 #[derive(Default)]
 pub(crate) struct Hints {
     pub metadata: bool,

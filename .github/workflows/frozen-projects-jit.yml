@@ -8,6 +8,9 @@ on:
       - crates/ryupy-e2e/src/bin/projects.rs
       - tests/project_gate_contract.py
       - tests/test_project_gate.py
+      - crates/ryupy-driver/src/catalog_hints.rs
+      - crates/ryupy-driver/src/optional_sources.rs
+      - crates/ryupy-driver/src/distribution_metadata*.rs
 permissions:
   contents: read
 

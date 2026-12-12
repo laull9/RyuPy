@@ -1,5 +1,5 @@
 //! 可选源码工作队列：hard/soft失败强度与candidate/active注册状态互相独立。
-//! 默认仅扩展认证 catalog 的静态依赖；普通动态提示与元数据候选仍受试点策略控制。
+//! 默认允许认证 catalog 直调和封闭分发的字面组；普通动态模块提示由试点策略控制。
 use crate::{
     Session,
     modules::{SourceKind, SourceModule},
@@ -119,6 +119,34 @@ pub(crate) fn extend(
             queue.push_back((name, true, false));
         }
         if catalog_only {
+            // 这里只证明默认原生 sys.version_info；provider 可能使用另一完整 CPython 版本。
+            if sess.fixed_binding_build
+                || sess.cpython_provider_state.plan.is_some()
+                || !source.text.contains("importlib")
+                || crate::modules::resolve_in(roots, "importlib").is_some()
+            {
+                continue;
+            }
+            let hints = crate::module_hints::catalog(&source.parsed);
+            for name in hints.modules {
+                let top = name.split('.').next().unwrap_or("");
+                if crate::source_catalog::direct_request(&name)
+                    && crate::modules::resolve_in(roots, top).is_none()
+                {
+                    plan.roots.insert(name.clone());
+                    queue.push_back((name, false, false));
+                }
+            }
+            // 只在具备末端 nofollow 的平台对指定组启用原有封闭快照。
+            // 显式快照不补扫；不打开普通用户模块的自动实例 ABI。
+            if !hints.groups.is_empty()
+                && !plan.explicit_metadata
+                && crate::distribution_metadata::supports_automatic()
+                && crate::modules::resolve_in(roots, "sys").is_none()
+            {
+                groups.extend(hints.groups);
+                metadata_requested = true;
+            }
             continue;
         }
         let hints = crate::module_hints::collect(&source.parsed);

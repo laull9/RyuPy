@@ -130,3 +130,9 @@ pyparsing / networkx 的星号导入，attrs / click 的 Enum 成员形态；
 markdown 编译后在 `find_spec()` 拒绝没有来源元数据的模块注册。
 之前 [431ef81 的首跑](https://github.com/laull9/RyuPy/actions/runs/48996616498)
 将原流放进原子发布根，触发目录保护；它是无效复测，不是 0/20 兼容结果。
+
+后续审核的受限 catalog 直调与分发元数据快照候选在本机同次 CPython 3.12.13
+复测完整 20 项，结果为 **14 native / 6 unsupported**，保护项目无回退。
+Markdown 3.5.2 的原入口和原扩展元数据均保留，与 CPython 的 stdout 77 字节、空
+stderr 完全一致；仅认证源码直调及明确的字面组生效，局部或模块重绑不生成提示，
+不是对任意动态模块、普通包的自动搜寻。独立 CI 复测仍使用相同固定合同。

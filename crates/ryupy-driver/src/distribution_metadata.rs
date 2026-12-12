@@ -1,6 +1,7 @@
 //! 显式封闭分发快照；仅driver读文件，完整保留未知元数据，不把源码图当发现环境。
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -52,6 +53,18 @@ struct Distribution {
     shadowed: bool,
     directories: Vec<String>,
     files: Vec<files::Record>,
+}
+
+// 快照文件摘要是 PyDistributionSnapshot 验证的协议字段，不是可省略的普通产物清单。
+fn snapshot_digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+pub(crate) fn supports_automatic() -> bool {
+    cfg!(all(
+        any(target_os = "linux", target_os = "macos"),
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))
 }
 
 /// 两次完整读取只检测可信非并发输入的一般变化，不声称对恶意竞态的原子性。
@@ -216,7 +229,7 @@ pub(crate) fn record_payload(sess: &mut crate::Session, payload: &str) -> Result
             file.as_object_mut().expect("validated file").remove("hex");
         }
     }
-    report["payload_sha256"] = crate::manifest_files::hash_bytes(payload.as_bytes()).into();
+    report["payload_sha256"] = snapshot_digest(payload.as_bytes()).into();
     sess.distribution_metadata_report = Some(report);
     Ok(())
 }

@@ -86,3 +86,139 @@ fn catalog_only_same_name_same_bytes_cannot_acquire_catalog_capabilities() {
     assert_eq!(plan.capabilities, Default::default());
     assert_eq!(plan.reason, "policy-disabled");
 }
+
+#[test]
+fn catalog_only_direct_finder_stages_verified_sources_not_local_hints() {
+    let tree = Tree::new();
+    tree.write("entry.py", "from importlib.util import find_spec as lookup\nspec = lookup(name='html.parser')\nlookup('user')\nlookup('queue')\n");
+    tree.write("user.py", "raise RuntimeError('not a catalog member')\n");
+    let mut session = tree.session();
+    session.module_environment_policy = ModuleEnvironmentPolicy::CatalogOnly;
+    tree.compile(&mut session).unwrap();
+    let rows = &session.module_environment_report;
+    for name in ["html", "html.parser", "html.entities", "_markupbase"] {
+        let row = rows.iter().find(|row| row.module == name).unwrap();
+        assert!(row.catalog_authenticated && row.candidate && !row.hard && row.compiled);
+    }
+    for name in ["user", "queue"] {
+        assert!(!rows.iter().any(|row| row.module == name));
+    }
+}
+
+#[test]
+fn catalog_only_finder_honours_shadowing_and_dead_branches() {
+    let tree = Tree::new();
+    tree.write("entry.py", "import importlib.util as u\nu.find_spec('html.parser')\nu.find_spec('colorsys')\nif False:\n    u.find_spec('_markupbase')\n");
+    tree.write("html/__init__.py", "pass\n");
+    tree.write("colorsys.py", "pass\n");
+    let mut session = tree.session();
+    session.module_environment_policy = ModuleEnvironmentPolicy::CatalogOnly;
+    tree.compile(&mut session).unwrap();
+    assert!(session.default_source_state.plan.roots.is_empty());
+}
+
+#[test]
+fn catalog_only_literal_group_retains_snapshot_hash_and_legacy_abi() {
+    if !distribution_metadata::supports_automatic() {
+        return;
+    }
+    let tree = Tree::new();
+    tree.write("entry.py", "from importlib import metadata as md\ndef discover():\n    return md.entry_points(group='plugins')\nif False:\n    md.entry_points(group='other')\n");
+    tree.write("chosen.py", "def plugin():\n    return 1\n");
+    tree.write("other.py", "raise RuntimeError('not chosen')\n");
+    tree.write("Demo.egg-info/PKG-INFO", "Name: Demo\nVersion: 1\n");
+    tree.write(
+        "Demo.egg-info/entry_points.txt",
+        "[plugins]\nmain = chosen:plugin\n[other]\nunused = other:plugin\n",
+    );
+    tree.write("Demo.egg-info/check", "abc");
+    let mut session = tree.session();
+    session.module_environment_policy = ModuleEnvironmentPolicy::CatalogOnly;
+    let linked = tree.compile(&mut session).unwrap();
+    let chosen = linked
+        .modules
+        .iter()
+        .find(|(_, m)| m.name == "chosen")
+        .unwrap();
+    assert_eq!(chosen.1.execution, ModuleExecutionKind::LegacySingleton);
+    assert!(!linked.modules.iter().any(|(_, m)| m.name == "other"));
+    let report = session.distribution_metadata_report.as_ref().unwrap();
+    let files = report["distributions"][0]["files"].as_array().unwrap();
+    let file = files.iter().find(|f| f["path"] == "check").unwrap();
+    assert_eq!(
+        file["sha256"],
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(report["payload_sha256"].as_str().unwrap().len(), 64);
+}
+
+#[test]
+fn catalog_only_rejects_ambiguous_or_missing_bindings() {
+    let negatives = [
+        "u.find_spec('html.parser')\nimport importlib.util as u",
+        "if False:\n    import importlib.util as u\nu.find_spec('html.parser')",
+        "def nested():\n    import importlib.util as u\nu.find_spec('html.parser')",
+        "import importlib.util as u\nu = other\nu.find_spec('html.parser')",
+        "import importlib.util as u\nu.find_spec = other\nu.find_spec('html.parser')",
+        "import importlib.util as u\nimport other as u\nu.find_spec('colorsys')",
+        "import importlib.metadata as md\ndef f(md):\n    return md.entry_points(group='g')",
+        "from importlib import metadata as md\ndef f():\n    md = other\n    return md.entry_points(group='g')",
+        "from importlib import metadata as md\ndef f():\n    import other as md\n    return md.entry_points(group='g')",
+        "def f():\n    from importlib import metadata as md\ndef g():\n    return md.entry_points(group='g')",
+        "def f():\n    if False:\n        from importlib import metadata as md\n    return md.entry_points(group='g')",
+        "def f():\n    return md.entry_points(group='g')\nfrom importlib import metadata as md",
+        "from importlib import metadata as md\ndef f():\n    return md.entry_points(group='g')\nmd = other",
+        "from importlib import metadata as md\nmd.entry_points(group=name)",
+        "from importlib import metadata as md\nmd.entry_points(group='g', **kwargs)",
+        "from .importlib import metadata as md\nmd.entry_points(group='g')",
+        "import sys\ndef f():\n    if sys.version_info >= (3, 13):\n        from importlib import metadata as md\n    return md.entry_points(group='g')",
+        "import sys\nsys = other\ndef f():\n    if sys.version_info >= (3, 10):\n        from importlib import metadata as md\n    return md.entry_points(group='g')",
+    ];
+    for text in negatives {
+        let mut db = ryupy_base::SourceDb::default();
+        let file = db.add("test.py", text);
+        let (parsed, diagnostics) = ryupy_syntax::parse(file, text);
+        assert!(diagnostics.is_empty(), "{text}");
+        let hints = module_hints::catalog(&parsed);
+        assert!(
+            hints.modules.is_empty() && hints.groups.is_empty(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn catalog_only_does_not_scan_for_local_importlib_or_unrelated_distribution() {
+    for shadow in [true, false] {
+        let tree = Tree::new();
+        tree.write("Demo.egg-info/PKG-INFO", "Name: Demo\nVersion: 1\n");
+        tree.write(
+            "Demo.egg-info/entry_points.txt",
+            "[plugins]\nmain = extra:run\n",
+        );
+        tree.write("extra.py", "def run():\n    return 1\n");
+        if shadow {
+            tree.write("importlib/__init__.py", "pass\n");
+            tree.write(
+                "importlib/metadata.py",
+                "def entry_points(group):\n    return []\n",
+            );
+            tree.write(
+                "entry.py",
+                "from importlib import metadata as md\nmd.entry_points(group='plugins')\n",
+            );
+        } else {
+            tree.write("provider.py", "def entry_points(group):\n    return []\n");
+            tree.write(
+                "entry.py",
+                "import provider as md\nmd.entry_points(group='plugins')\n",
+            );
+        }
+        let mut session = tree.session();
+        session.module_environment_policy = ModuleEnvironmentPolicy::CatalogOnly;
+        let linked = tree.compile(&mut session).unwrap();
+        assert!(linked.distribution_metadata.is_none());
+        assert!(session.distribution_metadata_report.is_none());
+        assert!(!linked.modules.iter().any(|(_, m)| m.name == "extra"));
+    }
+}
