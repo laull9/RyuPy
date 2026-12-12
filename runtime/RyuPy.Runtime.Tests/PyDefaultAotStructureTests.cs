@@ -19,6 +19,22 @@ public class PyDefaultAotStructureTests
     }
     [Fact]
     public void V3PureShapeAcceptsValidStructureWithoutGrantingAuthority() => Validate(Plan());
+    [Fact]
+    public void V3DefaultLocationBudgetLimitsTheWholeGraph()
+    {
+        var plan = Plan();
+        var locations = plan["locations"]!.AsObject();
+        for (int id = 1; id <= 512; id++)
+        {
+            string name = $"module{id}";
+            var item = locations["sample"]!.DeepClone().AsObject();
+            item["file"] = name + ".py";
+            item["path"] = "_internal/resources/v1/modules/" + name + ".py";
+            locations.Add(name, item);
+            if (id is 281 or 511) Validate(plan);
+        }
+        Assert.Throws<PyValueError>(() => Validate(plan));
+    }
     [Theory]
     [InlineData("package")]
     [InlineData("file")]

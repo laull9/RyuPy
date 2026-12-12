@@ -10,6 +10,8 @@ from manifest_options import BOOL_OPTIONS, OPTION_KEYS, validate_options
 from resource_manifest import portable, check_targets, PREFIX
 from runtime_dependencies import RUNTIME_ROLES, validate_runtime_dependencies
 
+DEFAULT_LOCATION_LIMIT = 512
+
 
 def validate_default_options(options, report):
     require(isinstance(options, dict), 'options不是对象')
@@ -149,7 +151,7 @@ def validate_default_locations(data, selected):
     require(data['resources'] == [], '新域不声明数据资源')
     sources = {s['module_id']:s for s in data['sources']}
     locs = data['module_locations']; require(type(locs) is list, '位置必须数组')
-    require(len(locs) == len(sources) and len(locs) <= 256, '位置不完整/预算')
+    require(len(locs) == len(sources) and len(locs) <= DEFAULT_LOCATION_LIMIT, '位置不完整/预算')
     found = set(); anchors = []
     for loc in locs:
         shape(loc, 'module_id module_name kind relative_file')
@@ -160,7 +162,7 @@ def validate_default_locations(data, selected):
         path = portable(loc['relative_file'])
         require(path == PREFIX + sources[i]['logical_source'], '锚与编译源不符')
         anchors.append(path)
-    deferred = plan['deferred_sources']; require(type(deferred) is list and len(deferred)+len(locs) <= 256, '延期预算')
+    deferred = plan['deferred_sources']; require(type(deferred) is list and len(deferred)+len(locs) <= DEFAULT_LOCATION_LIMIT, '延期预算')
     used = {s['module_name'] for s in sources.values()}
     for d in deferred:
         shape(d, 'module_name package logical_source source_sha256 relative_file is_package reason')
@@ -182,7 +184,7 @@ def bind_candidate(data, raw, payload):
     roots, outside, protected, closed, external = (names(payload[k]) for k in ('roots','outside','protected','closed_unplanned','external_dependencies'))
     require(not closed, '默认不授closed权限')
     locations = payload['locations']; deferred = payload['deferred']; dependencies = payload['dependencies']
-    require(type(locations) is dict and len(locations) <= 256 and type(deferred) is dict and type(dependencies) is dict, '对象/预算')
+    require(type(locations) is dict and len(locations) <= DEFAULT_LOCATION_LIMIT and type(deferred) is dict and type(dependencies) is dict, '对象/预算')
     names(list(locations)); names(list(deferred)); names(list(dependencies))
     compiled = {s['module_name']:s for s in data['sources']}; loc_by = {x['module_name']:x for x in data['module_locations']}
     delayed = {d['module_name']:d for d in plan['deferred_sources']}

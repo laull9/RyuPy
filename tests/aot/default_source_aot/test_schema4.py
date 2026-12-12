@@ -53,6 +53,30 @@ class SchemaTests(unittest.TestCase):
         data,raw,payload=sample();old=copy.deepcopy(data);validate(data);current.bind_candidate(data,raw,payload)
         self.assertEqual(data,old)
 
+    def test_default_budget_counts_active_and_deferred_together(self):
+        data, _, payload = sample()
+        for number in range(2, 513):
+            name = f'module{number}'
+            logical = f'modules/{name}.py'
+            path = current.PREFIX + logical
+            data['default_source_plan']['deferred_sources'].append({
+                'module_name': name, 'package': '', 'logical_source': logical,
+                'source_sha256': '5' * 64, 'relative_file': path,
+                'is_package': False, 'reason': 'unsupported',
+            })
+            payload['deferred'][name] = 'unsupported'
+            payload['locations'][name] = {
+                'package': '', 'file': name + '.py', 'kind': 2, 'path': path,
+                'is_package': False, 'registration': 'deferred',
+            }
+            if number in (281, 511):
+                bind(data, payload)
+                validate(data)
+        with self.assertRaisesRegex(ValueError, '预算'):
+            validate(data)
+        with self.assertRaisesRegex(ValueError, '预算'):
+            bind(data, payload)
+
     def test_nonempty_reference_path(self):
         data,_,_=sample(); method=data['modules'][0]['init']
         ref={'site':{'source_method':method,'instruction':1},'target':method,

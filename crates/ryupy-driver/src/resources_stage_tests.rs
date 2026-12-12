@@ -466,3 +466,30 @@ fn source_changed_after_compilation_is_rejected_for_length_and_content() {
         );
     }
 }
+
+#[test]
+fn automatic_locations_accept_a_larger_graph_without_enlarging_resource_requests() {
+    let temp = Temp::new();
+    let sources: Vec<_> = (0..=DEFAULT_LOCATION_LIMIT)
+        .map(|id| {
+            let name = format!("mod{id}");
+            temp.source("src", &name, &format!("modules/{name}.py"))
+        })
+        .collect();
+    let valid = &sources[..DEFAULT_LOCATION_LIMIT];
+    let plan = ResourcePlan::automatic(valid).unwrap();
+    assert_eq!(plan.locations.len(), DEFAULT_LOCATION_LIMIT);
+    assert_eq!(
+        plan.module_location(281),
+        Some("_internal/resources/v1/modules/mod281.py")
+    );
+    assert_eq!(plan.module_location(512), None);
+    assert!(plan.claims.is_empty());
+    let error = ResourcePlan::automatic(&sources).err().unwrap();
+    assert!(error.to_string().contains("默认AOT位置超过512项"));
+
+    let modules: Vec<_> = (0..257)
+        .map(|id| serde_json::json!({"module":format!("mod{id}"),"files":[]}))
+        .collect();
+    assert!(temp.plan(valid, serde_json::json!(modules)).is_err());
+}

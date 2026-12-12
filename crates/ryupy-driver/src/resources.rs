@@ -13,6 +13,8 @@ mod stage;
 use paths::{Kind, Targets};
 pub(crate) use stage::StagedResources;
 pub(super) const PREFIX: &str = "_internal/resources/v1/";
+// 仅默认自动虚拟位置。显式资源清单仍限 256 个请求模块。
+pub(super) const DEFAULT_LOCATION_LIMIT: usize = 512;
 pub(super) const FILE_LIMIT: u64 = 16 * 1024 * 1024;
 pub(super) const TOTAL_LIMIT: u64 = 64 * 1024 * 1024;
 
@@ -146,7 +148,10 @@ impl ResourcePlan {
     }
     /// 默认域只签发虚拟锚；所有源仍由原stage持句柄复核，无数据claims。
     pub(crate) fn automatic(sources: &[SourceModule]) -> Result<Self> {
-        ensure!(sources.len() <= 256, "默认AOT位置超过256项");
+        ensure!(
+            sources.len() <= DEFAULT_LOCATION_LIMIT,
+            "默认AOT位置超过{DEFAULT_LOCATION_LIMIT}项"
+        );
         let mut targets = Targets::default();
         let mut locations = Vec::new();
         for (index, source) in sources.iter().enumerate() {
@@ -189,9 +194,9 @@ impl ResourcePlan {
     }
     pub(crate) fn module_location(&self, id: u32) -> Option<&str> {
         self.locations
-            .iter()
-            .find(|l| l.module_id == id)
-            .map(|l| l.relative_file.as_str())
+            .binary_search_by_key(&id, |location| location.module_id)
+            .ok()
+            .map(|index| self.locations[index].relative_file.as_str())
     }
     pub(crate) fn stage(&self, root: &Path) -> Result<StagedResources> {
         stage::freeze(self, root)

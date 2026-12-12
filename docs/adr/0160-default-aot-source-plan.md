@@ -10,7 +10,7 @@ catalog Token证明真实来源，不证明所有语法。先沿旧JIT完整Inst
 
 发现表 source 索引保存所有真实输入，包括 Deferred，供资源快照 open/hash；实际成功 unit 才取得连续 emitted ID，清单 sources/modules、入口和输出位置按同一映射投影。Deferred仅保来源hash、虚拟位置和原因，不造 ModuleDef/静态根。先前软失败不会错位后续模块。所有输入必须保持到ILC前stage验证。
 
-自动位置沿 `_internal/resources/v1/` 与原portable/冲突/预算合同，位置不超过256。只生成虚拟锚，未部署Python源码，也不保证 `open(__file__)` 或数据存在。没有数据claims；真实资源缺失不得伪空成功。一般动态文件IO和任意元数据枚举不在完整性承诺内。
+自动位置沿 `_internal/resources/v1/` 与原portable/冲突/预算合同，自动位置（活动、候选和延期合计）不超过512；显式资源声明仍不超过256个模块。只生成虚拟锚，未部署Python源码，也不保证 `open(__file__)` 或数据存在。没有数据claims；真实资源缺失不得伪空成功。一般动态文件IO和任意元数据枚举不在完整性承诺内。
 
 ## 冷计划与对象权威
 

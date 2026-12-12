@@ -6,6 +6,8 @@ using System.Text.Json;
 namespace RyuPy.Runtime;
 public static partial class PyModules
 {
+    // 与编译器及 schema4 审核的默认自动虚拟位置预算一致。
+    private const int DefaultSourceLocationLimit = 512;
     // 纯结构阶段不触平台位置/注册表；测试只能证明解码，不能冒充Native authority。
     internal static void ValidateDefaultSourceStructure(JsonElement root)
     {
@@ -15,7 +17,7 @@ public static partial class PyModules
         foreach (string field in new[] { "roots", "outside", "protected", "closed_unplanned", "external_dependencies" })
             _ = StrictNames(root.GetProperty(field));
         var locations = StrictKeys(root.GetProperty("locations"));
-        if (locations.Count > 256) throw new PyValueError("default source location budget");
+        if (locations.Count > DefaultSourceLocationLimit) throw new PyValueError("default source location budget");
         _ = StrictKeys(root.GetProperty("dependencies"));
         _ = StrictKeys(root.GetProperty("deferred"));
         foreach (var item in root.GetProperty("locations").EnumerateObject())
@@ -109,7 +111,7 @@ public static partial class PyModules
                 throw new PyValueError("default source instance identity mismatch");
             locations.Add(item.Name, registration); classes.Add(item.Name, classification);
         }
-        if (locations.Count > 256) throw new PyValueError("default source locations exceed budget");
+        if (locations.Count > DefaultSourceLocationLimit) throw new PyValueError("default source locations exceed budget");
         foreach (string name in CandidateCode.Keys)
             if (!classes.TryGetValue(name, out var kind) || kind != "candidate") throw new PyValueError("uncovered candidate code");
         foreach (string name in errors.Keys)
