@@ -64,6 +64,7 @@ public static class PyNativeModules
         {
             if (key == "UnsupportedOperation") throw new PyNotImplementedError("rebinding io.UnsupportedOperation is not supported");
         });
+        PyErrno.Register();
         PyModules.RegisterNative("codecs", PyCodecs.CreateAttributes());
         PyModules.RegisterNative("zlib", PyCompression.ZlibAttributes());
         PyModules.RegisterNative("gzip", PyCompression.GzipAttributes());
