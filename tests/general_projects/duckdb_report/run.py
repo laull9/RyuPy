@@ -10,7 +10,10 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / 'cpython'))
 from onefile_support import audit_onefile_output
-from support import ROOT, built_product, checked, environment, execute, generated_entry, inspect_host_report, provider_data
+from support import ROOT, built_product, checked, environment, execute, generated_entry, inspect_host_report, provider_data, rid
+
+sys.path.insert(0, str(ROOT / 'tests/aot'))
+from manifest_verify import image_header
 
 VERSION = '3.9.25'
 PACKAGES = {'duckdb': '1.4.4', 'jinja2': '3.1.6', 'markupsafe': '3.0.3'}
@@ -39,6 +42,7 @@ def relocate(cli, inputs, work, env, mode):
                             env=dict(env, VIRTUAL_ENV=str(inputs / 'venv')), timeout=900), mode)
     data = provider_data(output, entry.stem, mode)
     report = json.loads((data / 'cpython-provider.json').read_text(encoding='utf-8'))
+    assert report['rid'] == rid(), report['rid']
     assert report['python_version'] == VERSION
     assert report['execution'] == 'ryupy_compiled_entry' and not report['delegated_local_modules']
     selected = report['dependency_collection']['distributions']
@@ -55,6 +59,8 @@ def relocate(cli, inputs, work, env, mode):
         product = built_product(built.stderr, output, entry.stem, mode)
         executable = product.entry
         shutil.copytree(product.root, moved, symlinks=True)
+    # 直接核验将搬迁的入口映像，防止仅凭宿主或 provider 声明推断目标架构。
+    image_header(moved / executable.name, rid())
     shutil.rmtree(output)
     return moved / executable.name, inventory
 
@@ -100,7 +106,12 @@ def main():
     parser.add_argument('--ryupy', type=Path, required=True)
     parser.add_argument('--python', type=Path, required=True, help='装好固定依赖的私有 venv 解释器')
     parser.add_argument('--mode', choices=['jit', 'standalone', 'onefile'], action='append')
+    parser.add_argument('--expected-rid', choices=['linux-x64', 'win-x64', 'osx-arm64'])
     args = parser.parse_args()
+    if args.expected_rid:
+        assert rid() == args.expected_rid, (rid(), args.expected_rid)
+        image_header(args.ryupy, args.expected_rid)
+        print('目标平台、CLI 映像：', rid(), flush=True)
     modes = args.mode or ['jit', 'standalone', 'onefile']
     env = {k: v for k, v in environment().items() if not k.startswith(('VIRTUAL_ENV', 'CONDA'))}
     python = args.python.absolute()
