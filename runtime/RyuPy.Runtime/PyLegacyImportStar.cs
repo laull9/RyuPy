@@ -20,10 +20,11 @@ public static partial class PyModules
             throw UnsupportedStar("expected a fully initialized plain source module");
         if (source.Publications is { } log)
         {
-            if (explicitNames || ReadStar(source, "__all__", out _) || !ReadStar(source, "__path__", out var path)
-                || source.Metadata?.SearchPathUnchanged(path) != true)
+            if (!ReadStar(source, "__path__", out var path) || source.Metadata?.SearchPathUnchanged(path) != true
+                || ReadStar(source, "__all__", out var sequence) != explicitNames)
                 throw UnsupportedStar("package export protocol changed");
-            log.Publish(source, target, names);
+            if (explicitNames) log.PublishExplicit(source, target, names, sequence);
+            else log.Publish(source, target, names);
             return;
         }
         if (ReadStar(source, "__path__", out _)) throw UnsupportedStar("expected a fully initialized plain source module");
@@ -83,6 +84,33 @@ public static partial class PyModules
         internal void Record(string key)
         {
             if (!key.StartsWith('_') && seen.Add(key)) order.Add(key);
+        }
+
+        // 对包的显式名单，CPython 先做 fromlist 查找。缺项可能隐式加载子模块，
+        // 所以在写目标前拒绝，而非误用普通叶子的 AttributeError 或替用户执行额外导入。
+        internal void PublishExplicit(PyModule source, PyModule target, object[] names, object? sequence)
+        {
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string key in names) keys.Add(key);
+            var list = sequence as PyList;
+            var tuple = sequence as PyTuple;
+            int count = list?.Count ?? (tuple?.GetType() == typeof(PyTuple) ? tuple.Length
+                : throw UnsupportedStar("package __all__ shape changed"));
+            var items = new (string Name, object? Value)[count];
+            var published = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < count; i++)
+            {
+                object? item = list is null ? tuple!.Items[i] : list.GetItem(i);
+                if (item is not string key || !keys.Contains(key) || !seen.Contains(key)
+                    || source.DynamicAttributes.ContainsKey(key) || !ReadStar(source, key, out var value)
+                    || (value is PyModule m && (m.State != 2 || !LegacySource(m, m.Name))))
+                    throw UnsupportedStar("unverified explicit package export");
+                published.Add(key);
+                items[i] = (key, value);
+            }
+            // 允许重排与重复次数改变，但不能让父包的静态候选把被删掉的名字当作已写入。
+            if (published.Count != keys.Count) throw UnsupportedStar("package __all__ membership changed");
+            foreach (var (key, value) in items) target.SetAttr(key, value);
         }
 
         internal void Publish(PyModule source, PyModule target, object[] names)

@@ -186,7 +186,14 @@ pub fn facade(
 ) -> Option<StarExports> {
     let mut names = BTreeSet::new();
     let mut imported = false;
-    for (index, stmt) in parsed.module.body.iter().enumerate() {
+    // 包的显式名单只筛选已由直属导入绑定的名字，不能靠子模块候选或 fromlist 补齐。
+    let (body, exports) = match parsed.module.body.as_slice() {
+        [body @ .., ast::Stmt::Assign(a)] if matches!(&a.targets[..], [ast::Expr::Name(n)] if n.id.as_str() == "__all__") => {
+            (body, Some(literal(&a.value)?))
+        }
+        body => (body, None),
+    };
+    for (index, stmt) in body.iter().enumerate() {
         if index == 0
             && matches!(stmt, ast::Stmt::Expr(e) if matches!(&*e.value,ast::Expr::StringLiteral(_)))
         {
@@ -200,22 +207,24 @@ pub fn facade(
             i.level,
             package,
         )?;
-        if source == "__future__" {
+        let direct = source
+            .rsplit_once('.')
+            .is_some_and(|(parent, _)| parent == package);
+        if source == "__future__" || (exports.is_some() && (!direct || !users.contains(&source))) {
             return None;
         }
         imported = true;
         for a in &i.names {
             if a.name.as_str() == "*" {
-                let exports = leaves.get(&source)?;
-                let child = exports.facade
-                    && source
-                        .rsplit_once('.')
-                        .is_some_and(|(parent, _)| parent == package);
-                if !exports.explicit && !child {
+                let dependency = leaves.get(&source)?;
+                // 显式包只组合显式来源；显式子包也不能绕过直系约束。
+                if (dependency.facade && !direct)
+                    || (!dependency.explicit && (!dependency.facade || exports.is_some()))
+                {
                     return None;
                 }
                 names.extend(
-                    exports
+                    dependency
                         .names
                         .iter()
                         .filter(|n| !n.starts_with('_'))
@@ -234,6 +243,16 @@ pub fn facade(
     }
     if !imported {
         return None;
+    }
+    if let Some(exports) = exports {
+        return exports
+            .iter()
+            .all(|n| names.contains(n) && allowed(n))
+            .then_some(StarExports {
+                facade: true,
+                explicit: true,
+                names: exports,
+            });
     }
     for module in users {
         if let Some((parent, key)) = module.rsplit_once('.')
@@ -433,6 +452,31 @@ mod tests {
         ] {
             assert!(facade(&parse(src), "p", &leaves, &users).is_none(), "{src}");
         }
+    }
+
+    #[test]
+    fn explicit_package_filters_direct_imports_not_candidate_children() {
+        let users = BTreeSet::from(["p.api".into(), "p.extra".into()]);
+        let mut leaves = Leaves::new();
+        leaves.insert("p.api".into(), plan(&parse("__all__=['z','x']")).unwrap());
+        let imports = "from .api import *\nfrom .extra import y as a\n";
+        let prove = |src: &str| facade(&parse(src), "p", &leaves, &users);
+        let result = prove(&format!("{imports}__all__=['a','z','a']")).unwrap();
+        assert!(result.facade && result.explicit);
+        assert_eq!(result.names, ["a", "z", "a"]);
+        for tail in [
+            "__all__=['extra']",
+            "__all__=['missing']",
+            "__all__=['y']",
+            "__all__=make()",
+            "__all__=['z']\n__all__=['a']",
+            "__all__=['x']\nfrom .api import x",
+            "from .unknown import v\n__all__=['v']",
+        ] {
+            assert!(prove(&format!("{imports}{tail}")).is_none(), "{tail}");
+        }
+        leaves.insert("p".into(), result);
+        assert!(facade(&parse("from p import *"), "q", &leaves, &users).is_none());
     }
 
     #[test]
