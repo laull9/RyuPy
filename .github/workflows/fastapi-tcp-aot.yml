@@ -116,4 +116,4 @@ jobs:
           python -IB -X utf8 tests/general_projects/fastapi_tcp/check.py
           --python "${{ runner.temp }}/web/${{ matrix.python }}"
           --ryupy "${{ matrix.cli }}" --expected-rid "${{ matrix.rid }}"
-          ${{ matrix.strip && format('--compare-strip="{0}/strip-compare.json"', runner.temp) || '' }}
+          ${{ matrix.strip && format('--compare-strip="{0}/strip-compare.json" --probe-libpython-alias', runner.temp) || '' }}

@@ -97,7 +97,7 @@ def wait_port(process, cwd, deadline):
 
 
 @contextlib.contextmanager
-def live(command, mode, cwd, env, db, records, *, metrics=None):
+def live(command, mode, cwd, env, db, records, *, metrics=None, observe=None):
     """每个进程使用独立临时目录。强杀只用于回收失败用例，不算通过。"""
     cwd.mkdir()
     temp = cwd / 'tmp'
@@ -120,6 +120,8 @@ def live(command, mode, cwd, env, db, records, *, metrics=None):
             ready = time.monotonic()
             if metrics is not None:
                 metrics['startup_ms'] = 1000 * (ready - started)
+            if observe is not None:
+                observe(process.pid)
             yield port
             finished = time.monotonic()
             assert process.poll() is None
@@ -186,14 +188,14 @@ def check_db(db, expected):
         assert rows == expected, rows
 
 
-def exercise(command, mode, work, env):
+def exercise(command, mode, work, env, *, observe=None):
     records = []
     data = work / ('持久 数据 ' + mode)
     data.mkdir()
     db = data / 'players.db'
     player = dict(firstName='兼容', lastName='测试', squadNumber=91, position='Forward')
     squad = '/players/squadnumber/91'
-    with live(command, mode, data / 'first', env, db, records) as port:
+    with live(command, mode, data / 'first', env, db, records, observe=observe) as port:
         schema = request(port, records, 'GET', '/openapi.json', 200)
         assert '/players/' in schema['paths']
         request(port, records, 'POST', '/players/', 422, {})
@@ -208,7 +210,7 @@ def exercise(command, mode, work, env):
         player['firstName'] = '更新'
         request(port, records, 'PUT', squad, 204, player)
     check_db(db, [(identity, '更新', 91)])
-    with live(command, mode, data / 'restart', env, db, records) as port:
+    with live(command, mode, data / 'restart', env, db, records, observe=observe) as port:
         restored = request(port, records, 'GET', squad, 200)
         assert restored['id'] == identity and restored['firstName'] == '更新'
         request(port, records, 'DELETE', squad, 204)
@@ -289,7 +291,13 @@ def main():
     comparison.add_argument('--compare-strip', type=Path, help='Linux x64 同机对比两份包体与配对首响应，写入仓库外新 JSON')
     parser.add_argument('--expected-rid', choices=['linux-x64', 'osx-arm64', 'win-x64'])
     parser.add_argument('--profile', type=Path, help='Linux：原合同结束后另跑六轮独立负载，写入仓库外新 JSON')
+    parser.add_argument('--probe-libpython-alias', action='store_true', help='仅在 Linux 裁剪目录副本做加载名三臂诊断')
     args = parser.parse_args()
+    if args.probe_libpython_alias:
+        if not (args.compare_strip or args.strip_debug) or (args.mode and 'standalone' not in args.mode):
+            parser.error('别名诊断需要 --strip-debug 或 --compare-strip，并包含 standalone')
+        sys.path.insert(0, str(HERE))
+        from alias_probe import run_probe
     if args.profile:
         if sys.platform != 'linux' or args.mode:
             parser.error('--profile 仅限 Linux；产品对照必须同时运行两种形态')
@@ -368,6 +376,9 @@ def main():
             verify_products(products, work, polluted, expected)
             if args.profile:
                 run_profile(args.profile, work, python, env, products, polluted, live, copy_entry)
+        if args.probe_libpython_alias:
+            trimmed = variants['trimmed'] if args.compare_strip else products
+            run_probe(trimmed['standalone'], work, polluted, expected, exercise)
 
 
 if __name__ == '__main__':
