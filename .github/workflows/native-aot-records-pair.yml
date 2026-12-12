@@ -13,6 +13,7 @@ jobs:
     timeout-minutes: 45
     env:
       BASE: b1d6174dca4dfa7cbf20bb13754b49f31888d006
+      CANDIDATE: ca1b1061bcd5ac54ff4ceb7254d297b424216c5a
       RUSTUP_TOOLCHAIN: '1.99.1'
       MSBUILDDISABLENODEREUSE: '1'
       DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
@@ -40,13 +41,16 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD:tests/benchmarks)" = "$(git rev-parse "$BASE:tests/benchmarks")"
+          test "$(git rev-parse HEAD:tests/benchmarks)" = "$(git rev-parse "$CANDIDATE:tests/benchmarks")"
           test "$(dotnet --version)" = 10.0.403
+          "$CP" -IB tests/perf/aot_hotspot_pair.py --help
           "$CP" -IB -c 'import sys; assert sys.version_info[:3] == (3, 12, 13)'
           sudo apt-get update
           sudo apt-get install -y clang zlib1g-dev binutils
           git worktree add --detach "$RUNNER_TEMP/records-base" "$BASE"
           CARGO_TARGET_DIR="$RUNNER_TEMP/target-a" cargo build --manifest-path "$RUNNER_TEMP/records-base/Cargo.toml" --locked --release -p ryupy-cli
-          CARGO_TARGET_DIR="$RUNNER_TEMP/target-b" cargo build --locked --release -p ryupy-cli
+          git worktree add --detach "$RUNNER_TEMP/records-candidate" "$CANDIDATE"
+          CARGO_TARGET_DIR="$RUNNER_TEMP/target-b" cargo build --manifest-path "$RUNNER_TEMP/records-candidate/Cargo.toml" --locked --release -p ryupy-cli
           cp "$RUNNER_TEMP/target-a/release/ryupy" "$RUNNER_TEMP/records-a"
           cp "$RUNNER_TEMP/target-b/release/ryupy" "$RUNNER_TEMP/records-b"
           sha256sum "$RUNNER_TEMP/records-a" "$RUNNER_TEMP/records-b" "$CP" tests/benchmarks/records.py
