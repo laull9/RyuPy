@@ -17,6 +17,8 @@ on:
       - crates/ryupy-hir/src/module_definition_bindings.rs
       - tests/e2e/phase3/m3_12_class_rebinding.py
       - tests/e2e/phase3/fixtures/rebound_class_slot.py
+      - tests/e2e/phase3/m3_12_class_global.py
+      - tests/e2e/phase3/fixtures/global_class_slot.py
       - tests/e2e/stdlib/dataclasses_slots*.py
       - crates/ryupy-hir/src/decorators.rs
       - runtime/RyuPy.Runtime/PyDataclassSlots.cs
@@ -168,15 +170,18 @@ jobs:
           set -euo pipefail
           p="$RUNNER_TEMP/cp/bin/python"
           root=$(mktemp -d "$RUNNER_TEMP/class-rebind.XXXXXX")
-          fixture="$root/m3_12_class_rebinding.py"
-          cp tests/e2e/phase3/m3_12_class_rebinding.py "$fixture"
           mkdir "$root/fixtures"
-          cp tests/e2e/phase3/fixtures/{__init__,rebound_class_slot}.py "$root/fixtures/"
-          PYTHONPATH="$root" "$p" -BPS "$fixture" > "$root/cp.out" 2> "$root/cp.err"
-          target/debug/ryupy --native run "$fixture" > "$root/native.out" 2> "$root/native.err"
-          cmp "$root/cp.out" "$root/native.out"
-          cmp "$root/cp.err" "$root/native.err"
-          test "$(wc -l < "$root/cp.out")" -eq 13
+          cp tests/e2e/phase3/fixtures/{__init__,rebound_class_slot,global_class_slot}.py "$root/fixtures/"
+          for row in m3_12_class_rebinding:13 m3_12_class_global:11; do
+            name="${row%:*}"
+            fixture="$root/$name.py"
+            cp "tests/e2e/phase3/$name.py" "$fixture"
+            PYTHONPATH="$root" "$p" -BPS "$fixture" > "$root/$name.cp.out" 2> "$root/$name.cp.err"
+            target/debug/ryupy --native run "$fixture" > "$root/$name.native.out" 2> "$root/$name.native.err"
+            cmp "$root/$name.cp.out" "$root/$name.native.out"
+            cmp "$root/$name.cp.err" "$root/$name.native.err"
+            test "$(wc -l < "$root/$name.cp.out")" -eq "${row##*:}"
+          done
       - name: 真实数据类槽、类重绑和静态导入的原生差分
         run: |
           set -euo pipefail

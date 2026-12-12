@@ -254,3 +254,58 @@ fn ordinary_class_assignment_uses_one_public_slot_without_erasing_the_internal_c
         );
     }
 }
+
+#[test]
+fn global_root_write_uses_existing_slot_only_for_same_scope_assignment() {
+    let module = lower(
+        "class C: pass\ndef swap(f):\n    global C\n    C = f(C)\ndef read(): return C\nprint(C)\n",
+    );
+    let (root, class) = module.classes.iter().next().unwrap();
+    let slot = class.decorated_binding.unwrap();
+    assert!(module.vars[slot].is_global);
+    assert_eq!(
+        module
+            .vars
+            .iter()
+            .filter(|(_, v)| v.name.as_str() == "C")
+            .count(),
+        1
+    );
+    for (_, function) in module.functions.iter() {
+        assert!(
+            !function
+                .body
+                .exprs
+                .iter()
+                .any(|(_, e)| matches!(e.kind, ExprKind::Class(id) if id == root))
+        );
+    }
+    // 不把全模块 global 声明表与其它作用域的普通同名绑定做笛卡尔积。
+    for body in [
+        "def declare():\n    global C\n    pass\ndef other():\n    C = 42\n",
+        "def declare():\n    global C\n    def local():\n        C = 42\n",
+        "def declare():\n    global C\n    class Local:\n        C = 42\n",
+        "def declare(C=C):\n    C = 42\n",
+        "def declare():\n    global C\n    C.x = 42\n",
+    ] {
+        let module = lower(&format!("class C: pass\n{body}"));
+        let (_, class) = module
+            .classes
+            .iter()
+            .find(|(_, c)| c.name.as_str() == "C")
+            .unwrap();
+        assert!(class.decorated_binding.is_none(), "{body}");
+    }
+    for source in [
+        "class C: pass\nclass C: pass\ndef set_c():\n    global C\n    C = 42\n",
+        "class C: pass\ndef C(): pass\ndef set_c():\n    global C\n    C = 42\n",
+    ] {
+        assert!(
+            lower_result(source)
+                .1
+                .iter()
+                .any(|d| d.code == Some("E0102")),
+            "{source}"
+        );
+    }
+}

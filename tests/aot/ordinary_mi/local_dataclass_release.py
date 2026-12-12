@@ -27,6 +27,7 @@ def check(cli, work, case, lines):
     extras = {
         "m3_12_named_module": ("__init__.py", "named_state.py", "named_values.py"),
         "m3_12_class_rebinding": ("__init__.py", "rebound_class_slot.py"),
+        "m3_12_class_global": ("__init__.py", "global_class_slot.py"),
     }
     if case in extras:
         fixture = TESTS / "e2e/phase3/fixtures"
@@ -93,5 +94,6 @@ if __name__ == "__main__":
                             ("dataclasses_slots_import", 10),
                             ("io_text_identity", 21),
                             ("m3_1_named_module", 6),
-                            ("aot_hex_integer_protocol", 52)):
+                            ("aot_hex_integer_protocol", 52),
+                            ("m3_12_class_global", 11)):
             check(cli, Path(temp) / case, case, lines)

@@ -151,10 +151,34 @@ fn ensure_slot(
 // 仅模块直属、唯一、无基且未装饰的普通类与同作用域赋值。不能因为同名导入、
 // 函数局部遮蔽或重复定义而把其它类静默纳入已允许重定义的装饰类协议。
 fn rebound_roots(body: &[ast::Stmt]) -> Vec<Name> {
-    let assigned: FxHashSet<_> = crate::scope::collect_assigned_names(body)
+    let mut assigned: FxHashSet<_> = crate::scope::collect_assigned_names(body)
         .into_iter()
         .map(|(name, _)| name)
         .collect();
+    // 函数声明 global 只会预留模块槽，不等于写入。只认模块直属同步普通函数
+    // 自身的裸名赋值，不合并其它函数、类、解包目标或默认值中的同名绑定。
+    for stmt in body {
+        let ast::Stmt::FunctionDef(def) = stmt else {
+            continue;
+        };
+        if def.is_async || !def.decorator_list.is_empty() || def.type_params.is_some() {
+            continue;
+        }
+        let globals = crate::scope::collect_global_names(&def.body);
+        if globals.is_empty() || crate::generator_scan::contains_yield(&def.body) {
+            continue;
+        }
+        for stmt in &def.body {
+            if let ast::Stmt::Assign(assign) = stmt
+                && let [ast::Expr::Name(target)] = assign.targets.as_slice()
+                && globals
+                    .iter()
+                    .any(|name| name.as_str() == target.id.as_str())
+            {
+                assigned.insert(Name::from(target.id.as_str()));
+            }
+        }
+    }
     let mut unique = FxHashSet::default();
     let mut repeated = FxHashSet::default();
     for name in crate::closures_find::collect_def_names(body) {

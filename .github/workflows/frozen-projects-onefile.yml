@@ -41,6 +41,8 @@ on:
       - tests/e2e/phase3/m3_12_named_genexpr.py
       - tests/e2e/phase3/m3_12_class_rebinding.py
       - tests/e2e/phase3/fixtures/rebound_class_slot.py
+      - tests/e2e/phase3/m3_12_class_global.py
+      - tests/e2e/phase3/fixtures/global_class_slot.py
       - tests/e2e/stdlib/dataclasses_slots*.py
       - crates/ryupy-hir/src/decorators.rs
       - runtime/RyuPy.Runtime/PyDataclassSlots.cs
