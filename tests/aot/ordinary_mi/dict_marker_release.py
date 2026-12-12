@@ -59,10 +59,10 @@ def verify(cli, store, work, name):
         print(name, "原生明确拒绝，不计为 CPython 等价", flush=True)
     else:
         # 堆栈格式可能不同，只比较未捕获的最终异常类型和消息。
-        duplicate = b"TomlDecodeError: Duplicate keys!"
+        duplicate = b"TomlDecodeError: Duplicate keys! (line 1 column 1 char 0)"
         assert cp.returncode == result["exit"] == 1 and not cp.stdout and not streams[0]
-        assert cp.stderr.rstrip().endswith(duplicate), cp.stderr
-        assert streams[1].rstrip().endswith(duplicate), streams[1]
+        assert cp.stderr.splitlines()[-1:] == [b"toml.decoder." + duplicate], cp.stderr
+        assert streams[1].splitlines()[-1:] in ([duplicate], [b"toml.decoder." + duplicate]), streams[1]
         print(name, "未捕获重复键的异常类型、消息与退出码一致", flush=True)
 
 

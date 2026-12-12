@@ -6,7 +6,7 @@
 
 use anyhow::{Result, bail};
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// 支持的 CPython provider 目标平台。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
