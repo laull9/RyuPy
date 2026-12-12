@@ -83,7 +83,13 @@ pub(super) fn extend(
 }
 
 fn empty_source(path: &std::path::Path) -> Option<(String, ParsedModule)> {
-    let bytes = std::fs::read(path).ok()?;
+    parse_empty(path, std::fs::read(path).ok()?)
+}
+
+pub(crate) fn parse_empty(
+    path: &std::path::Path,
+    bytes: Vec<u8>,
+) -> Option<(String, ParsedModule)> {
     // 解析器接收str，不负责PEP263；BOM/编码声明保守拒绝，不尝试自造codec。
     if bytes.starts_with(b"\xef\xbb\xbf")
         || bytes.starts_with(b"\xff\xfe")
@@ -109,7 +115,7 @@ fn empty_source(path: &std::path::Path) -> Option<(String, ParsedModule)> {
     (diagnostics.is_empty() && parsed.module.body.is_empty()).then_some((text, parsed))
 }
 
-fn anchors(source: &SourceModule) -> BTreeSet<String> {
+pub(crate) fn anchors(source: &SourceModule) -> BTreeSet<String> {
     let mut spellings = BTreeSet::new();
     for import in ryupy_hir::imports::collect_imports(&source.parsed.module.body, &source.package) {
         let spelling = match (import.module.as_str(), import.name.as_deref()) {

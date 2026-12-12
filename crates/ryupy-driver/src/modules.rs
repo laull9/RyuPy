@@ -20,7 +20,7 @@ use crate::Session;
 mod module_resolver;
 
 #[path = "resource_discovery.rs"]
-mod resource_discovery;
+pub(crate) mod resource_discovery;
 
 /// 只记录可选发现的实际理由，不改变模块执行资格。
 #[derive(Debug, Clone, serde::Serialize)]

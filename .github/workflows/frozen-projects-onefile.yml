@@ -20,6 +20,9 @@ on:
       - crates/ryupy-driver/src/ordinary_mi.rs
       - runtime/RyuPy.Runtime/PyAbc.cs
       - crates/ryupy-driver/src/resources.rs
+      - crates/ryupy-driver/src/resources_sdist*.rs
+      - crates/ryupy-driver/src/resources_stage.rs
+      - crates/ryupy-driver/src/linked_compile.rs
       - runtime/RyuPy.Runtime/PyDefaultSourcePlan.cs
 permissions:
   contents: read

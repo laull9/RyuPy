@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 
 #[path = "resources_paths.rs"]
 mod paths;
+#[cfg(target_os = "linux")]
+#[path = "resources_sdist.rs"]
+pub(crate) mod sdist;
 #[path = "resources_stage.rs"]
 mod stage;
 use paths::{Kind, Targets};
@@ -59,6 +62,8 @@ pub(crate) struct ResourcePlan {
     pub(super) selected: BTreeSet<usize>,
     pub(crate) automatic: Option<crate::default_aot::Audit>,
     pub(super) declared: bool,
+    #[cfg(target_os = "linux")]
+    evidence: Vec<(PathBuf, String)>,
 }
 
 impl ResourcePlan {
@@ -75,6 +80,10 @@ impl ResourcePlan {
         ensure!(bytes.len() <= 1024 * 1024, "资源清单超过1MiB");
         let request: Request =
             serde_json::from_slice(&bytes).context("资源清单不是有效schema1 JSON")?;
+        Self::from_request(request, sources)
+    }
+
+    fn from_request(request: Request, sources: &[SourceModule]) -> Result<Self> {
         ensure!(
             request.schema_version == 1 && request.modules.len() <= 256,
             "资源清单版本或模块数超限"
@@ -91,6 +100,8 @@ impl ResourcePlan {
             selected: BTreeSet::new(),
             automatic: None,
             declared: true,
+            #[cfg(target_os = "linux")]
+            evidence: Vec::new(),
         };
         let mut targets = Targets::default();
         // 锚点先全部保留，防先处理的资源覆盖后声明模块的虚拟源位置。
@@ -176,6 +187,8 @@ impl ResourcePlan {
             selected: (0..sources.len()).collect(),
             automatic: None,
             declared: false,
+            #[cfg(target_os = "linux")]
+            evidence: Vec::new(),
         })
     }
     /// 在同次真实源码图上补齐锚点；保留显式 claims，并统一检查锚点与数据冲突。

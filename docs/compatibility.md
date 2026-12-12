@@ -875,3 +875,26 @@ RuntimeError 已按固定 CP 实观更正；其它空 flags 组合仍待支持�
 完整 extra 的 TreeBuilder 等后继与原 AOT 图边界独立保留，默认 20 项仍为 11/8/1，
 不据本候选增加通过数或推断其它八项目收益。见 [ADR0152](adr/0152-regex-scanner.md)、
 [验收计划](validation/re-scanner/PLAN.zh.md)和[当前记录](validation/re-scanner/RESULTS.zh.md)。
+
+### Linux 默认 NativeAOT：静态 sdist 数据的有限识别
+
+仅适用于 Linux、默认纯原生构建，无显式资源清单、额外包含模块、绑定、CPython provider、
+显式 Instance 或分发元数据。显式选择仍沿用原合同，JIT 的空子包发现不读取分发声明。
+本规则不把字面调用等同于执行证明，也不把 `SOURCES.txt` 当作可信签名。
+
+* 只从原有硬图的顶层普通包读取其自身 `importlib.resources.files` 字面锚点。
+  未入图的直接子包必须由原解析器在同一父目录解析为普通空包；不递归扩图。
+* 同一源根必须有 `setup.py`（首语句直接从 setuptools 导入 setup、末语句为唯一
+  顶层同名调用）和同名 `.egg-info/{PKG-INFO,top_level.txt,SOURCES.txt}`。
+  仅解析 ASCII 语法，不运行 setup、构建后端或导入包；不推导任意脚本执行结果。
+  仅接受名称一致、静态 packages 列表、单键 package_data、直接后缀模式；
+  无目录重映射、排除覆盖、参数展开或动态声明。无证据时不猜测也不替换旧路径。
+* 只复制已导出且匹配声明的直接普通数据文件，不从磁盘枚举或搜索环境。
+  首批只识别 FIGlet 字体与控制表（`*.flf` / `*.flc`），检查实际快照的标识、首行
+  和二进制边界；不是格式完整性验证器。脚本、可执行位、链接或其它格式不自动部署。
+  完整证据选中后，清单冲突、导出项缺失或变更、文件身份和快照校验失败均拒绝发布。
+* 元数据每项最多 1 MiB，总计 8 MiB。沿用原资源计划的 portable 目标、大小写冲突、
+  256 个声明模块、1024 个文件、单项 16 MiB、总计 64 MiB、冻结和发射 ID 映射检查。
+  模块环境报告的 `resource_discovery.reason` 为 `sdist-literal-package-data`；
+  发布清单沿用 `module_locations`、`resources[].consumer_module_ids` 和
+  `declared_resource`，不新增普通文件哈希或声称动态依赖闭包完整。

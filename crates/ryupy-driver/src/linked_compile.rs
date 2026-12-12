@@ -23,6 +23,18 @@ pub(super) fn compile_linked_traced(
     let roots: Vec<_> = std::iter::once(entry.parent().unwrap_or(Path::new(".")).to_path_buf())
         .chain(search_paths.iter().cloned())
         .collect();
+    #[cfg(target_os = "linux")]
+    let inventory = if aot_locations
+        && resource_request.is_none()
+        && !sess.fixed_binding_build
+        && sess.default_source_state.aot_request
+        && !sess.experimental_stock_module_namespaces
+        && default_aot::eligible(sess, true, false)
+    {
+        resources::sdist::discover(sess, &roots, &mut sources)?
+    } else {
+        resources::sdist::Inventory::default()
+    };
     optional_sources::extend(
         sess,
         entry,
@@ -56,6 +68,10 @@ pub(super) fn compile_linked_traced(
     let mut resource_plan = resource_request
         .map(|path| resources::ResourcePlan::read(path, &sources))
         .transpose()?;
+    #[cfg(target_os = "linux")]
+    if resource_plan.is_none() {
+        resource_plan = inventory.plan(&sources)?;
+    }
     let selected = if automatic {
         default_aot::selected(sess, &sources)?
     } else {

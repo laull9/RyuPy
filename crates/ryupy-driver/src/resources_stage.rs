@@ -64,6 +64,8 @@ fn same_target_source(first: usize, next: usize, snapshots: &[Snapshot]) -> bool
 }
 
 pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources> {
+    #[cfg(target_os = "linux")]
+    super::sdist::recheck(&plan.evidence)?;
     let stage = root.join("resource-staging");
     std::fs::create_dir(&stage).context("资源 staging 必须为本次独占新目录")?;
     // 编译源码全部持活句柄，禁止资源经 hardlink/其它后缀部署源码。Windows 相等仅保守拒绝。
@@ -203,6 +205,15 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
                     index
                 }
             };
+            #[cfg(target_os = "linux")]
+            if !plan.evidence.is_empty() {
+                let snapshot = &snapshots[index];
+                super::sdist::check_data(
+                    &parent.join(&claim.file),
+                    &snapshot.identity.as_file().metadata()?,
+                    &snapshot.path,
+                )?;
+            }
             if let Some(previous) = chosen {
                 ensure!(
                     same_target_source(previous, index, &snapshots),
@@ -236,6 +247,8 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
         });
         files.push(snapshot.path.clone());
     }
+    #[cfg(target_os = "linux")]
+    super::sdist::recheck(&plan.evidence)?;
     Ok(StagedResources {
         locations: if let Some(audit) = &plan.automatic {
             plan.locations
