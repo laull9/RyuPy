@@ -106,6 +106,9 @@ jobs:
           -IBS -X utf8 tests/cpython/ci_prepare_portable.py --version 3.13.3 --build 20250529
       - name: 构建内嵌运行时的发布 CLI
         run: cargo build --locked --release -p ryupy-cli
+      - name: 验证 ELF 调试副本和伪装映像
+        if: matrix.strip
+        run: python3 -IB tests/general_projects/fastapi_tcp/test_alias_probe.py
       - name: 搬迁目录与单文件，验证 TCP、持久化与正常退出
         env:
           TMP: ${{ runner.temp }}
