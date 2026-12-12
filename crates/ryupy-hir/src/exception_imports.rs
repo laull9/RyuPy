@@ -93,6 +93,12 @@ impl ExceptionImport {
                 .is_some_and(|name| crate::abc_bases::NAMES.contains(&name))
     }
 
+    // NativeAOT 候选只认稳定 from 名，不从模块属性或普通同名类猜身份。
+    pub(crate) fn imported_abc(&self, position: TextSize) -> Option<&str> {
+        self.peek_abc_base(&[], position).then_some(())?;
+        self.normalized_member(&[], position)
+    }
+
     /// 只让准确类型导出写入取消叶模块身份证明；无关属性不扩大失效域。
     /// from导入已复制类型引用，随后写该类型的属性不是重绑引用本身。
     pub(crate) fn affected_by_attribute_write(&self, path: &[String]) -> bool {
@@ -247,6 +253,23 @@ pub(crate) fn collect(stmts: &[ast::Stmt], native: &[&str]) -> FxHashMap<Name, E
             _ => {}
         }
     }
+    let (names, attributes) = binding_writes(stmts);
+    repeated.extend(names);
+    imports.retain(|name, binding| {
+        !repeated.contains(name)
+            && !attributes.get(name).is_some_and(|paths| {
+                paths
+                    .iter()
+                    .any(|path| binding.affected_by_attribute_write(path))
+            })
+    });
+    imports
+}
+
+/// 共享模块写入判定；调用者另行处理导入和重复定义。
+pub(crate) fn binding_writes(
+    stmts: &[ast::Stmt],
+) -> (FxHashSet<Name>, FxHashMap<Name, Vec<Vec<String>>>) {
     // 删除也会让静态身份失效。函数局部同名赋值不影响模块导入；global 写入则影响。
     struct Writes(
         FxHashSet<Name>,
@@ -373,19 +396,16 @@ pub(crate) fn collect(stmts: &[ast::Stmt], native: &[&str]) -> FxHashMap<Name, E
             walk_expr(self, expr);
         }
     }
-    let mut writes = Writes(repeated, 0, FxHashMap::default(), FxHashSet::default());
+    let mut writes = Writes(
+        FxHashSet::default(),
+        0,
+        FxHashMap::default(),
+        FxHashSet::default(),
+    );
     for stmt in stmts {
         writes.visit_stmt(stmt);
     }
-    imports.retain(|name, binding| {
-        !writes.0.contains(name)
-            && !writes.2.get(name).is_some_and(|paths| {
-                paths
-                    .iter()
-                    .any(|path| binding.affected_by_attribute_write(path))
-            })
-    });
-    imports
+    (writes.0, writes.2)
 }
 
 /// 仅实际参与静态handler或原生基类的导入别名需要保护；普通导入仍可被外部改写。

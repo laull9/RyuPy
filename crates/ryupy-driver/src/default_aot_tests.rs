@@ -391,10 +391,41 @@ fn compiled_ordinary_mi_aot_is_explicitly_rejected() {
 }
 
 #[test]
-fn compiled_abc_single_base_cold_contract_still_rejects_aot() {
+fn native_sequence_abc_admits_stable_module_roots_and_one_local_child() {
     for source in [
         "from collections.abc import MutableSequence\nclass C(MutableSequence): pass\n",
         "try:\n    from collections.abc import MutableSequence\nexcept ImportError:\n    from collections import MutableSequence\nclass C(MutableSequence): pass\n",
+        "from collections.abc import Sequence as S, KeysView as V\nclass C(V,S): pass\n",
+        "from collections.abc import Sequence as S\nclass Parent(S): pass\nclass Child(Parent): pass\n",
+    ] {
+        let root = root();
+        std::fs::write(root.join("entry.py"), source).unwrap();
+        let mut session = Session::default();
+        crate::compile_linked_locations(
+            &mut session,
+            &root.join("entry.py"),
+            &[],
+            true,
+            None,
+            true,
+        )
+        .unwrap_or_else(|error| panic!("{source}: {error:?}: {:?}", session.diagnostics));
+        assert!(session.diagnostics.is_empty());
+    }
+}
+
+#[test]
+fn native_sequence_abc_keeps_unknown_c3_and_unstable_bindings_closed() {
+    for source in [
+        "from collections.abc import Mapping\nclass C(Mapping): pass\n",
+        "try:\n    from collections.abc import Mapping\nexcept ImportError:\n    from collections import Mapping\nclass C(Mapping): pass\n",
+        "from collections.abc import Sequence as S\nclass C(S): pass\nclass D(C): pass\nclass E(D): pass\n",
+        "from collections.abc import Sequence as S\nclass C(S): pass\nclass Other: pass\nC=Other\nclass D(C): pass\n",
+        "from collections.abc import Sequence as S\nclass C(S): pass\ndef touch():\n    global C\n    del C\nclass D(C): pass\n",
+        "from collections.abc import Sequence as S\nclass User: pass\nclass C(User,S): pass\n",
+        "from collections.abc import Sequence as S, KeysView as V\nclass C(S,V): pass\n",
+        "from collections.abc import Sequence as S\nclass C(S): pass\nclass A: pass\nclass B: pass\nclass D(A,B): pass\n",
+        "from collections.abc import Sequence as S\nclass C(S): pass\nfrom collections.abc import MutableSequence as T\nclass D(T): pass\n",
     ] {
         let root = root();
         std::fs::write(root.join("entry.py"), source).unwrap();

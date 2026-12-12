@@ -98,6 +98,7 @@ mod sequence_target;
 
 mod abc_bases;
 mod ordinary_mi;
+pub use ordinary_mi::aot_abc_candidates;
 mod runtime_bases;
 
 mod unresolved_globals;

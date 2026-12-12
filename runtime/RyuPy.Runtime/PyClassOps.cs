@@ -17,6 +17,7 @@ public static partial class PyOps
     public static object PrepareOrdinaryMiClass(string name, object?[] bases)
     {
         var cls = new PyClass(name);
+        if (!RuntimeFeature.IsDynamicCodeSupported) PyAbc.GuardNativeSequenceBases(cls, bases);
         cls.PrepareMultipleBases(bases);
         PyForeignClassConstruction.Begin(cls);
         PyClassNamespaceMetadata.Capture(cls);

@@ -38,6 +38,80 @@ pub(crate) fn definitions(
     selected
 }
 
+/// NativeAOT 首切：模块直属的序列 ABC 定义及其单层单基子类。
+/// 只选准备合同，运行时仍须检查真实基值。排除同名定义、内层作用域和装饰链。
+pub fn aot_abc_candidates(body: &[ast::Stmt]) -> Vec<(String, usize)> {
+    let direct = crate::exception_imports::collect(body, &["collections.abc"]);
+    let compat =
+        crate::abc_bases::imports(body, &["collections.abc".to_owned()].into_iter().collect());
+    let (mut rebound, _) = crate::exception_imports::binding_writes(body);
+    rebound.extend(
+        crate::imports::collect_all_imports(body, "")
+            .into_iter()
+            .map(|entry| Name::from(entry.bind.as_str())),
+    );
+    let mut unique = FxHashSet::default();
+    let mut repeated = FxHashSet::default();
+    for stmt in crate::module_definitions::definitions(body) {
+        if let ast::Stmt::FunctionDef(func) = stmt {
+            rebound.insert(Name::from(func.name.as_str()));
+        }
+        if let ast::Stmt::ClassDef(class) = stmt
+            && !unique.insert(class.name.as_str())
+        {
+            repeated.insert(class.name.as_str());
+        }
+    }
+    // 先冻结全部 from 绑定，才允许首个单根序列定义；此后重新导入可能拿到本模块写回的用户派生类。
+    let mut first_root = None;
+    let mut roots = FxHashSet::default();
+    let mut result = Vec::new();
+    for stmt in body {
+        let ast::Stmt::ClassDef(class) = stmt else {
+            continue;
+        };
+        let Some(args) = &class.arguments else {
+            continue;
+        };
+        if !class.decorator_list.is_empty()
+            || !args.keywords.is_empty()
+            || repeated.contains(class.name.as_str())
+            || rebound.contains(&Name::from(class.name.as_str()))
+        {
+            continue;
+        }
+        let imported = |base: &ast::Expr| {
+            let ast::Expr::Name(name) = base else {
+                return None;
+            };
+            let key = Name::from(name.id.as_str());
+            direct
+                .get(&key)
+                .or_else(|| compat.get(&key))?
+                .imported_abc(first_root.unwrap_or(name.range.start()))
+        };
+        let allowed = match args.args.as_ref() {
+            [base] if matches!(imported(base), Some("Sequence" | "MutableSequence")) => {
+                first_root.get_or_insert(class.range.start());
+                roots.insert(class.name.as_str());
+                true
+            }
+            [ast::Expr::Name(base)] => roots.contains(base.id.as_str()),
+            [first, second] => {
+                matches!(
+                    imported(first),
+                    Some("KeysView" | "ItemsView" | "ValuesView" | "MutableSet")
+                ) && imported(second) == Some("Sequence")
+            }
+            _ => false,
+        };
+        if allowed {
+            result.push((class.name.to_string(), args.args.len()));
+        }
+    }
+    result
+}
+
 #[cfg(test)]
 #[path = "ordinary_mi_tests.rs"]
 mod tests;

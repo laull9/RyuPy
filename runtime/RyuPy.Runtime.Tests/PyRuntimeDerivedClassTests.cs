@@ -14,6 +14,30 @@ public class PyRuntimeDerivedClassTests
         var cls = (PyClass)PyOps.PrepareOrdinaryMiClass(name, bases); PyOps.FinalizeOrdinaryClass(cls); return cls;
     }
     [Fact]
+    public void NativeSequenceIdentityIsPerModuleExecutionNotPublicMetadata()
+    {
+        var root = PyAbc.RootType("Sequence");
+        var code = PyTraceback.CreateCodeSource("same", "same.py", _ => "same");
+        var first = PyTraceback.CreateModuleExecutionSourceWithCode(code, null);
+        var retry = PyTraceback.CreateModuleExecutionSourceWithCode(code, null);
+        var parent = Multiple("Sequence", root);
+        parent.SetAttr("__module__", "same");
+        var child = new PyClass("Child");
+        var depth = PyTraceback.CaptureDepth();
+        try
+        {
+            PyTraceback.PushFrameWithOrigin("same.py", "<module>", first);
+            Assert.Throws<PyNotImplementedError>(() => PyAbc.GuardNativeSequenceBases(child, [parent]));
+            PyAbc.GuardNativeSequenceBases(parent, [root]);
+            PyAbc.GuardNativeSequenceBases(child, [parent]);
+            Assert.Throws<PyNotImplementedError>(() => PyAbc.GuardNativeSequenceBases(new PyClass("Leaf"), [child]));
+            Assert.Throws<PyNotImplementedError>(() => PyAbc.GuardNativeSequenceBases(child, [new PyClass("Sequence")]));
+            PyTraceback.PushFrameWithOrigin("same.py", "<module>", retry);
+            Assert.Throws<PyNotImplementedError>(() => PyAbc.GuardNativeSequenceBases(child, [parent]));
+        }
+        finally { PyTraceback.PopTo(depth); }
+    }
+    [Fact]
     public void DynamicMiDescendantKeepsC3AndFrozenBaseIdentity()
     {
         var a = Ordinary("A"); var b = Ordinary("B", a); var c = Ordinary("C", a); c.SetAttr("value", 42L);

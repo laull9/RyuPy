@@ -16,6 +16,23 @@ public static partial class PyAbc
     /// <summary>保留旧ABI；原生代理不再是ABC根。</summary>
     public static bool IsSubclass(object? child, PyNativeType parent) => false;
     internal static bool IsAbc(PyClass cls) => RootIdentities.Contains(cls);
+    // 真实 canonical 根不能由同名类替代。模块执行令牌每次重建，不跨重试、
+    // 跨模块或函数作用域接受用户写回的伪根；不读 __bases__，不调用外部协议。
+    internal static void GuardNativeSequenceBases(PyClass cls, object?[] bases)
+    {
+        if (PyTraceback.CallerSource(1).Origin is ModuleExecutionSource { Source.IsInstance: false } owner)
+        {
+            if (bases is [PyClass root] && IsAbc(root) && root.Name is "Sequence" or "MutableSequence")
+            {
+                (owner.NativeSequenceBases ??= new(ReferenceEqualityComparer.Instance)).Add(cls);
+                return;
+            }
+            if (bases is [PyClass parent] && owner.NativeSequenceBases?.Contains(parent) == true) return;
+            if (bases is [PyClass view, PyClass sequence] && IsAbc(view) && IsAbc(sequence)
+                && sequence.Name == "Sequence" && view.Name is "KeysView" or "ItemsView" or "ValuesView" or "MutableSet") return;
+        }
+        throw new PyNotImplementedError("native class bases outside the sequence ABC contract");
+    }
     internal static PyClass RootType(string name) { _ = Attributes.Value; return Roots[name]; }
     internal static bool Accepts(PyClass root, object? value) =>
         PyObject.IsInstance(value, root) || Accepts(root.Name, value);

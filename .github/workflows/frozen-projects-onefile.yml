@@ -9,6 +9,9 @@ on:
       - tests/run_projects_onefile.py
       - tests/test_projects_onefile.py
       - tests/aot/default_source_aot/large_graph.py
+      - tests/aot/ordinary_mi/sequence_abc_release.py
+      - crates/ryupy-driver/src/ordinary_mi.rs
+      - runtime/RyuPy.Runtime/PyAbc.cs
       - crates/ryupy-driver/src/resources.rs
       - runtime/RyuPy.Runtime/PyDefaultSourcePlan.cs
 permissions:
@@ -67,6 +70,12 @@ jobs:
           cargo test --locked -p ryupy-driver --lib automatic_locations_accept_a_larger_graph
           dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter FullyQualifiedName~PyDefaultAotStructureTests
           "$p" -B tests/aot/default_source_aot/large_graph.py target/release/ryupy
+      - name: 受限序列 ABC 真机单文件及伪根负例
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          "$p" -B tests/aot/ordinary_mi/sequence_abc_release.py target/release/ryupy
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -11,6 +11,8 @@ internal sealed class ModuleExecutionSource
     // 只有具context的新来源捕获；旧构造器保持未知，不能从可变globals反推快照。
     internal readonly object? Builtins;
     internal readonly object EntryModule;
+    // 只在本次实际执行的模块内复用首层序列子类，不依赖 __module__ 或其他可写元数据。
+    internal System.Collections.Generic.HashSet<PyClass>? NativeSequenceBases;
     // 旧ABI的原值语义保持，不将字符串重新解释为代码或注册名。
     internal ModuleExecutionSource(object? module) => Module = EntryModule = module ?? PyNone.Instance;
     internal ModuleExecutionSource(object module, CompiledCodeSource source, object? globals, object entry)
