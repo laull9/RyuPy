@@ -34,6 +34,7 @@ pub fn check_binary_op(op: BinOp, lhs: &Ty, rhs: &Ty) -> Option<Ty> {
                 Some(Ty::Int)
             }
             BinOp::TrueDiv => Some(Ty::Float),
+            BinOp::MatMul => None,
             BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::LShift | BinOp::RShift => {
                 Some(Ty::Int)
             }

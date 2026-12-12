@@ -214,11 +214,11 @@ fn cold_program(opcode: Operand) -> Program {
 }
 #[test]
 fn cold_binary_opcode_must_be_supported_compile_time_constant() {
-    for code in [1, 12, 257, 268] {
+    for code in [1, 12, 13, 257, 268, 269] {
         let p = cold_program(Operand::Const(Constant::I64(code)));
         assert!(crate::validate::validate(&p).is_ok());
     }
-    for code in [-1, 0, 13, 256, 269, 1_i64 << 40] {
+    for code in [-1, 0, 14, 256, 270, 1_i64 << 40] {
         let p = cold_program(Operand::Const(Constant::I64(code)));
         assert!(
             crate::validate::validate(&p)

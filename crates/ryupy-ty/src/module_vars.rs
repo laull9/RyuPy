@@ -287,6 +287,7 @@ pub(crate) fn expr_hint(
                     _ => None,
                 },
                 BinOp::Sub => numeric(&a, &b),
+                BinOp::MatMul => Some(Ty::Dynamic),
                 BinOp::Mul => match (&a, &b) {
                     (Ty::Str, Ty::Int) | (Ty::Int, Ty::Str) => Some(Ty::Str),
                     _ => numeric(&a, &b),

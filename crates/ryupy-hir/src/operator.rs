@@ -26,7 +26,7 @@ pub fn map_bin_op(op: ast::Operator) -> Option<BinOp> {
         ast::Operator::BitXor => BinOp::BitXor,
         ast::Operator::LShift => BinOp::LShift,
         ast::Operator::RShift => BinOp::RShift,
-        ast::Operator::MatMult => return None,
+        ast::Operator::MatMult => BinOp::MatMul,
     })
 }
 

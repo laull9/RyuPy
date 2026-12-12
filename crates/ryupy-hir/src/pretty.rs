@@ -486,6 +486,7 @@ pub(crate) fn dump_expr(module: &Module, body: &Body, expr_id: ExprId) -> String
                 BinOp::BitXor => "^",
                 BinOp::LShift => "<<",
                 BinOp::RShift => ">>",
+                BinOp::MatMul => "@",
             };
             // 增量赋值显示为 `op=`，与普通二元运算区分
             let suffix = if *inplace { "=" } else { "" };

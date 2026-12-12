@@ -238,6 +238,8 @@ pub enum BinOp {
     BitXor,
     LShift,
     RShift,
+    /// 矩阵乘法只按二元协议动态分派，不推断内建数值乘法。
+    MatMul,
 }
 
 pub use crate::comparisons::CmpOp;

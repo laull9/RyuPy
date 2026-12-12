@@ -53,7 +53,7 @@ impl<'a> ExprBuilder<'a> {
         let rhs_ty = self.ty_of(rhs);
         let expr_ty = self.ty_of(expr_id);
 
-        if expr_ty.is_dynamic() {
+        if op == HirBinOp::MatMul || expr_ty.is_dynamic() {
             // 动态路径：操作数此时都是装箱值，直接交给运行时
             lhs_op = self.coerce(lhs_op, &lhs_ty, &MirType::Dynamic);
             rhs_op = self.coerce(rhs_op, &rhs_ty, &MirType::Dynamic);
@@ -551,6 +551,7 @@ fn dyn_bin_op(op: HirBinOp) -> DynOp {
         HirBinOp::BitXor => DynOp::BitXor,
         HirBinOp::LShift => DynOp::LShift,
         HirBinOp::RShift => DynOp::RShift,
+        HirBinOp::MatMul => DynOp::MatMul,
     }
 }
 

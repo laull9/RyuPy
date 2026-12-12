@@ -152,3 +152,16 @@ jobs:
             cmp "$root/$name.cp.out" "$root/$name.native.out"
             cmp "$root/$name.cp.err" "$root/$name.native.err"
           done
+      - name: 矩阵乘法原生类型槽与增量目标差分
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          root=$(mktemp -d "$RUNNER_TEMP/matrix-slot.XXXXXX")
+          for name in m2_5_matmul m2_5_imatmul; do
+            fixture="$root/$name.py"
+            cp "tests/e2e/phase2/$name.py" "$fixture"
+            "$p" -BS "$fixture" > "$root/$name.cp.out" 2> "$root/$name.cp.err"
+            target/debug/ryupy --native run "$fixture" > "$root/$name.native.out" 2> "$root/$name.native.err"
+            cmp "$root/$name.cp.out" "$root/$name.native.out"
+            cmp "$root/$name.cp.err" "$root/$name.native.err"
+          done

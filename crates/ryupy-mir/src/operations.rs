@@ -15,6 +15,7 @@ pub enum DynOp {
     BitXor,
     LShift,
     RShift,
+    MatMul,
     Eq,
     Ne,
     Lt,
@@ -46,6 +47,7 @@ impl DynOp {
             DynOp::BitXor => 10,
             DynOp::LShift => 11,
             DynOp::RShift => 12,
+            DynOp::MatMul => 13,
             // 比较与一元运算的编号各自从 1 开始，由调用的运行时方法区分
             DynOp::Eq => 1,
             DynOp::Ne => 2,

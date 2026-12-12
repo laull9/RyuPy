@@ -50,6 +50,7 @@ public static partial class PyOps
     /// <param name="b">右操作数。</param>
     public static object InPlaceBinary(int op, object a, object b)
     {
+        if (op == MatMul) return MatrixProduct(a, b, true);
         switch (a)
         {
             case PyList list when op == Add:

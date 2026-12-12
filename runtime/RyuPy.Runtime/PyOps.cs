@@ -40,6 +40,8 @@ public static partial class PyOps
     public const int LShift = 11;
     /// <summary>二元操作码：<c>a &gt;&gt; b</c>。</summary>
     public const int RShift = 12;
+    // 与 MIR DynOp::MatMul 对应；不进入数值乘法快路。
+    internal const int MatMul = 13;
 
     /// <summary>比较操作码：<c>==</c>。</summary>
     public const int Eq = 1;
@@ -103,6 +105,8 @@ public static partial class PyOps
     /// <remarks>操作码带 <see cref="InPlaceFlag"/> 时按增量赋值处理（见 <c>PySequenceOps.cs</c>）。</remarks>
     public static object Binary(int op, object a, object b)
     {
+        // 外部 ABI 没有该操作码，不能把未登记操作交给 provider。
+        if ((op & ~InPlaceFlag) == MatMul) return MatrixProduct(a, b, (op & InPlaceFlag) != 0);
         if (a is IPyForeignObject leftForeign) return leftForeign.Binary(op, b, false);
         if (a is PyInstance { ForeignInstance: { } leftDerived }) return leftDerived.Binary(op, b, false);
         if (b is IPyForeignObject rightForeign) return rightForeign.Binary(op, a, true);

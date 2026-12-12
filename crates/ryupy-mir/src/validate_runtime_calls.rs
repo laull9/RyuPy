@@ -330,12 +330,13 @@ pub(super) fn validate_call(
     }
 }
 
-/// 只接受十二个既有二元操作及可选inplace位；不是任意截断后的i32。
+/// 只接受已登记二元操作及可选inplace位；不是任意截断后的i32。
 fn valid_binary_opcode(value: Option<&Operand>) -> bool {
     let Some(Operand::Const(Constant::I64(code))) = value else {
         return false;
     };
-    i32::try_from(*code).is_ok_and(|code| (1..=12).contains(&(code & !DynOp::INPLACE_FLAG)))
+    i32::try_from(*code)
+        .is_ok_and(|code| (1..=DynOp::MatMul.code()).contains(&(code & !DynOp::INPLACE_FLAG)))
 }
 
 pub(super) fn validate_destination(
