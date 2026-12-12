@@ -294,6 +294,8 @@ impl PlatformKind {
                 "WINMM.dll",
                 // Tk9打印能力使用Windows自带的Winspool API，不收集第三方库。
                 "WINSPOOL.DRV",
+                // Windows Restart Manager（RmStartSession 等）；不开放任意系统目录或 VC 运行库。
+                "Rstrtmgr.dll",
                 // 系统自带的历史CRT与NT原生API；VC可再分发运行库仍必须随包。
                 "msvcrt.dll",
                 "ntdll.dll",

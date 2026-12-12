@@ -257,6 +257,23 @@ mod tests {
     }
 
     #[test]
+    fn windows_restart_manager_requires_exact_system_name() {
+        let deps = PlatformKind::WindowsX64.system_dependencies();
+        let allowed = |name| platform_relocate::windows_system_import(name, deps);
+        assert!(allowed("RstrtMgr.DLL"));
+        assert!(allowed("API-MS-WIN-CRT-HEAP-L1-1-0.DLL"));
+        for name in [
+            "Rstrtmgr.dll.bak",
+            "Rstrtmgr-helper.dll",
+            r"vendor\Rstrtmgr.dll",
+            "MSVCP140.dll",
+            "VCRUNTIME140.dll",
+        ] {
+            assert!(!allowed(name), "{name}");
+        }
+    }
+
+    #[test]
     fn test_all_platforms_metadata() {
         for rid_str in ["osx-arm64", "linux-x64", "win-x64"] {
             let p = PlatformKind::from_rid(rid_str).unwrap();

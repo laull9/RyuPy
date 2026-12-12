@@ -370,6 +370,18 @@ fn extract_needed_library(line: &str) -> Option<String> {
     }
 }
 
+/// 只有显式登记的 API 集使用前缀；其它 DLL 必须整名匹配。
+pub(super) fn windows_system_import(dep: &str, system_deps: &[&str]) -> bool {
+    system_deps.iter().any(|sys| {
+        if sys.ends_with('-') {
+            dep.get(..sys.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(sys))
+        } else {
+            dep.eq_ignore_ascii_case(sys)
+        }
+    })
+}
+
 /// Windows PE 依赖封闭性校验：读取 PE 导入表及延迟导入表，确保外部依赖仅限 Windows 系统 DLL 白名单。
 pub(super) fn relocate_windows(output: &Path, shim_name: &str, system_deps: &[&str]) -> Result<()> {
     let mut all = Vec::new();
@@ -381,14 +393,7 @@ pub(super) fn relocate_windows(output: &Path, shim_name: &str, system_deps: &[&s
         let imported = read_pe_imports(image)
             .with_context(|| format!("无法读取 Windows PE 导入表：{}", image.display()))?;
         for dep in imported {
-            let dep_lower = dep.to_ascii_lowercase();
-            if system_deps.iter().any(|sys| {
-                if sys.ends_with('-') {
-                    dep_lower.starts_with(&sys.to_ascii_lowercase())
-                } else {
-                    dep.eq_ignore_ascii_case(sys)
-                }
-            }) {
+            if windows_system_import(&dep, system_deps) {
                 continue;
             }
             let matches: Vec<_> = all
