@@ -1,0 +1,91 @@
+# 无模型仓库、凭据或 GPU：固定 CPU wheel 与独立生成的双输入图。
+name: ONNX Linux OneFile Brotli profiles
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/onnx-onefile-brotli.yml
+      - tests/general_projects/onnx_cpu/brotli/**
+permissions:
+  contents: read
+
+jobs:
+  inference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: 独立安装固定 SDK
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/ort-pair-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 安装原版轮子与独立图生成环境
+        run: |
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python 3.11.14 "$RUNNER_TEMP/ort"
+          uv venv --managed-python --python 3.11.14 "$RUNNER_TEMP/gen"
+          lane=tests/general_projects/onnx_cpu
+          uv pip install --link-mode=copy --only-binary=:all: --python "$RUNNER_TEMP/ort/bin/python" -r "$lane/requirements.txt"
+          uv pip install --link-mode=copy --only-binary=:all: --python "$RUNNER_TEMP/gen/bin/python" -r "$lane/generator.txt"
+          "$RUNNER_TEMP/gen/bin/python" -IB tests/cpython/dependencies/test_site_hook.py
+          "$RUNNER_TEMP/gen/bin/python" -IB tests/cpython/dependencies/test_manual_pages.py
+          "$RUNNER_TEMP/gen/bin/python" -IB tests/general_projects/onnx_cpu/test_diagnostics.py
+      - name: 不同临时源码路径和头文件前缀下的 Linux shim 必须逐字一致
+        run: |
+          probe=$(mktemp -d "$RUNNER_TEMP/shim-check.XXXXXXXX")
+          home=$("$RUNNER_TEMP/ort/bin/python" -IBS -c 'import sys; print(sys.base_prefix)')
+          for arm in short 'longer 路径'; do
+            src="$probe/$arm"
+            cp -R runtime/RyuPy.CPython/native "$src"
+            ln -s "$home" "$probe/python-$arm"
+            sh "$src/build.sh" "$probe/python-$arm" "$src" 3.11
+          done
+          cmp "$probe/short/libryupy_cpython.so" "$probe/longer 路径/libryupy_cpython.so"
+      - name: 准备官方 PBS 缓存
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          "$RUNNER_TEMP/ort/bin/python" -IBS -X utf8 tests/cpython/ci_prepare_portable.py --version 3.11.14 --build 20260211
+      - name: 同一官方归档，Brotli 四臂体积、首响应与解码对照
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          test "$(dotnet --version)" = 10.0.403
+          (cd "$TMPDIR"; test "$(dotnet --version)" = 10.0.403)
+          cargo test --locked --release -p ryupy-driver --lib onefile::
+          cargo build --locked --release -p ryupy-cli
+          lane=tests/general_projects/onnx_cpu
+          python3 -IB "$lane/test_report_pair.py"
+          python3 -IB "$lane/stages/test_stages.py"
+          python3 -IB "$lane/brotli/test_profiles.py"
+          python3 -IB "$lane/run.py" \
+            --python "$RUNNER_TEMP/ort/bin/python" --generator "$RUNNER_TEMP/gen/bin/python" \
+            --ryupy target/release/ryupy --brotli-report "$RUNNER_TEMP/ort-brotli.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: onnx-onefile-brotli-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ort-brotli.json
+          if-no-files-found: error
+          retention-days: 14

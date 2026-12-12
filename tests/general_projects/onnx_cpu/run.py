@@ -268,6 +268,7 @@ def main():
         raise SystemExit('验收依赖断言，禁止关闭断言')
     parser = argparse.ArgumentParser(description=__doc__)
     report = parser.add_mutually_exclusive_group()
+    report.add_argument('--brotli-report', type=Path, help='Linux 同一真实归档的四种 Brotli 压缩对照')
     report.add_argument('--stage-report', type=Path, help='Linux 新进程 OneFile 分项诊断，输出至仓库外')
     report.add_argument('--pair-report', type=Path, help='完整双模式的同一 CLI 紧凑审计配对；输出仓库外统计')
     parser.add_argument('--python', type=Path, required=True)
@@ -281,8 +282,8 @@ def main():
     python = args.python.absolute()
     source = python.parent.parent
     assert (source / 'pyvenv.cfg').is_file()
-    if (args.pair_report or args.stage_report) and (args.oracle_only or args.mode):
-        parser.error('--pair-report / --stage-report 要求 --ryupy 且不筛选模式')
+    if (args.pair_report or args.stage_report or args.brotli_report) and (args.oracle_only or args.mode):
+        parser.error('--pair-report / --stage-report / --brotli-report 要求 --ryupy 且不筛选模式')
     env = {k: v for k, v in environment().items() if not k.startswith(('VIRTUAL_ENV', 'CONDA'))}
     env.update(OPENBLAS_NUM_THREADS='1', COLOREDLOGS_AUTO_INSTALL='1')
     with tempfile.TemporaryDirectory(prefix='ryupy-ort-') as directory:
@@ -307,6 +308,9 @@ def main():
         if sys.platform == 'win32':
             declaration['files'].extend(windows_images.prepare(inputs, env))
         (inputs / 'data.json').write_text(json.dumps(declaration), encoding='utf-8')
+        if args.brotli_report:
+            from onnx_cpu.brotli.trace import run
+            return run(sys.modules[__name__], args, inputs, work, env, oracle, command)
         if args.stage_report:
             from onnx_cpu.stages.trace import run
             return run(sys.modules[__name__], args, inputs, work, env, oracle, command)
