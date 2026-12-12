@@ -38,59 +38,33 @@ public sealed partial class PySlice
 
     /// <summary>把切片换算成具体的下标三元组（等价 CPython 的 <c>PySlice_GetIndicesEx</c>）。</summary>
     /// <param name="length">序列长度。</param>
-    public (long Start, long Stop, long Step, long Count) Indices(long length)
+    public (long Start, long Stop, long Step, long Count) Indices(long length) =>
+        AdjustIndices(Unpack(), length);
+
+    // 先按 step、start、stop 顺序校验一次；省略的反向终点用最小下标表示，
+    // 不能记为显式 -1（后者会从序列末端倒数）。这里尚不读取目标长度。
+    internal (long Start, long Stop, long Step) Unpack()
     {
         long step = ToIndex(Step, "slice step cannot be zero", defaultValue: 1);
         if (step == 0)
         {
             throw new PyValueError("slice step cannot be zero");
         }
+        const string error = "slice indices must be integers or None";
+        long start = ToIndex(Start, error, step < 0 ? long.MaxValue : 0);
+        long stop = ToIndex(Stop, error, step < 0 ? long.MinValue : long.MaxValue);
+        return (start, stop, step);
+    }
+
+    // 和 CPython 的 PySlice_AdjustIndices 一样，只对已解包的整数做边界归一化。
+    internal static (long Start, long Stop, long Step, long Count) AdjustIndices(
+        (long Start, long Stop, long Step) raw, long length)
+    {
+        var (start, stop, step) = raw;
         long lower = step < 0 ? -1 : 0;
         long upper = step < 0 ? length - 1 : length;
-
-        long start;
-        if (Start is null or PyNone)
-        {
-            start = step < 0 ? upper : lower;
-        }
-        else
-        {
-            start = ToIndex(Start, "slice indices must be integers or None", 0);
-            if (start < 0)
-            {
-                start += length;
-                if (start < lower)
-                {
-                    start = lower;
-                }
-            }
-            else if (start > upper)
-            {
-                start = upper;
-            }
-        }
-
-        long stop;
-        if (Stop is null or PyNone)
-        {
-            stop = step < 0 ? lower : upper;
-        }
-        else
-        {
-            stop = ToIndex(Stop, "slice indices must be integers or None", 0);
-            if (stop < 0)
-            {
-                stop += length;
-                if (stop < lower)
-                {
-                    stop = lower;
-                }
-            }
-            else if (stop > upper)
-            {
-                stop = upper;
-            }
-        }
+        start = start < 0 ? Math.Max(start + length, lower) : Math.Min(start, upper);
+        stop = stop < 0 ? Math.Max(stop + length, lower) : Math.Min(stop, upper);
 
         long count;
         if (step > 0)
@@ -233,13 +207,15 @@ public sealed partial class PyList
         return result;
     }
 
-    /// <summary>按步长 1 的切片赋值：可改变列表长度。</summary>
+    /// <summary>列表切片赋值：步长 1 时可改变长度，扩展切片要求等长。</summary>
     /// <param name="slice">切片。</param>
     /// <param name="value">参与替换的序列。</param>
     public void SetSlice(PySlice slice, object? value)
     {
+        // 非法切片不得消费右值；合法右值在迭代时可能改变本列表的长度。
+        var raw = slice.Unpack();
         object?[] replacement = PyOps.ToSequence(value);
-        var (start, _, step, count) = slice.Indices(Count);
+        var (start, _, step, count) = PySlice.AdjustIndices(raw, Count);
         if (step == 1)
         {
             // 正步空区间仍是插入点，不能向 CLR 传负删除长度。
