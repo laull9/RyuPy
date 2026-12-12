@@ -38,7 +38,9 @@ pub(super) fn is_native_image_for_rid(path: &Path, rid: &str) -> bool {
     if rid != "win-x64" && name.ends_with(".exe") {
         return false;
     }
-
+    if rid == "win-x64" && super::platform::reserved_dll(path).is_some() {
+        return true;
+    }
     let mut magic = [0u8; 4];
     let Ok(mut f) = File::open(path) else {
         return false;
@@ -387,15 +389,13 @@ pub(super) fn relocate_windows(output: &Path, shim_name: &str, system_deps: &[&s
     let mut all = Vec::new();
     collect_images(&output.join("python"), &mut all)?;
     all.push(output.join(shim_name));
-
     let named = |path: &Path, name: &str| {
         path.file_name()
             .is_some_and(|file| file.eq_ignore_ascii_case(std::ffi::OsStr::new(name)))
     };
-    ensure!(
-        !all.iter().any(|path| named(path, "PSAPI.dll")),
-        "Windows 系统 PSAPI.dll 不允许随包同名副本"
-    );
+    if let Some(name) = all.iter().find_map(|p| super::platform::reserved_dll(p)) {
+        bail!("Windows 系统 {name} 不允许随包同名副本");
+    }
     for image in &all {
         super::platform_abi::check_architecture(image, super::rid()?)?;
         let imported = read_pe_imports(image)

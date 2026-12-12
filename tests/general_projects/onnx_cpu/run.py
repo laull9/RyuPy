@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Linux x64 与 macOS arm64：真实 CPU ORT 双输入推理，模型、原生映像来源与缺件差分。"""
+"""Linux / Windows x64 与 macOS arm64：真实 CPU ORT 双输入推理，模型、原生映像来源与缺件差分。"""
 import argparse
 import json
 import math
@@ -49,6 +49,12 @@ sys.argv.pop(0)
 runpy.run_path(sys.argv[0], run_name='__main__')
 assert 'coloredlogs' not in sys.modules and 'site' not in sys.modules
 """
+if sys.platform == 'win32':
+    sys.path.insert(0, str(HERE))
+    import windows_images
+    SITE, EXTENSION, SHARED = windows_images.SITE, windows_images.EXTENSION, windows_images.SHARED
+    PINS.update(line.split('==') for line in (HERE / 'requirements-win.txt').read_text().splitlines())
+    ORACLE += windows_images.PROBE
 
 
 def build(cli, inputs, work, mode, env, *, compact=False, observe=None):
@@ -92,7 +98,10 @@ def build(cli, inputs, work, mode, env, *, compact=False, observe=None):
     assert (report['rid'], report['python_version']) == (rid(), VERSION)
     assert report['execution'] == 'ryupy_compiled_entry' and not report['delegated_local_modules']
     assert report['entry_provider'] == 'ryupy_compiled_source'
-    assert report['bundle_data'] == ['ryupy_compiled/' + MODEL]
+    if sys.platform == 'win32':
+        windows_images.audit_bundle(inputs, data, report, MODEL)
+    else:
+        assert report['bundle_data'] == ['ryupy_compiled/' + MODEL]
     assert (data / 'python/ryupy_compiled' / MODEL).read_bytes() == (inputs / MODEL).read_bytes()
     closure = report['dependency_collection']
     assert closure['excluded_site_hook'] == HOOK, closure
@@ -133,6 +142,10 @@ def launch(work, env, mode, tag):
     if mode != 'oracle':
         env.update(PYTHONPATH=str(cwd / 'no-site'), PYTHONHOME=str(cwd / 'no-home'),
                    RYUPY_CPYTHON_REPORT=str(cwd / 'host.json'))
+        if sys.platform == 'win32':
+            env['RYUPY_CPYTHON_WINDOWS_MODULES'] = windows_images.WATCH
+            for name in windows_images.CRT:
+                (cwd / name).write_bytes(b'not a PE image')
     return cwd, temp, env
 
 
@@ -184,6 +197,9 @@ def validate_inference(result, cwd, temp, command, work, mode, source, oracle):
     assert Path(model) == root / MODEL and not model.isascii(), model
     if sys.platform == 'darwin':
         macos_images.verify(images, site, work, mode, source, None if mode == 'oracle' else host)
+    elif sys.platform == 'win32':
+        assert images == []
+        windows_images.verify(cwd, site, work, mode, source, None if mode == 'oracle' else host)
     else:
         assert sorted(map(Path, images)) == sorted([site / EXTENSION, site / SHARED]), images
     return scores
@@ -196,8 +212,11 @@ def missing(command, work, env, mode, extension):
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
         parked = cwd / 'parked'
         try:
-            assert select.select([process.stdout], [], [], 90)[0], '等待导入前握手超时'
-            model = Path(process.stdout.readline().decode().strip())
+            if sys.platform == 'win32':
+                model = windows_images.handshake(process.stdout)
+            else:
+                assert select.select([process.stdout], [], [], 90)[0], '等待导入前握手超时'
+                model = Path(process.stdout.readline().decode().strip())
             if mode == 'oracle':
                 root = work / '输入 数据'
                 site = root / 'venv' / SITE
@@ -256,7 +275,7 @@ def main():
     choice.add_argument('--ryupy', type=Path)
     parser.add_argument('--mode', choices=['standalone', 'onefile'], action='append')
     args = parser.parse_args()
-    assert rid() in ('linux-x64', 'osx-arm64')
+    assert rid() in ('linux-x64', 'osx-arm64', 'win-x64')
     python = args.python.absolute()
     source = python.parent.parent
     assert (source / 'pyvenv.cfg').is_file()
@@ -273,16 +292,19 @@ def main():
         checked(execute([args.generator.absolute(), '-IB', HERE / 'generate.py', inputs / MODEL],
                         cwd=work, env=env), '独立环境生成并检查图')
         declaration = {'schema_version': 1, 'files': [{'source': MODEL}]}
-        (inputs / 'data.json').write_text(json.dumps(declaration), encoding='utf-8')
         venv = inputs / 'venv'
         shutil.copytree(source, venv, symlinks=True)
         if sys.platform == 'darwin':
             macos_images.audit_wheel(venv / SITE)
         private = venv / python.relative_to(source)
-        command = [private, '-IBS', '-c', ORACLE, VERSION, venv / SITE, json.dumps(PINS), inputs / 'app.py']
+        command = [private, '-IBS', '-X', 'utf8', '-c', ORACLE, VERSION, venv / SITE,
+                   json.dumps(PINS), inputs / 'app.py']
         oracle = verify(command, work, env, 'oracle')
         if args.oracle_only:
             return
+        if sys.platform == 'win32':
+            declaration['files'].extend(windows_images.prepare(inputs, env))
+        (inputs / 'data.json').write_text(json.dumps(declaration), encoding='utf-8')
         if args.pair_report:
             from onnx_cpu.report_pair import paired
             return paired(sys.modules[__name__], args, inputs, work, env, oracle, command)

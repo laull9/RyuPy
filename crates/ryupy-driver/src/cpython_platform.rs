@@ -6,7 +6,15 @@
 
 use anyhow::{Result, bail};
 use serde_json::json;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// 此组由 Windows 提供，载荷中同名文件一律拒绝，不能因短文件或错误魔数漏检。
+pub(super) fn reserved_dll(path: &Path) -> Option<&'static str> {
+    let name = path.file_name()?.to_str()?;
+    ["PSAPI.dll", "DBGHELP.dll", "SETUPAPI.dll", "DXGI.dll"]
+        .into_iter()
+        .find(|item| name.eq_ignore_ascii_case(item))
+}
 
 /// 支持的 CPython provider 目标平台。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -290,6 +298,11 @@ impl PlatformKind {
                 "PROPSYS.dll",
                 // Windows 进程状态 API；若随包出现同名副本则拒绝，不能由应用目录替代。
                 "PSAPI.dll",
+                // Win32 的 SymFromAddr、SetupDiGetClassDevsA 与 CreateDXGIFactory2。
+                // 均限完整系统名，拒绝载荷同名副本，不包含可再分发的 C++ 运行库。
+                "DBGHELP.dll",
+                "SETUPAPI.dll",
+                "DXGI.dll",
                 "RPCRT4.dll",
                 "USERENV.dll",
                 "VERSION.dll",

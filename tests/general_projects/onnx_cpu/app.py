@@ -6,7 +6,7 @@ import sys
 model = Path(__file__).resolve().with_name('model data.onnx')
 # 故障测试在导入轮子前暂停，让外部驱动只移走本次私有解包树中的一个文件。
 if sys.argv[1] == 'pause':
-    print(str(model), flush=True)
+    print(json.dumps(str(model)) if sys.platform == 'win32' else str(model), flush=True)
     input()
 
 import numpy as np
@@ -57,7 +57,7 @@ if sys.platform == 'darwin':
                 raise RuntimeError('dyld 返回非绝对映像名：' + name)
             local_images.append(str(Path(name).resolve(strict=True)))
     images = local_images
-else:
+elif sys.platform != 'win32':
     for line in Path('/proc/self/maps').read_text().splitlines():
         if '/onnxruntime/capi/' in line and '.so' in line and 'r-x' in line:
             images.append(line.split(None, 5)[5])

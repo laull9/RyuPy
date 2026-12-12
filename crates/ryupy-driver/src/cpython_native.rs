@@ -300,6 +300,49 @@ mod tests {
     }
 
     #[test]
+    fn windows_device_and_symbol_system_names_are_exact() {
+        let deps = PlatformKind::WindowsX64.system_dependencies();
+        let allowed = |name: &str| platform_relocate::windows_system_import(name, deps);
+        for name in ["DbgHelp.DLL", "SetupApi.dll", "dXgi.dLl"] {
+            assert!(allowed(name));
+            for variant in [
+                format!("x{name}"),
+                format!("{name}.old"),
+                format!(r"vendor\{name}"),
+                format!("C:/Windows/System32/{name}"),
+            ] {
+                assert!(!allowed(&variant), "{variant}");
+            }
+            let error = platform_relocate::relocate_windows(Path::new("absent-pe"), name, deps)
+                .unwrap_err();
+            assert!(error.to_string().contains("不允许随包同名副本"));
+        }
+        for crt in ["MSVCP140.dll", "MSVCP140_1.dll", "VCRUNTIME140_1.dll"] {
+            assert!(!allowed(crt), "{crt}");
+        }
+    }
+
+    #[test]
+    fn windows_reserved_payload_cannot_hide_as_empty_data() {
+        let root = std::env::temp_dir().join(format!("ryupy-reserved-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        for name in [
+            "PsApi.DLL",
+            "DbgHelp.DLL",
+            "SetupApi.dll",
+            "dXgi.dLl",
+            "DXGI.DLL.bak",
+        ] {
+            let path = root.join(name);
+            std::fs::write(&path, []).unwrap();
+            let found = platform_relocate::is_native_image_for_rid(&path, "win-x64");
+            std::fs::remove_file(&path).unwrap();
+            assert_eq!(found, !name.ends_with(".bak"), "{name}");
+        }
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
     fn test_all_platforms_metadata() {
         for rid_str in ["osx-arm64", "linux-x64", "win-x64"] {
             let p = PlatformKind::from_rid(rid_str).unwrap();
