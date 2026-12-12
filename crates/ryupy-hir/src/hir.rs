@@ -71,6 +71,8 @@ pub struct ModuleVar {
     pub is_global: bool,
     /// 源码可能删除此模块绑定；独立于值类型，普通数值仍保typed槽。
     pub may_delete: bool,
+    /// 星号导入候选未绑定时允许裸名回退；不伪造删除，也不改变模块属性。
+    pub star_builtin_fallback: bool,
 }
 
 #[derive(Debug)]

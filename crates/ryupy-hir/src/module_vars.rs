@@ -42,6 +42,7 @@ pub(crate) fn collect_module_vars(
                     annotation,
                     is_global: false,
                     may_delete: deleted_names.contains(name),
+                    star_builtin_fallback: false,
                 })
             })
         };

@@ -86,3 +86,16 @@ jobs:
           "$root/product/m2_7_star_nested" > "$root/native.out" 2> "$root/native.err"
           cmp "$root/cp.out" "$root/native.out"
           cmp "$root/cp.err" "$root/native.err"
+      - name: 星号导入前后的内建名与初始化失败对照
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          fixture=tests/e2e/phase2/m2_7_star_builtin.py
+          root=$(mktemp -d "$RUNNER_TEMP/star-builtin.XXXXXX")
+          mkdir "$root/product"
+          cargo test --locked -p ryupy-hir --lib legacy_star
+          "$p" -BS "$fixture" > "$root/cp.out" 2> "$root/cp.err"
+          target/debug/ryupy --native build "$fixture" -o "$root/product"
+          "$root/product/m2_7_star_builtin" > "$root/native.out" 2> "$root/native.err"
+          cmp "$root/cp.out" "$root/native.out"
+          cmp "$root/cp.err" "$root/native.err"

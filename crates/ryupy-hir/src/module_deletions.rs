@@ -66,10 +66,11 @@ pub(crate) fn collect(statements: &[ast::Stmt]) -> FxHashSet<Name> {
     scan.names
 }
 
-/// 选择已有真实builtin对象的冷回退：删除名字，以及可能由兼容分支遮蔽的map。
+/// 选择已有真实builtin对象的冷回退：删除名字、星号导入候选，以及可能由兼容分支遮蔽的map。
 /// 保留旧函数名以兼容调用方；map不伪造may_delete，类型与MIR共同消费同一选择。
 pub fn uses_deleted_builtin_fallback(var: &ModuleVar) -> bool {
-    (var.may_delete && supported_builtin(var.name.as_str()))
+    var.star_builtin_fallback
+        || (var.may_delete && supported_builtin(var.name.as_str()))
         || var.name.as_str() == "map"
         || (cfg!(feature = "native-coroutines") && var.name.as_str() == "StopAsyncIteration")
 }
@@ -119,7 +120,7 @@ pub(crate) fn validate_default_builtins(
         diagnostics.push(
             Diagnostic::error(
                 Span::new(file, environment.range),
-                "默认静态模块暂不支持删除或替换__builtins__后进行名称删除或map回退；请使用显式实例能力",
+                "默认静态模块暂不支持删除或替换__builtins__后进行名称删除或内建回退；请使用显式实例能力",
             )
             .with_code("E0100"),
         );

@@ -42,6 +42,17 @@ pub fn edges<'a>(
     })
 }
 
+// 这些聚合函数有稳定的一等内建对象，且不需要语法特判。只开放受发布日志保护的
+// 包候选；叶子显式/隐式导出、异常类、类型和其它特殊内建仍遵守原边界。
+fn reducer(name: &str) -> bool {
+    matches!(
+        crate::scope::resolve_builtin(name),
+        Some(crate::Builtin::Dynamic(
+            "all" | "any" | "sum" | "min" | "max"
+        ))
+    )
+}
+
 fn allowed(name: &str) -> bool {
     !name.starts_with("__")
         && !name.is_empty()
@@ -232,11 +243,14 @@ pub fn facade(
             names.insert(key.to_owned());
         }
     }
-    names.iter().all(|n| allowed(n)).then(|| StarExports {
-        facade: true,
-        explicit: false,
-        names: names.into_iter().collect(),
-    })
+    names
+        .iter()
+        .all(|n| allowed(n) || reducer(n))
+        .then(|| StarExports {
+            facade: true,
+            explicit: false,
+            names: names.into_iter().collect(),
+        })
 }
 
 pub(crate) fn register(
@@ -293,9 +307,11 @@ pub(crate) fn register(
                     annotation: None,
                     is_global: true,
                     may_delete: false,
+                    star_builtin_fallback: false,
                 })
             });
             vars[id].is_global = true;
+            vars[id].star_builtin_fallback |= plan.facade && reducer(n);
         }
         globals.star_imports.insert(range, plan.clone());
     }
@@ -417,6 +433,41 @@ mod tests {
         ] {
             assert!(facade(&parse(src), "p", &leaves, &users).is_none(), "{src}");
         }
+    }
+
+    #[test]
+    fn package_builtin_fallback_is_local_to_selected_slots() {
+        let mut leaves = Leaves::new();
+        let users = BTreeSet::from(["p.all".into(), "p.api".into()]);
+        let pkg = parse("from .api import flag as any");
+        let exports = facade(&pkg, "p", &leaves, &users).unwrap();
+        leaves.insert("p".into(), exports);
+        let lower = |src: &str| {
+            crate::lower_module_with_stars(&parse(src), &Default::default(), src, &[], &leaves)
+        };
+        let (module, errors) = lower("saved=all\nfrom p import *\nprint(any, all)");
+        assert!(errors.is_empty(), "{errors:?}");
+        for name in ["any", "all", "api", "saved"] {
+            let (_, slot) = module
+                .vars
+                .iter()
+                .find(|(_, v)| v.name.as_str() == name)
+                .unwrap();
+            assert!(!slot.may_delete);
+            assert_eq!(
+                crate::uses_deleted_builtin_fallback(slot),
+                matches!(name, "any" | "all")
+            );
+        }
+        for src in [
+            "__builtins__={}\nfrom p import *",
+            "def all(): pass\nfrom p import *",
+            "from builtins import any\nfrom p import *",
+        ] {
+            let (_, errors) = lower(src);
+            assert!(errors.iter().any(|d| d.code == Some("E0100")), "{src}");
+        }
+        assert!(plan(&parse("__all__=['all']")).is_none());
     }
 
     #[test]

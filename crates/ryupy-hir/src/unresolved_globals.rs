@@ -21,6 +21,7 @@ pub(crate) fn resolve(module: &mut Module) {
                     annotation: Some(TypeRef::Runtime),
                     is_global: true,
                     may_delete: false,
+                    star_builtin_fallback: false,
                 })
             });
             expression.kind = ExprKind::ModuleVar(id);

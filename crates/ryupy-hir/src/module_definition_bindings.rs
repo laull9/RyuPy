@@ -124,6 +124,7 @@ fn ensure_slot(
             annotation: None,
             is_global: true,
             may_delete: false,
+            star_builtin_fallback: false,
         })
     });
     // 既有赋值/for槽也必须装箱，不能依第一次整数写入把未来函数对象槽推成I64。
