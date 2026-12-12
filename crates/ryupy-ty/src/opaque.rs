@@ -26,6 +26,7 @@ pub(crate) fn safe_uses(function: &Function, facts: &TypeckResults) -> bool {
             | ExprKind::ModuleVar(_)
             | ExprKind::Literal(_)
             | ExprKind::ModuleFile(_)
+            | ExprKind::PackageKeyGuard { .. }
             | ExprKind::ModuleMetadata(_, _)
             | ExprKind::Func(_)
             | ExprKind::Class(_)

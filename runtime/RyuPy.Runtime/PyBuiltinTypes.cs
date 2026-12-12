@@ -18,6 +18,9 @@ public static partial class PyOps
         PyTypedDictType => PyTypedDictType.RejectRuntimeCheck(),
         // 到这里第二参数已经是合法的真实根类型；tuple短路仍由调用方逐项执行。
         PyType root when ReferenceEquals(root, PyBaseObject.Type) => true,
+        // 外来检查仍交既有桥；真实模块代理亦为 PyModule，不把普通同名用户实例误判为模块。
+        PyType root when ReferenceEquals(root, PyModuleIdentity.Root)
+            && value is not (IPyForeignObject or PyInstance { ForeignInstance: not null }) => value is PyModule,
         PyType { Name: "complex" } => value is PyComplex,
         PyType root when ReferenceEquals(root, PySlice.Type) => value is PySlice,
         PyNativeType native => native.Accepts(value),
@@ -156,6 +159,8 @@ public static partial class PyOps
         (_, PyClass abc) when PyAbc.IsAbc(abc) => PyAbc.IsSubclass(child, abc),
         (PyNativeType derived, PyClass protocol) when derived.IsIdentitySubclassOf(protocol) => true,
         (PyNativeType derived, PyNativeType baseType) => derived.IsSubclassOf(baseType),
+        (PyType or PyNativeType or PyTypedDictType or PyClass { ForeignClass: null }, PyType root)
+            when ReferenceEquals(root, PyModuleIdentity.Root) => ReferenceEquals(child, root),
         (PyNativeType derived, PyType builtin) => derived.IsSubclassOfBuiltin(builtin.Name),
         // 只为 canonical super 开放真实外部子类关系，不扩展其他 NativeType 的归属合同。
         (PyClass derived, PyNativeType native) when ReferenceEquals(native, PyLexicalSuper.Type) =>

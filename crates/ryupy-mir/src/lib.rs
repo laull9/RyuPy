@@ -86,6 +86,7 @@ pub(crate) mod generator_readonly_params;
 mod generator_readonly_params_tests;
 mod generators;
 mod provider_import;
+mod type_keywords;
 
 mod async_iteration;
 mod async_iteration_abi;

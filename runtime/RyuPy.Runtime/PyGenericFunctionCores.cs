@@ -26,7 +26,7 @@ public static partial class PyOps
     /// <summary>通用体的显式调用域；先按原Python规则展开实参，再匹配实际函数身份。</summary>
     public static object? CallValueGeneric(object? callable, object?[] rawArgs, object?[] rawNames, object?[] rawValues)
     {
-        var (args, names, values) = FlattenArgs(rawArgs, rawNames, rawValues);
+        var (args, names, values) = FlattenArgs(rawArgs, rawNames, rawValues, callable is PyType { Name: "type" });
         return InvokeGenericFunction(callable, args, names, values);
     }
 

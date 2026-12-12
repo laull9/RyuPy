@@ -230,6 +230,12 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         RuntimeFn::DictUnpackMapping => {
             ins.push(Instruction::call(ctx.runtime_refs.dict_unpack_mapping))
         }
+        RuntimeFn::BeginTypeKeywords => ins.push(Instruction::call(
+            ctx.runtime_refs.classes.begin_type_keywords,
+        )),
+        RuntimeFn::CaptureTypeKeyword => ins.push(Instruction::call(
+            ctx.runtime_refs.classes.capture_type_keyword,
+        )),
         RuntimeFn::ValidateOrdinaryBase => {
             ins.push(Instruction::call(ctx.runtime_refs.classes.validate))
         }
@@ -361,6 +367,9 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         RuntimeFn::ModuleMetadata => ins.push(Instruction::call(ctx.runtime_refs.module_metadata)),
         RuntimeFn::ModuleFile => ins.push(Instruction::call(ctx.runtime_refs.module_file)),
         RuntimeFn::ImportModule => ins.push(Instruction::call(ctx.runtime_refs.import_module)),
+        RuntimeFn::PackageKeyGuard => ins.push(Instruction::call(
+            ctx.runtime_refs.bindings.package_key_guard,
+        )),
         RuntimeFn::OpenFacade => ins.push(Instruction::call(ctx.runtime_refs.bindings.open_facade)),
         RuntimeFn::ImportStar => ins.push(Instruction::call(ctx.runtime_refs.import_star)),
         RuntimeFn::ImportAttr => ins.push(Instruction::call(ctx.runtime_refs.import_attr)),

@@ -1545,7 +1545,10 @@ B2当轮的急切推导式、嵌套class、super/__class__、自定义build_clas
 真实globals与定义时builtins仍按B2规则分别处理。详见[ADR0127](adr/0127-instance-lexical-class-cell.md)。
 
 创建__set_name__/父__init_subclass__协议尚未实现，含cell类在冷边界明确NI；这不模拟
-CP调用这些hooks的时序、副作用或失败cell状态。B2-owned函数的__closure__读取NI，
+CP调用这些hooks的时序、副作用或失败cell状态。普通类体终结会将自身命名空间里最终绑定的
+确切Python函数 `__init_subclass__` 包装为 `classmethod`（包括类体赋值别名）；不重复包装
+显式描述符，也不包装类创建后的重绑。该描述符规则不等价于自动调用父类钩子。
+B2-owned函数的__closure__读取NI，
 写删为readonly，普通__dict__同名值不替代真实Env。S0当轮的super拒绝由下节S1限域推进；
 显式__classcell__、nonlocal cell、嵌套class等仍保留边界，不因__class__前置通过就声称原html.parser/Markdown通过。
 
@@ -1991,3 +1994,13 @@ schema，保留用户替换 API 后的实际对象；未启用 profile 的旧诊
 协议观察缺失 __code__，生成器/协程/未知来源保持明确边界。字符串求值、3.14 延迟注解
 与完整 code/frame 留待后续。纯原生、桥和三个框架消费者的范围见 ADR，原复杂项目闭包
 仍按 C4 独立验收。
+
+#### 内建 type 的查询和调用绑定
+
+只有精确的 `type(x)` 位置调用走原类型查询快路。无参、多参、关键字、星号和暂停实参
+要保留求值和绑定错误；`T = type` 后的一等调用同样识别真实内建对象。同名普通函数
+不套用 type 的关键字规则。多个 `**` 按映射逐段冻结和查重；连续显式关键字是一组，
+本组内的值全部求完才合并，重复会阻止后续组求值。只对可提前捕获的真实目标提供该
+保证；单个末尾 `**` 不额外准备分组状态；跨组调用只为真实内建 type 分配查重字典。
+任意延迟方法解析、用户映射协议、自定义键不在保证内。见 `stdlib/type_binding.py`。
+三参构造需要独立布局合同，不能丢弃后两项而返回第一项的类型。

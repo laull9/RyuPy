@@ -85,7 +85,8 @@ impl ExprBuilder<'_> {
             value: Rvalue::Use(callable),
         });
         let result = if has_star {
-            let (positional, names, values) = self.build_prepared_call_arrays(args);
+            let (positional, names, values) =
+                self.callable_arrays(&Operand::Local(saved), args, None, true);
             self.runtime_call(
                 RuntimeFn::CallValue,
                 vec![

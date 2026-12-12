@@ -44,6 +44,11 @@ pub enum ExprKind {
     ModuleFile(Name),
     /// 本次导入的初始元数据，只在模块前言读取一次。
     ModuleMetadata(Name, Name),
+    /// 包执行帧 if 的精确模块槽成员测试，不是 globals() 对象。
+    PackageKeyGuard {
+        slot: ModuleVarId,
+        negated: bool,
+    },
     Literal(Literal),
     Local(LocalId),
     /// 右侧先求值，成功后才写动态快槽并返回本次值。

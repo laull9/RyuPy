@@ -18,7 +18,7 @@
 use la_arena::Arena;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryupy_base::{Diagnostic, Span};
-use ryupy_hir::{Builtin, ExprId, ExprKind, LocalId as HirLocalId, Module};
+use ryupy_hir::{ExprId, ExprKind, LocalId as HirLocalId, Module};
 use ryupy_ty::{Ty, TypeckResults, type_ref_to_ty};
 
 use crate::build::ty_to_mir;
@@ -131,6 +131,9 @@ impl<'a> ExprBuilder<'a> {
         let hir_body = &self.hir.functions[self.current_hir_fn].body;
         let expr = &hir_body.exprs[expr_id];
         match &expr.kind {
+            ExprKind::PackageKeyGuard { slot, negated } => {
+                self.build_package_key_guard(*slot, *negated)
+            }
             ExprKind::ModuleMetadata(module, name) => self.build_module_metadata(module, name),
             ExprKind::ModuleFile(name) => {
                 let dest = self.alloc_temp(MirType::Str);
@@ -547,64 +550,6 @@ impl<'a> ExprBuilder<'a> {
         } else {
             result
         }
-    }
-
-    /// 默认域内建名称的真实冷读取；实例模块与源码遮蔽不经过这个入口。
-    pub(crate) fn default_builtin_value(&mut self, name: &str) -> Operand {
-        self.runtime_call(
-            RuntimeFn::LoadDefaultBuiltin,
-            vec![Operand::Const(Constant::Str(name.to_owned()))],
-            MirType::Dynamic,
-        )
-    }
-
-    /// 内建名字作为**值**使用时的结果。
-    ///
-    /// 构造函数（`int` / `str` / `list` …）在 Python 里是类型对象，`isinstance`
-    /// 和赋值都依赖它。真正调用走 `build_call`，不会到这里。
-    fn build_builtin_value(&mut self, builtin: Builtin, _expression: ExprId) -> Operand {
-        let name = match builtin {
-            // 本切仅迁移KeyError，保保存别名的真实绑定；不扩大其它异常的构造合同。
-            Builtin::Exception("KeyError") => return self.default_builtin_value("KeyError"),
-            Builtin::Exception("SyntaxError") => return self.default_builtin_value("SyntaxError"),
-            Builtin::Exception("StopAsyncIteration") => {
-                return self.default_builtin_value("StopAsyncIteration");
-            }
-            // 异常类作为值：`isinstance(e, Exception)` / `raise E` 等。
-            Builtin::Exception(type_name) => type_name,
-            Builtin::Int => "int",
-            Builtin::Float => "float",
-            Builtin::Str => "str",
-            Builtin::Type => "type",
-            Builtin::Dynamic("__import__") => return self.default_builtin_value("__import__"),
-            Builtin::Dynamic("object") => "object",
-            Builtin::Dynamic("list") => "list",
-            Builtin::Dynamic("tuple") => "tuple",
-            Builtin::Dynamic("complex") => "complex",
-            Builtin::Dynamic("dict") => "dict",
-            Builtin::Dynamic("set") => "set",
-            Builtin::Dynamic("frozenset") => "frozenset",
-            Builtin::Dynamic("bytes") => "bytes",
-            Builtin::Dynamic("bytearray") => "bytearray",
-            Builtin::Dynamic("slice") => "slice",
-            Builtin::Dynamic("bool") => "bool",
-            Builtin::Print => return self.builtin_function_value("print"),
-            Builtin::Abs => return self.builtin_function_value("abs"),
-            Builtin::Dynamic(name) => return self.builtin_function_value(name),
-        };
-        self.runtime_call(
-            RuntimeFn::TypeObject,
-            vec![Operand::Const(Constant::Str(name.to_owned()))],
-            MirType::Dynamic,
-        )
-    }
-
-    fn builtin_function_value(&mut self, name: &str) -> Operand {
-        self.runtime_call(
-            RuntimeFn::BuiltinFunction,
-            vec![Operand::Const(Constant::Str(name.to_owned()))],
-            MirType::Dynamic,
-        )
     }
 
     /// 生成一次带数组实参的运行时调用。

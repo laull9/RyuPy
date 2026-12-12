@@ -45,6 +45,11 @@ public sealed partial class PyClass
         if (Attributes.TryGetValue("__new__", out object? ownNew) && RootWrapped(ownNew))
             throw new PyNotImplementedError("wrapped root __new__ is not supported");
         if (ownNew is PyFunction function) SetAttr("__new__", new PyStaticMethod(function));
+        // CP type_new 只包装最终类体中确切的函数，包括类体别名；显式描述符和类后重绑保持原样。
+        // 这里只完成描述符绑定；派生类创建回调仍需单独验证类cell与公开绑定的顺序。
+        if (Attributes.TryGetValue("__init_subclass__", out object? ownSubclass)
+            && ownSubclass is PyFunction subclassFunction)
+            SetAttr("__init_subclass__", new PyClassMethod(subclassFunction));
         // 只看类体最终own命名空间：继承eq不抑制hash，own eq即使不可调用也抑制。
         // 真正写入None，后续删除/重绑按普通类属性与现有版本缓存处理。
         if (Attributes.ContainsKey("__eq__") && !Attributes.ContainsKey("__hash__"))

@@ -65,11 +65,32 @@ impl ExprBuilder<'_> {
                 Operand::Local(dest)
             }
             Builtin::Str => self.call_builtin_by_name("str", args),
-            Builtin::Type => {
-                let Some(arg) = args.first() else {
-                    return self.none_value();
+            // 只有精确单位置参数才能走查询快路。其余形态（含无参）交真实绑定，
+            // 逐项冻结参数；不能吞掉后续求值、异常或误把 *iterable 当成被查询对象。
+            Builtin::Type if !matches!(args, [CallArg::Positional(_)]) => {
+                let (positional, names, values) = if Self::interleaved_keywords(args) {
+                    let target = self.runtime_call(
+                        RuntimeFn::TypeObject,
+                        vec![Operand::Const(Constant::Str("type".to_owned()))],
+                        MirType::Dynamic,
+                    );
+                    self.callable_arrays(&target, args, None, true)
+                } else {
+                    self.build_type_call_arrays(args)
                 };
-                let expr = arg.expr();
+                self.runtime_call(
+                    RuntimeFn::DynBuiltin,
+                    vec![
+                        Operand::Const(Constant::Str("type".to_owned())),
+                        Operand::Array(positional),
+                        Operand::Array(names),
+                        Operand::Array(values),
+                    ],
+                    MirType::Dynamic,
+                )
+            }
+            Builtin::Type => {
+                let expr = args[0].expr();
                 let arg_op = self.build_expr(expr);
                 let arg_ty = self.ty_of(expr);
                 let op = self.coerce(arg_op, &arg_ty, &MirType::Dynamic);

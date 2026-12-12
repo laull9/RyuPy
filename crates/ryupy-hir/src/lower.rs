@@ -25,35 +25,18 @@ use crate::hir::{
 use crate::lower_fn::{FnSource, LowerArgs, lower_function_body};
 use crate::scope::{FunctionScope, GlobalScope, Resolution};
 
-/// 降级整个模块。即使有错误也返回一个结构完整的 `Module`。
-///
-/// `info` 由 driver 提供（模块名 / 包名 / 文件名），HIR 不读文件也不搜索模块；
-/// 它只影响 `__name__` 等特殊变量、相对导入的绝对化以及诊断展示。
-pub fn lower_module(
-    parsed: &ParsedModule,
-    info: &ModuleInfo,
-    source: &str,
-) -> (Module, Vec<Diagnostic>) {
-    lower_module_with_native_exceptions(parsed, info, source, &[])
-}
+#[path = "lower_entry.rs"]
+mod entry;
+pub use entry::{lower_module, lower_module_with_native_exceptions, lower_module_with_stars};
 
-/// driver 提供未被本地源码遮蔽的原生模块名；HIR 不做文件系统探测。
-pub fn lower_module_with_native_exceptions(
-    parsed: &ParsedModule,
-    info: &ModuleInfo,
-    source: &str,
-    native_exceptions: &[&str],
-) -> (Module, Vec<Diagnostic>) {
-    lower_module_with_stars(parsed, info, source, native_exceptions, &Default::default())
-}
-
-/// 只消费 driver 已经认证的本地 Legacy 叶子计划；单模块与实例入口仍保持显式诊断。
-pub fn lower_module_with_stars(
+/// 只有 driver 确认同图硬选入的普通 Legacy 包及全部祖先，才允许特定 if 测试。
+pub fn lower_legacy_source(
     parsed: &ParsedModule,
     info: &ModuleInfo,
     source: &str,
     native_exceptions: &[&str],
     leaves: &crate::legacy_star::Leaves,
+    package_key_guards: bool,
 ) -> (Module, Vec<Diagnostic>) {
     if info.instance_globals {
         let diagnostics = if info.stock_thin_functions {
@@ -87,6 +70,14 @@ pub fn lower_module_with_stars(
     let mut classes = Arena::default();
     let mut global_scope = GlobalScope {
         source_text: source.to_owned(),
+        package_key_guards: package_key_guards
+            && info.resolve_file_at_runtime
+            && !info.instance_globals
+            && !info.stock_thin_functions
+            && !info.foreign_class_construction
+            && !info.instance_capabilities.provider_namespace
+            && !info.package.is_empty()
+            && info.name == info.package,
         instance_globals: info.instance_globals,
         provider_namespace: info.instance_capabilities.provider_namespace,
         foreign_class_construction: info.foreign_class_construction,

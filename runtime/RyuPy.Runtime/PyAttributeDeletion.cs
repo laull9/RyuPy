@@ -26,6 +26,8 @@ internal static class PyAttributeDeletion
 
     internal static void Guard(object? value, string name, bool fromObject = false)
     {
+        if (name == "__class__" && value is PyModule { NativeClassDescriptor: true })
+            throw Error(new PyTypeError("can't delete __class__ attribute"));
         if (value is PyModule module && !PyModuleInstances.IsInstance(module)
             && module.ForeignObject is not PyNativeObject)
             throw Unsupported("module attribute deletion requires global-slot synchronization");

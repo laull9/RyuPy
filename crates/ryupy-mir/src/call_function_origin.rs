@@ -11,6 +11,10 @@ impl ExprBuilder<'_> {
         if self.types.generic.is_none() {
             return value;
         }
+        self.snapshot_argument(value)
+    }
+
+    pub(crate) fn snapshot_argument(&mut self, value: Operand) -> Operand {
         let saved = self.alloc_temp(MirType::Dynamic);
         self.push_stmt(Statement::Assign {
             dest: saved,
@@ -80,7 +84,8 @@ impl ExprBuilder<'_> {
     /// `PyPic.CallValueN`，运行时复用调用点上的参数数组。
     pub(crate) fn call_value(&mut self, callable: Operand, args: &[CallArg]) -> Operand {
         // 一等全局对象必须先读取，实参回调可能重绑槽；不改变源码Func的静态直调路径。
-        let callable = if matches!(callable, Operand::Global(_)) {
+        let callable = if matches!(callable, Operand::Global(_)) || Self::interleaved_keywords(args)
+        {
             let saved = self.alloc_temp(MirType::Dynamic);
             self.push_stmt(Statement::Assign {
                 dest: saved,
@@ -91,7 +96,7 @@ impl ExprBuilder<'_> {
             callable
         };
         if self.types.generic.is_some() {
-            let (positional, names, values) = self.build_call_arrays(args);
+            let (positional, names, values) = self.callable_arrays(&callable, args, None, false);
             return self.runtime_call(
                 RuntimeFn::CallValueGeneric,
                 vec![
@@ -126,7 +131,7 @@ impl ExprBuilder<'_> {
             });
             return Operand::Local(dest);
         }
-        let (positional, kw_names, kw_values) = self.build_call_arrays(args);
+        let (positional, kw_names, kw_values) = self.callable_arrays(&callable, args, None, false);
         let dest = self.alloc_temp(MirType::Dynamic);
         self.push_stmt(Statement::Assign {
             dest,

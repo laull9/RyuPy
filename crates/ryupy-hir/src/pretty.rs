@@ -417,6 +417,9 @@ pub(crate) fn dump_expr(module: &Module, body: &Body, expr_id: ExprId) -> String
                 .unwrap_or_else(|| "None".to_owned())
         ),
         ExprKind::UnresolvedGlobal(name) => format!("<unresolved {name}>"),
+        ExprKind::PackageKeyGuard { slot, negated } => {
+            format!("package_key({slot:?}, negated={negated})")
+        }
         ExprKind::ModuleMetadata(module, name) => format!("module_metadata({module}, {name})"),
         ExprKind::ModuleFile(name) => format!("module_file({name})"),
         ExprKind::Missing => "<missing>".to_string(),
@@ -580,36 +583,9 @@ fn dump_type_ref(ty: &TypeRef) -> &'static str {
     }
 }
 
-/// 解包叶目标只做格式化，不改变目标表达式的执行位置。
-fn sequence_target_name(
-    module: &Module,
-    body: &Body,
-    target: &crate::hir::SequenceTarget,
-) -> String {
-    match target {
-        crate::hir::SequenceTarget::Sequence(items) => format!(
-            "({})",
-            items
-                .iter()
-                .map(|item| match item {
-                    crate::hir::SequenceItem::One(t) => sequence_target_name(module, body, t),
-                    crate::hir::SequenceItem::Rest(t) =>
-                        format!("*{}", sequence_target_name(module, body, t)),
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        crate::hir::SequenceTarget::Binding(binding) => binding_name(module, body, *binding),
-        crate::hir::SequenceTarget::Attribute { base, name } => {
-            format!("{}.{}", dump_expr(module, body, *base), name)
-        }
-        crate::hir::SequenceTarget::Subscript { base, index } => format!(
-            "{}[{}]",
-            dump_expr(module, body, *base),
-            dump_expr(module, body, *index)
-        ),
-    }
-}
+#[path = "pretty_sequence.rs"]
+mod sequence;
+use sequence::sequence_target_name;
 
 #[path = "pretty_dict_unpack.rs"]
 mod dict_unpack;

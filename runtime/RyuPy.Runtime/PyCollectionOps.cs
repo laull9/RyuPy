@@ -253,7 +253,7 @@ public static partial class PyOps
         object?[] rawValues
     )
     {
-        var (args, kwNames, kwValues) = FlattenArgs(rawArgs, rawNames, rawValues);
+        var (args, kwNames, kwValues) = FlattenArgs(rawArgs, rawNames, rawValues, name == "type");
         return BuiltinDispatch(name, args, kwNames, kwValues);
     }
 

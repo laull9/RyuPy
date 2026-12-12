@@ -24,6 +24,7 @@ public static partial class PyOps
         object?[] kwValues
     ) => name switch
     {
+        "type" => PyTypeCall.Invoke(args, kwNames),
         "object" => PyBaseObject.Create(args, kwNames),
         "slice" => PySlice.Create(args, kwNames),
         "exit" or "quit" => CallValue(PySiteQuitters.Get(name), args, kwNames, kwValues),

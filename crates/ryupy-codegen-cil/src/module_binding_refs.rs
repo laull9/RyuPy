@@ -3,6 +3,7 @@ use dotnetdll::prelude::*;
 
 pub(crate) struct BindingRefs {
     pub open_facade: MethodRefIndex,
+    pub package_key_guard: MethodRefIndex,
     /// 动态模块名字使用未绑定哨兵；成功时仍返回原对象。
     pub load_name: MethodRefIndex,
     pub capture_module_target: MethodRefIndex,
@@ -25,6 +26,7 @@ impl BindingRefs {
         let pic = res.push_type_reference(type_ref! { RyuPy.Runtime.PyPic in #runtime });
         let pic: MethodType = BaseType::class(pic).into();
         Self {
+            package_key_guard: res.push_method_reference(method_ref! { static bool @modules::PackageKeyGuard(string, string, bool) }),
             open_facade: res.push_method_reference(method_ref! { static object @modules::OpenFacade(string) }),
             is_module: res.push_method_reference(method_ref! { static bool @ops::IsModule(object) }),
             call_captured_method: res.push_method_reference(method_ref! { static object @ops::CallCapturedMethod(bool, object, string, object[], object[], object[]) }),

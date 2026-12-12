@@ -408,6 +408,10 @@ pub enum RuntimeFn {
     DictSetScalarKey,
     /// `PyOps.DictUnpackMapping(object, object)`：字面量mapping-only合并。
     DictUnpackMapping,
+    /// 仅真实 type 且需要交错求值时创建一次性查重状态。
+    BeginTypeKeywords,
+    /// type 关键字组即时快照，对其它真实目标是恒等映射。
+    CaptureTypeKeyword,
     ApplyDataclass,
     /// `PyOps.ArgError(int, string) -> object`：绑定失败时抛 `TypeError`（永不返回）。
     ArgError,
@@ -443,6 +447,7 @@ pub enum RuntimeFn {
     /// 在已运行的目标模块上，校验导出形状后逐项活读写回。
     ImportStar,
     OpenFacade,
+    PackageKeyGuard,
     /// 调用者显式context与实际零参callee；只在direct_globals能力下使用。
     InstanceDirectGlobals,
 }

@@ -13,9 +13,34 @@
 //! 5. 错误传播：
 //!    - 遇到 `Ty::Error` 毒化类型静默传播，抑制级联报错。
 
-use ryupy_hir::{BinOp, CmpOp, UnaryOp};
+use ryupy_hir::{BinOp, CmpOp, ExprId, ExprKind, Literal, UnaryOp};
 
 use crate::ty::Ty;
+
+impl crate::check::FunctionChecker<'_> {
+    pub(crate) fn check_binary_op(&mut self, op: BinOp, lhs: Ty, rhs: Ty) -> Ty {
+        match crate::ops::check_binary_op(op, &lhs, &rhs) {
+            Some(t) => t,
+            None => {
+                // 静态能看出不相容，但 Python 只在运行时抛 TypeError：
+                // 降级到动态路径，由 PyOps 给出准确消息。
+                self.soft_demote = true;
+                Ty::Dynamic
+            }
+        }
+    }
+
+    /// 表达式是否为确定的非负整数字面量。
+    ///
+    /// 只有这种指数能保证 `int ** int` 的结果仍是 `int`（见 `ExprKind::Binary` 的处理），
+    /// 因而可以安全地发射静态快速幂。
+    pub(crate) fn is_nonneg_int_literal(&self, expr: ExprId) -> bool {
+        match &self.func.body.exprs[expr].kind {
+            ExprKind::Literal(Literal::Int(value)) => *value >= 0,
+            _ => false,
+        }
+    }
+}
 
 /// 检查二元运算符两端类型并确定结果类型。
 pub fn check_binary_op(op: BinOp, lhs: &Ty, rhs: &Ty) -> Option<Ty> {

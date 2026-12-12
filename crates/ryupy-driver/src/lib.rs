@@ -138,9 +138,10 @@ fn compile_module(
     sess: &mut Session,
     module: &modules::SourceModule,
     native_exceptions: &[&str],
-    (plan, leaves): (
+    (plan, leaves, package_key_guards): (
         &module_environments::ModuleEnvironmentPlan,
         &ryupy_hir::legacy_star::Leaves,
+        bool,
     ),
     trace: &stage_trace::StageTrace,
     trace_request: trace_product::Request,
@@ -158,12 +159,13 @@ fn compile_module(
         resolve_file_at_runtime: true,
     };
     trace.mark("begin", "hir", &module.name);
-    let (hir, diags) = ryupy_hir::lower_module_with_stars(
+    let (hir, diags) = ryupy_hir::lower::lower_legacy_source(
         &module.parsed,
         &info,
         &module.text,
         native_exceptions,
         leaves,
+        package_key_guards,
     );
     sess.diagnostics.extend(diags);
     stop_if_errors(sess)?;

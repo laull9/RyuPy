@@ -78,7 +78,7 @@ public static partial class PyOps
         object?[] rawValues
     )
     {
-        var (args, names, values) = FlattenArgs(rawArgs, rawNames, rawValues);
+        var (args, names, values) = FlattenArgs(rawArgs, rawNames, rawValues, callable is PyType { Name: "type" });
         return callable switch
         {
             PyType type when IsBuiltinConstructor(type.Name) => PyOps.CallBuiltin(type.Name, args, names, values),
@@ -153,7 +153,8 @@ public static partial class PyOps
     internal static (object?[] Args, string[] Names, object?[] Values) FlattenArgs(
         object?[] rawArgs,
         object?[] rawNames,
-        object?[] rawValues
+        object?[] rawValues,
+        bool typeCall = false
     )
     {
         // 没有关键字时数组已经是展开形态，直接复用，避免每次调用分配。
@@ -178,6 +179,8 @@ public static partial class PyOps
         {
             if (arg is StarredArg starred)
             {
+                if (typeCall && rawArgs.Length == 1 && starred.Value is null or PyNone or long or int or bool or double)
+                    throw new PyTypeError($"type() argument after * must be an iterable, not {PyRepr.TypeName(starred.Value)}");
                 foreach (object? item in ToSequence(starred.Value))
                 {
                     args.Add(item);
@@ -209,6 +212,10 @@ public static partial class PyOps
                 if (value is PyDictInstance derived) mapping = derived.Payload;
                 if (mapping is null)
                 {
+                    if (typeCall && value is PyInstance or IPyForeignObject)
+                        throw new PyNotImplementedError("type() custom keyword mapping is not supported");
+                    if (typeCall)
+                        throw new PyTypeError($"type() argument after ** must be a mapping, not {PyRepr.TypeName(value)}");
                     throw new PyTypeError(
                         $"argument after ** must be a mapping, not "
                             + $"'{PyRepr.TypeName(value)}'"
@@ -218,6 +225,7 @@ public static partial class PyOps
                 {
                     if (key is not string text)
                     {
+                        if (typeCall) throw new PyTypeError("keywords must be strings");
                         throw new PyTypeError(
                             $"keywords must be strings, not '{PyRepr.TypeName(key)}'"
                         );

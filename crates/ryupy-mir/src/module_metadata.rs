@@ -2,6 +2,27 @@
 use crate::expr_builder::ExprBuilder;
 use crate::mir::{Callee, Constant, MirType, Operand, RuntimeFn, Rvalue, Statement};
 impl ExprBuilder<'_> {
+    pub(crate) fn build_package_key_guard(
+        &mut self,
+        slot: ryupy_hir::ModuleVarId,
+        negated: bool,
+    ) -> Operand {
+        let result = self.runtime_call(
+            RuntimeFn::PackageKeyGuard,
+            vec![
+                Operand::Const(Constant::Str(self.hir.info.name.clone())),
+                Operand::Const(Constant::Str(self.hir.vars[slot].name.to_string())),
+                Operand::Const(Constant::Bool(negated)),
+            ],
+            MirType::Bool,
+        );
+        if self.is_dynamic_context() {
+            self.coerce(result, &ryupy_ty::Ty::Bool, &MirType::Dynamic)
+        } else {
+            result
+        }
+    }
+
     pub(crate) fn build_module_metadata(
         &mut self,
         module: &ryupy_hir::Name,

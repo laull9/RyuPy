@@ -79,9 +79,14 @@ public sealed class PyModule
 
     internal void RunInit() => init();
 
+    // PyProvider.Module 也允许无 ForeignObject 的自定义访问器；不能用缺失外来指针冒领描述符。
+    internal bool NativeClassDescriptor => ForeignObject is null && (!instanceGlobals || PyModuleInstances.IsInstance(this));
+
     /// <summary>读取模块属性：动态字典 → 特殊名字 → 编译期槽位。</summary>
     public object? GetAttr(string name)
     {
+        // 数据描述符先于字典及缺失钩子；外来来源保留真实对象协议。
+        if (name == "__class__" && NativeClassDescriptor) return PyModuleIdentity.Root;
         if (instanceGlobals) return get(name);
         if (DynamicAttributes.TryGetValue(name, out var dynamicValue))
         {
@@ -114,6 +119,11 @@ public sealed class PyModule
     /// <summary>写模块属性：编译期槽位优先，未声明的名字进动态字典。</summary>
     public void SetAttr(string name, object? value)
     {
+        if (name == "__class__" && NativeClassDescriptor)
+        {
+            PyModuleIdentity.Assign(value);
+            return;
+        }
         set(this, name, value);
         Publications?.Record(name);
     }
@@ -391,6 +401,11 @@ public static partial class PyModules
     /// <summary>legacy未声明属性写动态字典；实例模块仍写唯一globals。</summary>
     public static void SetDynamic(PyModule module, string name, object? value)
     {
+        if (name == "__class__" && module.NativeClassDescriptor)
+        {
+            PyModuleIdentity.Assign(value);
+            return;
+        }
         // 新ParseError的静态catch身份不能被公开legacy动态写入口绕过。
         if (module.IsNativeRegistration && module.Name == PyXmlElementTree.ModuleName && name == "ParseError")
             module.SetAttr(name, value);

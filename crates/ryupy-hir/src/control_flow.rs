@@ -18,7 +18,9 @@ impl StmtLowerCtx<'_> {
     ///
     /// 多个 `elif` 会被递归折叠为 `else` 分支中的嵌套 `If` 语句块。
     pub(crate) fn lower_if(&mut self, if_stmt: &ast::StmtIf) -> StmtId {
-        let cond = self.lower_expr(&if_stmt.test);
+        let cond = self
+            .package_key_guard(&if_stmt.test)
+            .unwrap_or_else(|| self.lower_expr(&if_stmt.test));
         let then_ = self.lower_suite(&if_stmt.body);
         let else_ = self.lower_elif_else(&if_stmt.elif_else_clauses);
         self.body.stmts.alloc(Stmt {

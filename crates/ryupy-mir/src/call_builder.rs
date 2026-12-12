@@ -301,7 +301,7 @@ impl ExprBuilder<'_> {
         &mut self,
         args: &[CallArg],
     ) -> (Vec<Operand>, Vec<Operand>, Vec<Operand>) {
-        self.build_call_arrays_mode(args, false)
+        self.build_call_arrays_mode(args, false, false)
     }
 
     /// 跨暂停调用的混合位置组立即展开；唯一一个 * 源仍在最终调用展开。
@@ -309,14 +309,28 @@ impl ExprBuilder<'_> {
         &mut self,
         args: &[CallArg],
     ) -> (Vec<Operand>, Vec<Operand>, Vec<Operand>) {
-        self.build_call_arrays_mode(args, true)
+        self.build_call_arrays_mode(args, true, false)
+    }
+
+    /// 多参 type 与暂停调用共享混合星号语义；还须在下一实参前冻结可变槽。
+    pub(crate) fn build_type_call_arrays(
+        &mut self,
+        args: &[CallArg],
+    ) -> (Vec<Operand>, Vec<Operand>, Vec<Operand>) {
+        self.build_call_arrays_mode(args, true, true)
     }
 
     fn build_call_arrays_mode(
         &mut self,
         args: &[CallArg],
         prepared: bool,
+        snapshot: bool,
     ) -> (Vec<Operand>, Vec<Operand>, Vec<Operand>) {
+        let freeze = if snapshot {
+            Self::snapshot_argument
+        } else {
+            Self::freeze_generic_argument
+        };
         let positional_count = args
             .iter()
             .filter(|arg| matches!(arg, CallArg::Positional(_) | CallArg::Starred(_)))
@@ -330,7 +344,7 @@ impl ExprBuilder<'_> {
                     let op = self.build_expr(*expr);
                     let ty = self.ty_of(*expr);
                     let value = self.coerce(op, &ty, &MirType::Dynamic);
-                    positional.push(self.freeze_generic_argument(value));
+                    positional.push(freeze(self, value));
                 }
                 CallArg::Starred(expr) => {
                     let op = self.build_expr(*expr);
@@ -360,14 +374,14 @@ impl ExprBuilder<'_> {
                     let ty = self.ty_of(*expr);
                     kw_names.push(Operand::Const(Constant::Str(name.as_str().to_owned())));
                     let value = self.coerce(op, &ty, &MirType::Dynamic);
-                    kw_values.push(self.freeze_generic_argument(value));
+                    kw_values.push(freeze(self, value));
                 }
                 CallArg::DoubleStarred(expr) => {
                     let op = self.build_expr(*expr);
                     let ty = self.ty_of(*expr);
                     kw_names.push(Operand::Const(Constant::None));
                     let value = self.coerce(op, &ty, &MirType::Dynamic);
-                    kw_values.push(self.freeze_generic_argument(value));
+                    kw_values.push(freeze(self, value));
                 }
             }
         }
@@ -424,7 +438,8 @@ impl ExprBuilder<'_> {
             });
             return self.coerce(Operand::Local(dest), &Ty::Dynamic, &ty_to_mir(call_ty));
         }
-        let (positional, kw_names, kw_values) = self.build_call_arrays(args);
+        let (positional, kw_names, kw_values) =
+            self.callable_arrays(&obj, args, Some(&captured), false);
         let dest = self.alloc_temp(MirType::Dynamic);
         self.push_stmt(Statement::Assign {
             dest,

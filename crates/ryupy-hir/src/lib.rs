@@ -51,6 +51,7 @@ mod future_imports;
 mod generator_scan;
 mod hir;
 pub mod imports;
+mod legacy_package_guard;
 pub mod legacy_star;
 mod lexical_class_lower;
 mod lexical_class_registry;

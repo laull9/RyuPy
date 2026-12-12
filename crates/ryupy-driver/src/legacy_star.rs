@@ -31,6 +31,10 @@ pub(crate) struct Plans {
 }
 
 impl Plans {
+    pub(crate) fn package_key_guards(&self, module: &SourceModule) -> bool {
+        module.kind == SourceKind::Package && self.users.contains(&module.name)
+    }
+
     pub(crate) fn for_module(&self, name: &str) -> &Leaves {
         if self.users.contains(name) {
             &self.leaves

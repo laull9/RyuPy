@@ -390,6 +390,7 @@ impl FunctionChecker<'_> {
         let expr = &self.func.body.exprs[expr_id];
         let ty = match &expr.kind {
             ExprKind::ModuleFile(_) => Ty::Str,
+            ExprKind::PackageKeyGuard { .. } => Ty::Bool,
             ExprKind::ModuleMetadata(_, _) => Ty::Dynamic,
             ExprKind::Literal(lit) => match lit {
                 Literal::Int(v) => {
@@ -578,28 +579,5 @@ impl FunctionChecker<'_> {
 
         self.results.exprs.insert(expr_id, ty.clone());
         ty
-    }
-
-    fn check_binary_op(&mut self, op: BinOp, lhs: Ty, rhs: Ty) -> Ty {
-        match crate::ops::check_binary_op(op, &lhs, &rhs) {
-            Some(t) => t,
-            None => {
-                // 静态能看出不相容，但 Python 只在运行时抛 TypeError：
-                // 降级到动态路径，由 PyOps 给出准确消息。
-                self.soft_demote = true;
-                Ty::Dynamic
-            }
-        }
-    }
-
-    /// 表达式是否为确定的非负整数字面量。
-    ///
-    /// 只有这种指数能保证 `int ** int` 的结果仍是 `int`（见 `ExprKind::Binary` 的处理），
-    /// 因而可以安全地发射静态快速幂。
-    fn is_nonneg_int_literal(&self, expr: ExprId) -> bool {
-        match &self.func.body.exprs[expr].kind {
-            ExprKind::Literal(Literal::Int(value)) => *value >= 0,
-            _ => false,
-        }
     }
 }

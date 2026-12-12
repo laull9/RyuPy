@@ -12,6 +12,8 @@ pub(crate) struct ClassRefs {
     pub lexical_contains: MethodRefIndex,
     pub lexical_get: MethodRefIndex,
     pub lexical_set: MethodRefIndex,
+    pub begin_type_keywords: MethodRefIndex,
+    pub capture_type_keyword: MethodRefIndex,
     pub validate: MethodRefIndex,
     pub namespace_contains: MethodRefIndex,
 }
@@ -55,6 +57,12 @@ impl ClassRefs {
             ),
             lexical_set: res.push_method_reference(
                 method_ref! { static void @factory::NamespaceSet(object, string, object) },
+            ),
+            begin_type_keywords: res.push_method_reference(
+                method_ref! { static object @ops::BeginTypeKeywords(bool, object) },
+            ),
+            capture_type_keyword: res.push_method_reference(
+                method_ref! { static object @ops::CaptureTypeKeyword(object, string, object) },
             ),
             validate: res
                 .push_method_reference(method_ref! { static object @ty::Validate(object) }),

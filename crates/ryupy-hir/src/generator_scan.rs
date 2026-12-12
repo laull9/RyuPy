@@ -211,7 +211,6 @@ pub(crate) fn prepared_builtin_supported(
         Builtin::Int
             | Builtin::Float
             | Builtin::Str
-            | Builtin::Type
             | Builtin::Exception(_)
             | Builtin::Dynamic("bool" | "bytes" | "bytearray")
     );
