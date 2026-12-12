@@ -233,6 +233,7 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         RuntimeFn::TypedDictFinish => {
             ins.push(Instruction::call(ctx.runtime_refs.typed_dict.finish))
         }
+        RuntimeFn::EnumAuto => ins.push(Instruction::call(ctx.runtime_refs.enum_auto)),
         RuntimeFn::EnumCreate => ins.push(Instruction::call(ctx.runtime_refs.enum_create)),
         RuntimeFn::EnumFinalize => ins.push(Instruction::call(ctx.runtime_refs.enum_finalize)),
         RuntimeFn::FinalizeOrdinaryClass => ins.push(Instruction::call(

@@ -36,6 +36,7 @@ pub struct MethodSlot {
 #[allow(clippy::too_many_arguments)]
 pub fn parse_class_def(
     class_def: &ast::StmtClassDef,
+    line_starts: &[usize],
     file: FileId,
     globals: &GlobalScope,
     classes: &la_arena::Arena<Class>,
@@ -260,6 +261,7 @@ pub fn parse_class_def(
         );
     }
 
+    let mut class_names = crate::class_scope::ClassScope::default();
     let enum_members = matches!(
         base,
         Some(ClassBase::Native {
@@ -275,7 +277,15 @@ pub fn parse_class_def(
                 ..
             })
         );
-        crate::enum_class::members(class_def, flag, file, diags)
+        crate::enum_class::members(
+            class_def,
+            flag,
+            globals,
+            &mut class_names.enum_auto,
+            line_starts,
+            file,
+            diags,
+        )
     });
     if enum_members.is_some() && is_dataclass {
         diags.push(
@@ -298,7 +308,6 @@ pub fn parse_class_def(
         ) => false,
     };
 
-    let mut class_names = crate::class_scope::ClassScope::default();
     class_names.legacy_class_body = !globals.instance_globals;
     if globals.instance_globals {
         class_names.lexical_class = classes

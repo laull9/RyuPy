@@ -40,9 +40,9 @@ public static partial class PyRepr
     private static object ReprInstanceObject(PyInstance instance)
     {
         if (instance.ForeignInstance is PyNativeObject foreign) return foreign.PythonRepr();
-        if (PyEnum.IsMember(instance)) return PyEnum.MemberRepr(instance, true);
         if (PyObject.TryMethod(instance, "__repr__", [], out object? result))
             return RequireStringObject(result, "__repr__");
+        if (PyEnum.IsMember(instance)) return PyEnum.MemberRepr(instance, true);
         if (instance is PyListInstance list) return ListRaw(list, list.Payload);
         if (instance is PyDictInstance dict) return DictRaw(dict, dict.Payload);
         return instance is PyStringInstance text ? Quote(text.Value) : instance.DefaultRepr();

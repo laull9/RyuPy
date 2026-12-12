@@ -355,6 +355,7 @@ impl FunctionChecker<'_> {
                     self.check_class_items(orelse);
                 }
                 ryupy_hir::ClassItemKind::Annotation { value, .. }
+                | ryupy_hir::ClassItemKind::EnumAuto { callee: value, .. }
                 | ryupy_hir::ClassItemKind::Attr { value, .. }
                 | ryupy_hir::ClassItemKind::Expr(value) => {
                     self.check_expr(*value);

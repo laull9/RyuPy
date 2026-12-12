@@ -293,6 +293,7 @@ pub fn lower_module_with_native_exceptions(
     for (cls_def, cls_id, methods) in raw_classes {
         if let Some(mut parsed_cls) = crate::class::parse_class_def(
             cls_def,
+            &line_starts,
             parsed.file,
             &global_scope,
             &classes,

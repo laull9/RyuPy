@@ -76,6 +76,15 @@ impl ExceptionImport {
         }
     }
 
+    /// 仅在直接 Enum 的无参成员赋值现场消费；同样保护实际导入绑定。
+    pub(crate) fn resolve_enum_auto(&self, path: &[&str], position: TextSize) -> bool {
+        if self.module == "enum" && self.normalized_member(path, position) == Some("auto") {
+            self.used.set(true);
+            return true;
+        }
+        false
+    }
+
     /// ABC只选择需延后发布的冷类合同，不把导出冻结成静态布局身份。
     pub(crate) fn peek_abc_base(&self, path: &[&str], position: TextSize) -> bool {
         self.module == "collections.abc"
@@ -94,6 +103,8 @@ impl ExceptionImport {
         self.peek(&path, self.available).is_some()
             || self.peek_native_base(&path, self.available).is_some()
             || self.peek_abc_base(&path, self.available)
+            || (self.module == "enum"
+                && self.normalized_member(&path, self.available) == Some("auto"))
     }
 
     pub(crate) fn resolve(&self, path: &[&str], position: TextSize) -> Option<&'static str> {

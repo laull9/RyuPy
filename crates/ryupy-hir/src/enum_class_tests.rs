@@ -105,3 +105,74 @@ fn dynamic_members_special_hooks_duplicate_names_and_enum_subclasses_are_rejecte
         Some(crate::ClassBase::Runtime(_))
     ) && class.enum_members.is_none()));
 }
+
+#[test]
+fn auto_requires_native_stable_import_and_plain_integer_enum() {
+    for source in [
+        "import enum as e\nclass X(e.Enum):\n    A = e.auto()\n    B = A\n",
+        "from enum import Enum as E, auto as pick\nclass X(E):\n    A = pick()\n",
+    ] {
+        let (module, errors) = lower(source, &["enum"]);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(module.classes.iter().any(|(_, c)| {
+            c.body
+                .iter()
+                .any(|item| matches!(item.kind, crate::ClassItemKind::EnumAuto { line: 3, .. }))
+        }));
+        let (shadowed, _) = lower(source, &[]);
+        assert!(!shadowed.classes.iter().any(|(_, c)| {
+            c.body
+                .iter()
+                .any(|item| matches!(item.kind, crate::ClassItemKind::EnumAuto { .. }))
+        }));
+    }
+    for body in [
+        "X = pick(1)",
+        "X = pick(value=1)",
+        "X = pick(*[])",
+        "X = unknown()",
+        "X = e.something.auto()",
+        "pick = 1\n    X = pick()",
+        "e = 1\n    X = e.auto()",
+        "X = 'text'\n    Y = pick()",
+        "X = pick()\n    Y = None",
+        "def _generate_next_value_(name, start, count, last):\n        return 77\n    X = pick()",
+    ] {
+        let source = format!(
+            "import enum as e\nfrom enum import auto as pick\nclass Values(e.Enum):\n    {body}\n"
+        );
+        assert!(
+            lower(&source, &["enum"])
+                .1
+                .iter()
+                .any(|d| d.code == Some("E0100")),
+            "{source}"
+        );
+    }
+    for source in [
+        "from enum import Enum, auto\nauto = int\nclass C(Enum):\n    A = auto()\n",
+        "from enum import Enum, auto\nclass C(Enum):\n    A = auto()\nauto = int\n",
+        "from enum import Enum\nfrom other import auto\nclass C(Enum):\n    A = auto()\n",
+        "from enum import Flag, auto\nclass C(Flag):\n    A = auto()\n",
+        "from enum import Enum\nclass C(Enum):\n    A = auto()\nfrom enum import auto\n",
+    ] {
+        assert!(
+            lower(source, &["enum"])
+                .1
+                .iter()
+                .any(|d| d.code == Some("E0100")),
+            "{source}"
+        );
+    }
+    let (normal, _) = lower(
+        "from enum import auto\nclass C:\n    X = auto()\n",
+        &["enum"],
+    );
+    assert!(normal.classes.iter().all(|(_, c)| {
+        c.enum_members.is_none()
+            && !c
+                .body
+                .iter()
+                .any(|item| matches!(item.kind, crate::ClassItemKind::EnumAuto { .. }))
+    }));
+}

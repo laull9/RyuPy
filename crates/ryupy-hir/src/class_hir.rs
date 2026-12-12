@@ -104,6 +104,12 @@ pub enum ClassItemKind {
     Annotation { name: Name, value: ExprId },
     /// `name = value` / `name: T = value`：写入类命名空间。
     Attr { name: Name, value: ExprId },
+    /// 真实 callee 在赋值位置求值；不把用户同名函数或普通类当作 auto。
+    EnumAuto {
+        name: Name,
+        callee: ExprId,
+        line: u32,
+    },
     /// 方法定义；`@property` / `@staticmethod` / `@classmethod` 在运行时应用。
     Method {
         func: FuncId,

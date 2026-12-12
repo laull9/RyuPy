@@ -391,6 +391,8 @@ pub enum RuntimeFn {
     FinalizeOrdinaryClass,
     /// 完成普通Enum成员规范化，成功后才允许公开类绑定。
     EnumFinalize,
+    /// 仅普通 Enum 赋值；在当前位置核对 callee，再按此前整数成员求值。
+    EnumAuto,
     /// 只有HIR已验证的原生Enum基类走此构造入口，普通类创建不能绕过成员转换。
     EnumCreate,
     /// 创建TypedDict私有类体命名空间，并验证真实基值。

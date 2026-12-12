@@ -408,6 +408,8 @@ pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs,
     let enum_finalize = res.push_method_reference(
         method_ref! { static object @enum_type::Finalize(object, object[]) },
     );
+    let enum_auto =
+        res.push_method_reference(method_ref! { static object @enum_type::Auto(object, object) });
     let enum_create = res.push_method_reference(
         method_ref! { static object @enum_type::Create(string, object[], object) },
     );
@@ -427,6 +429,7 @@ pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs,
         stock_thin: None,
         dict_set_scalar_key,
         dict_unpack_mapping,
+        enum_auto,
         enum_create,
         classes: crate::class_refs::ClassRefs::build(res, ryupy_runtime),
         typed_dict: crate::typed_dict_refs::TypedDictRefs::build(res, ryupy_runtime),

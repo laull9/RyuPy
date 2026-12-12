@@ -65,6 +65,12 @@ public static class PyWarnings
         Warn($"__index__ returned non-int (type {typeName}).  The ability to return an instance of a strict subclass of int is deprecated, and may be removed in a future version of Python.",
             PyType.Get("DeprecationWarning"), 1, null);
 
+    // CPython 3.12：整数前缀最后一项小于最大值时，先按成员赋值位置发弃用警告。
+    internal static void EnumAutoOutOfOrder() =>
+        Warn("In 3.13 the default `auto()`/`_generate_next_value_` will require all values to be sortable and support adding +1\n"
+            + "and the value returned will be the largest value in the enum incremented by 1",
+            PyType.Get("DeprecationWarning"), 1, null);
+
     private static void Warn(object? message, object? category, long stacklevel, object? source)
     {
         if (source is not (null or PyNone))

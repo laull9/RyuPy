@@ -4,6 +4,8 @@ use rustc_hash::FxHashSet;
 
 #[derive(Clone, Default)]
 pub struct ClassScope {
+    /// 仅直接原生 Enum 经稳定导入认证的零参调用位置。
+    pub(crate) enum_auto: rustc_hash::FxHashMap<ryupy_base::TextRange, u32>,
     pub(crate) lexical_class: Option<crate::ClassId>,
     pub(crate) outer_class_cell: Option<crate::ClassId>,
     pub(crate) legacy_class_body: bool,

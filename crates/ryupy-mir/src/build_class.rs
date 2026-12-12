@@ -359,6 +359,16 @@ impl FunctionBuilder<'_> {
                         ],
                     }));
                 }
+                ClassItemKind::EnumAuto { name, callee, line } => {
+                    self.emit_line(line);
+                    let target = self.freeze_expression(callee);
+                    let value = self.expr_builder().runtime_call(
+                        RuntimeFn::EnumAuto,
+                        vec![class_object.clone(), target],
+                        MirType::Dynamic,
+                    );
+                    self.emit_set_attr(class_object.clone(), name.as_str(), value);
+                }
                 ClassItemKind::Attr { name, value } => {
                     let raw = self.expr_builder().build_expr(value);
                     let ty = self.expr_builder().ty_of(value);

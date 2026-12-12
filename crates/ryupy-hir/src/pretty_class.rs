@@ -27,6 +27,14 @@ pub(crate) fn dump_items(
             crate::hir::ClassItemKind::Annotation { name, value } => {
                 writeln!(out, "{pad}    {name}: {}", dump_expr(module, body, *value)).unwrap();
             }
+            crate::hir::ClassItemKind::EnumAuto { name, callee, .. } => {
+                writeln!(
+                    out,
+                    "{pad}    {name} = enum_auto({})",
+                    dump_expr(module, body, *callee)
+                )
+                .unwrap();
+            }
             crate::hir::ClassItemKind::Attr { name, value } => {
                 writeln!(
                     out,

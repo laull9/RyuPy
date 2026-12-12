@@ -224,6 +224,10 @@ pub(crate) fn lower_items(
                     ));
                     continue;
                 };
+                let (rhs, line) = match (&*assign.value, class_names.enum_auto.get(&assign.range)) {
+                    (ast::Expr::Call(call), Some(&line)) => (&*call.func, Some(line)),
+                    (expr, _) => (expr, None),
+                };
                 let value = lower_class_expr(
                     Some(class_names),
                     file,
@@ -233,12 +237,18 @@ pub(crate) fn lower_items(
                     nested_defaults,
                     main_body,
                     diags,
-                    &assign.value,
+                    rhs,
                 );
+                let name = Name::from(target.id.as_str());
                 body.push(ClassItem {
-                    kind: ClassItemKind::Attr {
-                        name: Name::from(target.id.as_str()),
-                        value,
+                    kind: if let Some(line) = line {
+                        ClassItemKind::EnumAuto {
+                            name,
+                            callee: value,
+                            line,
+                        }
+                    } else {
+                        ClassItemKind::Attr { name, value }
                     },
                     range: assign.range(),
                 });

@@ -20,6 +20,7 @@ pub struct RuntimeRefs {
     pub(crate) vectors: Option<crate::vector_refs::VectorRefs>,
     /// 普通Enum类体完成转换；Python规则由运行时处理。
     pub enum_finalize: MethodRefIndex,
+    pub enum_auto: MethodRefIndex,
     pub enum_create: MethodRefIndex,
     pub(crate) classes: crate::class_refs::ClassRefs,
     pub(crate) numeric_list: crate::numeric_list_refs::NumericListRefs,

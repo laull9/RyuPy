@@ -11,6 +11,8 @@ on:
       - crates/ryupy-driver/src/catalog_hints.rs
       - crates/ryupy-driver/src/optional_sources.rs
       - crates/ryupy-driver/src/distribution_metadata*.rs
+      - crates/ryupy-hir/src/enum_class.rs
+      - runtime/RyuPy.Runtime/PyEnum.cs
 permissions:
   contents: read
 
