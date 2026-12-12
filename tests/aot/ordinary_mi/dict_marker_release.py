@@ -11,7 +11,7 @@ TESTS = HERE.parents[1]
 sys.path.insert(0, str(TESTS))
 from run_projects_onefile import audit_sources, build, load_inputs, relocate, ROOT, source_dirs
 
-READY = ("positive", "stress")
+READY = ("positive", "stress", "recovery", "value_error_init")
 REJECTED = b"NotImplementedError: lexical class factory does not support native dictionary provider"
 
 
@@ -22,11 +22,12 @@ def verify(cli, store, work, name):
     inputs.mkdir(parents=True)
     evidence.mkdir()
     entry = inputs / (name + ".py")
-    shutil.copyfile(HERE / "dict_marker_fixtures" / entry.name, entry)
+    fixture = TESTS / "e2e/phase3/value_error_init.py" if name == "value_error_init" else HERE / "dict_marker_fixtures" / entry.name
+    shutil.copyfile(fixture, entry)
     _, rows = load_inputs(ROOT)
     project = next(p for p in rows if p["id"] == "toml")
     paths = []
-    if name != "stress":
+    if name not in ("stress", "value_error_init"):
         private_store = inputs / "sources"
         (private_store / "_dist").mkdir(parents=True)
         archive = "toml-0.10.2.tar.gz"
@@ -57,11 +58,12 @@ def verify(cli, store, work, name):
         assert result["exit"] == 1 and not streams[0] and streams[1].rstrip().endswith(REJECTED), streams
         print(name, "原生明确拒绝，不计为 CPython 等价", flush=True)
     else:
-        # 重复键是独立的既有异常构造缺口，不冒充支持；若以后修复则在这里升级为新差分。
-        assert cp.returncode == 1 and not cp.stdout and b"TomlDecodeError: Duplicate keys!" in cp.stderr
-        assert (result["exit"] == 1 and not streams[0]
-                and b"AttributeError: 'type' object has no attribute '__init__'" in streams[1]), streams
-        print(name, "保留已知 ValueError.__init__ 差异，不计为通过", flush=True)
+        # 堆栈格式可能不同，只比较未捕获的最终异常类型和消息。
+        duplicate = b"TomlDecodeError: Duplicate keys!"
+        assert cp.returncode == result["exit"] == 1 and not cp.stdout and not streams[0]
+        assert cp.stderr.rstrip().endswith(duplicate), cp.stderr
+        assert streams[1].rstrip().endswith(duplicate), streams[1]
+        print(name, "未捕获重复键的异常类型、消息与退出码一致", flush=True)
 
 
 if __name__ == "__main__":

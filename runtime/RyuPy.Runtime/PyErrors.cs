@@ -175,10 +175,11 @@ public static partial class PyErrors
     /// 一个参数直接输出它的 <c>str</c>；多个参数输出 <c>(a, b)</c> 形式；
     /// 没有参数时为空。生成代码的异常构造函数从这里取消息。
     /// </remarks>
+    // 生成的 ValueError 派生类可能在 __init__ 中改写 args；此处不能抢先执行用户 __str__。
     public static string UserExceptionMessageForBase(string builtinBase, object?[] args) =>
-        PyExceptionHierarchy.IsSubclass(builtinBase, "Warning") || builtinBase is "StopIteration" or "UnsupportedOperation" or "io.UnsupportedOperation" or "BadZipFile" or "zipfile.BadZipFile" ? "" : UserExceptionMessage(args);
+        PyExceptionHierarchy.IsSubclass(builtinBase, "Warning") || builtinBase is "ValueError" or "StopIteration" or "UnsupportedOperation" or "io.UnsupportedOperation" or "BadZipFile" or "zipfile.BadZipFile" ? "" : UserExceptionMessage(args);
 
-    /// <summary>按参数生成显式异常消息；警告仅在真正格式化时调用。</summary>
+    /// <summary>按参数生成显式异常消息；延迟类在真正格式化时调用。</summary>
     public static string UserExceptionMessage(object?[] args)
     {
         if (args.Length == 0)

@@ -215,7 +215,14 @@ public class PyValueError : PyException
     /// <param name="message">消息。</param>
     /// <param name="args">位置参数。</param>
     protected PyValueError(string typeName, string message, object?[] args)
-        : base(typeName, message, args) { }
+        : base(typeName, message, args) => InitializePositionalArguments(args);
+
+    // 外部保存的旧元组保持不变，重新初始化后只让新的 args 指向新元组。
+    private static readonly PyTuple EmptyArguments = new([]);
+    private PyTuple? argumentTuple;
+    internal PyTuple ArgumentTuple => Args.Length == 0 ? EmptyArguments
+        : argumentTuple is not null && ReferenceEquals(argumentTuple.Items, Args)
+        ? argumentTuple : argumentTuple = new PyTuple(Args);
 }
 
 /// <summary><c>TypeError</c>。</summary>

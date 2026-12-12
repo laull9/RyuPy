@@ -13,6 +13,7 @@ public static partial class PyObject
         : ReferenceEquals(type, PyType.Get("str")) && PyStringDescriptors.IsMethod(name)
             ? PyStringDescriptors.Unbound(name) : name switch
         {
+            "__init__" when ReferenceEquals(type, PyType.Get("ValueError")) => ValueErrorInitializer.Instance,
             "__class__" => PyType.Get("type"), // PyType载体的真实元类固定点，不扩展实例反射。
             "__name__" or "__qualname__" when type.Name == "zlib.error" => "error",
             "__name__" or "__qualname__" when type.Name.StartsWith("sqlite3.", System.StringComparison.Ordinal) => type.Name[8..],
@@ -73,6 +74,7 @@ public static partial class PyObject
             "pos" when exception is PyJSONDecodeError json => json.Pos,
             "lineno" when exception is PyJSONDecodeError json => json.LineNo,
             "colno" when exception is PyJSONDecodeError json => json.ColNo,
+            "args" when exception is PyValueError valueError => valueError.ArgumentTuple,
             "args" => new PyTuple(exception.Args),
             "value" when exception is PyStopIteration stop => stop.Value ?? PyNone.Instance,
             "code" when exception is PySystemExit exit => exit.Code ?? PyNone.Instance,

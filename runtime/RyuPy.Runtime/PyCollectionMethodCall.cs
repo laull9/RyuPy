@@ -20,6 +20,8 @@ public static partial class PyOps
     )
     {
         // 公共runtime调用已取得参数值，仍须先读super属性，再展开其star参数。
+        if (obj is PyType && name == "__init__" && ReferenceEquals(obj, PyType.Get("ValueError")))
+            return CallValue(PyObject.GetAttr(obj, name), rawArgs, rawNames, rawValues);
         if (obj is PySuper)
             return CallValue(CaptureMethodTarget(obj, name), rawArgs, rawNames, rawValues);
         if (obj is PyDict dictionary && name == "__getitem__")
