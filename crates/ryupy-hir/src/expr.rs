@@ -49,6 +49,37 @@ impl<'a> ExprLowerCtx<'a> {
                 value: self.lower_expr(&value.value),
                 context: crate::AwaitContext::Expression,
             },
+            ast::Expr::Named(named) => {
+                let target = match named.target.as_ref() {
+                    ast::Expr::Name(name)
+                        if self.class_names.is_none()
+                            && self.func_scope.named_candidates.contains(&range) =>
+                    {
+                        let name = Name::from(name.id.as_str());
+                        self.func_scope
+                            .locals
+                            .get(&name)
+                            .filter(|_| !self.func_scope.cells.contains(&name))
+                            .copied()
+                    }
+                    _ => None,
+                };
+                if let Some(target) = target {
+                    ExprKind::NamedLocal {
+                        target,
+                        value: self.lower_expr(&named.value),
+                    }
+                } else {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            Span::new(self.file, range),
+                            "赋值表达式仅支持普通同步函数的非捕获局部槽",
+                        )
+                        .with_code("E0100"),
+                    );
+                    ExprKind::Missing
+                }
+            }
             ast::Expr::Yield(value) => {
                 if self.allow_yield {
                     ExprKind::Yield(value.value.as_deref().map(|value| self.lower_expr(value)))

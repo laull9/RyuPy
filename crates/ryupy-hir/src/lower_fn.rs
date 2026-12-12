@@ -328,6 +328,17 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
     // `nonlocal` 声明的名字跳过：它们指向外层 cell，不是本函数的局部。
     if !is_lambda {
         let mut bound: Vec<(Name, ryupy_base::TextRange)> = collect_function_bindings(body_stmts);
+        if !is_generator
+            && matches!(&source, FnSource::Def(def) if !def.is_async)
+            && !global_scope.instance_globals
+            && !global_scope.provider_namespace
+            && !global_scope.foreign_class_construction
+        {
+            for (name, range) in crate::named_local::candidates(body_stmts) {
+                bound.push((name, range));
+                func_scope.named_candidates.insert(range);
+            }
+        }
         for name in crate::closures_find::collect_def_names(body_stmts) {
             bound.push((name.clone(), ryupy_base::TextRange::default()));
         }

@@ -61,7 +61,7 @@ pub struct ExprBuilder<'a> {
     pub current_bb: &'a mut crate::mir::BlockId,
     pub local_map: &'a FxHashMap<HirLocalId, MirLocalId>,
     pub assigned_locals: &'a mut FxHashSet<HirLocalId>,
-    pub generator_delete_slots: &'a FxHashSet<HirLocalId>,
+    pub checked_read_slots: &'a FxHashSet<HirLocalId>,
     pub reported_unbound: &'a mut FxHashSet<HirLocalId>,
     pub diagnostics: &'a mut Vec<Diagnostic>,
 }
@@ -154,6 +154,17 @@ impl<'a> ExprBuilder<'a> {
             ExprKind::ExceptionTraceback(value) => self.build_exception_traceback(*value),
             ExprKind::AsyncIteration { value, op } => self.build_async_iteration(*value, *op),
             ExprKind::ModuleVar(var) => self.build_module_name(*var),
+            ExprKind::NamedLocal { target, value } => {
+                let rhs = self.build_expr(*value);
+                let dest = self.local_map[target];
+                debug_assert!(self.is_dynamic_context() && !self.locals[dest].is_cell);
+                self.push_stmt(Statement::Assign {
+                    dest,
+                    value: Rvalue::Use(rhs.clone()),
+                });
+                // 不把条件性的赋值传播成必定已绑定。
+                rhs
+            }
             ExprKind::Local(loc) => {
                 let mir_local = self.local_map[loc];
                 // cell 变量（M3.0）：槽位里是 `object[1]`，读取经过运行时
@@ -174,9 +185,8 @@ impl<'a> ExprBuilder<'a> {
                 //   所以对「可能未赋值」的读取插入运行时检查，抛 UnboundLocalError；
                 // - 静态槽位（i64/f64）没有额外表示空间，仍作为编译期错误报出。
                 // 生成器恢复、throw、close 可跳过后续重绑，不能将直线末尾的已赋值事实
-                // 外推到回边、handler 或 finally。仅对真正有 DELETE_FAST 的槽核实运行时绑定。
-                if !self.assigned_locals.contains(loc) || self.generator_delete_slots.contains(loc)
-                {
+                // 外推到回边、handler 或 finally。DELETE_FAST 和赋值表达式的目标均在读点取值并检查。
+                if !self.assigned_locals.contains(loc) || self.checked_read_slots.contains(loc) {
                     let var_name = hir_body.locals[*loc].name.to_string();
                     // 只有动态函数才走运行时检查：静态函数的槽位是 i64/f64，
                     // 类型旁表认为它是静态类型，插入动态检查会让后续运算错误地走动态路径。

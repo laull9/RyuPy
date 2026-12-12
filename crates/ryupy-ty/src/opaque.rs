@@ -44,6 +44,7 @@ pub(crate) fn safe_uses(function: &Function, facts: &TypeckResults) -> bool {
             | ExprKind::Attribute { base: operand, .. }
             | ExprKind::Starred(operand)
             | ExprKind::YieldFrom(operand)
+            | ExprKind::NamedLocal { value: operand, .. }
             | ExprKind::ExceptionTraceback(operand)
             | ExprKind::AsyncIteration { value: operand, .. }
             | ExprKind::Await { value: operand, .. } => vec![*operand],

@@ -429,6 +429,11 @@ pub(crate) fn dump_expr(module: &Module, body: &Body, expr_id: ExprId) -> String
             Literal::Unicode(points) => format!("unicode_points {points:x?}"),
             Literal::None => "None".to_string(),
         },
+        ExprKind::NamedLocal { target, value } => format!(
+            "({} := {})",
+            body.locals[*target].name.as_str(),
+            dump_expr(module, body, *value)
+        ),
         ExprKind::Local(loc_id) => body.locals[*loc_id].name.as_str().to_string(),
         ExprKind::ModuleVar(var) => format!("global.{}", module.vars[*var].name),
         ExprKind::Free(idx) => format!("cell[{idx}]"),

@@ -18,7 +18,13 @@ pub(crate) fn initial_mode(module: &Module, func: &Function) -> FuncMode {
             if matches!(func.body.exprs[*callee].kind,
                 ryupy_hir::ExprKind::Builtin(ryupy_hir::Builtin::Dynamic("locals"))))
     });
-    if observes_locals
+    // 赋值表达式可在短路路径上跳过，保留动态未绑定检查和对象身份。
+    if func
+        .body
+        .exprs
+        .iter()
+        .any(|(_, e)| matches!(e.kind, ryupy_hir::ExprKind::NamedLocal { .. }))
+        || observes_locals
         || func.is_generator
         || func.closure.has_nested
         || !func.closure.free.is_empty()

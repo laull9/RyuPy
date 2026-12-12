@@ -59,5 +59,6 @@ if __name__ == "__main__":
                             ("m3_7_typing_io_subscription", 13),
                             ("m3_7_typing_type_alias", 10),
                             ("m3_11_generator_named_tuple", 10),
-                            ("m3_11_generator_named_tuple_failure", 10)):
+                            ("m3_11_generator_named_tuple_failure", 10),
+                            ("m3_12_named_local", 20)):
             check(cli, Path(temp) / case, case, lines)

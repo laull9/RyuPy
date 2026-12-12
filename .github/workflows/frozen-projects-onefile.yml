@@ -35,6 +35,7 @@ on:
       - tests/e2e/phase3/m3_7_typing_io_subscription.py
       - tests/e2e/phase3/m3_7_typing_type_alias.py
       - tests/e2e/phase3/m3_11_generator_named_tuple*.py
+      - tests/e2e/phase3/m3_12_named_local.py
       - runtime/RyuPy.Runtime/PyTypingIoSubscription.cs
       - crates/ryupy-hir/src/lexical_class_lower.rs
       - runtime/RyuPy.Runtime/PyLexicalClassFactory.cs

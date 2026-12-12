@@ -46,6 +46,11 @@ pub enum ExprKind {
     ModuleMetadata(Name, Name),
     Literal(Literal),
     Local(LocalId),
+    /// 右侧先求值，成功后才写动态快槽并返回本次值。
+    NamedLocal {
+        target: LocalId,
+        value: ExprId,
+    },
     /// 读取模块级变量（M2.7）。
     ModuleVar(ModuleVarId),
     /// 读取外层函数的 cell（M3.0 闭包）：下标对应当前函数 `ClosureInfo::free`。

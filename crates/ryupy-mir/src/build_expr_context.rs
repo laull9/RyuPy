@@ -31,7 +31,7 @@ impl FunctionBuilder<'_> {
             current_bb: &mut self.current_bb,
             local_map: &self.local_map,
             assigned_locals: &mut self.assigned_locals,
-            generator_delete_slots: &self.generator_delete_slots,
+            checked_read_slots: &self.checked_read_slots,
             reported_unbound: &mut self.reported_unbound,
             diagnostics: &mut self.diagnostics,
         }
