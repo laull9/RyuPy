@@ -42,18 +42,26 @@ public static partial class PyHash
 
     /// <summary>计算 Python 哈希值。</summary>
     /// <param name="value">任意值。</param>
-    public static long Of(object? value) => value switch
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Of(object? value)
+    {
+        // 精确内建值不可能提供 foreign 协议；把大分派留给冷路。tuple 内每项仍递归求值。
+        if (value is long integer) return IntegerValueHash(integer);
+        if (value is string text) return StringHash(text);
+        if (value?.GetType() == typeof(PyTuple)) return TupleHash((PyTuple)value);
+        return GeneralHash(value);
+    }
+
+    private static long GeneralHash(object? value) => value switch
     {
         IPyForeignObject foreign => foreign.Hash(),
         PyInstance { ForeignInstance: { } foreignDerived } => foreignDerived.Hash(),
         null or PyNone => 0x1F2A3B4C5D6E7F80L,
         // bool 与 int 的哈希必须一致：hash(True) == hash(1)
         bool b => b ? 1 : 0,
-        long l => IntegerValueHash(l),
         int i => NormalizeHashSentinel(i),
         BigInteger big => BigIntegerHash(big),
         double d => DoubleHash(d),
-        string s => StringHash(s),
         PyStringInstance s => StringHash(s.Value),
         PyTuple tuple => TupleHash(tuple),
         PySlice slice => slice.ContentHash(),
@@ -93,14 +101,29 @@ public static partial class PyHash
     /// <summary>该值能否作为字典键 / 集合元素。</summary>
     /// <param name="value">任意值。</param>
     public static bool IsHashable(object? value) =>
-        value is not (PyList or PyListInstance or PyDict or PyDictInstance or PySet or PyByteArray or IPyNativeMapping or PyDeque or PyOrderedDict)
-        && value is not PyOrderedDictView { Kind: not PyDictViewKind.Values }
-        && value is not PyDictView { UseLayoutProtocol: true, Kind: not PyDictViewKind.Values };
+        // 这里与原判定一样只检查外层；不可哈希的 tuple 成员由实际求哈希时按顺序报错。
+        value is long or string
+        || value?.GetType() == typeof(PyTuple)
+        || (value is not (PyList or PyListInstance or PyDict or PyDictInstance or PySet or PyByteArray
+            or IPyNativeMapping or PyDeque or PyOrderedDict)
+            && value is not PyOrderedDictView { Kind: not PyDictViewKind.Values }
+            && value is not PyDictView { UseLayoutProtocol: true, Kind: not PyDictViewKind.Values });
 
     /// <summary>Python 的 <c>==</c>。</summary>
     /// <param name="a">左操作数。</param>
     /// <param name="b">右操作数。</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool Equal(object? a, object? b)
+    {
+        // 双方都精确匹配才能跳过外部对象、元数据与用户协议；混合比较仍按原序分派。
+        if (a is long x && b is long y) return x == y;
+        if (a is string left && b is string right) return PyUnicodePoints.Equal(left, right);
+        if (a?.GetType() == typeof(PyTuple) && b?.GetType() == typeof(PyTuple))
+            return ReferenceEquals(a, b) || ExactTupleEqual(((PyTuple)a).Items, ((PyTuple)b).Items);
+        return GeneralEqual(a, b);
+    }
+
+    private static bool GeneralEqual(object? a, object? b)
     {
         if (a is IPyForeignObject left) return left.Compare(PyOps.Eq, b, false);
         if (a is PyInstance { ForeignInstance: { } leftDerived }) return leftDerived.Compare(PyOps.Eq, b, false);
@@ -109,20 +132,6 @@ public static partial class PyHash
         // 有限metadata对象不把尚未实现的值比较冒充CLR身份相等。
         if (a is PyEntryPoint or PyEntryPoints || b is PyEntryPoint or PyEntryPoints)
             throw PyDistributionSnapshot.Unsupported("entry point value equality");
-        // 最常见的键 / 元素类型先比：不可能有用户 __eq__，结果与下面的通用顺序一致
-        if (a is long x && b is long y)
-        {
-            return x == y;
-        }
-        if (a is string sa0 && b is string sb0)
-        {
-            return PyUnicodePoints.Equal(sa0, sb0);
-        }
-        // 精确tuple没有可覆盖的外层协议；元素仍逐个走身份/完整Equal，保留回调顺序。
-        // 直接数组索引避免IReadOnlyList接口访问；派生tuple继续走下面的原协议路径。
-        if (a is PyTuple exactLeft && a.GetType() == typeof(PyTuple)
-            && b is PyTuple exactRight && b.GetType() == typeof(PyTuple))
-            return ReferenceEquals(a, b) || ExactTupleEqual(exactLeft.Items, exactRight.Items);
         if ((a is PyStringInstance || b is PyStringInstance)
             && PyStringLayout.TryGet(a, out string subleft) && PyStringLayout.TryGet(b, out string subright))
             return PyUnicodePoints.Equal(subleft, subright);
