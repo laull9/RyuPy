@@ -7,6 +7,61 @@ namespace RyuPy.Runtime.Tests;
 public class PyHashTests
 {
     [Fact]
+    public void StringHashPreservesSignedUtf16Recurrence()
+    {
+        // 对照优化前逐码元取余的算法，不与 CPython 随机化的哈希数值比较。
+        static long Reference(string value)
+        {
+            long hash = 0;
+            foreach (char ch in value)
+                hash = unchecked(hash * 1000003 + ch) % ((1L << 61) - 1);
+            return hash;
+        }
+
+        string[] boundaries =
+        [
+            "", "\0", "a\0", "\0a", "中\0文", "\ud800", "\udfff", "😀", "😀x",
+            "\uffff", "\uffff\uffff", "\uffff\uffff\uffff", "\uffff\uffff\uffff\uffff",
+            new('界', 31), new('界', 32), new('界', 33),
+        ];
+        foreach (string value in boundaries)
+        {
+            Assert.Equal(Reference(value), PyHash.Of(value));
+            Assert.Equal(Reference(value), PyHash.Of(value)); // 同时覆盖长键缓存
+        }
+
+        var random = new Random(12345);
+        var units = new char[5];
+        for (int sample = 0; sample < 4096; sample++)
+        {
+            for (int i = 0; i < units.Length; i++)
+                units[i] = (char)random.Next(65536);
+            for (int length = 1; length <= units.Length; length++)
+            {
+                string value = new(units, 0, length);
+                Assert.Equal(Reference(value), PyHash.Of(value));
+            }
+        }
+    }
+
+    [Fact]
+    public void ShortStringHashCollisionsKeepDistinctKeysAndFirstIdentity()
+    {
+        string key = new('a', 1);
+        string equal = new('a', 1);
+        Assert.NotSame(key, equal);
+        Assert.Equal(PyHash.Of(key), PyHash.Of("\0a"));
+        var dict = new PyDict();
+        dict.Set(key, 1L);
+        dict.Set("\0a", 2L);
+        dict.Set(equal, 3L);
+        Assert.Equal(2, dict.Count);
+        Assert.Same(key, dict.Keys.First());
+        Assert.Equal(3L, dict.Get(key));
+        Assert.Equal(2L, dict.Get("\0a"));
+    }
+
+    [Fact]
     public void NanIsNeverEqualToItself()
     {
         object nan = double.NaN;

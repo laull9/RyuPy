@@ -349,6 +349,16 @@ public static partial class PyHash
         // CPython 的字符串哈希带随机种子（PYTHONHASHSEED）。这里用确定性实现：
         // 只要「相等字符串哈希相同」且分布合理，语义就成立；具体数值不承诺与 CPython 一致。
         //
+        // 三个 UTF-16 码元即使全为 0xffff，乘加结果也至多为 65_535_458_745_851_955，
+        // 小于 2^61 - 1，可省去取余；四个码元起仍须保留逐步溢出及取余语义。
+        switch (text.Length)
+        {
+            case 0: return FitsSigned(0);
+            case 1: return FitsSigned(text[0]);
+            case 2: return FitsSigned(text[0] * 1000003L + text[1]);
+            case 3: return FitsSigned((text[0] * 1000003L + text[1]) * 1000003L + text[2]);
+        }
+
         // 长字符串作为字典键时会反复哈希；重算一次是 O(n)，在热循环里会退化成
         // 「每次查找都扫一遍键」。为长度达到阈值的字符串缓存结果（字符串不可变，
         // 缓存不需要失效逻辑），短字符串直接重算——填表本身比计算更贵。
