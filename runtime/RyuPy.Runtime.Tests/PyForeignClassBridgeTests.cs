@@ -337,6 +337,30 @@ public class PyForeignClassBridgeTests
     }
 
     [Fact]
+    public void CompiledNativeMarkerNeverFallsBackToInstalledForeignBridge()
+    {
+        var bridge = new MockForeignClassBridge();
+        PyForeignClassBridge.Install(bridge);
+        try
+        {
+            var foreign = new MockForeignObject("Base", isType: true);
+            var tag = (PyClass)PyOps.MakeClass("Tag", [], null);
+            PyOps.FinalizeOrdinaryClass(tag);
+            object Start(object?[] bases, bool dynamicCode) =>
+                PyLexicalClassFactory.PrepareLexicalForMode("Local", "f.<locals>.Local", "m", bases, dynamicCode);
+
+            Assert.Throws<PyNotImplementedError>(() => Start([foreign, tag], false));
+            Assert.Throws<PyNotImplementedError>(() => Start([tag, foreign], false));
+            Assert.Empty(bridge.CreatedClasses);
+            var jit = Assert.IsType<PyClass>(PyLexicalClassFactory.Finish(Start([tag, foreign], true)));
+            Assert.True(jit.HasForeignHierarchy);
+            Assert.NotNull(jit.ForeignClass);
+            Assert.Throws<PyNotImplementedError>(() => Start([jit, tag], false));
+        }
+        finally { PyForeignClassBridge.Remove(bridge); }
+    }
+
+    [Fact]
     public void FailedForeignClassCreation_LeavesClassUnfinalizedAtomically()
     {
         var bridge = new MockForeignClassBridge { ShouldFailCreate = true };

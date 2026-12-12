@@ -3,6 +3,21 @@ namespace RyuPy.Runtime.Tests;
 
 public partial class PyTraceStateArtifactTests
 {
+    // 当前产物增量，不改写历史 Trace V1 六项词法许可。
+    private const string CompiledLexicalPrepare =
+        "M:RyuPy.Runtime.PyLexicalClassFactory:PrepareLexical:150:[0;0;4](String,String,Object,Object[])->Object:";
+
+    [Fact]
+    public void CompiledLexicalEntryPreservesTheOrdinaryAndProviderContracts()
+    {
+        var actual = PublicAbi(typeof(PyLexicalClassFactory).Assembly.Location)
+            .Where(item => item.Contains(":RyuPy.Runtime.PyLexicalClassFactory:", StringComparison.Ordinal));
+        var expected = LexicalClassFactoryPublicAdditions().Append(CompiledLexicalPrepare)
+            .Append("M:RyuPy.Runtime.PyLexicalClassFactory:Begin:150:[0;0;3](String,String,Object[])->Object:")
+            .Append("M:RyuPy.Runtime.PyLexicalClassFactory:Abort:150:[0;0;1](Object)->Void:");
+        Assert.Equal(expected.Order(StringComparer.Ordinal), actual.Order(StringComparer.Ordinal));
+    }
+
     private static void AssertPublishedAbiSignatures(string[] actual)
     {
         // 同名重复记录会使许可与签名查询产生歧义，始终拒绝；各专项继续验证自身精确全集。
@@ -15,7 +30,7 @@ public partial class PyTraceStateArtifactTests
             .Concat(RuntimeDerivedPublicAdditions()).Concat(ResourceContextPublicAdditions())
             .Concat(NativeAbiPublicAdditions()).Concat(CompressionPublicAdditions())
             .Concat(BinaryCryptoPublicAdditions()).Concat(ProviderPublicAdditions()).Concat(GeneratorSumPublicAdditions())
-            .Concat(ApplicationLayoutPublicAdditions()).ToArray();
+            .Concat(ApplicationLayoutPublicAdditions()).Append(CompiledLexicalPrepare).ToArray();
         Assert.Equal(required.Length, required.Distinct(StringComparer.Ordinal).Count());
         foreach (string signature in required) Assert.Contains(signature, actual);
     }

@@ -19,7 +19,9 @@ public class PyDictC3Tests
         foreach (var provider in new object[] { PyType.Get("dict"), custom })
         {
             object?[] bases = [provider, marker];
-            var frame = PyLexicalClassFactory.PrepareForMode("Local", "maker.<locals>.Local", "m", bases, false);
+            Assert.Throws<PyNotImplementedError>(() =>
+                PyLexicalClassFactory.PrepareForMode("Local", "maker.<locals>.Local", "m", bases, false));
+            var frame = PyLexicalClassFactory.PrepareLexicalForMode("Local", "maker.<locals>.Local", "m", bases, false);
             bases[0] = PyType.Get("list");
             var child = Assert.IsType<PyClass>(PyLexicalClassFactory.Finish(frame));
             Assert.Same(provider, child.DictBestBase);
@@ -27,14 +29,35 @@ public class PyDictC3Tests
             PyOps.SetItem(item, "key", 9L);
             Assert.Equal(9L, PyOps.GetItem(item, "key"));
         }
-        var late = PyLexicalClassFactory.PrepareForMode("Local", "f.<locals>.Local", "m", [custom, marker], false);
+        var late = PyLexicalClassFactory.PrepareLexicalForMode("Local", "f.<locals>.Local", "m", [custom, marker], false);
         marker.SetAttr("__mro_entries__", PyNone.Instance);
         Assert.Throws<PyNotImplementedError>(() => PyLexicalClassFactory.Finish(late));
         Assert.Throws<PyNotImplementedError>(() => PyLexicalClassFactory.Finish(late));
         var tag = Plain("Clean");
         foreach (var other in new object[] { Plain("dict"), PyType.Get("list"), Mix("Mixed", custom, tag), marker })
-            Assert.Throws<PyNotImplementedError>(() => PyLexicalClassFactory.PrepareForMode("Local", "f.<locals>.Local", "m", [other, tag], false));
+            Assert.Throws<PyNotImplementedError>(() => PyLexicalClassFactory.PrepareLexicalForMode("Local", "f.<locals>.Local", "m", [other, tag], false));
     }
+    [Fact]
+    public void CompiledNativeMarkerRejectsProviderAndBodyMutationAndOtherArities()
+    {
+        var marker = Plain("Tag");
+        var custom = (PyClass)PyOps.MakeClass("Bag", [PyType.Get("dict")], null);
+        PyOps.FinalizeOrdinaryClass(custom);
+        object Start(params object?[] bases) =>
+            PyLexicalClassFactory.PrepareLexicalForMode("Local", "f.<locals>.Local", "m", bases, false);
+
+        Assert.Throws<PyNotImplementedError>(() => Start(custom));
+        Assert.Throws<PyNotImplementedError>(() => Start(custom, marker, Plain("Other")));
+        Assert.Throws<PyNotImplementedError>(() => Start(42L, marker));
+        var frame = Start(custom, marker);
+        custom.SetAttr("changed", 1L);
+        Assert.Throws<PyNotImplementedError>(() => PyLexicalClassFactory.Finish(frame));
+        Assert.Throws<PyNotImplementedError>(() => Start(custom, marker));
+        var body = Start(PyType.Get("dict"), marker);
+        PyLexicalClassFactory.NamespaceSet(body, "changed", 1L);
+        Assert.Throws<PyNotImplementedError>(() => PyLexicalClassFactory.Finish(body));
+    }
+
     [Fact]
     public void NativePositionAndSolidBaseAreIndependent()
     {

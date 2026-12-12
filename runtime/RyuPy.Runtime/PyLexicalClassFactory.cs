@@ -78,30 +78,40 @@ public static class PyLexicalClassFactory
     public static object Prepare(string name, string qualname, object? module, object?[] bases) =>
         PrepareForMode(name, qualname, module, bases, RuntimeFeature.IsDynamicCodeSupported);
 
+    // 同样初始化元数据并不代表同一种编译来源；普通跨域构造不能被当作字典标记类。
+    private enum Preparation { Ordinary, Provider, Lexical }
+
+    /// <summary>编译器 LexicalClassPrepare 专用入口。原生词法多基只接受已审计的字典标记布局。</summary>
+    public static object PrepareLexical(string name, string qualname, object? module, object?[] bases) =>
+        PrepareLexicalForMode(name, qualname, module, bases, RuntimeFeature.IsDynamicCodeSupported);
+
+    internal static object PrepareLexicalForMode(string name, string qualname, object? module, object?[] bases, bool supportsDynamicCode) =>
+        PrepareCore(name, qualname, module, bases, supportsDynamicCode, Preparation.Lexical);
+
     /// <summary>provider 类体先 prepare；元数据由编译前言按 namespace/globals/builtins 顺序初始化。</summary>
     public static object Begin(string name, string qualname, object?[] bases) =>
-        PrepareCore(name, qualname, null, bases, RuntimeFeature.IsDynamicCodeSupported, false);
+        PrepareCore(name, qualname, null, bases, RuntimeFeature.IsDynamicCodeSupported, Preparation.Provider);
 
     internal static object PrepareForMode(string name, string qualname, object? module, object?[] bases, bool supportsDynamicCode) =>
-        PrepareCore(name, qualname, module, bases, supportsDynamicCode, true);
+        PrepareCore(name, qualname, module, bases, supportsDynamicCode, Preparation.Ordinary);
 
-    private static object PrepareCore(string name, string qualname, object? module, object?[] bases, bool supportsDynamicCode, bool initializeMetadata)
+    private static object PrepareCore(string name, string qualname, object? module, object?[] bases, bool supportsDynamicCode, Preparation operation)
     {
+        bool initializeMetadata = operation != Preparation.Provider;
         try
         {
             if (bases.Length > 1 || bases.Length == 1 && (PyClass.HasDictProvider(bases[0])
                 || bases[0] is PyClass { HasMultipleInheritance: true }))
             {
-                bool foreignMi = Array.Exists(bases, static value => value is IPyForeignObject || value is PyClass { HasForeignHierarchy: true });
-                // 原生 Legacy 位置不启用 provider 的 foreign prepare，也不调用 __mro_entries__。
-                if (foreignMi && !supportsDynamicCode && initializeMetadata && bases.Length > 1)
-                    throw Unsupported("native foreign dictionary marker");
-                if (!foreignMi && !supportsDynamicCode)
+                // 先按入口分流，再核实真实二基；即便安装了 bridge 也不允许原生词法多基回退。
+                if (operation == Preparation.Lexical && !supportsDynamicCode && bases.Length > 1)
                 {
-                    if (!initializeMetadata || bases.Length != 2) throw Unsupported("MI or native-layout C3 without dynamic code support");
                     RequireDictMarker(bases);
                     return new DictMarkerFrame(name, module, qualname, bases);
                 }
+                bool foreignMi = Array.Exists(bases, static value => value is IPyForeignObject || value is PyClass { HasForeignHierarchy: true });
+                if (!foreignMi && !supportsDynamicCode)
+                    throw Unsupported("MI or native-layout C3 without dynamic code support");
                 // 私有frame冻结原引用；已知layout冲突及C3错误保留到正文后的Finish。
                 bool dict = !foreignMi && Array.Exists(bases, PyClass.HasDictProvider);
                 foreach (object? value in bases)

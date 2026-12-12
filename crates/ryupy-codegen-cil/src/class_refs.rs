@@ -33,7 +33,7 @@ impl ClassRefs {
                 method_ref! { static object @factory::Begin(string, string, object[]) },
             ),
             lexical_prepare: res.push_method_reference(
-                method_ref! { static object @factory::Prepare(string, string, object, object[]) },
+                method_ref! { static object @factory::PrepareLexical(string, string, object, object[]) },
             ),
             lexical_finish: res
                 .push_method_reference(method_ref! { static object @factory::Finish(object) }),

@@ -28,7 +28,18 @@
 元类、创建 hooks、其它原生布局和任意 slots 组合不因本切自动开放。
 如实施发现需扩大公开 ABI 或语义域，先补充设计和精确合同，不顺手放宽守卫。
 
-## AOT 与验证
+## 编译词法入口补充（2026-12-12）
+
+保留原有公开 `Prepare` 的跨域多基事务及 provider 的 `Begin` 前言。新增且仅新增
+`PyLexicalClassFactory.PrepareLexical(string, string, object, object[]) -> object`；
+既有 MIR `LexicalClassPrepare` 在 JIT 和 NativeAOT 均直连此入口。动态模式与零、
+单基仍用原语义。只有不支持动态代码的编译词法多基进入字典标记事务，driver
+先限定 Legacy 函数内的二基形状，运行时再核对真实字典布局、标记及类体；
+跨域基或非类型拒绝，不进入 bridge，也不调用 `__mro_entries__`。通用入口不能
+借元数据初始化或相同基值进入标记事务。此增量单列实际 PE 签名，不修改历史
+Trace V1 许可，也不开放任意原生多继承。
+
+## 原始 AOT 与验证范围
 
 本切不宣称 Native AOT 支持 MI。确定的词法多基在发射前明确拒绝，原有
 零/单基 Native 能力及动态单基遇实际 MI 的运行时拒绝继续保留。
