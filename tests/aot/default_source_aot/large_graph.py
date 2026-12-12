@@ -1,5 +1,5 @@
 """真实原生单文件回归：超过旧自动位置预算，但不增加显式资源授权。"""
-import os
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -8,17 +8,26 @@ import tempfile
 
 
 def source(root, total):
-    """活动模块 + 入口 + 一个不执行的字面查找候选；不写入仓库。"""
+    """活动模块 + 入口 + 同一图的冻结 entry-point 元数据；不写入仓库。"""
     root.mkdir()
     flat = [f"u{i:03}" for i in range(total - 2)]
     for i, name in enumerate(flat):
         (root / f"{name}.py").write_text(f"value = {i}\n", encoding="utf-8")
-    (root / "probe_candidate.py").write_text("raise ValueError('find_spec executed a module')\n", encoding="utf-8")
+    (root / "probe_candidate.py").write_text("value = 7\n", encoding="utf-8")
+    distribution = root / "ryupy_large_graph-1.0.dist-info"
+    distribution.mkdir()
+    (distribution / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: ryupy-large-graph\nVersion: 1.0\n", encoding="utf-8",
+    )
+    (distribution / "entry_points.txt").write_text(
+        "[ryupy.large]\nsize_probe = probe_candidate:value\n", encoding="utf-8",
+    )
     entry = root / "main.py"
     entry.write_text(
-        "import importlib.util\n" + "".join(f"import {name}\n" for name in flat)
+        "from importlib import metadata\nimport probe_candidate\n"
+        + "".join(f"import {name}\n" for name in flat)
         + f"print({flat[0]}.value, {flat[-1]}.value)\n"
-        + 'print(importlib.util.find_spec("probe_candidate").name)\n',
+        + 'print(len(metadata.entry_points(group="ryupy.large")), probe_candidate.value)\n',
         encoding="utf-8",
     )
     return entry
@@ -34,10 +43,19 @@ def main(cli):
         entry = source(work / "sources", 282)
         output = work / "build"
         cp = run([sys.executable, "-BS", entry], work, timeout=30)
-        assert (cp.returncode, cp.stdout, cp.stderr) == (0, b"0 279\nprobe_candidate\n", b""), cp
+        assert (cp.returncode, cp.stdout, cp.stderr) == (0, b"0 279\n1 7\n", b""), cp
         # 独立发布超过旧预算的完整图；确认 CPU 上真实执行，而非仅接受资源清单。
         built = run([cli, "--native", "build", entry, "--onefile", "-o", output], work)
         assert built.returncode == 0, (built.stdout, built.stderr)
+        dist = output / "main.dist"
+        receipts = list(dist.rglob("ryupy-artifact.json"))
+        assert len(receipts) == 1, receipts
+        record = json.loads(receipts[0].read_bytes())
+        assert record["scope"]["automatic_module_locations_complete"] is True
+        assert record["default_source_plan"]["mode"] == "automatic_locations"
+        expected = {"__main__", "probe_candidate", *(f"u{i:03}" for i in range(280))}
+        assert {m["module_name"] for m in record["module_locations"]} == expected
+        assert not record["default_source_plan"]["deferred_sources"]
         executable = output / "main.onefile" / "main"
         assert list(executable.parent.iterdir()) == [executable]
         moved = work / "搬迁 graph"
