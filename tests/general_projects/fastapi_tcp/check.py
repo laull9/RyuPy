@@ -2,6 +2,7 @@
 """真实 TCP 项目验收。固定 CPython 即时生成预期；每臂启动两次，验证落盘与退出。"""
 import argparse
 import contextlib
+import filecmp
 import http.client
 import json
 from pathlib import Path
@@ -246,13 +247,34 @@ def verify_stripped(data, mode):
     assert proof['paths'] == ['python/lib/libpython3.13.so.1.0', 'python/lib/libpython3.13.so'], proof
     before, after = proof['bytes_per_file_before'], proof['bytes_per_file_after']
     actual = []
+    recorded = {row['path']: row['bytes'] for row in config['files']}
     for name in proof['paths']:
         path = data / name
         assert path.is_file() and not path.is_symlink(), path
         size = path.stat().st_size
-        assert 0 < after <= size < before, (before, after, size)
+        assert 0 < after <= size < before and recorded[name] == size, (before, after, size)
         actual.append(size)
+    assert filecmp.cmp(*(data / name for name in proof['paths']), shallow=False)
     print(mode, 'libpython/别名：', before, '→', actual, '字节（重定位后）', flush=True)
+
+
+def build_products(args, work, entry, venv, env, options, strip_debug):
+    products = {}
+    build_env = dict(env, VIRTUAL_ENV=str(venv))
+    if strip_debug:
+        build_env['RYUPY_CPYTHON_STRIP_DEBUG'] = '1'
+    for mode in args.mode or ('standalone', 'onefile'):
+        output = work / ('build-' + mode)
+        result = invoke([args.ryupy.absolute(), entry, '--mode', mode, '-o', output, *options],
+                        work, build_env, timeout=900)
+        if strip_debug:
+            verify_stripped(provider_data(output, entry.stem, mode), mode)
+        products[mode] = relocate_product(result.stderr, output, entry.stem, mode,
+                                          work / ('搬迁 空格 ' + mode))
+        if args.expected_rid:
+            image_header(products[mode], args.expected_rid)
+        shutil.rmtree(output)
+    return products
 
 
 def main():
@@ -262,7 +284,9 @@ def main():
     parser.add_argument('--python', type=Path, required=True)
     parser.add_argument('--ryupy', type=Path, help='未指定时只执行 CPython 对照')
     parser.add_argument('--mode', choices=['standalone', 'onefile'], action='append')
-    parser.add_argument('--strip-debug', action='store_true', help='Linux x64 构建时裁剪 PBS libpython 调试节')
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument('--strip-debug', action='store_true', help='Linux x64 构建时裁剪 PBS libpython 调试节')
+    comparison.add_argument('--compare-strip', type=Path, help='Linux x64 同机对比两份包体与配对首响应，写入仓库外新 JSON')
     parser.add_argument('--expected-rid', choices=['linux-x64', 'osx-arm64', 'win-x64'])
     parser.add_argument('--profile', type=Path, help='Linux：原合同结束后另跑六轮独立负载，写入仓库外新 JSON')
     args = parser.parse_args()
@@ -280,10 +304,17 @@ def main():
             return copy_project(ROOT / 'tests/fixtures/projects/fastapi-restful',
                                 target, 'fastapi_tcp/server')
 
-    if (args.mode or args.expected_rid or args.strip_debug) and not args.ryupy:
-        parser.error('--mode、--expected-rid、--strip-debug 需要 --ryupy')
-    if args.strip_debug and rid() != 'linux-x64':
-        parser.error('--strip-debug 仅支持 Linux x64')
+    if (args.mode or args.expected_rid or args.strip_debug or args.compare_strip) and not args.ryupy:
+        parser.error('--mode、--expected-rid、--strip-debug、--compare-strip 需要 --ryupy')
+    if (args.strip_debug or args.compare_strip) and rid() != 'linux-x64':
+        parser.error('裁剪对照仅支持 Linux x64')
+    if args.compare_strip:
+        args.compare_strip = args.compare_strip.resolve()
+        if (args.mode or args.profile or args.compare_strip.is_relative_to(ROOT)
+                or args.compare_strip.exists() or not args.compare_strip.parent.is_dir()):
+            parser.error('--compare-strip 同时验证两种形态，不能与 --mode/--profile 并用；输出须为仓库外的新文件')
+        sys.path.insert(0, str(HERE))
+        from strip_compare import run_comparison
     if args.expected_rid:
         assert rid() == args.expected_rid, (rid(), args.expected_rid)
         image_header(args.ryupy, args.expected_rid)
@@ -315,29 +346,28 @@ def main():
             options.extend(['--cpython-module', name])
         for name in ('aiosqlite', 'greenlet', 'uvicorn', 'click', 'h11'):
             options.extend(['--cpython-dynamic-module', name])
-        products = {}
-        build_env = dict(env, VIRTUAL_ENV=str(venv))
-        if args.strip_debug:
-            build_env['RYUPY_CPYTHON_STRIP_DEBUG'] = '1'
-        for mode in args.mode or ('standalone', 'onefile'):
-            output = work / ('build-' + mode)
-            result = invoke([args.ryupy.absolute(), entry, '--mode', mode, '-o', output, *options],
-                            work, build_env, timeout=900)
-            if args.strip_debug:
-                verify_stripped(provider_data(output, entry.stem, mode), mode)
-            products[mode] = relocate_product(result.stderr, output, entry.stem, mode,
-                                              work / ('搬迁 空格 ' + mode))
-            if args.expected_rid:
-                image_header(products[mode], args.expected_rid)
-            shutil.rmtree(output)
+        if args.compare_strip:
+            variants = {}
+            for name in ('stock', 'trimmed'):
+                directory = work / name
+                directory.mkdir()
+                variants[name] = build_products(args, directory, entry, venv, env, options,
+                                               strip_debug=name == 'trimmed')
+        else:
+            products = build_products(args, work, entry, venv, env, options, args.strip_debug)
         shutil.rmtree(inputs)
         empty = work / 'empty'
         empty.mkdir()
         polluted = dict(env, PATH=str(empty), PYTHONHOME=str(work / 'missing-home'),
                         PYTHONPATH=str(work / 'missing-path'))
-        verify_products(products, work, polluted, expected)
-        if args.profile:
-            run_profile(args.profile, work, python, env, products, polluted, live, copy_entry)
+        if args.compare_strip:
+            for name, group in variants.items():
+                verify_products(group, work / name, polluted, expected)
+            run_comparison(args.compare_strip, variants, work, polluted, live)
+        else:
+            verify_products(products, work, polluted, expected)
+            if args.profile:
+                run_profile(args.profile, work, python, env, products, polluted, live, copy_entry)
 
 
 if __name__ == '__main__':
