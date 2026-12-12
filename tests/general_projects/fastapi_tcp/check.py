@@ -24,7 +24,7 @@ from support import environment, inspect_host_report, rid
 sys.path.insert(0, str(ROOT / 'tests/aot'))
 from manifest_verify import image_header
 
-HOST_STAGES = [
+HOST_STAGES = (['entry-direct-frame'] if sys.platform == 'win32' else []) + [
     'entry-native-entered', 'entry-eval-entered', 'entry-eval-returned',
     'entry-python-refs-released', 'entry-native-returned', 'entry-module-returned',
     'finish-entered', 'finish-exit-returned', 'stop-entered', 'dispose-entered',

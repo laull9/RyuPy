@@ -48,11 +48,19 @@ public sealed partial class CPythonHost
         return Native.rp_incref(pointer);
     }
 
-    internal T PythonCall<T>(Func<T> operation)
+    internal T PythonCall<T>(Func<T> operation, bool directDelegatedEntry = false)
     {
         try
         {
             using Lease lease = Enter();
+            // 真实委派主脚本由 rp_run_entry 建立原生 Python 帧；只在首个入口绕过额外合成帧。
+            // Windows NativeAOT 的服务已完成，但该嵌套执行在返回 P/Invoke 前异常退出。
+            if (directDelegatedEntry && !entryStarted)
+            {
+                TraceShutdown(Environment.GetEnvironmentVariable("RYUPY_CPYTHON_SHUTDOWN_TRACE"),
+                              "entry-direct-frame");
+                return ExecutePythonCall(operation);
+            }
             if (TryCallCarrier(operation, out T carried)) return carried;
             return ExecutePythonCall(operation);
         }

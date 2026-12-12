@@ -42,6 +42,9 @@ def mark(stage):
 
 if sys.argv[1:] == ['--probe-entry-return']:
     # 同一委派入口正常返回，不导入 HTTP/ORM 依赖，也不经 SystemExit 异常路径。
+    # Windows NativeAOT 入口与原版 Python 一样不暴露额外合成父帧。
+    if sys.platform == 'win32':
+        assert sys._getframe().f_back is None
     atexit.register(mark, 'python-atexit')
     mark('entry-only-return')
     print('plain delegated entry returned', flush=True)

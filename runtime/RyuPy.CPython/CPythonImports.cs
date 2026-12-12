@@ -22,7 +22,9 @@ public sealed partial class CPythonHost
             return main;
         }
         return ModuleFromOwned(Check(Native.rp_op(1, s: name)), name);
-    });
+    }, directDelegatedEntry: name == "__main__" && entryScript is not null
+        && Environment.CurrentManagedThreadId == ownerThread && OperatingSystem.IsWindows()
+        && !System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported);
 
     /// <summary>所有CPython模块指针共用唯一视图；sys.modules是初始化与替换的权威。</summary>
     private PyModule ModuleFromOwned(nint pointer, string? name = null)
