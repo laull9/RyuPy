@@ -5,7 +5,7 @@ namespace RyuPy.Runtime;
 public static partial class PyTyping
 {
     // 静态方法组只在池初始化时建立一次；热查找不分配闭包、参数数组或归一化键。
-    private static readonly PyTypingRawCache OrdinaryCache = new(OrdinaryUncached);
+    private static readonly PyTypingRawCache<PyTypingForm> OrdinaryCache = new(OrdinaryUncached);
 
     private static object OrdinaryUncached(PyTypingForm receiver, object? parameter)
     {

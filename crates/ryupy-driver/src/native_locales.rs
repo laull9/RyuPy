@@ -63,7 +63,7 @@ fn load(path: &Path) -> Result<Inventory> {
         );
         let data = &item.mo_hex;
         ensure!(
-            data.len().is_multiple_of(2)
+            data.len() & 1 == 0
                 && data.bytes().all(|b| b.is_ascii_hexdigit())
                 && data
                     .get(..8)

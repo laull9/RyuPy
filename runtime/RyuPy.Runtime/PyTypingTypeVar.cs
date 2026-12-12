@@ -29,6 +29,8 @@ internal sealed class PyTypingTypeVar : PyNativeObject
         _module = module;
     }
 
+    internal bool HasPrepareSubstitution => _extra?.ContainsKey("__typing_prepare_subst__") == true;
+
     public override string TypeName => "typing.TypeVar";
 
     public override object? GetAttr(string name)

@@ -59,7 +59,7 @@ public sealed class PyTypingAlias(string name, object origin, object?[] argument
         "__origin__" => Origin, "__args__" => ArgumentTuple,
         "__parameters__" => Parameters,
         "__module__" => "typing", "__name__" => Name,
-        "__qualname__" when Name == "ClassVar" => Name,
+        "__qualname__" when Name is "ClassVar" or "IO" => Name,
         "__eq__" => PyNativeFunctions.Create("__eq__", ["other"], [null], 1, args => Equal(args[0])),
         "__hash__" => PyNativeFunctions.Create("__hash__", [], [], 0, _ => Hash()),
         "__getitem__" => PyNativeFunctions.Create("__getitem__", ["parameters"], [null], 1,
@@ -130,7 +130,7 @@ public sealed class PyTypingAlias(string name, object origin, object?[] argument
 
     private long Hash()
     {
-        if (Name == "ClassVar") return PyHash.Of(new PyTuple([Origin, ArgumentTuple]));
+        if (Name is "ClassVar" or "IO") return PyHash.Of(new PyTuple([Origin, ArgumentTuple]));
         if (Name == "Literal")
         {
             PyTyping.GuardHelper("_value_and_type_iter");
@@ -146,6 +146,7 @@ public sealed class PyTypingAlias(string name, object origin, object?[] argument
     public object? Invoke(object?[] args, string[] names, object?[] values)
     {
         if (Name == "ClassVar") throw PyTypingClassVar.Error(new PyTypeError("Cannot instantiate typing.ClassVar"));
+        if (Name == "IO") throw PyTypingIo.Unsupported("constructing an instance through a typing.IO alias is not supported");
         if (!char.IsLower(Name[0])) throw new PyTypeError($"Cannot instantiate typing.{Name}");
         return PyOps.CallValue(Origin, args, names, values);
     }
@@ -163,6 +164,7 @@ public sealed class PyTypingAlias(string name, object origin, object?[] argument
         }
         if (Name == "Callable")
             return "typing.Callable[[" + string.Join(", ", parts.GetRange(0, parts.Count - 1)) + "], " + parts[^1] + "]";
+        if (Name == "IO" && Origin is PyClass io) return PyTypingIo.Display(io) + "[" + parts[0] + "]";
         string prefix = char.IsLower(Name[0]) ? "" : "typing.";
         if (Name == "Tuple" && parts.Count == 0) return "typing.Tuple[()]";
         return prefix + Name + "[" + string.Join(", ", parts) + "]";

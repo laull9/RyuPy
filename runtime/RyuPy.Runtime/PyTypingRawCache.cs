@@ -6,11 +6,11 @@ using System.Runtime.CompilerServices;
 
 namespace RyuPy.Runtime;
 
-internal sealed class PyTypingRawCache(Func<PyTypingForm, object?, object> uncached)
+internal sealed class PyTypingRawCache<TReceiver>(Func<TReceiver, object?, object> uncached) where TReceiver : class
 {
-    private sealed class Entry(PyTypingForm receiver, object? parameter, long hash, object result)
+    private sealed class Entry(TReceiver receiver, object? parameter, long hash, object result)
     {
-        internal readonly PyTypingForm Receiver = receiver;
+        internal readonly TReceiver Receiver = receiver;
         internal readonly object? Parameter = parameter;
         internal readonly long Hash = hash;
         internal readonly object Result = result;
@@ -21,7 +21,7 @@ internal sealed class PyTypingRawCache(Func<PyTypingForm, object?, object> uncac
     private readonly LinkedList<Entry> _recent = new();
     private readonly object _sync = new();
 
-    internal object Subscribe(PyTypingForm receiver, object? parameter)
+    internal object Subscribe(TReceiver receiver, object? parameter)
     {
         // _tp_cache 包含 hash、eq 和冷正文的 TypeError；重试不再查表、hash 或写入。
         // NI/ValueError 等必须原样传播，不能用未知协议冒充无副作用的 TypeError。
@@ -29,7 +29,7 @@ internal sealed class PyTypingRawCache(Func<PyTypingForm, object?, object> uncac
         catch (PyTypeError) { return uncached(receiver, parameter); }
     }
 
-    private object Cached(PyTypingForm receiver, object? parameter)
+    private object Cached(TReceiver receiver, object? parameter)
     {
         PyTypingSpecialFormCache.RequireKnown(parameter);
         long hash = unchecked(PyHash.Of(parameter) * 1000003 ^ RuntimeHelpers.GetHashCode(receiver));

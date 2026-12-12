@@ -34,6 +34,7 @@ public static partial class PyTyping
         result["cast"] = PyNativeFunctions.Create("cast", ["typ", "val"], [null, null], 2, args => args[1]);
         // 工厂先完成整个 IO 族；模块惰性表只在三根均可用后一次发布真实身份。
         foreach (string name in new[] { "IO", "BinaryIO", "TextIO" }) result[name] = PyTypingIo.Root(name);
+        result["AnyStr"] = PyTypingIo.AnyStr;
         result["NamedTuple"] = PyTypingNamedTuple.Root;
         PyTypingOverload.Install(result);
         return result;

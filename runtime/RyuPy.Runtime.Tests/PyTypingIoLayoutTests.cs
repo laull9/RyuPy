@@ -264,7 +264,7 @@ public class PyTypingIoLayoutTests
             Assert.Equal<object?>([cls.BaseClass], Assert.IsType<PyTuple>(bases).Items);
             Assert.Same(bases, Get(cls, "__bases__"));
         }
-        foreach (string name in new[] { "__base__", "__bases__", "__parameters__" })
+        foreach (string name in new[] { "__base__", "__bases__" })
             Assert.Throws<PyNotImplementedError>(() => Get(io, name));
         foreach (string root in new[] { "BinaryIO", "TextIO" })
         {
@@ -392,9 +392,18 @@ public class PyTypingIoLayoutTests
     }
 
     [Fact]
-    public void SubscriptionKeepsUnsupportedGenericSeparateFromClosedRootTypeErrors()
+    public void SubscriptionKeepsUserClassesSeparateFromGenericAndClosedRoots()
     {
-        Assert.Throws<PyNotImplementedError>(() => PyOps.GetItem(Root("IO"), PyType.Get("str")));
+        PyClass io = Root("IO");
+        object? arg = PyType.Get("str");
+        object? alias = PyOps.GetItem(io, arg);
+        Assert.Same(io, Get(alias, "__origin__"));
+        Assert.Same(arg, Assert.Single(Assert.IsType<PyTuple>(Get(alias, "__args__")).Items));
+        Assert.Same(PyTyping.CreateAttributes()["AnyStr"], Assert.Single(Assert.IsType<PyTuple>(Get(io, "__parameters__")).Items));
+        Assert.Same(alias, PyOps.GetItem(io, arg));
+        Assert.Equal("typing.IO[str]", PyRepr.Repr(alias));
+        Assert.Throws<PyNotImplementedError>(() => PyOps.GetItem(io, new PyList()));
+        Assert.Throws<PyNotImplementedError>(() => PyOps.CallValue(alias, [], [], []));
         Assert.Throws<PyNotImplementedError>(() => PyOps.GetItem(Child("NotGeneric", Root("IO")), PyType.Get("str")));
         foreach (string name in new[] { "BinaryIO", "TextIO" })
             Assert.Equal($"<class 'typing.{name}'> is not a generic class",

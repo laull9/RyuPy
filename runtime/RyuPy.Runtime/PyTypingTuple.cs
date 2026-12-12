@@ -5,7 +5,7 @@ namespace RyuPy.Runtime;
 public static partial class PyTyping
 {
     // 原 receiver/parameter 直接进入独立池；静态方法组仅在初始化时创建一次。
-    private static readonly PyTypingRawCache TupleCache = new(TupleUncached);
+    private static readonly PyTypingRawCache<PyTypingForm> TupleCache = new(TupleUncached);
 
     private static object TupleUncached(PyTypingForm receiver, object? parameter)
     {

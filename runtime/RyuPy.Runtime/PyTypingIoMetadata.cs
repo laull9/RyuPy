@@ -21,6 +21,7 @@ internal static partial class PyTypingIo
                 value = cls.BaseClass; return true;
             case "__bases__": value = cls.TypingIoBases; return true;
             case "__parameters__":
+                if (cls.TypingIoKind == PyTypingIoKind.IO) { value = Parameters; return true; }
                 if (cls.TypingIoKind is not (PyTypingIoKind.Binary or PyTypingIoKind.Text))
                     throw Unsupported("typing IO generic parameter reflection is not supported");
                 value = Empty; return true;

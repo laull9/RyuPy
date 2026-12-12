@@ -4,7 +4,7 @@ namespace RyuPy.Runtime;
 
 public static partial class PyTyping
 {
-    private static readonly PyTypingRawCache CallableCache = new(CallableUncached);
+    private static readonly PyTypingRawCache<PyTypingForm> CallableCache = new(CallableUncached);
 
     private static object CallableSubscribe(PyTypingForm receiver, object? parameter)
     {

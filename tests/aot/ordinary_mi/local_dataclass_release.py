@@ -55,5 +55,6 @@ if __name__ == "__main__":
                             ("m3_7_typing_alias_forward", 13),
                             ("m3_11_complex_numeric", 10),
                             ("m3_11_complex_ops", 12),
-                            ("m3_11_complex_errors", 11)):
+                            ("m3_11_complex_errors", 11),
+                            ("m3_7_typing_io_subscription", 13)):
             check(cli, Path(temp) / case, case, lines)

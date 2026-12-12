@@ -29,6 +29,8 @@ on:
       - runtime/RyuPy.Runtime/PyTypingSpecialForms.cs
       - tests/e2e/phase3/m3_11_complex_*.py
       - runtime/RyuPy.Runtime/PyComplex.cs
+      - tests/e2e/phase3/m3_7_typing_io_subscription.py
+      - runtime/RyuPy.Runtime/PyTypingIoSubscription.cs
       - crates/ryupy-hir/src/lexical_class_lower.rs
       - runtime/RyuPy.Runtime/PyLexicalClassFactory.cs
       - crates/ryupy-driver/src/ordinary_mi.rs

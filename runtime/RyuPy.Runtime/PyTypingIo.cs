@@ -6,6 +6,9 @@ namespace RyuPy.Runtime;
 internal static partial class PyTypingIo
 {
     internal static readonly PyTuple Empty = new([]);
+    internal static readonly PyTypingTypeVar AnyStr = new("AnyStr", PyNone.Instance,
+        new PyTuple([PyType.Get("bytes"), PyType.Get("str")]), false, false, false, "typing");
+    internal static readonly PyTuple Parameters = new([AnyStr]);
     private static readonly Lazy<Roots> Classes = new(Build);
     private sealed record Roots(PyClass IO, PyClass BinaryIO, PyClass TextIO);
 
@@ -72,11 +75,13 @@ internal static partial class PyTypingIo
             cls.SetAttr("__parameters__", Empty);
     }
 
-    internal static object Subscribe(PyClass cls)
+    internal static object Subscribe(PyClass cls, object? key)
     {
         if (cls.TypingIoKind is PyTypingIoKind.Binary or PyTypingIoKind.Text)
             throw Error(new PyTypeError($"{ClassRepr(cls)} is not a generic class"));
-        throw Unsupported("typing IO generic subscription is not supported");
+        if (cls.TypingIoKind != PyTypingIoKind.IO)
+            throw Unsupported("user typing IO subclass subscription is not supported");
+        return PyTyping.SubscribeIo(cls, key);
     }
 
     internal static PyNotImplementedError Unsupported(string message) => Error(new PyNotImplementedError(message));

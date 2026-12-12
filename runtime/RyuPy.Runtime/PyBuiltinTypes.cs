@@ -12,7 +12,7 @@ public static partial class PyOps
         IPyForeignObject foreign => foreign.IsInstanceOf(PyType.Get("type")) ? foreign.Accepts(value) : throw new PyTypeError("isinstance() arg 2 must be a type, a tuple of types, or a union"),
         PyTypingForm { Name: "NoReturn" } => PyTypingNoReturn.RejectCheck(subclass: false),
         PyTypingForm { Name: "ClassVar" } => PyTypingClassVar.RejectRootCheck(subclass: false),
-        PyTypingAlias { Name: "ClassVar" } => PyTypingGeneric.RejectRuntimeAlias(),
+        PyTypingAlias { Name: "ClassVar" or "IO" } => PyTypingGeneric.RejectRuntimeAlias(),
         PyTypingGenericAlias => PyTypingGeneric.RejectRuntimeAlias(),
         PyTypedDictType => PyTypedDictType.RejectRuntimeCheck(),
         // 到这里第二参数已经是合法的真实根类型；tuple短路仍由调用方逐项执行。
@@ -133,7 +133,7 @@ public static partial class PyOps
     {
         (_, PyTypingForm { Name: "NoReturn" }) => PyTypingNoReturn.RejectCheck(subclass: true),
         (_, PyTypingForm { Name: "ClassVar" }) => PyTypingClassVar.RejectRootCheck(subclass: true),
-        (_, PyTypingAlias { Name: "ClassVar" }) => PyTypingGeneric.RejectRuntimeAlias(),
+        (_, PyTypingAlias { Name: "ClassVar" or "IO" }) => PyTypingGeneric.RejectRuntimeAlias(),
         (_, PyTypingGenericAlias) => PyTypingGeneric.RejectRuntimeAlias(),
         (PyClass { IsTypingIoFamily: true }, PyClass { IsTypingGenericRoot: true }) =>
             throw PyTypingGeneric.Unsupported("typing IO Generic ancestry is not supported yet"),
