@@ -250,16 +250,22 @@ def extract_archive(archive, destination, members=()):
                     result = subprocess.run(['tar', '-xf', '-', '-C', str(destination), *members],
                                             stdin=process.stdout, stdout=subprocess.PIPE,
                                             stderr=subprocess.PIPE, timeout=600)
-                    process.stdout.close()
+                    # 部分 tar 取完指定成员即退出，甚至不读结束块。
+                    # 继续验证压缩流其余部分，避免合法包的 SIGPIPE，也不吞尾部校验失败。
+                    subprocess.run([sys.executable, '-IBS', '-c',
+                                    'import shutil, sys; shutil.copyfileobj(sys.stdin.buffer, sys.stdout.buffer)'],
+                                   stdin=process.stdout, stdout=subprocess.DEVNULL, timeout=600, check=True)
                     status = process.wait(timeout=30)
                 except BaseException:
                     process.kill()
                     process.wait()
                     raise
+                finally:
+                    process.stdout.close()
                 diagnostics.seek(0)
                 detail = diagnostics.read().decode('utf-8', errors='replace')
                 if status:
-                    raise ValueError('官方发行Zstandard解码失败：' + detail)
+                    raise ValueError(f'官方发行Zstandard解码失败（退出码 {status}）：' + detail)
         else:
             result = subprocess.run(['tar', '-xf', str(archive), '-C', str(destination), *members],
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)

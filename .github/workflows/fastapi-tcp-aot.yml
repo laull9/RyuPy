@@ -8,6 +8,7 @@ on:
       - tests/general_projects/fastapi_tcp/**
       - tests/fixtures/projects/fastapi-restful/**
       - tests/cpython/ci_prepare_portable.py
+      - tests/cpython/portable_archive_test.py
       - tests/cpython/onefile_support.py
       - tests/cpython/support.py
       - crates/**
@@ -79,6 +80,11 @@ jobs:
         run: |
           uv venv --managed-python --python 3.13.3 "${{ runner.temp }}/web"
           uv pip install --only-binary=:all: --python "${{ runner.temp }}/web/${{ matrix.python }}" -r tests/general_projects/fastapi_tcp/requirements.txt
+      - name: 验证 POSIX 归档工具与提前结束的解包流
+        if: runner.os != 'Windows'
+        run: >-
+          "${{ runner.temp }}/web/${{ matrix.python }}"
+          -IBS -X utf8 tests/cpython/portable_archive_test.py
       - name: 准备官方 PBS 缓存（Windows）
         if: runner.os == 'Windows'
         env:
