@@ -9,6 +9,7 @@ internal static class PyThreadIdentity
     // Python 只承诺非零身份在存活线程间唯一；不将平台相关值伪装成 OS native id。
     internal static Dictionary<string, object?> CreateAttributes() => new()
     {
+        ["_local"] = PyThreadLocal.Type,
         ["get_ident"] = PyNativeFunctions.Create("get_ident", [], [], 0,
             _ => (long)Environment.CurrentManagedThreadId),
     };

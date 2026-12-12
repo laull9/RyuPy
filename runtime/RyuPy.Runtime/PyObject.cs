@@ -54,6 +54,7 @@ public static partial class PyObject
         // 裸object身份不受原生类型短名注册表影响。
         PyBaseObject => PyBaseObject.Type,
         PyNativeTraceback => PyNativeTraceback.Type,
+        PyThreadLocal => PyThreadLocal.Type,
         PyNativeObject native => native is PyTypingTypeVar ? PyTypingTypeVar.Type
             : native is PyStarMap ? PyStarMap.Type
             : native is PyAttrGetter ? PyAttrGetter.Type

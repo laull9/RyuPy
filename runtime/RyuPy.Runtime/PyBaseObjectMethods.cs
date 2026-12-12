@@ -53,6 +53,8 @@ internal static class PyBaseObjectMethods
             object? self = receiver ?? args[0];
             PyLexicalClassGuard.Receiver(self);
             int extra = args.Length - offset;
+            if (self is PyThreadLocal && name is "__setattr__" or "__delattr__")
+                throw new PyTypeError($"can't apply this {name} to _thread._local object");
             if (name == "__init__")
             {
                 if (self is PyInstance { ForeignInstance: { } foreignInit })

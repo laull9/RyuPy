@@ -9,6 +9,9 @@ namespace RyuPy.Runtime;
 /// <summary>首批 os.path 操作及 PathLike 到文本路径的统一转换。</summary>
 public static class PyOsPath
 {
+    // os 从 os.path 导入同一个字符串；两个模块各自保留独立的属性绑定。
+    internal static readonly string SearchPathSeparator = System.IO.Path.PathSeparator.ToString();
+
     /// <summary>供原生模块注册表使用的属性集合。</summary>
     public static Dictionary<string, object?> CreateAttributes() => new(StringComparer.Ordinal)
     {
@@ -24,6 +27,7 @@ public static class PyOsPath
         ["isfile"] = Unary("isfile", p => File.Exists(p)),
         ["isdir"] = Unary("isdir", p => Directory.Exists(p)),
         ["sep"] = System.IO.Path.DirectorySeparatorChar.ToString(),
+        ["pathsep"] = SearchPathSeparator,
         ["altsep"] = OperatingSystem.IsWindows() ? "/" : PyNone.Instance,
         ["curdir"] = ".", ["pardir"] = "..", ["extsep"] = ".",
     };

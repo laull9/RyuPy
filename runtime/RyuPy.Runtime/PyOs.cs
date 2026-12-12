@@ -15,7 +15,7 @@ public static class PyOs
         ["name"] = OperatingSystem.IsWindows() ? "nt" : "posix",
         ["sep"] = System.IO.Path.DirectorySeparatorChar.ToString(),
         ["linesep"] = OperatingSystem.IsWindows() ? "\r\n" : "\n",
-        ["pathsep"] = System.IO.Path.PathSeparator.ToString(),
+        ["pathsep"] = PyOsPath.SearchPathSeparator,
         ["curdir"] = ".", ["pardir"] = "..",
         ["getcwd"] = Function("getcwd", [], [], 0, _ => Guard(() => Directory.GetCurrentDirectory())),
         ["chdir"] = Function("chdir", ["path"], [null], 1, a => Guard(() => { Directory.SetCurrentDirectory(NonEmpty(PyOsPath.Text(a[0]))); return PyNone.Instance; })),

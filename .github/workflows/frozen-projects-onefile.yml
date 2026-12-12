@@ -16,6 +16,10 @@ on:
       - runtime/RyuPy.Runtime/PyModuleConstructor.cs
       - runtime/RyuPy.Runtime/PyTypeCall.cs
       - tests/e2e/phase3/m3_12_module_constructor.py
+      - runtime/RyuPy.Runtime/PyThreadLocal.cs
+      - runtime/RyuPy.Runtime/PyOsPath.cs
+      - tests/e2e/phase3/thread_local.py
+      - tests/e2e/phase3/os_pathsep.py
       - tests/e2e/phase2/type_creation_owner.py
       - tests/e2e/phase2/fixtures/type_owner.py
       - tests/aot/ordinary_mi/click_ranges_release.py

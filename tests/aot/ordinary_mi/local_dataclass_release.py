@@ -101,5 +101,7 @@ if __name__ == "__main__":
                             ("m3_12_class_global", 11),
                             ("dataclasses_slots_child", 26),
                             ("m3_12_module_constructor", 28),
-                            ("type_creation_owner", 8)):
+                            ("type_creation_owner", 8),
+                            ("thread_local", 40),
+                            ("os_pathsep", 4)):
             check(cli, Path(temp) / case, case, lines)

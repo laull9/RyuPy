@@ -91,6 +91,10 @@ public static class PyNativeModules
         PyModules.RegisterNative("time", PyTimeModule.CreateAttributes());
         PyModules.RegisterNative("traceback", PyTracebackModule.CreateAttributes());
         PyModules.RegisterNative("_thread", PyThreadIdentity.CreateAttributes());
+        PyModules.RegisterNative("threading", new Dictionary<string, object?>
+        {
+            ["local"] = PyThreadLocal.Type,
+        });
         PyModules.RegisterNative("json", PyJsonModule.CreateAttributes(), (key, _) =>
         {
             if (key == "JSONDecodeError")

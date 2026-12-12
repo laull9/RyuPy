@@ -204,8 +204,11 @@ pickle 状态、任意自定义 descriptor 或迭代器子类完整兼容。
 `sys.hexversion` 与固定语言目标 `3.12.13 final 0` 一致；不冒充 CPython 的实现身份。
 `_thread.get_ident()` 返回当前实际 CLR 线程的非零身份，存活线程间不同，同线程稳定。
 身份数值与 CPython 或其他进程不做比较，也不表示 OS native id。参数会正常拒绝。
-仅提供此 API，不开放 Python 线程创建、锁或 GIL 控制。证据为
+线程身份不开放 Python 线程创建、锁或 GIL 控制。证据为
 `m3_7_thread_identity.py` 差分与 `PyThreadIdentityTests` 的宿主双线程测试。
+
+`threading.local` 和 `_thread._local` 是同一原生基类，支持无参构造；每个实际 CLR 线程持有独立的实例属性与实时 `__dict__`，不能替换该属性。暂不支持派生类，不扩大至 Python `Thread`、锁或线程创建。选择随包 CPython provider 时仍优先使用其实现。
+`os.path.pathsep` 与 `os.pathsep` 指向同一个字符串，Windows 为 `;`，POSIX 为 `:`；不提供独立的 `ntpath`、`posixpath` 模块。
 
 ### collections.abc canonical类族（当前兼容竖切）
 
