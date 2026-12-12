@@ -18,6 +18,24 @@ spec.loader.exec_module(portable)
 
 
 class PortableContracts(unittest.TestCase):
+    def test_private_build_tools_share_the_configured_cache(self):
+        spec = importlib.util.spec_from_file_location(
+            'build_tools', ROOT / 'crates/ryupy-driver/src/cpython_build_tools.py')
+        tools = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tools)
+        with tempfile.TemporaryDirectory(prefix='ryupy-tools-cache-') as temporary:
+            cache = Path(temporary) / 'alternate cache/ryupy'
+            ready = cache / 'build-tools/packaging-25.0'
+            (ready / 'packaging').mkdir(parents=True)
+            (ready / 'packaging-25.0.dist-info').mkdir()
+            (ready / 'packaging-25.0.dist-info/METADATA').write_text(
+                'Name: packaging\nVersion: 25.0\n', encoding='utf-8')
+            for name in ['__init__.py', 'requirements.py', 'markers.py', 'tags.py']:
+                (ready / 'packaging' / name).touch()
+            with mock.patch.object(Path, 'home', side_effect=AssertionError('不得访问 HOME')):
+                with mock.patch.object(tools.subprocess, 'run', side_effect=AssertionError('缓存命中不应安装')):
+                    self.assertEqual(tools.prepare_build_tools(cache), str(ready))
+
     def test_component_sources_accept_annotated_literal_without_execution(self):
         for source in ["DOWNLOADS = {'zlib-ng': {'version': 'fixture'}}", "DOWNLOADS: dict[str, dict] = {'zlib-ng': {'version': 'fixture'}}"]:
             self.assertEqual(portable.download_definitions(ast.parse(source))['zlib-ng']['version'], 'fixture')
@@ -106,7 +124,8 @@ class PortableContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='ryupy-portable-contract-') as temporary:
             home = Path(temporary)
             triple, version, build = 'x86_64-pc-windows-msvc', '3.9.13', '20220528'
-            cache = home / '.cache/ryupy/cpython-auto'
+            cache_root = home / 'alternate cache/ryupy'
+            cache = cache_root / 'cpython-auto'
             root = cache / f'cpython-{version}+{build}-{triple}'
             metadata, provenance = self.ready_tree(root)
             metadata_path = root / 'PYTHON.json'
@@ -116,8 +135,9 @@ class PortableContracts(unittest.TestCase):
                           'install_archive': prefix + '-install_only.tar.gz',
                           'metadata_archive': prefix + '-pgo-full.tar.zst'}
             (root / 'distribution-source.json').write_text(json.dumps(provenance), encoding='utf-8')
-            request = {'version': version, 'triple': triple, 'options': 'pgo', 'local': str(home / 'system')}
-            with mock.patch.object(portable.Path, 'home', return_value=home):
+            request = {'version': version, 'triple': triple, 'options': 'pgo',
+                       'local': str(home / 'system'), 'cache_root': str(cache_root)}
+            with mock.patch.object(portable.Path, 'home', side_effect=AssertionError('不得访问 HOME')):
                 with mock.patch.object(portable, 'fetch', side_effect=AssertionError('缓存命中不应联网')):
                     self.assertEqual(portable.prepare(request)['root'], str(root))
                     metadata['python_version'] = '3.9.12'

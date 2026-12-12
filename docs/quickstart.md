@@ -103,3 +103,10 @@ make bench
 [语义规范](semantics.md)和[CPython provider合同](cpython-provider.md)。历史Decimal/tzinfo专项与
 固定项目结果保留原入口和日期，最新发布体验见[ADR-0190](adr/0190-project-cli.md)与
 [ADR-0191](adr/0191-single-file-compiler-cli.md)。
+
+## 构建缓存
+
+内嵌运行时、自动准备的 CPython 及私有构建工具使用同一个 RyuPy 缓存根。
+Windows 可用绝对路径 `LOCALAPPDATA`，其他平台可用绝对路径 `XDG_CACHE_HOME`；
+其下使用 `ryupy/`。未配置时回退到用户目录的 `.cache/ryupy/`。
+构建缓存可放在独立的可写卷，发布产物运行时不要求该缓存。

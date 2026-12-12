@@ -16,18 +16,7 @@ fn ready(root: &Path) -> bool {
 }
 
 fn cache() -> Result<PathBuf> {
-    let base = std::env::var_os(if cfg!(windows) {
-        "LOCALAPPDATA"
-    } else {
-        "XDG_CACHE_HOME"
-    })
-    .map(PathBuf::from)
-    .or_else(|| {
-        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-            .map(|home| PathBuf::from(home).join(".cache"))
-    })
-    .context("无法定位用户缓存目录，请配置XDG_CACHE_HOME或LOCALAPPDATA")?;
-    let root = base.join("ryupy/runtime");
+    let root = crate::user_cache::user_cache_root()?.join("runtime");
     #[cfg(unix)]
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(not(unix))]

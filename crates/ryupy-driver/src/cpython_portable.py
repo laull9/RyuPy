@@ -277,7 +277,8 @@ def prepare(req):
     if local in map(Path, ('/', '/usr', '/usr/local', '/opt', '/opt/homebrew')):
         # 系统前缀只允许自动获取匹配 portable，禁止本地目录整体冻结。
         local = Path(tempfile.gettempdir()) / 'ryupy-no-local-distribution'
-    cache = Path.home() / '.cache/ryupy/cpython-auto'
+    cache_root = Path(req['cache_root'])
+    cache = cache_root / 'cpython-auto'
     cache.mkdir(parents=True, exist_ok=True)
     existing = cached_distribution(cache, version, triple, options)
     if existing:
@@ -291,7 +292,7 @@ def prepare(req):
     if build and not (len(build) == 8 and build.isdigit()):
         raise ValueError('本地 BUILD 不是可核实的官方发行日期')
     # 复用用户已准备的真实 full 元数据时，如实标记为本地观察来源。
-    metadata_root = Path.home() / f'.cache/ryupy/cpython-provider/pbs-{build}-metadata/python'
+    metadata_root = cache_root / f'cpython-provider/pbs-{build}-metadata/python'
     if build and (metadata_root / 'PYTHON.json').is_file():
         metadata = json.loads((metadata_root / 'PYTHON.json').read_text(encoding="utf-8"))
         if metadata.get('python_version') == version and metadata.get('target_triple') == triple:
@@ -303,7 +304,7 @@ def prepare(req):
                     shutil.copy2(metadata_root / 'PYTHON.json', tree / 'PYTHON.json')
                     shutil.copytree(metadata_root / 'licenses', tree / 'licenses', dirs_exist_ok=True)
                     (tree / 'distribution-source.json').write_text(json.dumps({'project': 'cpython-local-metadata', 'source': str(local)}))
-                    complete_licenses({'root': str(tree), 'url': str(local), 'build': build, 'project': 'cpython-local-metadata'})
+                    complete_licenses({'root': str(tree), 'url': str(local), 'build': build, 'project': 'cpython-local-metadata'}, cache)
                     publish_cache(tree, destination, version, triple, options)
             return {'root': str(destination), 'url': str(local), 'build': build,
                     'project': 'cpython-local-metadata'}
@@ -363,7 +364,7 @@ SUPPLEMENTAL_LICENSE_RULES = {
 }
 
 
-def complete_licenses(result):
+def complete_licenses(result, auto_cache=None):
     """按发行 tag 的组件源版本补齐上游 full 遗漏许可，并保存真实来源记录。"""
     root = Path(result['root'])
     metadata = json.loads((root / 'PYTHON.json').read_text(encoding="utf-8"))
@@ -371,7 +372,9 @@ def complete_licenses(result):
     if not missing:
         return result
     # 本地来源不可就地改动；补充发生在仓库外私有缓存。
-    if result.get('project') == 'cpython-local-metadata' and not str(root).startswith(str(Path.home() / '.cache/ryupy/cpython-auto')):
+    if result.get('project') == 'cpython-local-metadata' and (
+        auto_cache is None or not root.resolve().is_relative_to(Path(auto_cache).resolve())
+    ):
         raise ValueError('本地发行缺少组件许可证：' + ', '.join(missing))
     sources_path = root / 'license-sources.json'
     sources = {}
@@ -429,6 +432,7 @@ def download_definitions(tree):
 
 if __name__ == '__main__':
     try:
-        print(json.dumps(complete_licenses(prepare(json.load(sys.stdin)))))
+        request = json.load(sys.stdin)
+        print(json.dumps(complete_licenses(prepare(request), Path(request['cache_root']) / 'cpython-auto')))
     except Exception as error:
         sys.exit('自动准备匹配基础发行失败：' + type(error).__name__ + '：' + str(error))

@@ -52,8 +52,8 @@ def build_tool_ready(root):
         return False
 
 
-def prepare_build_tools():
-    cache = Path.home() / '.cache/ryupy/build-tools'
+def prepare_build_tools(cache_root):
+    cache = Path(cache_root) / 'build-tools'
     cache.mkdir(parents=True, exist_ok=True)
     target = cache / 'packaging-25.0'
     with build_tool_lock(cache / 'packaging-25.0.lock'):

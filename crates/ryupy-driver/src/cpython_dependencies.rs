@@ -142,7 +142,12 @@ fn collect_internal(req: CollectRequest<'_>) -> Result<Closure> {
             .find(|p| p.is_file())
             .unwrap_or_else(|| req.root.join("bin/python3"))
     };
+    let cache_root = req
+        .auto_tools
+        .then(crate::user_cache::user_cache_root)
+        .transpose()?;
     let request = serde_json::json!({
+        "cache_root": cache_root,
         "environment": req.environment, "entry": req.source.entry.canonicalize()?,
         "requirements": req.requirements, "dynamic_modules": req.dynamic_modules,
         "stdlib": req.stdlib, "provided_modules": req.provided,

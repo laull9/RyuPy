@@ -364,6 +364,7 @@ fn resolve_distribution(exe: &Path, probe: ProbeOutput) -> Result<DiscoveredPyth
 
     let request = serde_json::json!({
         "version": version.version_str(), "local": base_prefix,
+        "cache_root": crate::user_cache::user_cache_root()?,
         "triple": super::native::target_triple()?, "options": super::native::build_options()?,
     });
     let mut child = Command::new(exe)

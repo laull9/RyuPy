@@ -15,6 +15,7 @@ mod embedded_runtime;
 pub mod onefile;
 mod onefile_publication;
 mod runtime_assets;
+mod user_cache;
 pub use cpython_provider::CPythonProviderState;
 pub use onefile_publication::build_onefile;
 mod aot;
