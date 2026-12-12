@@ -20,6 +20,28 @@ PACKAGES = {'duckdb': '1.4.4', 'jinja2': '3.1.6', 'markupsafe': '3.0.3'}
 OWNERS = {'duckdb': 'duckdb', '_duckdb': 'duckdb', 'jinja2': 'jinja2', 'markupsafe._speedups': 'markupsafe'}
 SITE = Path('Lib/site-packages' if sys.platform == 'win32' else 'lib/python3.9/site-packages')
 
+VC_FILES = ['vc-runtime/msvcp140.dll', 'vc-runtime/source.json']
+
+
+def prepare_msvc(inputs, env):
+    """只在 Windows 声明受控 CRT 输入；不改变应用源码或依赖发现。"""
+    checked(execute(['pwsh', '-NoProfile', '-NonInteractive', '-File', HERE / 'prepare_msvc.ps1',
+                     '-Inputs', inputs], cwd=inputs, env=env), 'VS 2022 x64 CRT')
+    declaration = {'schema_version': 1, 'files': [{'source': name} for name in VC_FILES]}
+    (inputs / 'vc-bundle.json').write_text(json.dumps(declaration), encoding='utf-8')
+
+
+def check_msvc(inputs, data, report):
+    """核对随包副本和实际注册目录，不能让机器已有 VC 运行库掩盖漏打包。"""
+    config = json.loads((data / 'ryupy-cpython.json').read_text(encoding='utf-8'))
+    expected = Path('python/ryupy_compiled/vc-runtime')
+    assert expected in map(Path, config['native_search_paths']), config['native_search_paths']
+    assert set(report['bundle_data']) == {'ryupy_compiled/' + name for name in VC_FILES}
+    for name in VC_FILES:
+        assert (data / 'python/ryupy_compiled' / name).read_bytes() == (inputs / name).read_bytes()
+    print('VS 2022 CRT：', (inputs / VC_FILES[1]).read_text(encoding='utf-8'), flush=True)
+
+
 # 数据库只在对照解释器中生成，产品不能依赖构建目录中的数据库或预先渲染的报表。
 SEED = """
 import duckdb, platform, sys
@@ -38,6 +60,8 @@ def relocate(cli, inputs, work, env, mode):
     output = work / ('build-' + mode)
     entry = inputs / 'app.py'
     options = [] if mode == 'onefile' else ['--mode', mode]
+    if sys.platform == 'win32':
+        options.extend(['--bundle-data', inputs / 'vc-bundle.json'])
     built = checked(execute([cli, entry, *options, '-o', output], cwd=work,
                             env=dict(env, VIRTUAL_ENV=str(inputs / 'venv')), timeout=900), mode)
     data = provider_data(output, entry.stem, mode)
@@ -45,6 +69,8 @@ def relocate(cli, inputs, work, env, mode):
     assert report['rid'] == rid(), report['rid']
     assert report['python_version'] == VERSION
     assert report['execution'] == 'ryupy_compiled_entry' and not report['delegated_local_modules']
+    if sys.platform == 'win32':
+        check_msvc(inputs, data, report)
     selected = report['dependency_collection']['distributions']
     assert {row['name']: row['version'] for row in selected} == PACKAGES
     assert all(row['licenses'] and row['source']['wheel_tags'] for row in selected)
@@ -136,6 +162,8 @@ def main():
         assert db.read_bytes() == before
         html = (oracle / 'report.html').read_text(encoding='utf-8')
         assert html.count('<tr>') == 14 and '&amp;' in html and '&lt;A&gt;' in html, html
+        if sys.platform == 'win32':
+            prepare_msvc(inputs, env)
         products = {mode: relocate(args.ryupy.absolute(), inputs, work, env, mode)
                     for mode in dict.fromkeys(modes)}
         shutil.rmtree(inputs)
