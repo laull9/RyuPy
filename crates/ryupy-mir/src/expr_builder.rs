@@ -154,6 +154,20 @@ impl<'a> ExprBuilder<'a> {
             ExprKind::ExceptionTraceback(value) => self.build_exception_traceback(*value),
             ExprKind::AsyncIteration { value, op } => self.build_async_iteration(*value, *op),
             ExprKind::ModuleVar(var) => self.build_module_name(*var),
+            ExprKind::NamedEager { free, value } => {
+                let rhs = self.build_expr(*value);
+                let env = self.env_operand();
+                let cell = self.runtime_call(
+                    RuntimeFn::ArrayGet,
+                    vec![env, Operand::Const(Constant::I64(*free as i64))],
+                    MirType::Dynamic,
+                );
+                self.push_stmt(Statement::Eval(Rvalue::Call {
+                    callee: Callee::Runtime(RuntimeFn::CellSet),
+                    args: vec![cell, rhs.clone()],
+                }));
+                rhs
+            }
             ExprKind::NamedLocal { target, value } => {
                 let rhs = self.build_expr(*value);
                 let dest = self.local_map[target];

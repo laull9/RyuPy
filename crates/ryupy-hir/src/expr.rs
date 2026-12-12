@@ -69,11 +69,19 @@ impl<'a> ExprLowerCtx<'a> {
                         target,
                         value: self.lower_expr(&named.value),
                     }
+                } else if self.func_scope.eager_writes.contains(&range)
+                    && let ast::Expr::Name(name) = named.target.as_ref()
+                    && let Some(free) = self.func_scope.free_index(&Name::from(name.id.as_str()))
+                {
+                    ExprKind::NamedEager {
+                        free,
+                        value: self.lower_expr(&named.value),
+                    }
                 } else {
                     self.diagnostics.push(
                         Diagnostic::error(
                             Span::new(self.file, range),
-                            "赋值表达式仅支持普通同步函数的非捕获局部槽",
+                            "赋值表达式仅支持普通同步函数的快槽或已验证的急切推导外层局部槽",
                         )
                         .with_code("E0100"),
                     );

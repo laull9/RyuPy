@@ -226,6 +226,7 @@ fn expr_children(kind: &ExprKind) -> Vec<ExprId> {
             [*start, *stop, *step].into_iter().flatten().collect()
         }
         ExprKind::Starred(inner)
+        | ExprKind::NamedEager { value: inner, .. }
         | ExprKind::NamedLocal { value: inner, .. }
         | ExprKind::ExceptionTraceback(inner)
         | ExprKind::AsyncIteration { value: inner, .. }
@@ -561,6 +562,7 @@ impl FunctionChecker<'_> {
             | ExprKind::YieldFrom(_)
             | ExprKind::Await { .. }
             | ExprKind::AsyncIteration { .. }
+            | ExprKind::NamedEager { .. }
             | ExprKind::NamedLocal { .. }
             | ExprKind::ExceptionTraceback(_) => {
                 for child in expr_children(&expr.kind) {

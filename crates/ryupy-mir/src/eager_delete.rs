@@ -8,6 +8,9 @@ pub(crate) fn slots(hir: &Module) -> FxHashMap<FuncId, Vec<usize>> {
     // 不按同名、文本范围或推导深度猜 owner。真正的函数、lambda、生成器都切断传播。
     for (id, owner) in hir.functions.iter() {
         let mut deleted = FxHashSet::default();
+        for &local in &owner.body.eager_named_cells {
+            deleted.insert(&owner.body.locals[local].name);
+        }
         if !owner.closure.cells.is_empty() {
             for (_, stmt) in owner.body.stmts.iter() {
                 if let StmtKind::Delete(targets) = &stmt.kind {

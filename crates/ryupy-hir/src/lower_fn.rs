@@ -327,6 +327,7 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
     // 预扫描本作用域绑定的局部变量（赋值即局部；嵌套 def 名也是局部）。
     // `nonlocal` 声明的名字跳过：它们指向外层 cell，不是本函数的局部。
     if !is_lambda {
+        let mut eager_names = Vec::new();
         let mut bound: Vec<(Name, ryupy_base::TextRange)> = collect_function_bindings(body_stmts);
         if !is_generator
             && matches!(&source, FnSource::Def(def) if !def.is_async)
@@ -334,9 +335,26 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
             && !global_scope.provider_namespace
             && !global_scope.foreign_class_construction
         {
-            for (name, range) in crate::named_local::candidates(body_stmts) {
-                bound.push((name, range));
-                func_scope.named_candidates.insert(range);
+            for target in crate::named_local::candidates(body_stmts) {
+                if let Some(comp) = target.eager {
+                    if !func_scope.cells.contains(&target.name)
+                        || func_scope.nonlocals.contains(&target.name)
+                        || func_scope.is_global(&target.name)
+                    {
+                        continue;
+                    }
+                    if let Some(&id) = analysis.nested_funcs.get(&comp) {
+                        eager_names.push(target.name.clone());
+                        nested_defaults
+                            .eager_writes
+                            .entry(id)
+                            .or_default()
+                            .insert(target.range);
+                    }
+                } else {
+                    func_scope.named_candidates.insert(target.range);
+                }
+                bound.push((target.name, target.range));
             }
         }
         for name in crate::closures_find::collect_def_names(body_stmts) {
@@ -357,6 +375,17 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
                 });
                 e.insert(local_id);
             }
+        }
+        for name in eager_names {
+            if let Some(&slot) = func_scope.locals.get(&name) {
+                body.eager_named_cells.push(slot);
+            }
+        }
+        if is_comprehension && !is_generator {
+            func_scope.eager_writes = nested_defaults
+                .eager_writes
+                .remove(&func_id)
+                .unwrap_or_default();
         }
     }
 
