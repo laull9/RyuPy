@@ -65,6 +65,18 @@ SanBudget 的 `--compiled-app` 保持原业务类和探针走 CIL，验证真实
 警告正文与其它全部输出均参加同次差分。
 
 
+## Linux x64 搬迁复验（2026-12-12）
+
+从 CIL 基线 `c9f7cbf5` 构建冻结 CLI，在 Linux x64（glibc 2.41、.NET SDK 10.0.404）
+运行本目录原 FastAPI 验收：CPython 3.13.3、19 个固定依赖，JIT、目录 NativeAOT、
+单文件都在删除私有构建输入后搬迁通过。应用入口及六个原业务模块仍显式委派给随包
+CPython；这不是全业务原生编译，也未测 Uvicorn TCP 或 Linux GUI。沙箱内通过进程内
+加载同一 SDK 的 ILLink 任务完成发布，仍执行官方链接与 ILC；未修改产品配置。
+
+新增 [DuckDB + Jinja2 报表](duckdb_report/README.md) 是独立 CPython 3.9.25 验收。
+两份业务模块走 CIL，第三方扩展随包执行。Linux x64 的三种产物与同次 CPython
+报表逐字节一致；拆走目录产品的 DuckDB 扩展后正确失败，单文件退出后清理解包树。
+
 ## 最终门禁
 
 ### 2026-11-17 继续开发基线复验
