@@ -361,20 +361,20 @@ public sealed class PyTypingCallableCacheTests : IDisposable
     }
 
     [Fact]
-    public void ForwardEllipsisNestedTupleAndGenericCollectorStayPending()
+    public void ForwardCallsEllipsisNestedTupleAndGenericCollectorStayPending()
     {
         object? t = Fresh(), generic = Subscribe(t);
         foreach (object? args in new object?[] { PyEllipsis.Instance, new PyList([PyEllipsis.Instance]),
-            "ForwardName", new PyList(["ForwardName"]), new PyList([new PyTuple([t])]),
+            "ForwardName()", new PyList(["ForwardName()"]), new PyList([new PyTuple([t])]),
             new PyList([generic]), new PyList([new PyList([t])]), new PyList([new PyDict()]) })
             Assert.Throws<PyNotImplementedError>(() => Apply(args, t));
-        Assert.Throws<PyNotImplementedError>(() => Apply(new PyList([t]), "ForwardResult"));
+        Assert.Throws<PyNotImplementedError>(() => Apply(new PyList([t]), "ForwardResult()"));
         // Generic[T]参数是CP合法值；必须走到构造/采参相位，不能被通用type checker拒绝。
         WithChanged("_CallableGenericAlias", PyNone.Instance, () =>
             Assert.Contains("_CallableGenericAlias", Assert.Throws<PyNotImplementedError>(() => Apply(new PyList([generic]), t)).Message));
     }
 
-    // 仅ClassVar部分迁为准确错误；上面的ForwardRef/Ellipsis/嵌套tuple/Generic collector保持NI。
+    // 仅ClassVar部分迁为准确错误；上面的调用表达式/Ellipsis/嵌套tuple/Generic collector保持NI。
     [Fact]
     public void ClassVarListExportPreservesWarmArgsButColdResultHasExactError()
     {

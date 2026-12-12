@@ -83,7 +83,7 @@ public sealed class PyTypingClassVarBoundaryTests : IDisposable
     public void LegalDeferredDomainsRemainNotImplementedInsteadOfFakeTypeErrors()
     {
         object? root = Form("ClassVar"), t = Variable("Deferred"), alias = Cv(t);
-        foreach (object? key in new object?[] { 42L, true, 2.5, PyEllipsis.Instance, "Thing", new PyList([PyType.Get("int")]), new PyDict() })
+        foreach (object? key in new object?[] { 42L, true, 2.5, PyEllipsis.Instance, "Thing()", new PyList([PyType.Get("int")]), new PyDict() })
             Assert.Throws<PyNotImplementedError>(() => Cv(key));
         Assert.Throws<PyNotImplementedError>(() => Apply(alias, PyType.Get("int")));
         foreach (var (name, value) in new (string, object?)[] { ("__args__", new PyTuple([PyType.Get("str")])),

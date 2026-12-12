@@ -87,7 +87,7 @@ internal static class PyTypingSpecialFormCache
         if (value is PyTypingGenericAlias generic)
         { foreach (object? item in generic.Arguments.Items) RequireKnown(item); return; }
         if (value is null or PyNone or bool or int or long or BigInteger or double or string
-            or PyEllipsis or PyType or PyNativeType or PyClass or PyTypedDictType or PyTypingTypeVar or PyTypingForm) return;
+            or PyTypingForwardRef or PyEllipsis or PyType or PyNativeType or PyClass or PyTypedDictType or PyTypingTypeVar or PyTypingForm) return;
         throw new PyNotImplementedError("typing special-form cache key hash/equality protocol is not supported");
     }
 }

@@ -163,7 +163,7 @@ public sealed class PyTypingTupleCacheBoundariesTests : IDisposable
         foreach (object? raw in new object?[] { PyEllipsis.Instance, new PyTuple([PyEllipsis.Instance]),
             new PyTuple([PyEllipsis.Instance, t]), new PyTuple([t, PyEllipsis.Instance, t]),
             new PyTuple([PyEllipsis.Instance, PyEllipsis.Instance]),
-            "ForwardName", 7L, true, new PyList([]), new PyDict(), new TupleChild([t]) })
+            "ForwardName()", 7L, true, new PyList([]), new PyDict(), new TupleChild([t]) })
             Assert.Throws<PyNotImplementedError>(() => Apply(raw));
         // CP会先接受Ellipsis再遇非法tuple；本切不能先扫描tuple伪造CP错误。
         Assert.Throws<PyNotImplementedError>(() => Apply(new PyTuple([PyEllipsis.Instance, new PyTuple([])])));

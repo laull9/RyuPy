@@ -68,7 +68,7 @@ public sealed class PyTypingSpecialFormBoundariesTests : IDisposable
     public void LegalForwardScalarAndCallbackKeysDoNotBecomeFalseTypeErrors()
     {
         object? optional = Form("Optional");
-        Assert.Throws<PyNotImplementedError>(() => Apply(optional, "Thing"));
+        Assert.Throws<PyNotImplementedError>(() => Apply(optional, "Thing()"));
         Assert.Throws<PyNotImplementedError>(() => Apply(optional, 42L));
         Assert.Throws<PyNotImplementedError>(() => Apply(optional, new PyList([PyType.Get("int")])));
         var cls = Assert.IsType<PyClass>(PyOps.MakeClass("Key", [PyRuntimeBases.Validate(PyType.Get("object"))], null));

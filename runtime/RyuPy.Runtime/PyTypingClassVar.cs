@@ -43,7 +43,7 @@ internal static class PyTypingClassVar
         if (value is PyTypingGenericAlias)
             throw Unsupported("ClassVar indirect Generic alias parameter collection is not supported");
         if (value is PyType or PyNativeType or PyClass or PyTypedDictType or PyTypingTypeVar or PyTypingForm
-            or null or PyNone or bool or int or long or BigInteger or double or string or PyEllipsis) return;
+            or PyTypingForwardRef or null or PyNone or bool or int or long or BigInteger or double or string or PyEllipsis) return;
         throw Unsupported("ClassVar parameter collection with unknown typing protocols is not supported");
     }
 

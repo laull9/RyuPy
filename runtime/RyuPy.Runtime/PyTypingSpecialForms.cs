@@ -61,6 +61,17 @@ public static partial class PyTyping
         return new PyTypingAlias("Union", receiver, distinct.ToArray());
     }
 
+    // _type_convert 只在原始键冷 miss 后执行。每个字符串位置新建未求值的有限引用；
+    // Optional 内层 Union 再次收到同一个引用时保留身份，不把原始字符串和引用混作同一键。
+    private static object ConvertAliasArgument(object? value)
+    {
+        GuardHelper("_type_convert");
+        if (value is null or PyNone) return PyType.Get("NoneType");
+        if (value is not string text) return value;
+        GuardHelper("ForwardRef");
+        return PyTypingForwardRef.Create(text);
+    }
+
     private static object SpecialTypeArgument(object? value, string message)
     {
         GuardHelper("_type_check");
@@ -69,10 +80,7 @@ public static partial class PyTyping
         GuardHelper("Protocol");
         object? classVar = PyTypingClassVar.ReadExport();
         GuardHelper("Final");
-        GuardHelper("_type_convert");
-        object? converted = value is null or PyNone ? PyType.Get("NoneType") : value;
-        if (converted is string)
-            throw new PyNotImplementedError("typing special-form forward references are not supported");
+        object? converted = ConvertAliasArgument(value);
         GuardHelper("_GenericAlias");
         if (converted is PyTypingGenericAlias) PyTypingGeneric.ValidateTypeArgument(converted);
         PyTypingClassVar.ValidateAlias(converted, classVar);
@@ -93,7 +101,7 @@ public static partial class PyTyping
             int limit = PyText.OffsetOf(repr, 100);
             throw new PyTypeError(message + " Got " + (limit < 0 ? repr : repr[..limit]) + ".");
         }
-        if (converted is PyType or PyNativeType or PyClass or PyTypedDictType or PyTypingTypeVar or PyTypingAlias or PyTypingForm)
+        if (converted is PyTypingForwardRef or PyType or PyNativeType or PyClass or PyTypedDictType or PyTypingTypeVar or PyTypingAlias or PyTypingForm)
             return converted;
         // CP 接受多种非类型值；未实现的合法域不能伪造 Parameters must be types。
         throw new PyNotImplementedError("typing special-form non-type arguments are not supported");

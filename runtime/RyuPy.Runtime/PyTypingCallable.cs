@@ -52,13 +52,10 @@ public static partial class PyTyping
 
     private static object CallableTypeConvert(object? value)
     {
-        GuardHelper("_type_convert");
-        if (value is null or PyNone) return PyType.Get("NoneType");
-        if (value is string)
-            throw new PyNotImplementedError("typing.Callable argument forward references are not supported");
+        value = ConvertAliasArgument(value);
         // 参数位不执行 _type_check：裸 Generic / Union / Optional / Literal 合法。
         // Generic[T] 与嵌套 tuple 暂交真正采参相位的有限守卫，不能误报参数类型非法。
-        if (value is PyType or PyNativeType or PyClass or PyTypedDictType or PyTypingTypeVar
+        if (value is PyTypingForwardRef or PyType or PyNativeType or PyClass or PyTypedDictType or PyTypingTypeVar
             or PyTypingAlias or PyTypingForm or PyTypingGenericAlias or PyTuple) return value;
         throw new PyNotImplementedError("typing.Callable argument conversion is not supported for this value");
     }

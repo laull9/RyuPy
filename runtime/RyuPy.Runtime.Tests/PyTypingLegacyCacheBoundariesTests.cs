@@ -134,7 +134,7 @@ public sealed class PyTypingLegacyCacheBoundariesTests : IDisposable
     [Fact]
     public void UnknownForwardNumericTupleSubclassAndUserCallbacksAreNotFalseCpythonPasses()
     {
-        foreach (object? key in new object?[] { "Thing", 42L, true, 2.5, PyEllipsis.Instance, new TupleChild([Fresh()]) })
+        foreach (object? key in new object?[] { "Thing()", 42L, true, 2.5, PyEllipsis.Instance, new TupleChild([Fresh()]) })
             Assert.Throws<PyNotImplementedError>(() => Apply("List", key));
         var cls = Assert.IsType<PyClass>(PyOps.MakeClass("Key", [PyRuntimeBases.Validate(PyType.Get("object"))], null));
         int calls = 0;
