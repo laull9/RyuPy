@@ -1,0 +1,69 @@
+# 单独验证真实 TCP 服务，不发布、不上传产品。
+name: FastAPI TCP NativeAOT
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/fastapi-tcp-aot.yml
+      - tests/general_projects/fastapi_tcp/**
+      - tests/fixtures/projects/fastapi-restful/**
+      - tests/cpython/ci_prepare_portable.py
+      - tests/cpython/onefile_support.py
+      - tests/cpython/support.py
+      - crates/**
+      - runtime/**
+      - Cargo.lock
+permissions:
+  contents: read
+
+jobs:
+  tcp:
+    name: FastAPI + Uvicorn TCP [linux-x64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      XDG_CACHE_HOME: ${{ runner.temp }}/isolated-cache
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定宿主 SDK 并安装 Linux 原生工具链
+        run: |
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+      - name: 准备 CPython 3.13.3 与固定 wheel
+        run: |
+          uv venv --managed-python --python 3.13.3 "$RUNNER_TEMP/web"
+          uv pip install --only-binary=:all: --python "$RUNNER_TEMP/web/bin/python" -r tests/general_projects/fastapi_tcp/requirements.txt
+      - name: 准备官方 PBS 缓存（凭据仅在此步）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          "$RUNNER_TEMP/web/bin/python"
+          -IBS -X utf8 tests/cpython/ci_prepare_portable.py --version 3.13.3 --build 20250529
+      - name: 构建内嵌运行时的发布 CLI
+        run: cargo build --locked --release -p ryupy-cli
+      - name: 搬迁目录与单文件，验证 TCP、持久化与正常退出
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: >-
+          "$RUNNER_TEMP/web/bin/python"
+          -IB -X utf8 tests/general_projects/fastapi_tcp/check.py
+          --python "$RUNNER_TEMP/web/bin/python" --ryupy target/release/ryupy
