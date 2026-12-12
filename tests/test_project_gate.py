@@ -4,6 +4,7 @@
 """
 
 import copy
+import hashlib
 import contextlib
 import io
 import json
@@ -179,11 +180,15 @@ class ProjectGateTests(unittest.TestCase):
             (store / "_dist").mkdir(parents=True)
             (root / "tests/projects").mkdir(parents=True)
             archive = store / "_dist/pkg.tar.gz"
-            with tarfile.open(archive, "w:gz") as tar:
-                member = tarfile.TarInfo("pkg-1/pkg.py")
-                member.size = 6
-                tar.addfile(member, io.BytesIO(b"x = 1\n"))
-            (root / "tests/projects/lock.tsv").write_text(f"pkg\t1\tpkg.tar.gz\tunused\thttps://example.invalid/pkg\n")
+            def write_archive(content):
+                with tarfile.open(archive, "w:gz") as tar:
+                    member = tarfile.TarInfo("pkg-1/pkg.py")
+                    member.size = len(content)
+                    tar.addfile(member, io.BytesIO(content))
+            write_archive(b"x = 1\n")
+            sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+            lock = root / "tests/projects/lock.tsv"
+            lock.write_text(f"pkg\t1\tpkg.tar.gz\t{sha}\thttps://example.invalid/pkg\n")
             source = store / "pkg-1/pkg-1/pkg.py"
             source.parent.mkdir(parents=True)
             source.write_bytes(b"x = 1\n")
@@ -198,8 +203,14 @@ class ProjectGateTests(unittest.TestCase):
             extra.write_bytes(b"extra")
             with self.assertRaises(GateError): audit_sources(root, store, projects)
             extra.unlink()
-            archive.write_bytes(b"not original")
-            with self.assertRaises(GateError): audit_sources(root, store, projects)
+            write_archive(b"x = 2\n")
+            source.write_bytes(b"x = 2\n")
+            # 同时替换归档和展开文件，看起来彼此一致，但都不是上锁的发布包。
+            with self.assertRaisesRegex(GateError, "与 lock SHA-256 不一致"):
+                audit_sources(root, store, projects)
+            lock.write_text(lock.read_text().replace(sha, "unused"))
+            with self.assertRaisesRegex(GateError, "SHA-256 无效"):
+                audit_sources(root, store, projects)
 
     @unittest.skipUnless(os.name == "posix", "当前进程组监管只支持 POSIX")
     def test_runner_nonzero_signal_timeout_and_stream_limit(self):

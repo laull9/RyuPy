@@ -4,6 +4,8 @@
 不维护第二份项目清单；版本/入口/依赖继续由现有 manifest 解析器提供。
 """
 
+import hashlib
+import io
 import json
 import re
 from pathlib import Path, PurePosixPath
@@ -62,7 +64,7 @@ def load_inputs(root):
     return contract, rows
 
 
-def _archive_files(path):
+def _archive_files(path, content):
     """只接受安全的普通文件；不解包，也不信任解压目录里的自报清单。"""
     result = {}
 
@@ -73,7 +75,7 @@ def _archive_files(path):
         result[str(pure)] = stream.read()
 
     if path.suffix == ".zip":
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
             for member in archive.infolist():
                 if member.is_dir():
                     continue
@@ -82,7 +84,7 @@ def _archive_files(path):
                 with archive.open(member) as stream:
                     add(member.filename, stream)
     else:
-        with tarfile.open(path) as archive:
+        with tarfile.open(fileobj=io.BytesIO(content), mode="r:*") as archive:
             for member in archive:
                 if member.isdir():
                     continue
@@ -104,6 +106,8 @@ def audit_sources(root, store, rows):
         name, version, filename, sha, _url = line.split("\t")
         if (name, version) in lock:
             raise GateError("lock 含重复包")
+        if not re.fullmatch(r"[a-f0-9]{64}", sha):
+            raise GateError(f"lock 归档 SHA-256 无效：{name}=={version}")
         lock[name, version] = (filename, sha)
     packages = {(row["pypi"], row["version"]) for row in rows}
     for row in rows:
@@ -111,10 +115,15 @@ def audit_sources(root, store, rows):
             packages.update(tuple(dep.strip().split("==")) for dep in row["deps"].split(","))
     sources = {}
     for name, version in sorted(packages):
-        filename, _legacy_sha = lock[name, version]
+        filename, sha = lock[name, version]
         archive = store / "_dist" / filename
+        # 本处只哈希外部已上锁的发行归档；所有展开文件仍逐字节比对，不新增文件哈希。
+        # 哈希和归档解析使用同一份字节，不能校验完再打开另一个归档。
+        content = archive.read_bytes()
+        if hashlib.sha256(content).hexdigest() != sha:
+            raise GateError(f"源码归档与 lock SHA-256 不一致：{name}=={version}")
         try:
-            expected = _archive_files(archive)
+            expected = _archive_files(archive, content)
         except (tarfile.TarError, zipfile.BadZipFile) as error:
             raise GateError(f"源码归档格式无效：{filename}") from error
         directory = store / f"{name}-{version}"
@@ -126,7 +135,7 @@ def audit_sources(root, store, rows):
                 actual[path.relative_to(directory).as_posix()] = path.read_bytes()
         if actual != expected:
             raise GateError(f"源码与锁定归档不一致（缺失/增加/修改）：{name}=={version}")
-        sources[f"{name}=={version}"] = {"archive": file_state(archive), "files": {
+        sources[f"{name}=={version}"] = {"archive": file_state(archive), "archive_sha256": sha, "files": {
             path: file_state(directory / path) for path in actual}}
     return sources, source_dirs(rows, store)
 
