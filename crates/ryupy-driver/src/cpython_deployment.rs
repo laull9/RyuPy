@@ -4,6 +4,9 @@ use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::path::Path;
 
+#[path = "cpython_strip_debug.rs"]
+mod strip_debug;
+
 pub(super) fn stage(plan: &Plan, output: &Path) -> Result<()> {
     let resolved_output = output.canonicalize()?;
     ensure!(
@@ -92,6 +95,7 @@ pub(super) fn stage(plan: &Plan, output: &Path) -> Result<()> {
     );
     std::fs::copy(&plan.shim, output.join(native::shim_name()))?;
     let aliases = super::components::aliases(&plan.dependency_report, &site_packages, output)?;
+    let strip_report = strip_debug::apply(plan, &python)?;
     let architecture_convergence = native::relocate_with_components(output, &aliases)?;
     let mut files = Vec::new();
     list_files(&python, output, &mut files)?;
@@ -146,7 +150,7 @@ pub(super) fn stage(plan: &Plan, output: &Path) -> Result<()> {
     }
     std::fs::write(output.join(CONFIG), serde_json::to_vec_pretty(&config)?)?;
     let delegated_entry = entry_script.is_some();
-    let report = json!({
+    let mut report = json!({
         "schema": 1, "python_version": version_str, "rid": native::rid()?,
         "source": plan.source,
         "archive_url": archive_url, "distribution_source": provenance,
@@ -172,6 +176,9 @@ pub(super) fn stage(plan: &Plan, output: &Path) -> Result<()> {
         "certificate_policy": native::certificate_policy()?,
         "dependency_downloads_at_runtime": false,
     });
+    if let Some(evidence) = strip_report {
+        report["libpython_strip_debug"] = evidence;
+    }
     std::fs::write(output.join(REPORT), serde_json::to_vec_pretty(&report)?)?;
     Ok(())
 }

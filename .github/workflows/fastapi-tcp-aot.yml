@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   tcp:
-    name: FastAPI + Uvicorn TCP [${{ matrix.rid }}]
+    name: FastAPI + Uvicorn TCP [${{ matrix.rid }}${{ matrix.strip && ' / strip-debug' || '' }}]
     strategy:
       fail-fast: false
       matrix:
@@ -28,6 +28,11 @@ jobs:
             rid: linux-x64
             python: bin/python
             cli: target/release/ryupy
+          - os: ubuntu-24.04
+            rid: linux-x64
+            python: bin/python
+            cli: target/release/ryupy
+            strip: true
           - os: windows-2022
             rid: win-x64
             python: Scripts/python.exe
@@ -111,3 +116,4 @@ jobs:
           python -IB -X utf8 tests/general_projects/fastapi_tcp/check.py
           --python "${{ runner.temp }}/web/${{ matrix.python }}"
           --ryupy "${{ matrix.cli }}" --expected-rid "${{ matrix.rid }}"
+          ${{ matrix.strip && '--strip-debug' || '' }}

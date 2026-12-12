@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from oracle import ROOT, copy_project
 from run import invoke, relocate_product
-from support import environment, inspect_host_report, rid
+from support import environment, inspect_host_report, provider_data, rid
 
 sys.path.insert(0, str(ROOT / 'tests/aot'))
 from manifest_verify import image_header
@@ -238,6 +238,23 @@ def verify_products(products, work, env, expected):
     assert not failures, ('产物验证失败', failures)
 
 
+def verify_stripped(data, mode):
+    """必须来自本次真实发布报告；保留两种加载名，核对重定位后均比原件小。"""
+    config = json.loads((data / 'cpython-provider.json').read_text(encoding='utf-8'))
+    proof = config['libpython_strip_debug']
+    assert proof['phase'] == 'before_native_relocation' and proof['source_and_staged_copies_identical'], proof
+    assert proof['paths'] == ['python/lib/libpython3.13.so.1.0', 'python/lib/libpython3.13.so'], proof
+    before, after = proof['bytes_per_file_before'], proof['bytes_per_file_after']
+    actual = []
+    for name in proof['paths']:
+        path = data / name
+        assert path.is_file() and not path.is_symlink(), path
+        size = path.stat().st_size
+        assert 0 < after <= size < before, (before, after, size)
+        actual.append(size)
+    print(mode, 'libpython/别名：', before, '→', actual, '字节（重定位后）', flush=True)
+
+
 def main():
     if not __debug__:
         raise RuntimeError('验收禁止关闭断言')
@@ -245,6 +262,7 @@ def main():
     parser.add_argument('--python', type=Path, required=True)
     parser.add_argument('--ryupy', type=Path, help='未指定时只执行 CPython 对照')
     parser.add_argument('--mode', choices=['standalone', 'onefile'], action='append')
+    parser.add_argument('--strip-debug', action='store_true', help='Linux x64 构建时裁剪 PBS libpython 调试节')
     parser.add_argument('--expected-rid', choices=['linux-x64', 'osx-arm64', 'win-x64'])
     parser.add_argument('--profile', type=Path, help='Linux：原合同结束后另跑六轮独立负载，写入仓库外新 JSON')
     args = parser.parse_args()
@@ -262,8 +280,10 @@ def main():
             return copy_project(ROOT / 'tests/fixtures/projects/fastapi-restful',
                                 target, 'fastapi_tcp/server')
 
-    if (args.mode or args.expected_rid) and not args.ryupy:
-        parser.error('--mode 和 --expected-rid 需要 --ryupy')
+    if (args.mode or args.expected_rid or args.strip_debug) and not args.ryupy:
+        parser.error('--mode、--expected-rid、--strip-debug 需要 --ryupy')
+    if args.strip_debug and rid() != 'linux-x64':
+        parser.error('--strip-debug 仅支持 Linux x64')
     if args.expected_rid:
         assert rid() == args.expected_rid, (rid(), args.expected_rid)
         image_header(args.ryupy, args.expected_rid)
@@ -296,10 +316,15 @@ def main():
         for name in ('aiosqlite', 'greenlet', 'uvicorn', 'click', 'h11'):
             options.extend(['--cpython-dynamic-module', name])
         products = {}
+        build_env = dict(env, VIRTUAL_ENV=str(venv))
+        if args.strip_debug:
+            build_env['RYUPY_CPYTHON_STRIP_DEBUG'] = '1'
         for mode in args.mode or ('standalone', 'onefile'):
             output = work / ('build-' + mode)
             result = invoke([args.ryupy.absolute(), entry, '--mode', mode, '-o', output, *options],
-                            work, dict(env, VIRTUAL_ENV=str(venv)), timeout=900)
+                            work, build_env, timeout=900)
+            if args.strip_debug:
+                verify_stripped(provider_data(output, entry.stem, mode), mode)
             products[mode] = relocate_product(result.stderr, output, entry.stem, mode,
                                               work / ('搬迁 空格 ' + mode))
             if args.expected_rid:
