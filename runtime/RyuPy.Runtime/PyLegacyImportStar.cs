@@ -1,5 +1,6 @@
 // 受限源码叶子的 IMPORT_STAR：只使用原 Legacy 槽，拒绝非同一编译域、动态形状与初始化中的来源。
 using System;
+using System.Collections.Generic;
 namespace RyuPy.Runtime;
 
 public static partial class PyModules
@@ -15,8 +16,17 @@ public static partial class PyModules
             throw UnsupportedStar("relative package changed");
         PyModule source = Import(module);
         if (!LegacySource(source, module) || source.State != 2 || ReferenceEquals(source, target)
-            || ReadStar(source, "__path__", out _) || ReadStar(source, "__getattr__", out _))
+            || ReadStar(source, "__getattr__", out _))
             throw UnsupportedStar("expected a fully initialized plain source module");
+        if (source.Publications is { } log)
+        {
+            if (explicitNames || ReadStar(source, "__all__", out _) || !ReadStar(source, "__path__", out var path)
+                || source.Metadata?.SearchPathUnchanged(path) != true)
+                throw UnsupportedStar("package export protocol changed");
+            log.Publish(source, target, names);
+            return;
+        }
+        if (ReadStar(source, "__path__", out _)) throw UnsupportedStar("expected a fully initialized plain source module");
         bool hasAll = ReadStar(source, "__all__", out object? exports);
         if (explicitNames != hasAll) throw UnsupportedStar("__all__ presence changed");
         if (hasAll)
@@ -49,6 +59,57 @@ public static partial class PyModules
         }
         // 显式 __all__ 逐项活读后写真实槽。缺失属性原样抛出，先前的绑定不回滚。
         foreach (string name in names) target.SetAttr(name, source.GetAttr(name));
+    }
+
+    /// <summary>只返回实际初始化中的包对象，不二次 import，不保存值副本。</summary>
+    public static object OpenFacade(string owner)
+    {
+        if (!Cache.TryGetValue(owner, out var target) || target.State != 1 || !LegacySource(target, owner)
+            || Registry[owner].ResourceLocation?.IsPackage != true || PyProvider.Current is not null)
+            throw UnsupportedStar("expected a running legacy package");
+        if (ReadStar(target, "__package__", out var current) && (current is not string name || name != owner))
+            throw UnsupportedStar("package identity changed");
+        target.Publications ??= new FacadeLog();
+        return target;
+    }
+
+    internal sealed class FacadeLog
+    {
+        private readonly HashSet<string> seen = new(StringComparer.Ordinal);
+        private readonly List<string> order = [];
+
+        internal void Record(string key)
+        {
+            if (!key.StartsWith('_') && seen.Add(key)) order.Add(key);
+        }
+
+        internal void Publish(PyModule source, PyModule target, object[] names)
+        {
+            // 编译图只给出上界。未挂接的候选子模块既不求值也不覆盖目标旧值。
+            int tracked = 0;
+            foreach (string key in names)
+            {
+                if (seen.Contains(key)) tracked++;
+                else if (!Registry.ContainsKey(source.Name + "." + key) || ReadStar(source, key, out _))
+                    throw UnsupportedStar("untracked package export");
+            }
+            if (tracked != order.Count) throw UnsupportedStar("unknown package export");
+            foreach (var (key, value) in source.DynamicAttributes)
+            {
+                if (key.StartsWith('_')) continue;
+                if (value is not PyModule child || child.State != 2
+                    || !LegacySource(child, source.Name + "." + key) || !seen.Contains(key))
+                    throw UnsupportedStar("unverified package child");
+            }
+            var values = new object?[order.Count];
+            for (int i = 0; i < order.Count; i++)
+            {
+                if (!ReadStar(source, order[i], out values[i])) throw UnsupportedStar("missing package export");
+                if (values[i] is PyModule m && (m.State != 2 || !LegacySource(m, m.Name)))
+                    throw UnsupportedStar("unverified module export");
+            }
+            for (int i = 0; i < order.Count; i++) target.SetAttr(order[i], values[i]);
+        }
     }
 
     private static bool LegacySource(PyModule module, string name) =>

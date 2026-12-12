@@ -14,6 +14,7 @@ use ryupy_syntax::ast::{
 
 #[derive(Debug, Clone)]
 pub struct StarExports {
+    pub(crate) facade: bool,
     pub(crate) explicit: bool,
     pub(crate) names: Vec<String>,
 }
@@ -157,10 +158,75 @@ pub fn plan(parsed: &ParsedModule) -> Option<StarExports> {
         }
         names
     };
-    names
-        .iter()
-        .all(|n| allowed(n))
-        .then_some(StarExports { explicit, names })
+    names.iter().all(|n| allowed(n)).then_some(StarExports {
+        facade: false,
+        explicit,
+        names,
+    })
+}
+
+/// 一层纯导入包：只给目标预留候选槽，不用图顺序或语法顺序猜测子模块何时挂接。
+/// 不递归证明其他包，也不推测隐式叶子在重绑定后的插入顺序。
+pub fn facade(
+    parsed: &ParsedModule,
+    package: &str,
+    leaves: &Leaves,
+    users: &BTreeSet<String>,
+) -> Option<StarExports> {
+    let mut names = BTreeSet::new();
+    let mut imported = false;
+    for (index, stmt) in parsed.module.body.iter().enumerate() {
+        if index == 0
+            && matches!(stmt, ast::Stmt::Expr(e) if matches!(&*e.value,ast::Expr::StringLiteral(_)))
+        {
+            continue;
+        }
+        let ast::Stmt::ImportFrom(i) = stmt else {
+            return None;
+        };
+        let source = crate::imports::absolute_module(
+            i.module.as_ref().map(|n| n.as_str()),
+            i.level,
+            package,
+        )?;
+        if source == "__future__" {
+            return None;
+        }
+        imported = true;
+        for a in &i.names {
+            if a.name.as_str() == "*" {
+                let leaf = leaves.get(&source)?;
+                if !leaf.explicit {
+                    return None;
+                }
+                names.extend(leaf.names.iter().filter(|n| !n.starts_with('_')).cloned());
+            } else {
+                let key = a.asname.as_ref().unwrap_or(&a.name).as_str();
+                if matches!(key, "__all__" | "__path__" | "__getattr__") {
+                    return None;
+                }
+                if !key.starts_with('_') {
+                    names.insert(key.to_owned());
+                }
+            }
+        }
+    }
+    if !imported {
+        return None;
+    }
+    for module in users {
+        if let Some((parent, key)) = module.rsplit_once('.')
+            && parent == package
+            && !key.starts_with('_')
+        {
+            names.insert(key.to_owned());
+        }
+    }
+    names.iter().all(|n| allowed(n)).then(|| StarExports {
+        facade: true,
+        explicit: false,
+        names: names.into_iter().collect(),
+    })
 }
 
 pub(crate) fn register(
@@ -186,17 +252,26 @@ pub(crate) fn register(
             _ => {}
         }
     }
-    fixed.extend(
-        crate::imports::collect_imports(&parsed.module.body, package)
-            .into_iter()
-            .map(|r| r.bind),
-    );
+    let imports = crate::imports::collect_imports(&parsed.module.body, package);
     for (range, source) in edges(parsed, package) {
         let Some(plan) = leaves.get(&source) else {
             continue;
         };
         // 不可覆盖已经静态解析的函数、类、特例导入身份。其余写回与后续读取使用同一动态槽。
-        if plan.names.iter().any(|name| fixed.contains(name)) {
+        // 包前已有同源、同名 from 绑定也走动态槽；不把其它导入（尤其原生特例）解锁。
+        if plan.names.iter().any(|name| {
+            fixed.contains(name)
+                || imports.iter().any(|r| {
+                    &r.bind == name
+                        && !(plan.facade
+                            && r.module == source
+                            && globals.dataclass_markers.is_empty()
+                            && !globals
+                                .exception_imports
+                                .contains_key(&Name::from(name.as_str()))
+                            && r.name.as_ref() == Some(name))
+                })
+        }) {
             continue;
         }
         for n in &plan.names {
@@ -278,6 +353,41 @@ mod tests {
             assert!(plan(&parse(src)).is_none(), "{src}");
         }
     }
+    #[test]
+    fn facade_only_reserves_candidates_for_explicit_one_hop() {
+        let mut leaves = Leaves::new();
+        leaves.insert(
+            "p.leaf".into(),
+            plan(&parse("__all__=['z','_private','z']")).unwrap(),
+        );
+        leaves.insert("p.plain".into(), plan(&parse("public = 1")).unwrap());
+        let users = BTreeSet::from([
+            "p.leaf".into(),
+            "p.late".into(),
+            "p._hidden".into(),
+            "p.late.nested".into(),
+        ]);
+        let result = facade(
+            &parse("from .leaf import *\nfrom .leaf import z as alias"),
+            "p",
+            &leaves,
+            &users,
+        )
+        .unwrap();
+        assert_eq!(result.names, ["alias", "late", "leaf", "z"]);
+        leaves.insert("p.inner".into(), result);
+        for src in [
+            "from .plain import *",
+            "from .inner import *",
+            "from .leaf import __all__",
+            "from .leaf import z as len",
+            "from .leaf import *\nx=1",
+            "if True: from .leaf import *",
+        ] {
+            assert!(facade(&parse(src), "p", &leaves, &users).is_none(), "{src}");
+        }
+    }
+
     #[test]
     fn star_only_at_direct_module_sites() {
         let p = parse("from .leaf import *\nif True:\n from other import *\n");

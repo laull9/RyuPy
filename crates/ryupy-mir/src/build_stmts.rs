@@ -39,7 +39,12 @@ impl FunctionBuilder<'_> {
     }
 
     /// `from m import a, b as c`：逐个取属性，缺属性时运行时尝试导入子模块。
-    fn build_import_from(&mut self, module: &str, names: &[(String, Binding)]) {
+    fn build_import_from(
+        &mut self,
+        module: &str,
+        names: &[(String, Binding)],
+        facade: Option<Operand>,
+    ) {
         for (name, bind) in names {
             let temp = self.alloc_temp(MirType::Dynamic);
             self.push_stmt(Statement::Assign {
@@ -52,7 +57,18 @@ impl FunctionBuilder<'_> {
                     ],
                 },
             });
-            self.store_import_binding(*bind, Operand::Local(temp));
+            if let (Some(owner), Binding::ModuleVar(id)) = (&facade, bind) {
+                self.push_stmt(Statement::Eval(Rvalue::Call {
+                    callee: Callee::Runtime(RuntimeFn::SetAttr),
+                    args: vec![
+                        owner.clone(),
+                        Operand::Const(Constant::Str(self.hir.vars[*id].name.as_str().to_owned())),
+                        Operand::Local(temp),
+                    ],
+                }));
+            } else {
+                self.store_import_binding(*bind, Operand::Local(temp));
+            }
         }
     }
     /// 导入调用可在写入前抛错，不能把成功路径的标记传播到 except 路径。
@@ -127,6 +143,18 @@ impl FunctionBuilder<'_> {
                 relative,
                 names,
             } => {
+                // 在初始化任何依赖之前开启首次发布日志；依赖可先于当前语句向父包挂接。
+                let facade = self.hir.legacy_facade.then(|| {
+                    let temp = self.alloc_temp(MirType::Dynamic);
+                    self.push_stmt(Statement::Assign {
+                        dest: temp,
+                        value: Rvalue::Call {
+                            callee: Callee::Runtime(RuntimeFn::OpenFacade),
+                            args: vec![Operand::Const(Constant::Str(self.hir.info.name.clone()))],
+                        },
+                    });
+                    Operand::Local(temp)
+                });
                 if let Some(explicit) = star_explicit {
                     let package = if relative.is_some() {
                         self.hir.info.package.clone()
@@ -161,7 +189,7 @@ impl FunctionBuilder<'_> {
                     self.build_relative_import(*level, raw, &names);
                 } else {
                     self.guard_instance_import();
-                    self.build_import_from(&module, &names);
+                    self.build_import_from(&module, &names, facade);
                 }
             }
             StmtKind::Assign { target, value } => match target {

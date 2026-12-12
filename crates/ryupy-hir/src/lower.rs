@@ -495,6 +495,7 @@ pub fn lower_module_with_stars(
     }
 
     let mut module = Module {
+        legacy_facade: leaves.get(&info.name).is_some_and(|p| p.facade),
         protected_exports: crate::exception_imports::protected_names(
             &global_scope.exception_imports,
         ),

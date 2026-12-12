@@ -75,6 +75,8 @@ pub struct ModuleVar {
 
 #[derive(Debug)]
 pub struct Module {
+    /// 经认证的纯导入包：显式导入与子模块挂接共用模块 setter，保留首次发布顺序。
+    pub legacy_facade: bool,
     /// 被静态模块异常 handler 使用的稳定导入别名；外部重绑定明确拒绝。
     pub protected_exports: Vec<String>,
     pub file: FileId,

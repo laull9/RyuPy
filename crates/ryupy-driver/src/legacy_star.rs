@@ -4,7 +4,7 @@ use crate::{
     module_environments::ModuleEnvironmentPlan,
     modules::{SourceKind, SourceModule},
 };
-use ryupy_hir::legacy_star::{Leaves, edges, plan};
+use ryupy_hir::legacy_star::{Leaves, edges, facade, plan};
 use std::collections::BTreeSet;
 
 fn enabled(sess: &Session) -> bool {
@@ -74,13 +74,22 @@ pub(crate) fn plans(
         .filter(|s| users.contains(&s.name))
         .flat_map(|s| edges(&s.parsed, &s.package).map(|(_, name)| name))
         .collect();
-    let leaves = sources
+    let mut leaves: Leaves = sources
         .iter()
         .filter(|s| {
             wanted.contains(&s.name) && users.contains(&s.name) && s.kind == SourceKind::ModuleFile
         })
         .filter_map(|s| Some((s.name.clone(), plan(&s.parsed)?)))
         .collect();
+    for s in sources {
+        if packages.contains(s.name.as_str())
+            && users.contains(&s.name)
+            && wanted.contains(&s.name)
+            && let Some(plan) = facade(&s.parsed, &s.name, &leaves, &users)
+        {
+            leaves.insert(s.name.clone(), plan);
+        }
+    }
     Plans {
         users,
         leaves,

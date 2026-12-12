@@ -112,7 +112,14 @@ public sealed class PyModule
     }
 
     /// <summary>写模块属性：编译期槽位优先，未声明的名字进动态字典。</summary>
-    public void SetAttr(string name, object? value) => set(this, name, value);
+    public void SetAttr(string name, object? value)
+    {
+        set(this, name, value);
+        Publications?.Record(name);
+    }
+
+    // 仅由认证的纯导入包开启，失败重试创建新模块，不共享先前尝试的键顺序。
+    internal PyModules.FacadeLog? Publications { get; set; }
 
     /// <inheritdoc />
     public override string ToString() => $"<module '{Name}'>";
