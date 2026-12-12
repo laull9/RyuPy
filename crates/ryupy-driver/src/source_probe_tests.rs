@@ -116,12 +116,13 @@ fn source_probe_missing_dependency_propagates_through_cycles_and_nested_imports(
     );
     assert_eq!(report["modules"]["absent"]["status"], "dependency_missing");
     assert_eq!(report["modules"]["queue"]["status"], "catalog_unavailable");
-    assert_eq!(
-        report["modules"]["threading"]["status"],
-        "dependency_missing"
-    );
+    // threading.local registers the module without claiming the rest of threading.
+    let threading = &report["modules"]["threading"];
+    assert_eq!(threading["status"], "runtime_registered");
+    assert_eq!(threading["provider"], "csharp_runtime");
     assert_eq!(report["modules"]["heapq"]["status"], "dependency_missing");
     assert_eq!(report["static_closure_complete"], false);
+    assert_eq!(report["complete_stdlib"], false);
 }
 
 #[test]
