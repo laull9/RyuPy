@@ -9,16 +9,24 @@ namespace RyuPy.Runtime.Tests;
 public partial class PyTraceStateArtifactTests
 {
     [Fact]
-    public void ActualPeTreeBuilderProducersRejectMissingWrongReusedEscapedAndJumpedFresh()
+    public void ActualPeTreeBuilderProducersRejectMissingWrongReusedEscapedAndJumpedFresh() =>
+        AssertColdProducerMutations("PyXmlTreeBuilderErrors", TreeBuilderProducerFailure, C.TreeBuilderProducers, "treebuilder");
+
+    [Fact]
+    public void ActualPeBytesIOReadOneProducersRejectMissingWrongReusedEscapedAndJumpedFresh() =>
+        AssertColdProducerMutations("PyIOBinary", BytesIOReadOneProducerFailure, C.BytesIOReadOneProducers, "bytesio-read1");
+
+    private static void AssertColdProducerMutations(string owner, string prefix,
+        (string Name, string Type)[] producers, string artifact)
     {
-        string candidate = Candidate(); AssertCandidatePe(candidate, "candidate-pe-before-treebuilder-mutation.json");
+        string candidate = Candidate(); AssertCandidatePe(candidate, "candidate-pe-before-" + artifact + "-mutation.json");
         byte[] original = File.ReadAllBytes(candidate);
         using var stream = new MemoryStream(original, writable: false);
         using var pe = new PEReader(stream); var metadata = pe.GetMetadataReader(); var names = new Signatures();
         var evidence = new List<object>();
-        foreach (var (name, type) in C.TreeBuilderProducers)
+        foreach (var (name, type) in producers)
         {
-            string source = C.Method("PyXmlTreeBuilderErrors", name, type, false, "String");
+            string source = C.Method(owner, name, type, false, "String");
             var handle = metadata.MethodDefinitions.Single(h => C.Short(Resolve(metadata, h, names)) == source);
             var method = metadata.GetMethodDefinition(handle); var body = pe.GetMethodBody(method.RelativeVirtualAddress);
             var raw = DecodeTraceInstructions(body.GetILBytes()!, metadata, names);
@@ -31,9 +39,10 @@ public partial class PyTraceStateArtifactTests
             int header = (original[start] & 3) == 2 ? 1 : (BitConverter.ToUInt16(original, start) >> 12) * 4;
             int code = start + header, fresh = code + il[at].Offset, create = code + il[at - 1].Offset;
             // 不依赖MemberRef枚举：替代token取自另一个真实producer已解码的实际Fresh调用。
-            string donorName = name == "Type" ? "Name" : "Type";
+            var (donorName, donorType) = producers.First(producer => producer.Type != type);
+            string donorSource = C.Method(owner, donorName, donorType, false, "String");
             var donor = metadata.GetMethodDefinition(metadata.MethodDefinitions.Single(h =>
-                C.Short(Resolve(metadata, h, names)).StartsWith("PyXmlTreeBuilderErrors::" + donorName + "[", StringComparison.Ordinal)));
+                C.Short(Resolve(metadata, h, names)) == donorSource));
             var donorBody = pe.GetMethodBody(donor.RelativeVirtualAddress); byte[] donorIl = donorBody.GetILBytes()!;
             int donorOffset = DecodeTraceInstructions(donorIl, metadata, names).Single(i =>
                 i.Target?.Contains("::NativeFresh", StringComparison.Ordinal) == true).Offset;
@@ -62,13 +71,13 @@ public partial class PyTraceStateArtifactTests
                 try
                 {
                     File.WriteAllBytes(path, changed); var audit = ScanV1(path);
-                    Assert.Contains(audit.Violations, value => value.StartsWith(TreeBuilderProducerFailure + source, StringComparison.Ordinal));
+                    Assert.Contains(audit.Violations, value => value.StartsWith(prefix + source, StringComparison.Ordinal));
                     evidence.Add(new { source, mutation, instructions = raw, audit.Violations });
                 }
                 finally { File.Delete(path); }
             }
         }
-        Evidence("treebuilder-producer-mutations.json", evidence);
+        Evidence(artifact + "-producer-mutations.json", evidence);
     }
 
     [Fact]

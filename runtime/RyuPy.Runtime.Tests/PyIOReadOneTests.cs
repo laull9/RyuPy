@@ -12,10 +12,12 @@ public sealed class PyIOReadOneTests
     {
         public readonly List<int> Requests = new();
         public bool Fail;
+        public bool InvalidCount;
         public override int Read(byte[] buffer, int offset, int count)
         {
             Requests.Add(count);
             if (Fail) throw new IOException("would block");
+            if (InvalidCount) return count + 1;
             return base.Read(buffer, offset, Math.Min(count, 2));
         }
     }
@@ -86,4 +88,59 @@ public sealed class PyIOReadOneTests
         }
         finally { PyTraceback.PopTo(depth); PyErrors.LeaveHandler(previous); }
     }
+
+#if !TRACE_ADAPTER_TEST
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ArgumentAndAdapterFailuresGetOwnTraceWithoutReadingOnArgumentErrors(bool traceV1)
+    {
+        Assert.Null(PyTraceProduct.Active);
+        PyTraceback.Reset();
+        PyAtexit.Clear();
+        PySystem.Initialize("read-one-error.py", []);
+        if (traceV1) PyTraceProduct.Enter(1);
+        long depth = PyTraceback.PushFrame("read-one-error.py", "probe");
+        PyTraceback.SetLine(12);
+        var outer = new PyValueError("outer");
+        var previous = PyErrors.EnterHandler(outer);
+        try
+        {
+            using var raw = new Probe([2]) { InvalidCount = true };
+            var stream = new PyIOBinary(raw);
+            Check(Assert.Throws<PyTypeError>(() => Call(stream, "not an index")),
+                "argument should be integer or None, not 'str'");
+            Check(Assert.Throws<PyOverflowError>(() => Call(stream, System.Numerics.BigInteger.One << 63)),
+                "cannot fit 'int' into an index-sized integer");
+            Assert.Empty(raw.Requests);
+            Check(Assert.Throws<PyOSError>(() => Call(stream, 1L)), "invalid count from underlying binary read");
+            Assert.Equal(new[] { 1 }, raw.Requests);
+            Assert.Equal(0, raw.Position);
+            PyOps.CallValue(stream.GetAttr("close"), [], [], []);
+            Check(Assert.Throws<PyValueError>(() => Call(stream, 0L)), "I/O operation on closed file.");
+            Assert.Equal(new[] { 1 }, raw.Requests);
+            Assert.Null(outer.TraceProductBinding);
+            Assert.Same(outer, PyErrors.Current);
+        }
+        finally
+        {
+            PyErrors.LeaveHandler(previous);
+            PyTraceback.PopTo(depth);
+            if (traceV1) PyTraceProduct.Exit();
+        }
+
+        void Check(PyBaseException error, string message)
+        {
+            Assert.Equal(message, error.Message);
+            if (traceV1)
+            {
+                Assert.Same(PyTraceProduct.Active, error.TraceProductBinding?.Scope);
+                PyTraceProduct.Handle(error, depth);
+            }
+            else Assert.Null(error.TraceProductBinding);
+            Assert.Equal(new PyStackFrame("read-one-error.py", "probe", 12), Assert.Single(error.Frames));
+            Assert.Same(outer, error.Context);
+        }
+    }
+#endif
 }

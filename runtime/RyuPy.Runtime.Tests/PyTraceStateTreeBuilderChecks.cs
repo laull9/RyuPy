@@ -1,4 +1,4 @@
-// 六个TreeBuilder冷producer的实际IL连续性门；不实现通用owner/effect或全runtime数据流。
+// 两组逐项指定的冷 producer 的实际 IL 连续性门；不实现通用 owner/effect 或全 runtime 数据流。
 using System.Reflection;
 using System.Reflection.Emit;
 using C = RyuPy.Runtime.Tests.PyTraceStateV1ArtifactContract;
@@ -8,20 +8,22 @@ namespace RyuPy.Runtime.Tests;
 public partial class PyTraceStateArtifactTests
 {
     private const string TreeBuilderProducerFailure = "TreeBuilder producer结构：";
-    private static void CheckTreeBuilderProducers(TraceBody[] bodies, List<string> failures)
+    private const string BytesIOReadOneProducerFailure = "BytesIO.read1 producer结构：";
+    private static void CheckColdProducers(TraceBody[] bodies, List<string> failures,
+        string owner, string prefix, (string Name, string Type)[] producers)
     {
-        foreach (var (name, type) in C.TreeBuilderProducers)
+        foreach (var (name, type) in producers)
         {
-            string source = C.Method("PyXmlTreeBuilderErrors", name, type, false, "String");
+            string source = C.Method(owner, name, type, false, "String");
             void Need(bool condition, string reason)
             {
-                if (!condition) failures.Add(TreeBuilderProducerFailure + source + " | " + reason);
+                if (!condition) failures.Add(prefix + source + " | " + reason);
             }
             var matches = bodies.Where(b => b.Source == source).ToArray();
             Need(matches.Length == 1, "完整静态签名必须唯一存在");
             if (matches.Length != 1) continue;
             var body = matches[0]; var raw = body.Instructions; var il = raw.Where(i => i.Op != "nop").ToArray();
-            Need(body.Owner == "PyXmlTreeBuilderErrors" && (body.Attributes & (int)MethodAttributes.Static) != 0, "真实静态producer身份");
+            Need(body.Owner == owner && (body.Attributes & (int)MethodAttributes.Static) != 0, "真实静态producer身份");
             Need(body.Regions.Length == 0 && !raw.Any(i => i.Op == "switch"), "不得有EH或switch入口");
             string fresh = "PyTraceProduct::NativeFresh[16;1;1](!!0)->!!0<" + type + ">";
             string constructor = C.Method(type, ".ctor", "Void", true, "String");

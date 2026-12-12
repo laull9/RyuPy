@@ -102,6 +102,9 @@ internal sealed partial class PyTraceStateV1ArtifactContract
         ("Attribute", "PyAttributeError"), ("Name", "PyNameError")
     ];
 
+    internal static readonly (string Name, string Type)[] BytesIOReadOneProducers =
+    [("ReadTypeError", "PyTypeError"), ("ReadValueError", "PyValueError"), ("ReadOverflowError", "PyOverflowError")];
+
     private void ProjectionAndProducerRules()
     {
         string enabled = Call(P("get_Enabled", "Boolean")), suppress = Call(P("Suppress", "Void", "System.Exception"));
@@ -137,6 +140,8 @@ internal sealed partial class PyTraceStateV1ArtifactContract
         Rule(S("PyOps", "LoadDefaultBuiltin", "Object", "String"), [], FreshCall("PyNotImplementedError"), FreshCall("PyNameError"));
         foreach (var (name, type) in TreeBuilderProducers)
             Rule(S("PyXmlTreeBuilderErrors", name, type, "String"), [], enabled, FreshCall(type));
+        foreach (var (name, type) in BytesIOReadOneProducers)
+            Rule(S("PyIOBinary", name, type, "String"), [], enabled, FreshCall(type));
         Rule(S("PyIO", "Guard", "Object", "System.Func`1<Object>"), [], enabled, FreshCall("PyBaseException"));
         Rule(I("PyGenerator", "Next", "Object", "Object", "Boolean"), [], FreshCall("PyStopIteration"));
         // 批量状态仍为调用栈参数；只迁移这一准确私有签名，不保留旧重载或整类权限。
