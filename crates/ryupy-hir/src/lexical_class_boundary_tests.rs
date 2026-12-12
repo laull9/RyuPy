@@ -111,3 +111,36 @@ fn lexical_multiple_bases_keep_definition_owner_and_every_expression() {
         assert!(class.has_class_cell);
     }
 }
+
+#[test]
+fn generator_record_requires_local_non_suspending_annotation_only_body() {
+    let source = "def make(T):\n    yield 1\n    @decorate\n    class C:\n        x: ...\n        y: T\n    yield C\n";
+    assert!(diagnostics(source).is_empty());
+    for changed in [
+        source.replace("def make", "async def make"),
+        source.replace("yield 1", "global C\n    yield 1"),
+        source.replace("class C:", "class C(object):"),
+        source.replace("@decorate", "@decorate()"),
+        source.replace("@decorate", "@outer\n    @decorate"),
+        source.replace("@decorate\n    ", ""),
+        source.replace("x: ...", "x: int = 1"),
+        source.replace("x: ...", "x: f()"),
+        source.replace("x: ...", "x = 1"),
+        source.replace("x: ...", "def f(self): return __class__"),
+        source.replace("x: ...", "__slots__: ..."),
+        format!(
+            "def outer():\n    C = 1\n    {}",
+            source
+                .replace("yield 1", "nonlocal C\n    yield 1")
+                .trim_end()
+                .replace('\n', "\n    ")
+        ),
+    ] {
+        assert!(
+            diagnostics(&changed)
+                .iter()
+                .any(|d| d.code == Some("E0100")),
+            "{changed}"
+        );
+    }
+}

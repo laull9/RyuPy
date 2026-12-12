@@ -22,20 +22,50 @@ pub struct LoweredClass {
     pub annotations: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Owner {
+    Ordinary,
+    Generator,
+    Async,
+}
+
+// 同步生成器仅接受不可暂停的纯注解记录。装饰器仍在每次到达定义时动态求值；
+// 不根据名字认定 dataclass，也不在工厂构造时提前执行或缓存类。
+fn generator_record(class: &ast::StmtClassDef) -> bool {
+    class.arguments.is_none()
+        && class.type_params.is_none()
+        && matches!(class.decorator_list.as_slice(), [decorator] if matches!(decorator.expression, ast::Expr::Name(_)))
+        && !class.body.is_empty()
+        && class.body.iter().all(|statement| {
+            matches!(statement, ast::Stmt::AnnAssign(field)
+                if field.simple && field.value.is_none()
+                    && matches!(field.target.as_ref(), ast::Expr::Name(name) if !name.id.as_str().starts_with("__"))
+                    && matches!(field.annotation.as_ref(), ast::Expr::Name(_) | ast::Expr::EllipsisLiteral(_)))
+        })
+}
+
 impl crate::lower::StmtLowerCtx<'_> {
     pub(crate) fn lower_lexical_class(&mut self, class: &ast::StmtClassDef) -> Option<StmtId> {
-        if self.forbid_lexical_class {
+        let name = Name::from(class.name.as_str());
+        let target = self.resolve_binding(&name);
+        let accepted = match self.lexical_owner {
+            Owner::Ordinary => true,
+            Owner::Async => false,
+            Owner::Generator => {
+                matches!(target, Some(Binding::Local(_))) && generator_record(class)
+            }
+        };
+        if !accepted {
             self.diagnostics.push(
                 Diagnostic::error(
                     Span::new(self.file, class.range),
-                    "定义位置类暂不支持生成器或async定义者",
+                    "异步定义者不支持词法类；同步生成器仅支持本地单装饰器纯注解记录类",
                 )
                 .with_code("E0100"),
             );
             return None;
         }
-        let name = Name::from(class.name.as_str());
-        let target = self.resolve_binding(&name)?;
+        let target = target?;
         let mut expr = ExprLowerCtx {
             class_names: None,
             allow_yield: false,

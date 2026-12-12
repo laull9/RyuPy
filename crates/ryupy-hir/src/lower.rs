@@ -415,7 +415,7 @@ pub fn lower_module_with_stars(
         module_vars: &module_var_ids,
         vars: &mut vars,
         module_scope: true,
-        forbid_lexical_class: false,
+        lexical_owner: crate::lexical_class_lower::Owner::Ordinary,
         allow_local_delete: false,
         allow_cell_delete: false,
         direct_stmt_index: 0,
@@ -545,7 +545,7 @@ pub(crate) struct StmtLowerCtx<'a> {
     pub(crate) direct_stmt_index: usize,
     /// 是否位于模块顶层；函数导入仍在原语句位置执行。
     pub(crate) module_scope: bool,
-    pub(crate) forbid_lexical_class: bool,
+    pub(crate) lexical_owner: crate::lexical_class_lower::Owner,
     /// 删除普通动态槽不需要暴露 f_locals；生成器仍未准入。
     pub(crate) allow_local_delete: bool,
     /// 仅普通 Legacy 函数可以删除自己拥有的共享槽，不能删除自由变量。
