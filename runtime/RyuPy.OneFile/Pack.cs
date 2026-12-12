@@ -3,5 +3,10 @@ using System.IO;
 using System.IO.Compression;
 using var input = File.OpenRead("payload.raw");
 using var output = File.Create("payload.br");
-using var compressor = new BrotliStream(output, CompressionLevel.Optimal);
+using var compressor = args switch
+{
+    [] => new BrotliStream(output, CompressionLevel.Optimal),
+    ["balanced"] => new BrotliStream(output, new BrotliCompressionOptions { Quality = 6 }),
+    _ => throw new System.ArgumentException("不支持的单文件压缩档位")
+};
 input.CopyTo(compressor);

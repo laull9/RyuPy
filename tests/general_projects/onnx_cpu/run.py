@@ -57,11 +57,14 @@ if sys.platform == 'win32':
     ORACLE += windows_images.PROBE
 
 
-def build(cli, inputs, work, mode, env, *, compact=False, observe=None):
+def build(cli, inputs, work, mode, env, *, compact=False, observe=None, balanced=False):
     """默认拒绝可执行 .pth；仅加入经审计的一项排除，不能移除或修改原版 wheel 文件。"""
     output = work / ('build-' + mode)
     options = [] if mode == 'onefile' else ['--mode', mode]
     command = [cli, inputs / 'app.py', '--bundle-data', inputs / 'data.json', *options]
+    if balanced:
+        assert mode == 'onefile'
+        command.extend(['--onefile-compression', 'balanced'])
     if compact:
         command.append('--compact-provider-report')
     env = dict(env, VIRTUAL_ENV=str(inputs / 'venv'))
@@ -268,6 +271,7 @@ def main():
         raise SystemExit('验收依赖断言，禁止关闭断言')
     parser = argparse.ArgumentParser(description=__doc__)
     report = parser.add_mutually_exclusive_group()
+    report.add_argument('--balanced-report', type=Path, help='Linux 正式 CLI 默认与 balanced 配对')
     report.add_argument('--brotli-report', type=Path, help='Linux 同一真实归档的四种 Brotli 压缩对照')
     report.add_argument('--stage-report', type=Path, help='Linux 新进程 OneFile 分项诊断，输出至仓库外')
     report.add_argument('--pair-report', type=Path, help='完整双模式的同一 CLI 紧凑审计配对；输出仓库外统计')
@@ -282,8 +286,8 @@ def main():
     python = args.python.absolute()
     source = python.parent.parent
     assert (source / 'pyvenv.cfg').is_file()
-    if (args.pair_report or args.stage_report or args.brotli_report) and (args.oracle_only or args.mode):
-        parser.error('--pair-report / --stage-report / --brotli-report 要求 --ryupy 且不筛选模式')
+    if (args.pair_report or args.stage_report or args.brotli_report or args.balanced_report) and (args.oracle_only or args.mode):
+        parser.error('--pair-report / --stage-report / --brotli-report / --balanced-report 要求 --ryupy 且不筛选模式')
     env = {k: v for k, v in environment().items() if not k.startswith(('VIRTUAL_ENV', 'CONDA'))}
     env.update(OPENBLAS_NUM_THREADS='1', COLOREDLOGS_AUTO_INSTALL='1')
     with tempfile.TemporaryDirectory(prefix='ryupy-ort-') as directory:
@@ -308,6 +312,9 @@ def main():
         if sys.platform == 'win32':
             declaration['files'].extend(windows_images.prepare(inputs, env))
         (inputs / 'data.json').write_text(json.dumps(declaration), encoding='utf-8')
+        if args.balanced_report:
+            from onnx_cpu.balanced import run
+            return run(sys.modules[__name__], args, inputs, work, env, oracle, command)
         if args.brotli_report:
             from onnx_cpu.brotli.trace import run
             return run(sys.modules[__name__], args, inputs, work, env, oracle, command)

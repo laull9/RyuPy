@@ -35,6 +35,18 @@ macOS/Linux一键安装命令。原生构建机还需Python环境、平台C工�
 Zstandard的tar或zstd；运行生成的AOT应用无需安装.NET、Python或构建工具。
 托管运行需要.NET Runtime 10及以上，生成配置允许向上使用已安装的正式主版本。CLI的帮助、版本和许可查询无需.NET或Python。
 
+### 可选的单文件压缩档位
+
+仅 Linux glibc x64：`ryupy main.py --onefile-compression balanced`（旧入口：
+`ryupy build main.py --onefile --onefile-compression balanced`）。该档位用 Brotli
+质量 6 增加打包时间，目标是缩小交付文件。省略选项仍为 `CompressionLevel.Optimal`。
+两者使用相同的归档、解包校验和临时目录策略，不缓存解包结果。
+
+[一次同载荷 ONNX CPU 对照](https://github.com/laull9/RyuPy/actions/runs/49022229568)
+中，单文件约从 99.52 MB 减至 88.37 MB，单次压缩约从 2.98 秒增至 9.40 秒
+（不是整个构建时间）。热缓存新进程到首次推理的中位数约从 1.216 秒降至 1.168 秒。
+这是特定样本的压缩实验，不代表其他项目也会更小或更快，不影响推理算法。
+
 ## 当前验收
 
 2026-11-16：显式整模块/入口委派、编译类继承 CPython 类型、Tk 资源与发布旁件处理已接入。

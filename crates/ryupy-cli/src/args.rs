@@ -21,6 +21,9 @@ pub(super) struct Cli {
     /// 自动 provider 构建时仅压紧审计报告 JSON 排版，保留完整目录和全部字段
     #[arg(long, global = true, conflicts_with = "native")]
     pub(super) compact_provider_report: bool,
+    /// 仅 Linux glibc x64 单文件：balanced 用更长打包时间换取更小体积（Brotli 6）
+    #[arg(long, global = true, value_parser = ["balanced"])]
+    onefile_compression: Option<String>,
     /// 显式原生组件来源、许可证与ABI清单（需CPython provider）
     #[arg(long, global = true, conflicts_with = "native")]
     pub(super) cpython_native_components: Option<PathBuf>,
@@ -146,6 +149,14 @@ pub(super) enum Mode {
 }
 
 impl Cli {
+    pub(super) fn compression(&self) -> ryupy_driver::onefile::Compression {
+        if self.onefile_compression.is_some() {
+            ryupy_driver::onefile::Compression::Balanced
+        } else {
+            ryupy_driver::onefile::Compression::Optimal
+        }
+    }
+
     /// 新入口以交付应用为默认；旧子命令继续使用原执行域和输出约定。
     pub(super) fn take_command(&mut self) -> Result<Command> {
         self.take_checked_command(std::env::args_os().skip(1))
@@ -155,7 +166,32 @@ impl Cli {
         &mut self,
         argv: impl IntoIterator<Item = std::ffi::OsString>,
     ) -> Result<Command> {
+        let legacy = self.command.is_some();
         let command = self.resolve_command()?;
+        let argv: Vec<_> = argv.into_iter().collect();
+        if self.onefile_compression.is_some() {
+            let count = argv
+                .iter()
+                .take_while(|arg| *arg != "--")
+                .filter(|arg| {
+                    *arg == "--onefile-compression"
+                        || arg.to_string_lossy().starts_with("--onefile-compression=")
+                })
+                .count();
+            let app = &self.application;
+            anyhow::ensure!(
+                count == 1
+                    && matches!(&command, Command::Build { onefile: true, .. })
+                    && (!legacy
+                        || (app.mode.is_none()
+                            && !app.standalone
+                            && !app.onefile
+                            && app.app_name.is_none()
+                            && app.input.is_none())),
+                "--onefile-compression 仅限单文件发布，禁止重复或混用发布形态"
+            );
+            self.compression().validate()?;
+        }
         // subcommand_negates_reqs 会跳过子命令前全局参数的 requires；只看最终解析结果。
         if self.native_locales.is_some() {
             let declarations = argv

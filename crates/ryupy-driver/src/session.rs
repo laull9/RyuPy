@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 /// 一次编译会话。诊断累积在这里，由调用方（CLI / 测试）决定如何打印。
 #[derive(Default)]
 pub struct Session {
+    /// 只作用于外层单文件封装；不改变内层发布或其来源清单。
+    pub onefile_compression: crate::onefile::Compression,
     /// 单文件的私有解包载荷保留旧布局；其它应用交付统一canonical internal。
     #[doc(hidden)]
     pub legacy_onefile_layout: bool,

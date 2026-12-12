@@ -148,3 +148,18 @@ fn onefile_native_process() -> Result<()> {
     }
     result.with_context(|| format!("NativeAOT onefile 验收现场 {}", root.display()))
 }
+
+#[test]
+fn onefile_compression_default_does_not_pass_pack_arguments() {
+    assert_eq!(Compression::default(), Compression::Optimal);
+    assert!(Compression::Optimal.pack_args().is_empty());
+    assert_eq!(Compression::Balanced.pack_args(), &["--", "balanced"]);
+    assert_eq!(
+        Compression::Balanced.validate().is_ok(),
+        cfg!(all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))
+    );
+}

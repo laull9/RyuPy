@@ -252,3 +252,70 @@ fn compact_provider_report_requires_one_automatic_build() {
     let default = Cli::try_parse_from(["ryupy", "main.py"]).unwrap();
     assert!(!default.compact_provider_report);
 }
+
+#[test]
+fn onefile_compression_is_explicit_and_checked_after_resolution() {
+    use ryupy_driver::onefile::Compression;
+    let flag = "--onefile-compression";
+    let value = "balanced";
+    let parsed = |args: &[&str]| {
+        let mut cli =
+            Cli::try_parse_from(["ryupy"].into_iter().chain(args.iter().copied())).ok()?;
+        cli.take_checked_command(args.iter().map(std::ffi::OsString::from))
+            .ok()?;
+        Some(cli.compression())
+    };
+    assert_eq!(parsed(&["main.py"]), Some(Compression::Optimal));
+    assert_eq!(
+        parsed(&["build", "main.py", "--onefile"]),
+        Some(Compression::Optimal)
+    );
+    for args in [
+        vec!["main.py", flag, value],
+        vec![flag, value, "--native", "main.py", "--mode", "onefile"],
+        vec![
+            "main.py",
+            "--onefile",
+            "--onefile-compression=balanced",
+            "--compact-provider-report",
+        ],
+        vec![flag, value, "build", "main.py", "--onefile"],
+        vec!["build", "main.py", "--onefile", "--aot", flag, value],
+    ] {
+        assert_eq!(
+            parsed(&args),
+            cfg!(all(
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))
+            .then_some(Compression::Balanced),
+            "{args:?}"
+        );
+    }
+    for args in [
+        vec!["main.py", flag, "fast"],
+        vec!["main.py", flag, "6"],
+        vec!["main.py", flag],
+        vec!["main.py", flag, value, "--standalone"],
+        vec!["main.py", flag, value, "--mode", "app"],
+        vec!["main.py", flag, value, "--mode", "jit"],
+        vec!["main.py", flag, value, "--mode", "standalone"],
+        vec![flag, value, "run", "main.py"],
+        vec!["dump", "main.py", flag, value],
+        vec!["probe", "main.py", flag, value],
+        vec!["build", "main.py", flag, value],
+        vec!["build", "main.py", "--aot", flag, value],
+        vec!["--standalone", "build", "main.py", "--onefile", flag, value],
+        vec![
+            flag,
+            value,
+            "build",
+            "main.py",
+            "--onefile",
+            "--onefile-compression=balanced",
+        ],
+    ] {
+        assert_eq!(parsed(&args), None, "{args:?}");
+    }
+}

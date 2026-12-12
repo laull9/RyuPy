@@ -42,6 +42,7 @@ pub fn build_onefile(
     resources: Option<&Path>,
     binding: Option<&Path>,
 ) -> Result<Artifacts> {
+    sess.onefile_compression.validate()?;
     let mut opts = opts.clone();
     opts.aot = true;
     crate::aot::validate_before_build(&opts.input, true)?;
@@ -84,7 +85,12 @@ pub fn build_onefile(
         let dist = native.parent().context("standalone 没有发布目录")?;
         let candidate = attempt.join("candidate");
         std::fs::create_dir(&candidate)?;
-        let executable = crate::onefile::package(dist, native, &candidate.join(&owner.name))?;
+        let executable = crate::onefile::package_with_compression(
+            dist,
+            native,
+            &candidate.join(&owner.name),
+            sess.onefile_compression,
+        )?;
         let ready = file_state(&executable)?;
         // 构建期间旧输出可能被外部修改，提交前再次核对，避免接管用户文件。
         verify_target(&target, &owner)?;

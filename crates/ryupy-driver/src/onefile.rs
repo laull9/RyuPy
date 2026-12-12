@@ -6,9 +6,49 @@ use std::process::Command;
 #[path = "onefile_archive.rs"]
 mod archive;
 
+/// 仅构建期选择 Brotli 档位；解包格式和启动器不变。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Compression {
+    #[default]
+    Optimal,
+    Balanced,
+}
+
+impl Compression {
+    pub fn validate(self) -> Result<()> {
+        ensure!(
+            self == Self::Optimal
+                || cfg!(all(
+                    target_os = "linux",
+                    target_arch = "x86_64",
+                    target_env = "gnu"
+                )),
+            "--onefile-compression balanced 目前仅支持 Linux glibc x64"
+        );
+        Ok(())
+    }
+
+    fn pack_args(self) -> &'static [&'static str] {
+        match self {
+            Self::Optimal => &[],
+            Self::Balanced => &["--", "balanced"],
+        }
+    }
+}
+
 /// 输出必须尚不存在且位于载荷树外；调用方负责高层发布事务及命名。
 /// 原 dist 保持不动，整个树（含许可证、资源、原生扩展）进入唯一原生文件。
 pub fn package(dist_root: &Path, native_executable: &Path, output: &Path) -> Result<PathBuf> {
+    package_with_compression(dist_root, native_executable, output, Compression::Optimal)
+}
+
+pub(super) fn package_with_compression(
+    dist_root: &Path,
+    native_executable: &Path,
+    output: &Path,
+    compression: Compression,
+) -> Result<PathBuf> {
+    compression.validate()?;
     let dist = dist_root.canonicalize().context("onefile dist 不存在")?;
     let executable = native_executable
         .canonicalize()
@@ -26,7 +66,7 @@ pub fn package(dist_root: &Path, native_executable: &Path, output: &Path) -> Res
         "onefile 输出已经存在或不可访问"
     );
     let root = work_root()?;
-    let result = build(&dist, &executable, &output, &root);
+    let result = build(&dist, &executable, &output, &root, compression);
     match result {
         Ok(path) => {
             std::fs::remove_dir_all(&root).context("onefile 已发布但工作目录清理失败")?;
@@ -68,7 +108,13 @@ fn work_root() -> Result<PathBuf> {
     bail!("无法创建 onefile 独占工作目录")
 }
 
-fn build(dist: &Path, executable: &Path, output: &Path, root: &Path) -> Result<PathBuf> {
+fn build(
+    dist: &Path,
+    executable: &Path,
+    output: &Path,
+    root: &Path,
+    compression: Compression,
+) -> Result<PathBuf> {
     let rid = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => "osx-arm64",
         ("linux", "x86_64") if cfg!(target_env = "gnu") => "linux-x64",
@@ -100,10 +146,11 @@ fn build(dist: &Path, executable: &Path, output: &Path, root: &Path) -> Result<P
         root.join("Launcher.csproj"),
         include_str!("../../../runtime/RyuPy.OneFile/Launcher.csproj"),
     )?;
-    sdk(
+    sdk_with_args(
         root,
         "pack",
         &["run", "--project", "Pack.csproj", "-c", "Release"],
+        compression.pack_args(),
     )?;
     std::fs::remove_file(root.join("payload.raw"))?;
     sdk(
@@ -152,6 +199,10 @@ fn build(dist: &Path, executable: &Path, output: &Path, root: &Path) -> Result<P
 }
 
 fn sdk(root: &Path, stage: &str, args: &[&str]) -> Result<()> {
+    sdk_with_args(root, stage, args, &[])
+}
+
+fn sdk_with_args(root: &Path, stage: &str, args: &[&str], trailing: &[&str]) -> Result<()> {
     let output = Command::new(crate::dotnet::dotnet_exe())
         .args(args)
         // 必须在 Common.props 导入前设定，避免项目内修改触发 MSB3539。
@@ -160,6 +211,7 @@ fn sdk(root: &Path, stage: &str, args: &[&str]) -> Result<()> {
             "-p:ImportDirectoryBuildProps=false",
             "-p:ImportDirectoryBuildTargets=false",
         ])
+        .args(trailing)
         .current_dir(root)
         .output()
         .context("无法启动 onefile .NET SDK")?;
