@@ -44,6 +44,17 @@ pub fn lower_module_with_native_exceptions(
     source: &str,
     native_exceptions: &[&str],
 ) -> (Module, Vec<Diagnostic>) {
+    lower_module_with_stars(parsed, info, source, native_exceptions, &Default::default())
+}
+
+/// 只消费 driver 已经认证的本地 Legacy 叶子计划；单模块与实例入口仍保持显式诊断。
+pub fn lower_module_with_stars(
+    parsed: &ParsedModule,
+    info: &ModuleInfo,
+    source: &str,
+    native_exceptions: &[&str],
+    leaves: &crate::legacy_star::Leaves,
+) -> (Module, Vec<Diagnostic>) {
     if info.instance_globals {
         let diagnostics = if info.stock_thin_functions {
             crate::stock_thin::validate(parsed)
@@ -107,6 +118,14 @@ pub fn lower_module_with_native_exceptions(
     // 模块级变量与导入绑定（M2.7）：见 module_vars.rs。
     let (mut vars, mut module_var_ids) =
         crate::module_vars::collect_module_vars(parsed, info, &global_scope.deleted_names);
+    crate::legacy_star::register(
+        parsed,
+        &info.package,
+        leaves,
+        &mut global_scope,
+        &mut vars,
+        &mut module_var_ids,
+    );
     crate::module_deletions::validate_default_builtins(
         &vars,
         info.instance_globals,
@@ -508,6 +527,7 @@ pub fn lower_module_with_native_exceptions(
         }
     }
     crate::unresolved_globals::resolve(&mut module);
+    crate::legacy_star::validate_slots(&module, leaves, &mut diagnostics);
     (module, diagnostics)
 }
 pub(crate) struct StmtLowerCtx<'a> {

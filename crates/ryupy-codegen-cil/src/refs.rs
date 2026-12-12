@@ -343,7 +343,6 @@ pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs,
     let module_init_type: MethodType = BaseType::class(module_init_ref).into();
     let module_get_type: MethodType = BaseType::class(module_get_ref).into();
     let module_set_type: MethodType = BaseType::class(module_set_ref).into();
-
     // ── 模块系统（M2.7）──
     let py_modules_ref =
         res.push_type_reference(type_ref! { RyuPy.Runtime.PyModules in #ryupy_runtime });
@@ -560,6 +559,7 @@ pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs,
         py_function_get_env,
         import_module,
         import_attr,
+        import_star: res.push_method_reference(method_ref! { static void @py_modules_type::ImportStar(string, string, string, bool, object[]) }),
         module_register,
         module_metadata,
         module_register_source_located,

@@ -30,6 +30,7 @@ pub fn runtime_licenses() -> &'static str {
 mod dump;
 pub use dump::dump;
 mod default_aot;
+mod legacy_star;
 mod linked_compile;
 mod native_module_requirements;
 #[cfg(test)]
@@ -135,7 +136,10 @@ fn compile_module(
     sess: &mut Session,
     module: &modules::SourceModule,
     native_exceptions: &[&str],
-    plan: &module_environments::ModuleEnvironmentPlan,
+    (plan, leaves): (
+        &module_environments::ModuleEnvironmentPlan,
+        &ryupy_hir::legacy_star::Leaves,
+    ),
     trace: &stage_trace::StageTrace,
     trace_request: trace_product::Request,
     generic_defaults: bool,
@@ -152,11 +156,12 @@ fn compile_module(
         resolve_file_at_runtime: true,
     };
     trace.mark("begin", "hir", &module.name);
-    let (hir, diags) = ryupy_hir::lower_module_with_native_exceptions(
+    let (hir, diags) = ryupy_hir::lower_module_with_stars(
         &module.parsed,
         &info,
         &module.text,
         native_exceptions,
+        leaves,
     );
     sess.diagnostics.extend(diags);
     stop_if_errors(sess)?;

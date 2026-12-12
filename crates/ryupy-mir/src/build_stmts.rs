@@ -122,10 +122,34 @@ impl FunctionBuilder<'_> {
                 }
             }
             StmtKind::ImportFrom {
+                star_explicit,
                 module,
                 relative,
                 names,
             } => {
+                if let Some(explicit) = star_explicit {
+                    let package = if relative.is_some() {
+                        self.hir.info.package.clone()
+                    } else {
+                        String::new()
+                    };
+                    self.push_stmt(Statement::Eval(Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::ImportStar),
+                        args: vec![
+                            Operand::Const(Constant::Str(self.hir.info.name.clone())),
+                            Operand::Const(Constant::Str(module.clone())),
+                            Operand::Const(Constant::Str(package)),
+                            Operand::Const(Constant::Bool(*explicit)),
+                            Operand::Array(
+                                names
+                                    .iter()
+                                    .map(|(name, _)| Operand::Const(Constant::Str(name.clone())))
+                                    .collect(),
+                            ),
+                        ],
+                    }));
+                    return;
+                }
                 let module = module.clone();
                 let names = names.clone();
                 if self.hir.info.instance_capabilities.provider_namespace {

@@ -125,6 +125,7 @@ pub(crate) fn load_program_with_discovery(
         !sess.cpython_entry,
     )?;
     collect_requests(&entry_source.parsed, &entry_source.package, &mut queue);
+    crate::legacy_star::enqueue(sess, &entry_source, &mut queue);
     let entry_module = entry_source;
 
     while let Some(name) = queue.pop() {
@@ -181,6 +182,7 @@ pub(crate) fn load_program_with_discovery(
         let package = module_package(&name, &path);
         let source = read_module(sess, &path, &name, &package, kind)?;
         collect_requests(&source.parsed, &source.package, &mut queue);
+        crate::legacy_star::enqueue(sess, &source, &mut queue);
         modules.insert(name, source);
     }
 

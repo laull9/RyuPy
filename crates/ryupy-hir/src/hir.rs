@@ -339,8 +339,10 @@ pub enum StmtKind {
         bind: Binding,
         bind_root: bool,
     },
-    /// `from x import a, b as c`（M2.7）。星号导入明确拒绝，由 lower 报诊断。
+    /// 普通 from 导入或经来源和槽位认证的模块级星号导入。
     ImportFrom {
+        /// None 为普通导入；Some 指明运行时是否必须有显式 __all__。
+        star_explicit: Option<bool>,
         /// 实例执行保留原始相对信息，静态发现不决定运行期包。
         relative: Option<(u32, String)>,
         /// 绝对模块名。

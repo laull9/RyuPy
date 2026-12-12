@@ -113,6 +113,7 @@ pub(super) fn compile_linked_traced(
         .filter(|source| source.candidate)
         .map(|source| source.name.clone())
         .collect();
+    let stars = legacy_star::plans(sess, &sources, &plans);
     let mut mapping = vec![None; sources.len()];
     if let Some(provider) = sess.cpython_provider_state.plan.as_mut() {
         provider.delegation.compiled_sources.clear();
@@ -149,7 +150,7 @@ pub(super) fn compile_linked_traced(
                 sess,
                 &stub,
                 &native_exceptions,
-                &plan,
+                (&plan, &Default::default()),
                 trace,
                 trace_request,
                 sources.len() > 1,
@@ -160,7 +161,7 @@ pub(super) fn compile_linked_traced(
                     sess,
                     module,
                     &native_exceptions,
-                    &plan,
+                    (&plan, stars.for_module(&module.name)),
                     trace,
                     trace_request,
                     sources.len() > 1,

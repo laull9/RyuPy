@@ -171,6 +171,7 @@ pub struct RuntimeRefs {
     // ── 模块系统（M2.7）──
     pub import_module: MethodRefIndex,
     pub import_attr: MethodRefIndex,
+    pub import_star: MethodRefIndex,
     pub module_register: MethodRefIndex,
     pub module_metadata: MethodRefIndex,
     pub module_register_source_located: MethodRefIndex,

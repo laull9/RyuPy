@@ -123,6 +123,7 @@ fn dump_stmt(
         }
         StmtKind::ImportFrom {
             module: imported,
+            star_explicit,
             names,
             relative,
         } => {
@@ -130,6 +131,10 @@ fn dump_stmt(
                 .as_ref()
                 .map(|(level, name)| format!("{}{name}", ".".repeat(*level as usize)))
                 .unwrap_or_else(|| imported.clone());
+            if star_explicit.is_some() {
+                writeln!(out, "{pad}from {imported} import *").unwrap();
+                return;
+            }
             let items = names
                 .iter()
                 .map(|(name, bind)| {

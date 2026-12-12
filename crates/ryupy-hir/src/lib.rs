@@ -51,6 +51,7 @@ mod future_imports;
 mod generator_scan;
 mod hir;
 pub mod imports;
+pub mod legacy_star;
 mod lexical_class_lower;
 mod lexical_class_registry;
 mod lexical_private;
@@ -76,7 +77,7 @@ mod typed_dict;
 mod with;
 
 pub use hir::*;
-pub use lower::{lower_module, lower_module_with_native_exceptions};
+pub use lower::{lower_module, lower_module_with_native_exceptions, lower_module_with_stars};
 
 #[cfg(test)]
 mod lower_tests;
