@@ -28,7 +28,7 @@ venv 和构建目录后，在空 PATH、失效 PYTHONHOME/PYTHONPATH 和新工�
 shim、模块实际路径及轮子归属。目录产品再移走 `_duckdb`，须报该扩展缺失且不生成
 报表；单文件只搬可执行文件，核实独占临时解包树及退出清理。
 
-### Windows 已加载映像（待对应 Windows 运行结果确认）
+### Windows 已加载映像
 
 仅在 Windows 同时指定 `RYUPY_CPYTHON_REPORT` 和 `RYUPY_CPYTHON_WINDOWS_MODULES`
 （以分号分隔的映像文件名）时，报告在加载 CPython 前、进入应用前和解释器关闭前
