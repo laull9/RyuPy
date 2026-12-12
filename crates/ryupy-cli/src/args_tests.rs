@@ -319,3 +319,50 @@ fn onefile_compression_is_explicit_and_checked_after_resolution() {
         assert_eq!(parsed(&args), None, "{args:?}");
     }
 }
+
+#[test]
+fn detached_symbols_require_explicit_modern_linux_onefile() {
+    let accepts = |args: &[&str]| -> bool {
+        let Ok(mut cli) = Cli::try_parse_from(["ryupy"].into_iter().chain(args.iter().copied()))
+        else {
+            return false;
+        };
+        cli.take_checked_command(args.iter().map(std::ffi::OsString::from))
+            .is_ok()
+    };
+    let flag = "--onefile-symbols";
+    let value = "detached";
+    for bad in [
+        vec!["main.py", flag, value],
+        vec!["main.py", "--onefile", flag, "drop"],
+        vec!["main.py", "--onefile", flag, value, flag, value],
+        vec!["main.py", "--standalone", flag, value],
+        vec!["main.py", "--mode", "jit", flag, value],
+        vec!["main.py", "--mode", "app", flag, value],
+        vec![flag, value, "build", "main.py", "--onefile"],
+        vec!["build", "main.py", "--onefile", flag, value],
+        vec![flag, value, "run", "main.py"],
+    ] {
+        assert!(!accepts(&bad), "{bad:?}");
+    }
+    for good in [
+        vec!["main.py", "--mode", "onefile", flag, value],
+        vec![
+            "中 文.py",
+            "--onefile",
+            "--onefile-symbols=detached",
+            "--onefile-compression",
+            "balanced",
+        ],
+    ] {
+        assert_eq!(
+            accepts(&good),
+            cfg!(all(
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            )),
+            "{good:?}"
+        );
+    }
+}

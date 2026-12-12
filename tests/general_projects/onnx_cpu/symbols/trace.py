@@ -12,7 +12,7 @@ import time
 
 from ..brotli.pack import publish
 from ..prefetch.experiment import encode, measured, tools
-from ..report_pair import audit, CONFIG, first, orders, same, SEED, summarize
+from ..report_pair import audit, CONFIG, MANIFEST, first, orders, same, SEED, summarize
 from ..stages.pack import mirror, unique
 from .proof import detach, symbolize
 
@@ -87,9 +87,32 @@ def package(source, tree, folder, exe, original):
     return stats
 
 
+def check_kit(dist, reduced, export, proof, moved):
+    """生产 CLI 导出的套件必须与独立 ELF / SDK / 清单证据逐字相符。"""
+    release = dist.parent.parent / 'app.detached'
+    assert release.stat().st_mode & 0o777 == 0o700
+    kit = release / 'symbols'
+    assert sorted(p.name for p in kit.iterdir()) == [
+        'Program.cs', 'embedded.json', 'image', 'original.json', 'pair.json']
+    record = json.loads((kit / 'pair.json').read_bytes())
+    from .archive import inspect
+    inspected = inspect(release, 'app', record['elf'], record)
+    same(inspected['onefile'], moved)
+    assert record == dict(schema=2, sha256=record['sha256'], sdk=proof['sdk'], entry='app', detached=proof['removed'],
+                          elf={k: proof[k] for k in ('build_id', 'debuglink', 'crc32', 'symbol', 'address')})
+    assert sorted(p.name for p in (kit / 'image').iterdir()) == sorted(['app', proof['debuglink']])
+    for name in ('app', proof['debuglink']):
+        same(export / name, kit / 'image' / name)
+    same(kit / 'original.json', export / MANIFEST)
+    same(kit / 'embedded.json', reduced / MANIFEST)
+    same(kit / 'Program.cs', export / 'Program.cs')
+    return sum(p.stat().st_size for p in kit.rglob('*') if p.is_file())
+
+
 def run(api, args, inputs, work, env, oracle, cp):
     assert api.rid() == 'linux-x64' and 'RYUPY_STAGE_TRACE' not in env
-    dest = args.symbol_report.resolve()
+    production = bool(args.detached_report)
+    dest = (args.detached_report or args.symbol_report).resolve()
     assert not dest.is_relative_to(api.ROOT) and not dest.is_relative_to(work) and not dest.exists()
     cli = args.ryupy.resolve(strict=True)
     frozen = work / 'cli-control'
@@ -101,10 +124,13 @@ def run(api, args, inputs, work, env, oracle, cp):
                   clock='warm pages; fresh process; first session.run and exit; full CPU; max single-process KiB',
                   tools=tools(cli), builds={}, archive={})
     ref = work / 'D' / '搬迁 产品 standalone' / 'internal'
-    (work / 'B').mkdir()
-    exe = {'B': work / 'B' / '搬迁 产品 onefile' / 'app'}
+    primary, replay = ('B', 'A') if production else ('A', 'B')
+    if production:
+        report['arms'] = dict(A='q6 同构建完整树重封', B='CLI --onefile-symbols detached q6')
+    (work / replay).mkdir()
+    exe = {replay: work / replay / '搬迁 产品 onefile' / 'app'}
     export = work / 'private-symbols'
-    for arm, mode in [('D', 'standalone'), ('A', 'onefile')]:
+    for arm, mode in [('D', 'standalone'), (primary, 'onefile')]:
         root = work / arm
         root.mkdir()
 
@@ -118,19 +144,23 @@ def run(api, args, inputs, work, env, oracle, cp):
             proof = detach(dist, reduced, export)
             symbolize(export, reduced, proof)
             report['detached'] = proof
-            a = package(source, dist, work / 'mirror-A', moved, True)
-            b = package(source, reduced, work / 'mirror-B', exe['B'], False)
-            assert a['file_bytes'] == build['native_dist_bytes'] and a['outer_bytes'] == build['outer_file_bytes']
+            if production:
+                report['kit_bytes'] = check_kit(dist, reduced, export, proof, moved)
+            a = package(source, dist, work / 'mirror-A', exe['A'] if production else moved, not production)
+            b = package(source, reduced, work / 'mirror-B', moved if production else exe['B'], production)
+            assert a['file_bytes'] == build['native_dist_bytes']
+            assert (b if production else a)['outer_bytes'] == build['outer_file_bytes']
             assert a['files'] == b['files'] + 1
             assert a['file_bytes'] - b['file_bytes'] == (
                 proof['debug_bytes'] + proof['original_manifest'] - proof['reduced_manifest'])
-            api.image_header(exe['B'], api.rid())
+            api.image_header(exe[replay], api.rid())
             report['archive'].update(A=a, B=b)
             print('SDK identity and detached archive', proof, a, b, flush=True)
             shutil.rmtree(reduced)
 
         same(frozen, cli)
-        exe[arm] = api.build(cli, inputs, root, mode, env, observe=observe, balanced=mode == 'onefile')
+        exe[arm] = api.build(cli, inputs, root, mode, env, observe=observe, balanced=mode == 'onefile',
+                             detached=production and mode == 'onefile')
         same(frozen, cli)
     shutil.rmtree(inputs)
     config = json.loads((ref / CONFIG).read_bytes())
@@ -139,6 +169,10 @@ def run(api, args, inputs, work, env, oracle, cp):
     rows = []
     with api.readonly(exe['A'].parent), api.readonly(exe['B'].parent):
         report['watch'] = file_access(api, exe['A'], work / 'A', env, report['detached']['debuglink'], oracle)
+        if production:
+            from .debug_root import probe
+            report['gdb_file_only'] = probe(api, exe['B'], work / 'B', env, oracle, export, ref,
+                                            report['detached'])
         for i, order in enumerate(['AB', 'BA', *orders(SEED)]):
             row = {'order': order}
             for a in order:

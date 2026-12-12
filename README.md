@@ -35,6 +35,12 @@ macOS/Linux一键安装命令。原生构建机还需Python环境、平台C工�
 Zstandard的tar或zstd；运行生成的AOT应用无需安装.NET、Python或构建工具。
 托管运行需要.NET Runtime 10及以上，生成配置允许向上使用已安装的正式主版本。CLI的帮助、版本和许可查询无需.NET或Python。
 
+### Linux 单文件独立调试套件
+
+Linux glibc x64 可用 `ryupy app.py --onefile --onefile-symbols detached -o out`。
+仅分发 `out/app.detached/onefile/app`；同目录层级的 `symbols/` 需私下留存。
+已有目标不会被替换。见[符号恢复、限制与交付规则](docs/onefile-detached-symbols.md)。
+
 ### 可选的单文件压缩档位
 
 仅 Linux glibc x64：`ryupy main.py --onefile-compression balanced`（旧入口：

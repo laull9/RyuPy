@@ -24,6 +24,9 @@ pub(super) struct Cli {
     /// 仅 Linux glibc x64 单文件：balanced 用更长打包时间换取更小体积（Brotli 6）
     #[arg(long, global = true, value_parser = ["balanced"])]
     onefile_compression: Option<String>,
+    /// 仅 Linux glibc x64，须显式 --onefile。新建不可覆盖的 .detached 套件；仅分发 onefile/ 中的程序。
+    #[arg(long, value_parser = ["detached"])]
+    pub(super) onefile_symbols: Option<String>,
     /// 显式原生组件来源、许可证与ABI清单（需CPython provider）
     #[arg(long, global = true, conflicts_with = "native")]
     pub(super) cpython_native_components: Option<PathBuf>,
@@ -167,6 +170,22 @@ impl Cli {
         argv: impl IntoIterator<Item = std::ffi::OsString>,
     ) -> Result<Command> {
         let legacy = self.command.is_some();
+        if self.onefile_symbols.is_some() {
+            anyhow::ensure!(
+                !legacy
+                    && (self.application.onefile
+                        || matches!(self.application.mode, Some(Mode::Onefile))),
+                "--onefile-symbols detached 仅支持应用入口显式 --onefile 或 --mode onefile"
+            );
+            anyhow::ensure!(
+                cfg!(all(
+                    target_os = "linux",
+                    target_arch = "x86_64",
+                    target_env = "gnu"
+                )),
+                "--onefile-symbols detached 仅支持 Linux glibc x64"
+            );
+        }
         let command = self.resolve_command()?;
         let argv: Vec<_> = argv.into_iter().collect();
         if self.onefile_compression.is_some() {

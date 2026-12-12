@@ -42,6 +42,7 @@ fn main() -> ExitCode {
     };
     let mut sess = Session {
         onefile_compression: cli.compression(),
+        detached_onefile: cli.onefile_symbols.is_some(),
         native_locales: cli.native_locales,
         distribution_metadata: cli.distribution_metadata,
         cpython_provider: cli.cpython_provider,
@@ -170,6 +171,14 @@ fn run(command: Command, sess: &mut Session) -> Result<ExitCode> {
             )?;
             if let Some(exe) = artifacts.native_exe {
                 eprintln!("CIL 中间产物：{}", artifacts.dll.display());
+                if sess.detached_onefile
+                    && let Some(kit) = artifacts.manifest.as_ref().and_then(|p| p.parent())
+                {
+                    eprintln!(
+                        "私有调试套件（请单独保留，不随应用分发）：{}",
+                        kit.display()
+                    );
+                }
                 eprintln!("已生成 {}", exe.display());
             } else {
                 eprintln!("已生成 {}", artifacts.dll.display());

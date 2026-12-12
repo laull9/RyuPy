@@ -57,11 +57,14 @@ if sys.platform == 'win32':
     ORACLE += windows_images.PROBE
 
 
-def build(cli, inputs, work, mode, env, *, compact=False, observe=None, balanced=False):
+def build(cli, inputs, work, mode, env, *, compact=False, observe=None, balanced=False, detached=False):
     """默认拒绝可执行 .pth；仅加入经审计的一项排除，不能移除或修改原版 wheel 文件。"""
     output = work / ('build-' + mode)
     options = [] if mode == 'onefile' else ['--mode', mode]
     command = [cli, inputs / 'app.py', '--bundle-data', inputs / 'data.json', *options]
+    if detached:
+        assert mode == 'onefile' and observe and rid() == 'linux-x64'
+        command.extend(['--onefile', '--onefile-symbols', 'detached'])
     if balanced:
         assert mode == 'onefile'
         command.extend(['--onefile-compression', 'balanced'])
@@ -76,7 +79,11 @@ def build(cli, inputs, work, mode, env, *, compact=False, observe=None, balanced
     built = checked(execute([*command, '--exclude-site-hook', PIN, '-o', output], cwd=work,
                             env=env, timeout=1200), mode)
     build_ns = time.perf_counter_ns() - started
-    data = provider_data(output, 'app', mode)
+    inner = output
+    if detached:
+        inner, = output.glob('.ryupy-symbols-*.build')
+        assert inner.stat().st_mode & 0o777 == 0o700
+    data = provider_data(inner, 'app', mode)
     raw_report = (data / 'cpython-provider.json').read_bytes()
     report = json.loads(raw_report)
     if compact:
@@ -119,7 +126,12 @@ def build(cli, inputs, work, mode, env, *, compact=False, observe=None, balanced
         macos_images.audit_wheel(data / 'python' / SITE, owners)
     moved = work / ('搬迁 产品 ' + mode)
     if mode == 'onefile':
-        exe = audit_onefile_output(output, 'app')
+        if detached:
+            public = output / 'app.detached/onefile'
+            exe = public / 'app'
+            assert list(public.iterdir()) == [exe] and exe.is_file() and not exe.is_symlink()
+        else:
+            exe = audit_onefile_output(output, 'app')
         check_generated_entry(built.stderr, exe)
         moved.mkdir()
         shutil.copy2(exe, moved)
@@ -129,7 +141,7 @@ def build(cli, inputs, work, mode, env, *, compact=False, observe=None, balanced
         shutil.copytree(product.root, moved, symlinks=True)
     image_header(moved / exe.name, rid())
     if observe is not None:
-        observe(data, output / 'app.dist', moved / exe.name, report, stats, build_ns)
+        observe(data, inner / 'app.dist', moved / exe.name, report, stats, build_ns)
     shutil.rmtree(output)
     return moved / exe.name
 
@@ -275,6 +287,7 @@ def main():
     report.add_argument('--brotli-report', type=Path, help='Linux 同一真实归档的四种 Brotli 压缩对照')
     report.add_argument('--stage-report', type=Path, help='Linux 新进程 OneFile 分项诊断，输出至仓库外')
     report.add_argument('--stream-report', type=Path, help='Linux 私有流对照；不测应用启动')
+    report.add_argument('--detached-report', type=Path, help='Linux 独立符号套件生产入口对照')
     report.add_argument('--symbol-report', type=Path, help='Linux q6 私有 ELF 符号外置实验')
     report.add_argument('--prefetch-report', type=Path, help='Linux q6 临时外壳逐文件预读对照')
     report.add_argument('--header-report', type=Path, help='Linux 同载荷 OneFile 常宽节点头对照')
@@ -328,7 +341,7 @@ def main():
         if args.stream_report:
             from onnx_cpu.streams.experiment import run
             return run(sys.modules[__name__], args, inputs, work, env, oracle, command)
-        if args.symbol_report:
+        if args.symbol_report or args.detached_report:
             from onnx_cpu.symbols.trace import run
             return run(sys.modules[__name__], args, inputs, work, env, oracle, command)
         if args.prefetch_report:

@@ -1048,8 +1048,10 @@ name = "ryupy-driver"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "crc32fast",
  "fs2",
  "object",
+ "rustix",
  "ryupy-base",
  "ryupy-codegen-cil",
  "ryupy-hir",

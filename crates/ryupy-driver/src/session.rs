@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 pub struct Session {
     /// 只作用于外层单文件封装；不改变内层发布或其来源清单。
     pub onefile_compression: crate::onefile::Compression,
+    /// 显式独立套件；不改变默认单文件事务。
+    pub detached_onefile: bool,
     /// 单文件的私有解包载荷保留旧布局；其它应用交付统一canonical internal。
     #[doc(hidden)]
     pub legacy_onefile_layout: bool,

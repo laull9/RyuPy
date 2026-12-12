@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[path = "onefile_detached.rs"]
+pub(crate) mod detached;
 #[path = "aot_layout_files.rs"]
 mod files;
 static NEXT: AtomicU64 = AtomicU64::new(0);

@@ -43,6 +43,16 @@ pub fn build_onefile(
     binding: Option<&Path>,
 ) -> Result<Artifacts> {
     sess.onefile_compression.validate()?;
+    if sess.detached_onefile {
+        ensure!(
+            resources.is_none() && binding.is_none(),
+            "独立套件不接受旧入口资源或绑定"
+        );
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        return crate::aot_layout::detached::build(sess, opts);
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
+        anyhow::bail!("--onefile-symbols detached 仅支持 Linux glibc x64");
+    }
     let mut opts = opts.clone();
     opts.aot = true;
     crate::aot::validate_before_build(&opts.input, true)?;

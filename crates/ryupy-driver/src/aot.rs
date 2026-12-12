@@ -385,10 +385,7 @@ fn publish_owned(
         );
     }
     std::fs::write(&project_path, project_text)?;
-    std::fs::write(
-        source.join("Program.cs"),
-        "internal static class Program { private static int Main(string[] args) => global::RyuPy.Generated.Module.Main(args); }\n",
-    )?;
+    std::fs::write(source.join("Program.cs"), HOST_PROGRAM)?;
     let sdk_project = sdk_paths::sdk_path(&project_path)?;
     let sdk_publish = sdk_paths::sdk_path(&publish)?;
     let output = Command::new(crate::dotnet::dotnet_exe())
@@ -546,3 +543,6 @@ fn publish_owned(
 #[cfg(test)]
 #[path = "aot_tests.rs"]
 mod tests;
+
+/// NativeAOT 宿主入口，调试套件只接受此固定生成源码。
+pub(crate) const HOST_PROGRAM: &str = "internal static class Program { private static int Main(string[] args) => global::RyuPy.Generated.Module.Main(args); }\n";
