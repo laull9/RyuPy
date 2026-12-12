@@ -50,6 +50,7 @@ jobs:
           uv pip install --link-mode=copy --only-binary=:all: --python "$RUNNER_TEMP/gen/bin/python" -r "$lane/generator.txt"
           "$RUNNER_TEMP/gen/bin/python" -IB tests/cpython/dependencies/test_site_hook.py
           "$RUNNER_TEMP/gen/bin/python" -IB tests/cpython/dependencies/test_manual_pages.py
+          "$RUNNER_TEMP/gen/bin/python" -IB tests/general_projects/onnx_cpu/test_diagnostics.py
       - name: 准备官方 PBS 缓存
         env:
           GH_TOKEN: ${{ github.token }}

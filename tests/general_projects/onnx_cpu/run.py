@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / 'tests/aot'))
 from manifest_verify import image_header
 sys.path.insert(0, str(HERE.parent))
 from matplotlib_agg.run import readonly
+from onnx_cpu.diagnostics import inference_stderr
 
 VERSION = '3.11.14'
 SITE = Path('lib/python3.11/site-packages')
@@ -150,7 +151,10 @@ def inference(command, work, env, mode, source, oracle=None):
 
 def validate_inference(result, cwd, temp, command, work, mode, source, oracle):
     checked(result, mode)
-    assert not result.stderr, result.stderr
+    unexpected, saw_drm_warning = inference_stderr(result.stderr, sys.platform)
+    assert not unexpected, result.stderr
+    if saw_drm_warning and source != 'first':
+        print(mode, source, '已观测到固定硬件探测警告；仍须通过 CPU 与来源合同', flush=True)
     model, providers, scores, images = json.loads(result.stdout)
     assert providers == ['CPUExecutionProvider'] and len(scores) == 3
     # 三组分别改变 features 与 lengths，解析值及同次 oracle 逐一比较，不接受常量输出。
