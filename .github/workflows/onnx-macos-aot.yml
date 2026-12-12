@@ -1,0 +1,70 @@
+# 无模型仓库、凭据或 GPU：固定 CPU wheel 与独立生成的双输入图。
+name: ONNX macOS arm64 NativeAOT
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/onnx-macos-aot.yml
+      - tests/general_projects/onnx_cpu/**
+      - tests/cpython/dependencies/test_site_hook.py
+      - crates/ryupy-driver/src/cpython_dependencies.*
+      - crates/ryupy-driver/src/cpython_provider.rs
+      - crates/ryupy-cli/src/args.rs
+      - crates/ryupy-driver/src/cpython_macho*.rs
+      - tests/cpython/macho_audit.py
+permissions:
+  contents: read
+
+jobs:
+  inference:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 安装原版轮子与独立图生成环境
+        run: |
+          test "$(uname -m)" = arm64
+          command -v zstd || brew install zstd
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python 3.11.14 "$RUNNER_TEMP/ort"
+          uv venv --managed-python --python 3.11.14 "$RUNNER_TEMP/gen"
+          lane=tests/general_projects/onnx_cpu
+          uv pip install --link-mode=copy --only-binary=:all: --python "$RUNNER_TEMP/ort/bin/python" -r "$lane/requirements.txt"
+          uv pip install --link-mode=copy --only-binary=:all: --python "$RUNNER_TEMP/gen/bin/python" -r "$lane/generator.txt"
+          "$RUNNER_TEMP/gen/bin/python" -IB tests/cpython/dependencies/test_site_hook.py
+          "$RUNNER_TEMP/gen/bin/python" -IB tests/cpython/dependencies/test_manual_pages.py
+          "$RUNNER_TEMP/gen/bin/python" -IB "$lane/test_macos_images.py"
+      - name: 独立 CPython 对照与原始 Mach-O 装载命令
+        run: |
+          "$RUNNER_TEMP/gen/bin/python" -IB tests/general_projects/onnx_cpu/run.py \
+            --python "$RUNNER_TEMP/ort/bin/python" --generator "$RUNNER_TEMP/gen/bin/python" --oracle-only
+      - name: 准备官方 PBS 缓存
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          "$RUNNER_TEMP/ort/bin/python" -IBS -X utf8 tests/cpython/ci_prepare_portable.py --version 3.11.14 --build 20260211
+      - name: 现代入口、目录和默认单文件搬迁推理
+        run: |
+          cargo test --locked --release -p ryupy-cli -- site_hook
+          cargo build --locked --release -p ryupy-cli
+          "$RUNNER_TEMP/gen/bin/python" -IB tests/general_projects/onnx_cpu/run.py \
+            --python "$RUNNER_TEMP/ort/bin/python" --generator "$RUNNER_TEMP/gen/bin/python" \
+            --ryupy target/release/ryupy

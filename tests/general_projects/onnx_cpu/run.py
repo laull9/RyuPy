@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Linux x64：真实 CPU ORT 双输入推理，模型、原生映像来源与缺件差分。"""
+"""Linux x64 与 macOS arm64：真实 CPU ORT 双输入推理，模型、原生映像来源与缺件差分。"""
 import argparse
 import json
 import math
@@ -30,6 +30,10 @@ PIN = '{name}=={version}:{file}:{sha256}'.format(**HOOK)
 PYBIND = 'onnxruntime.capi.onnxruntime_pybind11_state'
 EXTENSION = Path('onnxruntime/capi/onnxruntime_pybind11_state.cpython-311-x86_64-linux-gnu.so')
 SHARED = Path('onnxruntime/capi/libonnxruntime_providers_shared.so')
+if sys.platform == 'darwin':
+    sys.path.insert(0, str(HERE))
+    import macos_images
+    EXTENSION, SHARED = macos_images.EXTENSION, macos_images.SHARED
 PINS = dict(line.split('==') for line in (HERE / 'requirements.txt').read_text().splitlines())
 # -S 保证解释器不处理任何 site 钩子。直接加入待测原版轮子目录而不用 site.addsitedir。
 ORACLE = """
@@ -86,6 +90,8 @@ def build(cli, inputs, work, mode, env):
     for path in (EXTENSION, SHARED):
         assert path.as_posix() in owners['onnxruntime']['files']
         assert (data / 'python' / SITE / path).is_file()
+    if sys.platform == 'darwin':
+        macos_images.audit_wheel(data / 'python' / SITE, owners)
     moved = work / ('搬迁 产品 ' + mode)
     if mode == 'onefile':
         exe = audit_onefile_output(output, 'app')
@@ -154,7 +160,10 @@ def inference(command, work, env, mode, source, oracle=None):
         assert Path(host['module_paths'][PYBIND]).resolve() == site / EXTENSION
         assert 'coloredlogs' not in host['module_paths']
     assert Path(model) == root / MODEL and not model.isascii(), model
-    assert sorted(map(Path, images)) == sorted([site / EXTENSION, site / SHARED]), images
+    if sys.platform == 'darwin':
+        macos_images.verify(images, site, work, mode, source, None if mode == 'oracle' else host)
+    else:
+        assert sorted(map(Path, images)) == sorted([site / EXTENSION, site / SHARED]), images
     return scores
 
 
@@ -224,7 +233,7 @@ def main():
     choice.add_argument('--ryupy', type=Path)
     parser.add_argument('--mode', choices=['standalone', 'onefile'], action='append')
     args = parser.parse_args()
-    assert rid() == 'linux-x64'
+    assert rid() in ('linux-x64', 'osx-arm64')
     python = args.python.absolute()
     source = python.parent.parent
     assert (source / 'pyvenv.cfg').is_file()
@@ -242,6 +251,8 @@ def main():
         (inputs / 'data.json').write_text(json.dumps(declaration), encoding='utf-8')
         venv = inputs / 'venv'
         shutil.copytree(source, venv, symlinks=True)
+        if sys.platform == 'darwin':
+            macos_images.audit_wheel(venv / SITE)
         private = venv / python.relative_to(source)
         command = [private, '-IBS', '-c', ORACLE, VERSION, venv / SITE, json.dumps(PINS), inputs / 'app.py']
         oracle = verify(command, work, env, 'oracle')

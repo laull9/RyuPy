@@ -34,3 +34,20 @@ python3 -IB "$lane/run.py" --python "$root/ort/bin/python" --generator "$root/ge
   分发库都被加载。
 - 十列输入要求在推理时明确报告第 2 维为 10 而需 8。另在导入前握手，分别移走本次
   私有模型或原生扩展，要求缺件对应的失败；单文件修改的仅为该次解包树，核对退出清理。
+
+## macOS arm64 独立门
+
+使用同一组版本与命令，在 macOS 15 arm64、Xcode 命令行工具和 zstd 下执行。
+必须匹配官方 PBS 20260211；不需要自制动态库别名或 DYLD 搜索路径。先检查原始
+Mach-O 加载命令，再在每个产品中核对部署副本、轮子归属与实际进程来源。
+
+- 固定 ORT wheel 的 `onnxruntime_pybind11_state.so` 和 `libonnxruntime.1.23.2.dylib`
+  各自只有系统加载边，前者没有加载后者的直接边。两者必须随包，但不主动加载
+  版本库。打印实际映射状态，要求与本轮原版 CPython 一致。
+- 推理后通过 [dyld](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/dyld.3.html)
+  读取两份相同的已加载映像快照。须看到 ORT 扩展、NumPy 多维数组扩展、
+  对应 OpenBLAS 以及本臂 libpython，产品还要看到已报告的 shim。排除
+  `/usr/lib/`、`/System/Library/` 和产品独有的 shim 后，非系统 dylib 集必须相同。
+  这是采样证据，不能据此排除瞬时装卸，也不证明逐符号绑定或 GPU 执行。
+- 不改动 Linux 的 `/proc/self/maps` 来源合同。两平台都要求 CPUExecutionProvider、
+  同次三组数值、两个加载方式、十列错误、移走模型和原生扩展后的独立失败与单文件清理。
