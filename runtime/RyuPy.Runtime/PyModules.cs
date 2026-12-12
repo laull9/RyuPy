@@ -87,6 +87,8 @@ public sealed class PyModule
     {
         // 数据描述符先于字典及缺失钩子；外来来源保留真实对象协议。
         if (name == "__class__" && NativeClassDescriptor) return PyModuleIdentity.Root;
+        if (instanceGlobals && Metadata is null && ForeignObject is null
+            && PyModuleConstructor.TryAttribute(this, name, out var attr)) return attr;
         if (instanceGlobals) return get(name);
         if (DynamicAttributes.TryGetValue(name, out var dynamicValue))
         {
@@ -132,7 +134,7 @@ public sealed class PyModule
     internal PyModules.FacadeLog? Publications { get; set; }
 
     /// <inheritdoc />
-    public override string ToString() => $"<module '{Name}'>";
+    public override string ToString() => PyModuleConstructor.Display(this) ?? $"<module '{Name}'>";
 }
 
 /// <summary>

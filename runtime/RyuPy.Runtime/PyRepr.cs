@@ -133,7 +133,7 @@ public static partial class PyRepr
         PyDictView view => ReprView(view),
         PyClass cls => PyEnum.IsEnumClass(cls) ? PyEnum.ClassRepr(cls) : cls.ToString(),
         PyInstance instance => ReprInstance(instance),
-        PyModule module => $"<module '{module.Name}' from '{module.File}'>",
+        PyModule module => PyModuleConstructor.Display(module) ?? $"<module '{module.Name}' from '{module.File}'>",
         PyBoundMethod method => method.ToString(),
         PyProperty property => property.ToString(),
         PyStaticMethod staticMethod => staticMethod.ToString(),

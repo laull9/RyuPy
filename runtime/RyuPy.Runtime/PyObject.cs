@@ -144,6 +144,8 @@ public static partial class PyObject
             case PySlice:
                 PySliceMembers.RejectMutation(name, value, deleting: false);
                 return;
+            case PyType type when ReferenceEquals(type, PyModuleIdentity.Root):
+                throw PyModuleConstructor.Error($"cannot set '{name}' attribute of immutable type 'module'");
             case PyType type when ReferenceEquals(type, PySlice.Type):
                 PySliceMembers.RejectTypeMutation(name, deleting: false);
                 return;
@@ -397,6 +399,9 @@ public static partial class PyObject
         PyBaseException exception => exception.PythonClass is not null
             ? exception.PythonClass.IsSubclassOf(cls)
             : string.Equals(exception.PyTypeName, cls.Name, StringComparison.Ordinal),
+        // 原生模块及驻留 module 根不属于任何普通用户类，禁止以后备 CLR 名称认领。
+        PyModule { NativeClassDescriptor: true } => false,
+        PyType type when ReferenceEquals(type, PyModuleIdentity.Root) => false,
         // dataclass 的实例是 codegen 生成的 CLR 类，没有 PyClass 链接，按类型名匹配。
         _ => value is not null
             && string.Equals(value.GetType().Name, cls.Name, StringComparison.Ordinal),

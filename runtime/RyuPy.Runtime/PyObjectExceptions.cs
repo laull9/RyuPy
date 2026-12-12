@@ -7,6 +7,7 @@ public static partial class PyObject
         ReferenceEquals(type, PyBaseObject.Type) ? PyBaseObject.TypeAttribute(name)
         : ReferenceEquals(type, PyType.Get("dict")) && PyDictDescriptors.IsAttribute(name) ? PyDictDescriptors.Unbound(name)
         : ReferenceEquals(type, PyType.Get("list")) && PyListDescriptors.IsAttribute(name) ? PyListDescriptors.Unbound(name)
+        : ReferenceEquals(type, PyModuleIdentity.Root) ? PyModuleConstructor.TypeAttribute(name)
         : ReferenceEquals(type, PySlice.Type) ? PySliceMembers.TypeAttribute(name)
         : PyBinaryTranslateDescriptors.Has(type, name) ? PyBinaryTranslateDescriptors.Unbound(type)
         : PyBinaryClassificationDescriptors.Has(type, name) ? PyBinaryClassificationDescriptors.Unbound(type, name)

@@ -84,6 +84,7 @@ public static partial class PyOps
             PyType type when IsBuiltinConstructor(type.Name) => PyOps.CallBuiltin(type.Name, args, names, values),
             PyType type when PyExceptionHierarchy.IsSubclass(type.Name, "Warning") =>
                 ConstructWarning(type.Name, args, names),
+            PyType type when ReferenceEquals(type, PyModuleIdentity.Root) => PyModuleConstructor.Create(args, names, values),
             PyType { Name: "ellipsis" } => PyEllipsis.Create(args, names),
             PyType { Name: "_TypedDictMeta" } => throw new PyNotImplementedError("direct TypedDict metaclass construction is not supported"),
             PyType { Name: "NotImplementedType" } => PyNotImplemented.Create(args, names),

@@ -10,6 +10,8 @@ public sealed partial class PyClass
     private string[]? _nativeSlots;
     private readonly Dictionary<string, PyInstanceSlotDescriptor> _nativeSlotDescriptors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PyClass> _fixedSlotOwners = new(StringComparer.Ordinal);
+    // 三参 type 的普通实例也要求真实可变 __dict__，但不伪造 __slots__ 声明。
+    internal bool MaterializeTypeDictionary { get; init; }
     internal bool HasSlotLayout { get; private set; }
     internal bool HasInstanceDictionary { get; private set; } = true;
 
@@ -79,7 +81,7 @@ public sealed partial class PyClass
             descriptor.SetName(pair.Key);
             cached = true;
         }
-        HasSlotLayout = own || inherited || cached;
+        HasSlotLayout = own || inherited || cached || MaterializeTypeDictionary;
         if (HasSlotLayout)
         {
             if (Attributes.ContainsKey("__dict__")) throw new PyNotImplementedError("slot class __dict__ override is not supported");
@@ -98,6 +100,8 @@ public sealed partial class PyClass
     private void GuardSlotClassMutation(string name)
     {
         // 不支持的后置钩子绝不能变成表面改绑成功、实例仍走旧协议的静默错误。
+        if (MaterializeTypeDictionary && UnsupportedDataclassHook(name))
+            throw new PyNotImplementedError("dynamic type protocol mutation is not supported");
         if ((DataclassSlotsReplacement || InheritsSlotDataclass) && UnsupportedDataclassHook(name))
             throw new PyNotImplementedError("slots dataclass protocol mutation is not supported");
         if (HasSlotLayout && name == "__dict__") throw new PyNotImplementedError("slot class __dict__ mutation is not supported");
