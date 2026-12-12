@@ -78,7 +78,6 @@ pub(crate) fn unsupported_builtin(name: &str) -> bool {
             | "FloatingPointError"
             | "ascii"
             | "bin"
-            | "hex"
             | "slice"
             | "Ellipsis"
             | "__doc__"
@@ -132,6 +131,27 @@ mod tests {
         }
         let (_, diagnostics) = lower("def locals():\n    return 1\nprint(locals())\n");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
+    #[test]
+    fn hex_resolves_to_an_ordinary_builtin_unless_shadowed() {
+        for (source, expected) in [
+            ("saved = hex\n", true),
+            (
+                "def show(value):\n    return hex(id(value))[-4:].upper()\n",
+                true,
+            ),
+            ("def local(hex):\n    return hex(1)\n", false),
+            ("hex = str\nprint(hex(2))\n", false),
+        ] {
+            let (module, diagnostics) = lower(source);
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+            let builtin = module.functions.iter().any(|(_, f)| {
+                f.body.exprs.iter().any(|(_, e)| {
+                    matches!(&e.kind, ExprKind::Builtin(crate::Builtin::Dynamic("hex")))
+                })
+            });
+            assert_eq!(builtin, expected, "{source}");
+        }
     }
     #[test]
     fn complex_type_is_a_value_without_stealing_shadowed_bindings_or_literals() {

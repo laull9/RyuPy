@@ -376,6 +376,7 @@ pub fn resolve_builtin(name: &str) -> Option<Builtin> {
         "ord" => Builtin::Dynamic("ord"),
         "chr" => Builtin::Dynamic("chr"),
         "oct" => Builtin::Dynamic("oct"),
+        "hex" => Builtin::Dynamic("hex"),
         "list" => Builtin::Dynamic("list"),
         "tuple" => Builtin::Dynamic("tuple"),
         "dict" => Builtin::Dynamic("dict"),

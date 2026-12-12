@@ -46,6 +46,8 @@ on:
       - runtime/RyuPy.Runtime/PyDataclassSlots.cs
       - tests/e2e/phase3/io_text_identity.py
       - tests/e2e/phase3/m3_1_named_module.py
+      - tests/e2e/phase3/aot_hex_integer_protocol.py
+      - runtime/RyuPy.Runtime/PyOctBuiltin.cs
       - runtime/RyuPy.Runtime/PyTextStreamIdentity.cs
       - tests/e2e/phase3/fixtures/named_*.py
       - tests/e2e/phase3/m3_owner_cell_nested.py

@@ -1,4 +1,4 @@
-// oct通用协议的冷错误现场、单次用户槽和异常身份；源码差分另覆盖大整数、警告、绑定和遮蔽。
+// oct / hex 通用协议的冷错误现场、单次用户槽和异常身份；源码差分另覆盖大整数、警告、绑定和遮蔽。
 using System;
 using RyuPy.Runtime;
 using Xunit;
@@ -76,5 +76,26 @@ public class PyOctBuiltinTests
             }
         }
         finally { PyErrors.LeaveHandler(previous); PyTraceback.PopTo(depth); }
+    }
+
+    [Theory]
+    [InlineData("oct", "-0o777")]
+    [InlineData("hex", "-0x1ff")]
+    public void PrefixedBuiltinsValidateBindingThenReadIndexOnce(string name, string expected)
+    {
+        int calls = 0;
+        var value = Index(() => { calls++; return -511L; });
+        Assert.Same(PyOps.BuiltinFunction(name), PyOps.LoadDefaultBuiltin(name));
+        Assert.Equal($"{name}() takes no keyword arguments",
+            Assert.Throws<PyTypeError>(() => PyOps.CallBuiltin(name, [value], ["x"], [1L])).Message);
+        Assert.Equal($"{name}() takes exactly one argument (2 given)",
+            Assert.Throws<PyTypeError>(() => PyOps.CallBuiltin(name, [value, value], [], [])).Message);
+        Assert.Equal(0, calls);
+        Assert.Equal(expected, PyOps.CallBuiltin(name, [value], [], []));
+        Assert.Equal(1, calls);
+        var error = new PyValueError("preserved");
+        value = Index(() => { calls++; throw error; });
+        Assert.Same(error, Assert.Throws<PyValueError>(() => PyOps.CallBuiltin(name, [value], [], [])));
+        Assert.Equal(2, calls);
     }
 }

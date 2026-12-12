@@ -33,7 +33,7 @@ public static partial class PyOps
         "divmod" => PyDivmodBuiltin.Invoke(args, kwNames),
         "ord" => WithKeywords(name, args, kwNames, () => UnicodeOrd(Single(name, args))),
         "chr" => WithKeywords(name, args, kwNames, () => UnicodeChr(Single(name, args))),
-        "oct" => PyOctBuiltin.Invoke(args, kwNames),
+        "oct" or "hex" => PyPrefixedIntegerBuiltin.Invoke(name, args, kwNames),
         "list" => BuiltinSequenceConstruct(args, kwNames, static items => new PyList(items)),
         "tuple" => BuiltinSequenceConstruct(args, kwNames, static items => new PyTuple(items)),
         "set" => BuiltinSequenceConstruct(args, kwNames, static items => new PySet(items)),

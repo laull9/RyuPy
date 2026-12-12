@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""oct与mapping-only字典**的真实纯CIL发布：同次CP、两独立mapping、暂停与删除输入搬迁。"""
+"""oct/hex与mapping-only字典**的真实纯CIL发布：同次CP、两独立mapping、暂停与删除输入搬迁。"""
 import argparse
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,7 +13,7 @@ from support import environment, standalone_layout, built_product, product_layou
 from stock_thin_compiler import Recorder, require_success, rid
 from onefile_support import audit_onefile_output
 
-CASES = ('aot_oct_integer_protocol', 'aot_oct_rebinding',
+CASES = ('aot_oct_integer_protocol', 'aot_oct_rebinding', 'aot_hex_integer_protocol',
          'aot_dict_unpack_mapping_order', 'aot_dict_unpack_protocol_pause')
 
 

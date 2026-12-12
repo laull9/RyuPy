@@ -1,15 +1,15 @@
-// oct的中性整数协议：精确整数快路，类型级__index__单次调用，复用二幂格式内核并保留警告/错误现场。
+// oct / hex 共用的整数协议：精确整数快路，类型级__index__单次调用，复用二幂格式内核并保留警告/错误现场。
 using System.Numerics;
 
 namespace RyuPy.Runtime;
 
-internal static class PyOctBuiltin
+internal static class PyPrefixedIntegerBuiltin
 {
-    internal static string Invoke(object?[] args, string[] names)
+    internal static string Invoke(string name, object?[] args, string[] names)
     {
-        if (names.Length != 0) throw Own(new PyTypeError("oct() takes no keyword arguments"));
+        if (names.Length != 0) throw Own(new PyTypeError($"{name}() takes no keyword arguments"));
         if (args.Length != 1)
-            throw Own(new PyTypeError($"oct() takes exactly one argument ({args.Length} given)"));
+            throw Own(new PyTypeError($"{name}() takes exactly one argument ({args.Length} given)"));
         object? integer = args[0];
         if (!PyInt.IsInt(integer))
         {
@@ -23,7 +23,13 @@ internal static class PyOctBuiltin
                 throw Own(new PyTypeError($"__index__ returned non-int (type {PyRepr.TypeName(integer)})"));
             if (integer is bool) PyWarnings.IndexReturnedStrictSubclass("bool");
         }
-        return PyBuiltinFormat.AlternateInteger(PyInt.ToBigInteger(integer!), 8, "0o");
+        BigInteger value = PyInt.ToBigInteger(integer!);
+        return name switch
+        {
+            "oct" => PyBuiltinFormat.AlternateInteger(value, 8, "0o"),
+            "hex" => PyBuiltinFormat.AlternateInteger(value, 16, "0x"),
+            _ => throw new System.ArgumentOutOfRangeException(nameof(name)),
+        };
     }
 
     private static T Own<T>(T error) where T : PyBaseException => (T)PyErrors.PrepareRaise(error);

@@ -92,5 +92,6 @@ if __name__ == "__main__":
                             ("dataclasses_slots", 35),
                             ("dataclasses_slots_import", 10),
                             ("io_text_identity", 21),
-                            ("m3_1_named_module", 6)):
+                            ("m3_1_named_module", 6),
+                            ("aot_hex_integer_protocol", 52)):
             check(cli, Path(temp) / case, case, lines)
