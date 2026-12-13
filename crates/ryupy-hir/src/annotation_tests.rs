@@ -77,9 +77,8 @@ fn parse_local(source: &str) -> ryupy_syntax::ParsedModule {
 #[test]
 fn ordinary_annotation_does_not_evaluate_or_constrain_a_local() {
     for prefix in ["", "from __future__ import annotations\n"] {
-        let source = format!(
-            "{prefix}def f(arg):\n    x: int = arg()\n    y: Missing()\n    return x, y\n"
-        );
+        let source =
+            format!("{prefix}def f(arg):\n    x: int = arg()\n    y: Missing()\n    return x, y\n");
         let parsed = parse_local(&source);
         let (module, diagnostics) = lower_module(&parsed, &ordinary_info(), &source);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -100,10 +99,12 @@ fn ordinary_annotation_does_not_evaluate_or_constrain_a_local() {
                 .count(),
             2
         );
-        assert!(!module.vars.iter().any(|(_, v)| matches!(
-            v.name.as_str(),
-            "Missing" | "__annotations__" | "x" | "y"
-        )));
+        assert!(
+            !module
+                .vars
+                .iter()
+                .any(|(_, v)| matches!(v.name.as_str(), "Missing" | "__annotations__" | "x" | "y"))
+        );
     }
 }
 

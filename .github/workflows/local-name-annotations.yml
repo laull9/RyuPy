@@ -75,6 +75,8 @@ jobs:
             --python "$RUNNER_TEMP/cp/bin/python" --older "$RUNNER_TEMP/older/bin/python" \
             --evidence "$E/runs" --ryupy "$CARGO_TARGET_DIR/debug/ryupy" 2>&1 | tee "$E/compare.log"
           git diff --exit-code HEAD
+      - name: Rust 格式检查
+        run: cargo fmt --all --check
       - name: HIR Clippy
         run: cargo clippy --locked -p ryupy-hir --lib --tests -- -D warnings
       - uses: actions/upload-artifact@v4
