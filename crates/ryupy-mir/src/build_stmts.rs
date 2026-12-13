@@ -469,9 +469,20 @@ impl FunctionBuilder<'_> {
                 // 裸 raise 取运行时「当前异常」；显式 raise 先准备（挂上下文 + 记栈帧）。
                 let value_op = match value {
                     Some(expr) => {
-                        let ty = self.expr_builder().ty_of(*expr);
-                        let raw = self.expr_builder().build_expr(*expr);
-                        let boxed = self.expr_builder().coerce(raw, &ty, &MirType::Dynamic);
+                        // 先按源码顺序保存两个表达式，再实例化异常类。原因表达式可能重绑目标或抛错。
+                        let boxed = if let Some(reason) = cause {
+                            let target = self.freeze_expression(*expr);
+                            let source = self.freeze_expression(*reason);
+                            self.expr_builder().runtime_call(
+                                RuntimeFn::WithCause,
+                                vec![target, source],
+                                MirType::Dynamic,
+                            )
+                        } else {
+                            let ty = self.expr_builder().ty_of(*expr);
+                            let raw = self.expr_builder().build_expr(*expr);
+                            self.expr_builder().coerce(raw, &ty, &MirType::Dynamic)
+                        };
                         let dest = self.alloc_temp(MirType::Dynamic);
                         #[cfg(not(feature = "trace-adapter-test"))]
                         let prepare = RuntimeFn::RaisePrepareExplicit;
@@ -503,14 +514,9 @@ impl FunctionBuilder<'_> {
                         Operand::Local(dest)
                     }
                 };
-                let cause_op = cause.map(|e| {
-                    let ty = self.expr_builder().ty_of(e);
-                    let raw = self.expr_builder().build_expr(e);
-                    self.expr_builder().coerce(raw, &ty, &MirType::Dynamic)
-                });
                 self.terminate_current(Terminator::Raise {
                     value: Some(value_op),
-                    cause: cause_op,
+                    cause: None,
                 });
             }
             StmtKind::Try {

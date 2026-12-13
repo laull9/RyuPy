@@ -64,3 +64,67 @@ fn audit_build_and_link_preserve_real_generator_and_parameter_origins() {
             .is_empty()
     );
 }
+
+#[test]
+fn explicit_raise_orders_binding_before_preparation_without_trace_admission() {
+    let source = "# 保留源码行\nraise ValueError(\"x\") from None\n";
+    let mut db = ryupy_base::SourceDb::default();
+    let file = db.add("ordered.py", source);
+    let (parsed, diagnostics) = ryupy_syntax::parse(file, source);
+    assert!(diagnostics.is_empty());
+    let (hir, diagnostics) = ryupy_hir::lower_module(&parsed, &Default::default(), source);
+    assert!(diagnostics.is_empty());
+    let facts = trace_domain::analyze(&hir);
+    assert!(facts.converged && !facts.refusals.is_empty());
+    let (types, diagnostics) = ryupy_ty::check_module(&hir);
+    assert!(diagnostics.is_empty());
+    let (program, _, diagnostics) = build_program(&hir, &types);
+    #[cfg(feature = "trace-adapter-test")]
+    {
+        drop(program);
+        let [error] = diagnostics.as_slice() else {
+            panic!("S2a 必须拒绝显式原因");
+        };
+        assert_eq!(error.code, Some("E0305"));
+        let (_, module) = hir.functions.iter().next().unwrap();
+        assert_eq!(error.primary.span, ryupy_base::Span::new(file, module.range));
+    }
+    #[cfg(not(feature = "trace-adapter-test"))]
+    {
+        assert!(diagnostics.is_empty());
+        validate::validate(&program).unwrap();
+        let body = &program.functions[program.entry].body;
+        let block = &body.blocks[body.entry];
+        let mut calls = Vec::new();
+        let mut line = 0;
+        for stmt in &block.stmts {
+            if let Statement::Line(n) = stmt {
+                line = *n;
+            }
+            if let Statement::Assign {
+                dest,
+                value:
+                    Rvalue::Call {
+                        callee: Callee::Runtime(kind),
+                        args,
+                    },
+            } = stmt
+                && matches!(kind, RuntimeFn::WithCause | RuntimeFn::RaisePrepareExplicit)
+            {
+                assert_eq!(line, 2);
+                calls.push((*kind, *dest, args.as_slice()));
+            }
+        }
+        let [(bind, bound, args), (prepare, ready, input)] = calls.as_slice() else {
+            panic!("显式原因必须仅绑定和准备一次");
+        };
+        assert_eq!(*bind, RuntimeFn::WithCause);
+        assert_eq!(*prepare, RuntimeFn::RaisePrepareExplicit);
+        assert!(matches!(args, [Operand::Local(a), Operand::Local(b)] if a != b));
+        assert!(matches!(input, [Operand::Local(id)] if id == bound));
+        assert!(matches!(
+            &block.terminator,
+            Terminator::Raise { value: Some(Operand::Local(id)), cause: None } if id == ready
+        ));
+    }
+}

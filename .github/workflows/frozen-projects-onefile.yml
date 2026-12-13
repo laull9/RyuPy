@@ -124,6 +124,17 @@ jobs:
           test "$(dotnet --version)" = 10.0.403
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           cargo build --locked --release -p ryupy-cli
+      - name: 显式异常求值顺序、原生 CIL 与严格追踪边界
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          cargo test --locked -p ryupy-mir --lib explicit_raise_orders_binding_before_preparation_without_trace_admission | tee "$t/raise-mir.log"
+          cargo test --locked -p ryupy-mir --lib --features trace-adapter-test explicit_raise_orders_binding_before_preparation_without_trace_admission | tee "$t/raise-mir-probe.log"
+          cargo test --locked -p ryupy-codegen-cil --lib explicit_raise_binds_once_before_prepare_and_throw_in_real_pe | tee "$t/raise-cil.log"
+          for log in "$t"/raise-{mir,mir-probe,cil}.log; do
+            grep -F '1 passed; 0 failed' "$log"
+          done
       - name: 原样跑完 20 个入口和实际单文件
         run: |
           "$RUNNER_TEMP/cp/bin/python" -B tests/run_projects_onefile.py \

@@ -155,17 +155,30 @@ public static partial class PyErrors
     /// <param name="cause">显式原因。</param>
     public static PyBaseException WithCause(object exception, object? cause)
     {
-        if (exception is not PyBaseException ex)
+        // 两个表达式都求值之后，才依次实例化异常类。原因无效时不得改写目标的上下文或栈。
+        var ex = ExplicitOperand(exception, false);
+        var reason = cause is null or PyNone ? null : ExplicitOperand(cause, true);
+        return ex.WithCause(reason);
+    }
+
+    private static PyBaseException ExplicitOperand(object? value, bool cause)
+    {
+        if (value is PyBaseException error) return error;
+        if (!PyExceptionMatch.IsLocalExceptionClass(value))
+            throw (PyTypeError)PrepareRaise(new PyTypeError(cause
+                ? "exception causes must derive from BaseException"
+                : "exceptions must derive from BaseException"));
+        try
         {
-            throw new PyTypeError("exceptions must derive from BaseException");
+            // 复用真实零参调用，包括需要参数的专用异常；不可用空消息伪造成功。
+            return PyOps.CallValue(value, [], [], []) as PyBaseException
+                ?? throw new PyTypeError("exceptions must derive from BaseException");
         }
-        PyBaseException? causeException = cause switch
+        catch (PyBaseException failure)
         {
-            PyBaseException c => c,
-            null or PyNone => null,
-            _ => throw new PyTypeError("exception causes must derive from BaseException"),
-        };
-        return ex.WithCause(causeException);
+            Prepare(failure);
+            throw;
+        }
     }
 
     /// <summary>

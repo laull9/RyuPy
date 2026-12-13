@@ -32,6 +32,11 @@ internal static partial class PyExceptionMatch
         return MatchesValidated(original, target!);
     }
 
+    // 仅允许运行时真实的本地异常类，不能按类名、可调用性或工厂存在与否判定。
+    internal static bool IsLocalExceptionClass(object? value) =>
+        value is PyType type && NativeTargets.ContainsKey(type)
+        || value is PyClass { HasForeignHierarchy: false } cls && HasBuiltinAncestor(cls, "BaseException");
+
     private static void Validate(object? target)
     {
         if (target is IPyForeignObject { IsExceptionClass: true }) return;

@@ -6,6 +6,52 @@ namespace RyuPy.Runtime.Tests;
 [Collection("生成器帧栈")]
 public class PyExceptionSuppressionTests
 {
+    [Fact]
+    public void ExplicitClassCauseUsesTrueConstructorAndPreservesIdentity()
+    {
+        var original = new PyValueError("original");
+        var thrown = PyErrors.WithCause(original, PyType.Get("KeyError"));
+        Assert.Same(original, thrown);
+        Assert.IsType<PyKeyError>(thrown.Cause);
+        Assert.Empty(thrown.Cause!.Args);
+        Assert.True(thrown.SuppressContextFlag);
+
+        // 需要参数的类必须执行其真实调用协议，不得传空消息代替零参实例化。
+        var previous = thrown.Cause;
+        var reason = PyType.Get("URLError");
+        var direct = Assert.Throws<PyTypeError>(() => PyOps.CallValue(reason, [], [], []));
+        var failure = Assert.Throws<PyTypeError>(() => PyErrors.WithCause(original, reason));
+        Assert.Equal(direct.Message, failure.Message);
+        Assert.Same(previous, original.Cause);
+    }
+
+    [Fact]
+    public void InvalidRaiseOperandsNeverInvokeImpostorFactories()
+    {
+        int calls = 0;
+        var fake = new PyClass("KeyError")
+        {
+            ExceptionFactory = (_, _) => { calls++; return new PyRuntimeError("wrong"); },
+        };
+        var outer = new PyRuntimeError("active");
+        var saved = PyErrors.EnterHandler(outer);
+        try
+        {
+            var target = new PyValueError("saved");
+            var invalid = Assert.Throws<PyTypeError>(() => PyErrors.WithCause(fake, PyType.Get("URLError")));
+            Assert.Equal("exceptions must derive from BaseException", invalid.Message);
+            Assert.Same(outer, invalid.Context);
+            var error = Assert.Throws<PyTypeError>(() => PyErrors.WithCause(target, fake));
+            Assert.Equal("exception causes must derive from BaseException", error.Message);
+            Assert.Same(outer, error.Context);
+            Assert.Null(target.Context);
+            Assert.Null(target.Cause);
+            Assert.False(target.SuppressContextFlag);
+            Assert.Equal(0, calls);
+        }
+        finally { PyErrors.LeaveHandler(saved); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

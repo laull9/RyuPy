@@ -515,6 +515,11 @@ RuntimeError: outer
 stderr 上是 traceback，最后一行是 `Type: message`，退出码 1。`raise ... from ...` 用
 「direct cause」分隔，处理期间再抛出的异常用「During handling of …」分隔。
 
+显式原因：先按从左到右的顺序保存两边表达式的值，再依次实例化本地异常类。
+只有原因合法时才写入 `__cause__` 并准备抛出；原因表达式或构造失败不能给原目标追加传播帧。
+`from None` 仍保留隐式上下文。这里不扩展外部异常类或动态执行；six 原包的别名、模块缓存与
+`exec` 仍未验收。六个 S2a 传播探针只属于 `trace-adapter-test`，该模式仍以 E0305 拒绝显式原因。
+
 **栈帧是怎么来的**：编译器在函数入口调 `PyTraceback.PushFrame`、每条语句前调 `SetLine`、
 统一返回块调 `PopTo`；异常被捕获时处理入口再补一次 `PopTo`，把被展开的帧弹掉。
 抛出前 `PyErrors.PrepareRaise` 把当前栈快照挂到异常对象上。
