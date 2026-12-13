@@ -49,6 +49,7 @@ pub(super) fn compile_linked_traced(
     // 加载函数返回不等于无语法诊断：沿用原有逐模块 stop_if_errors 边界。
     trace.mark("end", "graph-load", "-");
     let automatic = default_aot::needed(sess, &sources);
+    anyhow::ensure!(!sess.native_aot_package || !automatic, "显式包不能复用自动来源计划");
     // 仅真正产生新默认域时排除旧trace准入；无需求None路径仍传原布尔。
     // 翻译目录走静态载荷，不把新注册协议误计入 trace V1 的封闭入口。
     let locale_requested = crate::native_locales::requested(&sources);
@@ -352,6 +353,26 @@ pub(super) fn compile_linked_traced(
     trace.mark("end", "link", "-");
     trace.mark("begin", "export-check", "-");
     check_linked_exports(sess, &linked, entry_file)?;
+    if sess.native_aot_package {
+        let proof = validated_aot.as_ref().context("缺少显式包来源证明")?;
+        anyhow::ensure!(
+            linked.external_provider.is_none()
+                && linked.optional_sources.is_none()
+                && linked.candidate_modules.is_empty()
+                && linked.modules.iter().count() == sources.len(),
+            "单包封闭图改变"
+        );
+        for (index, ((_, m), src)) in linked.modules.iter().zip(&sources).enumerate() {
+            proof.validate_location(sess, index, src, &m.location)?;
+            let selected = proof.package_at(index, src);
+            anyhow::ensure!(
+                m.name == src.name && m.package == src.package && m.is_package == selected
+                    && m.instance_capabilities.package_globals == selected
+                    && (m.execution == ryupy_mir::ModuleExecutionKind::InstanceGlobals) == selected,
+                "链接后模块身份或执行域改变"
+            );
+        }
+    }
     if sess.experimental_stock_module_namespaces {
         // 实际完成的编译计划随provider产品保留；不靠运行期模块名猜测哪些模块用了权威字典。
         let audit = serde_json::json!({"profile": "experimental-stock-module-namespaces",

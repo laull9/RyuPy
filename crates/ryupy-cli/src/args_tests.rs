@@ -366,3 +366,36 @@ fn detached_symbols_require_explicit_modern_linux_onefile() {
         );
     }
 }
+
+#[test]
+fn explicit_native_package_is_distinct_and_requires_one_reachable_name() {
+    let ok = |args: &[&str]| {
+        Cli::try_parse_from(["ryupy"].into_iter().chain(args.iter().copied())).is_ok_and(
+            |mut cli| {
+                cli.take_checked_command(args.iter().map(std::ffi::OsString::from))
+                    .is_ok()
+            },
+        )
+    };
+    let flag = "--native-aot-package";
+    for mode in ["--aot", "--onefile"] {
+        let tail = ["build", "main.py", mode, "--resources", "files.json"];
+        let test = |head: &[&str]| ok(&[head, &tail].concat());
+        assert!(test(&["--native", flag, "--instance-module=p"]));
+        assert!(ok(&[&tail[..], &["--native", flag, "--instance-module", "p"]].concat()));
+        assert!(!test(&[flag, "--instance-module=p"]));
+        assert!(!test(&["--native", flag]));
+        for conflict in ["--experimental-package-globals", "--onefile-symbols=detached"] {
+            assert!(!test(&["--native", flag, "--instance-module=p", conflict]));
+        }
+        for extra in [flag, "--native", "--instance-module=x"] {
+            assert!(!ok(&[
+                "--native", flag, "--instance-module=p", "build", "main.py", mode,
+                "--resources", "files.json", extra,
+            ]));
+        }
+    }
+    for command in ["run", "build"] {
+        assert!(!ok(&["--native", flag, "--instance-module=p", command, "main.py"]));
+    }
+}

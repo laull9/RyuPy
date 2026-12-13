@@ -66,6 +66,10 @@ fn main() -> ExitCode {
         experimental_packed_slp: cli.experimental_packed_slp,
         ..Session::default()
     };
+    if cli.native_aot_package {
+        sess.native_aot_package = true;
+        sess.module_environment_policy = ryupy_driver::ModuleEnvironmentPolicy::ExplicitOnly;
+    }
     let result = run(command, &mut sess);
 
     if !sess.diagnostics.is_empty() {

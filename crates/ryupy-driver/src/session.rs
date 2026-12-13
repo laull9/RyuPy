@@ -55,6 +55,8 @@ pub struct Session {
     pub instance_direct_globals: bool,
     /// 只在显式原生JIT包中复用实例直接globals与急切推导式环境。
     pub experimental_package_globals: bool,
+    /// 与实验 JIT 包分离的单包、单根、显式资源闭图模式。
+    pub native_aot_package: bool,
     /// 编译会话的隔离候选策略；无公开CLI开关，也不改变运行时模式数。
     pub module_environment_policy: ModuleEnvironmentPolicy,
     /// 当前实际源码图的编译计划；compiled区分已完成编译与首错后未执行者。

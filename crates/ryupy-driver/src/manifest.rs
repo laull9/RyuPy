@@ -60,6 +60,9 @@ impl ManifestContext {
                 "module_environment_policy": session.module_environment_policy.identity()}),
         };
         let mut context = context;
+        if session.native_aot_package {
+            context.options["native_aot_package"] = json!(true);
+        }
         if session.experimental_stock_module_namespaces {
             context.options["experimental_stock_module_namespaces"] = json!(true);
         }

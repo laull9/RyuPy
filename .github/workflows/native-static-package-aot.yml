@@ -1,0 +1,115 @@
+# 只验证 Linux 显式静态包；不改变默认包矩阵。
+name: Explicit static package NativeAOT
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-static-package-aot.yml
+      - crates/ryupy-driver/src/package_aot*.rs
+      - tests/validation/native_aot_package/*.py
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - name: 设置独立 SDK 位置
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/package-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定工具链，先验证 CPython
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
+          "$RUNNER_TEMP/cp/bin/python" -I -c 'import sys; sys.exit(sys.version_info[:3] != (3,12,13))'
+          mkdir "$RUNNER_TEMP/package-evidence"
+          {
+            git rev-parse HEAD
+            rustc -Vv
+            dotnet --version
+            "$RUNNER_TEMP/cp/bin/python" -V
+            sha256sum Cargo.lock tests/validation/native_aot_package/*.py tests/aot/wcwidth_ci/project-source-recovery.json
+          } > "$RUNNER_TEMP/package-evidence/toolchain.txt"
+          "$RUNNER_TEMP/cp/bin/python" -IB tests/validation/native_aot_package/check.py --oracle-only 2>&1 | tee "$RUNNER_TEMP/package-evidence/oracle.log"
+      - name: 入口守卫、伪造属主、旧路径与本次 CLI
+        run: |
+          set -euo pipefail
+          check_tests() {
+            local proof="$RUNNER_TEMP/package-evidence/$1.log"
+            local pattern="$1"
+            shift
+            cargo test --locked "$@" "$pattern" 2>&1 | tee "$proof"
+            grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$proof"
+          }
+          check_tests explicit_native_package -p ryupy-cli
+          check_tests package_globals_require -p ryupy-cli
+          check_tests detached_symbols_require -p ryupy-cli
+          check_tests explicit_package -p ryupy-driver --lib
+          check_tests instance_aot_tests -p ryupy-driver --lib
+          check_tests verify_target_ignores_exact_os_sidecars -p ryupy-driver --lib
+          check_tests tampered_staging_is_rejected -p ryupy-driver --lib
+          check_tests compiled_source_hardlink_cannot_be_smuggled -p ryupy-driver --lib
+          cargo build --locked -p ryupy-cli
+          sha256sum target/debug/ryupy | tee -a "$RUNNER_TEMP/package-evidence/toolchain.txt"
+      - name: 动态 CP 对照、删除输入、原生目录和单文件分别搬迁
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          for mode in aot onefile; do
+            "$RUNNER_TEMP/cp/bin/python" -IB tests/validation/native_aot_package/check.py target/debug/ryupy --layout "$mode" 2>&1 | tee "$RUNNER_TEMP/package-evidence/$mode.log"
+          done
+          git diff --exit-code
+      - name: 真 dateutil 锁定片段负例（不计入 20 项）
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/cp/bin/python" -IB tests/validation/native_aot_package/dateutil_negative.py target/debug/ryupy 2>&1 | tee "$RUNNER_TEMP/package-evidence/dateutil-negative.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: explicit-package-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/package-evidence
+          if-no-files-found: error
+          retention-days: 7
+      - name: 保留本轮工具链格式化差异以供复查
+        if: always()
+        run: |
+          cargo fmt -p ryupy-cli -p ryupy-driver
+          git diff -- crates/ryupy-cli crates/ryupy-driver > "$RUNNER_TEMP/format.patch"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: package-rustfmt
+          path: ${{ runner.temp }}/format.patch
+          retention-days: 3

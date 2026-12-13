@@ -103,7 +103,8 @@ pub(crate) fn plan_validated(
     let admitted = !aot || validated.is_some_and(|v| v.selects(index));
     if session.instance_modules.contains(&source.name) && admitted {
         let package_globals =
-            session.experimental_package_globals && package_globals_allowed(session, source, aot);
+            (session.experimental_package_globals && package_globals_allowed(session, source, aot))
+            || (aot && session.native_aot_package && validated.is_some_and(|v| v.package_at(index, source)));
         let ordinary = source.kind == SourceKind::ModuleFile && !session.fixed_binding_build;
         return ModuleEnvironmentPlan {
             capabilities: ryupy_base::InstanceCapabilities {

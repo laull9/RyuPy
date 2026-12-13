@@ -6,6 +6,8 @@ use crate::{
 use anyhow::Result;
 use ryupy_base::{Diagnostic, Span, TextRange};
 
+#[path = "package_aot.rs"]
+mod package_aot;
 impl Session {
     /// CLI 与嵌入式调用共用；静态名字只筛空段和重复，包身份仍须由完整来源图证明。
     pub fn valid_package_selection(names: &[String]) -> bool {
@@ -28,6 +30,12 @@ pub(crate) fn validate_selection(
     roots: &[std::path::PathBuf],
 ) -> Result<()> {
     // 选择检查只负责自己的诊断，不能提前消费解析阶段已有的错误。
+    if sess.native_aot_package {
+        if let Err(error) = package_aot::check(sess, sources, entry, aot, has_resources, roots) {
+            reject(sess, &sources[entry], &format!("单包静态闭图：{error:#}"))?;
+        }
+        return Ok(());
+    }
     if sess.experimental_package_globals
         && (!Session::valid_package_selection(&sess.instance_modules)
             || sess.instance_modules.iter().any(|name| {
@@ -114,10 +122,15 @@ pub(crate) fn validate_selection(
 pub(crate) struct ValidatedAot {
     selected: Vec<usize>,
     required: Vec<usize>,
+    package: Option<package_aot::Proof>,
 }
 impl ValidatedAot {
     pub(crate) fn selects(&self, index: usize) -> bool {
         self.selected.contains(&index)
+    }
+
+    pub(crate) fn package_at(&self, index: usize, source: &SourceModule) -> bool {
+        self.package.as_ref().is_some_and(|proof| proof.selects(index, source))
     }
 
     pub(crate) fn validate_location(
@@ -127,6 +140,9 @@ impl ValidatedAot {
         source: &SourceModule,
         location: &ryupy_mir::ModuleLocation,
     ) -> Result<()> {
+        if self.package.as_ref().is_some_and(|proof| !proof.matches(index, source, location)) {
+            reject(sess, source, "单包最终位置不匹配已冻结来源")?;
+        }
         let bundled = match (location, sess.cpython_provider_state.plan.as_ref()) {
             (ryupy_mir::ModuleLocation::BundleRelative(value), Some(provider)) => {
                 let expected = crate::bundled_sources::bundled_relative_path(
@@ -185,7 +201,14 @@ pub(crate) fn validate_aot(
             .then_some(i)
         })
         .collect();
-    validate_indices(sess, sources, entry, resources, &selected)
+    let mut validated = validate_indices(sess, sources, entry, resources, &selected)?;
+    if sess.native_aot_package {
+        let proof = package_aot::freeze(sess, sources, entry, resources)?;
+        if let Some(value) = &mut validated {
+            value.package = Some(proof);
+        }
+    }
+    Ok(validated)
 }
 
 /// 私有调用者已证默认来源；仍复用完整包祖先、位置及AST检查。
@@ -197,6 +220,7 @@ pub(crate) fn validate_indices(
     selected: &[usize],
 ) -> Result<Option<ValidatedAot>> {
     let mut validated = ValidatedAot {
+        package: None,
         selected: Vec::new(),
         required: Vec::new(),
     };

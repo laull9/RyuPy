@@ -54,6 +54,9 @@ pub(super) struct Cli {
     /// 仅选择实际源码图中的原生JIT包，启用权威字典和急切推导式环境。
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_package_globals: bool,
+    /// 单一顶层源码包的静态 NativeAOT，必须具备完整显式资源锚点。
+    #[arg(long, global = true, hide = true)]
+    pub(super) native_aot_package: bool,
     /// 实验：将受守卫循环累加展开成直接 CIL（不保证更快；默认使用 holder）
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_direct_accumulator: bool,
@@ -188,6 +191,41 @@ impl Cli {
         }
         let command = self.resolve_command()?;
         let argv: Vec<_> = argv.into_iter().collect();
+        if self.native_aot_package {
+            let mut counts = [0; 3];
+            for arg in argv.iter().take_while(|arg| *arg != "--") {
+                match arg.to_str() {
+                    Some("--native-aot-package") => counts[0] += 1,
+                    Some("--native") => counts[1] += 1,
+                    Some(s) if s == "--instance-module" || s.starts_with("--instance-module=") => {
+                        counts[2] += 1
+                    }
+                    _ => {}
+                }
+            }
+            anyhow::ensure!(
+                counts == [1, 1, 1]
+                    && self.native
+                    && self.instance_modules.len() == 1
+                    && self.onefile_symbols.is_none()
+                    && !self.experimental_package_globals
+                    && self.cpython_provider.is_none()
+                    && matches!(
+                        &command,
+                        Command::Build {
+                            aot,
+                            onefile,
+                            resources: Some(_),
+                            native_binding: None,
+                            macos_app: None,
+                            search_paths,
+                            include_modules,
+                            ..
+                        } if (*aot || *onefile) && search_paths.is_empty() && include_modules.is_empty()
+                    ),
+                "--native-aot-package 仅限显式 --native build --aot/--onefile，单个 --instance-module 和完整 --resources"
+            );
+        }
         if self.onefile_compression.is_some() {
             let count = argv
                 .iter()
