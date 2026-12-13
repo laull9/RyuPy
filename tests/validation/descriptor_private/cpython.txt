@@ -1,0 +1,126 @@
+file utf-8 strict
+ok 1
+error utf-8 True 0 1 surrogates not allowed
+error utf-8 True 0 1 surrogates not allowed
+error utf-8 True 0 2 surrogates not allowed
+error utf-8 True 2 4 surrogates not allowed
+ok 1
+ok 1
+raw f09f9880c3a90a
+file utf-8 surrogatepass
+ok 1
+ok 1
+ok 1
+ok 2
+ok 5
+ok 1
+ok 1
+raw f09f9880eda080edb280eda0bdedb88041f09f9880eda0bdedb88042c3a90a
+file utf-8 surrogateescape
+ok 1
+error utf-8 True 0 1 surrogates not allowed
+ok 1
+error utf-8 True 0 2 surrogates not allowed
+error utf-8 True 2 4 surrogates not allowed
+ok 1
+ok 1
+raw f09f988080c3a90a
+file utf-8 replace
+ok 1
+ok 1
+ok 1
+ok 2
+ok 5
+ok 1
+ok 1
+raw f09f98803f3f3f3f41f09f98803f3f42c3a90a
+file utf-8 ignore
+ok 1
+ok 1
+ok 1
+ok 2
+ok 5
+ok 1
+ok 1
+raw f09f988041f09f988042c3a90a
+file ascii strict
+error ascii True 0 1 ordinal not in range(128)
+error ascii True 0 1 ordinal not in range(128)
+error ascii True 0 1 ordinal not in range(128)
+error ascii True 0 2 ordinal not in range(128)
+error ascii True 1 4 ordinal not in range(128)
+error ascii True 0 1 ordinal not in range(128)
+ok 1
+raw 0a
+file latin-1 strict
+error latin-1 True 0 1 ordinal not in range(256)
+error latin-1 True 0 1 ordinal not in range(256)
+error latin-1 True 0 1 ordinal not in range(256)
+error latin-1 True 0 2 ordinal not in range(256)
+error latin-1 True 1 4 ordinal not in range(256)
+ok 1
+ok 1
+raw e90a
+gzip utf-8 strict
+ok 1
+error utf-8 True 0 1 surrogates not allowed
+error utf-8 True 0 1 surrogates not allowed
+error utf-8 True 0 2 surrogates not allowed
+error utf-8 True 2 4 surrogates not allowed
+ok 1
+ok 1
+raw f09f9880c3a90a
+gzip utf-8 surrogatepass
+ok 1
+ok 1
+ok 1
+ok 2
+ok 5
+ok 1
+ok 1
+raw f09f9880eda080edb280eda0bdedb88041f09f9880eda0bdedb88042c3a90a
+gzip utf-8 surrogateescape
+ok 1
+error utf-8 True 0 1 surrogates not allowed
+ok 1
+error utf-8 True 0 2 surrogates not allowed
+error utf-8 True 2 4 surrogates not allowed
+ok 1
+ok 1
+raw f09f988080c3a90a
+gzip utf-8 replace
+ok 1
+ok 1
+ok 1
+ok 2
+ok 5
+ok 1
+ok 1
+raw f09f98803f3f3f3f41f09f98803f3f42c3a90a
+gzip utf-8 ignore
+ok 1
+ok 1
+ok 1
+ok 2
+ok 5
+ok 1
+ok 1
+raw f09f988041f09f988042c3a90a
+gzip ascii strict
+error ascii True 0 1 ordinal not in range(128)
+error ascii True 0 1 ordinal not in range(128)
+error ascii True 0 1 ordinal not in range(128)
+error ascii True 0 2 ordinal not in range(128)
+error ascii True 1 4 ordinal not in range(128)
+error ascii True 0 1 ordinal not in range(128)
+ok 1
+raw 0a
+gzip latin-1 strict
+error latin-1 True 0 1 ordinal not in range(256)
+error latin-1 True 0 1 ordinal not in range(256)
+error latin-1 True 0 1 ordinal not in range(256)
+error latin-1 True 0 2 ordinal not in range(256)
+error latin-1 True 1 4 ordinal not in range(256)
+ok 1
+ok 1
+raw e90a

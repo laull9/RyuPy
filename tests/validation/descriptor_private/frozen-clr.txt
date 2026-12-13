@@ -1,0 +1,62 @@
+file utf-8 strict
+ok 1
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+ok 2
+ok 5
+ok 1
+ok 1
+raw f09f9880f09f988041f09f9880f09f988042c3a90a
+file utf-8 surrogatepass unavailable
+file utf-8 surrogateescape unavailable
+file utf-8 replace unavailable
+file utf-8 ignore unavailable
+file ascii strict
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+ok 1
+raw 0a
+file latin-1 strict
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+ok 1
+ok 1
+raw e90a
+gzip utf-8 strict
+ok 1
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+ok 2
+ok 5
+ok 1
+ok 1
+raw f09f9880f09f988041f09f9880f09f988042c3a90a
+gzip utf-8 surrogatepass unavailable
+gzip utf-8 surrogateescape unavailable
+gzip utf-8 replace unavailable
+gzip utf-8 ignore unavailable
+gzip ascii strict
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+ok 1
+raw 0a
+gzip latin-1 strict
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+missing 1 encoding failed in strict mode
+ok 1
+ok 1
+raw e90a
