@@ -32,6 +32,7 @@ public static class PyCopy
         {
             PyList list => new PyList(list.Items),
             PyDict dictionary => CopyDictionary(dictionary),
+            PyTee cursor => cursor.Fork(),
             _ => throw Unsupported(value),
         };
     }

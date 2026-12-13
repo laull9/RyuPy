@@ -1,9 +1,14 @@
-// 仅list.insert使用的索引转换；类型槽调用恰好一次，范围检查在用户回调完成之后。
+// list.insert 和 itertools.tee 共用的有符号索引转换；类型槽调用恰好一次，范围检查在用户回调完成之后。
 using System.Numerics;
 
 namespace RyuPy.Runtime;
 
 internal static class PyListInsertIndex
+{
+    internal static long Convert(object? value) => PySsizeIndex.Convert(value);
+}
+
+internal static class PySsizeIndex
 {
     internal static long Convert(object? value)
     {

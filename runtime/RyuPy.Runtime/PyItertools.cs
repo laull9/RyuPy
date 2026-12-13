@@ -23,6 +23,7 @@ public static class PyItertools
         return new(StringComparer.Ordinal)
         {
             ["chain"] = chain, ["repeat"] = repeat, ["islice"] = islice, ["zip_longest"] = PyZipLongest.Type,
+            ["tee"] = new PyTeeFunction(), ["_tee"] = PyTee.Type,
             ["count"] = PyCount.Type, ["starmap"] = PyStarMap.Type,
         };
     }

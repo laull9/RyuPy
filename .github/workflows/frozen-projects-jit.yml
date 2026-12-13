@@ -5,6 +5,10 @@ on:
     branches: [wip/real-project-aot-20261212]
     paths:
       - .github/workflows/frozen-projects-jit.yml
+      - runtime/RyuPy.Runtime/PyTee.cs
+      - runtime/RyuPy.Runtime/PyItertools.cs
+      - runtime/RyuPy.Runtime/PyCopy.cs
+      - runtime/RyuPy.Runtime/PyListInsertIndex.cs
       - runtime/RyuPy.Runtime/PyOps.cs
       - runtime/RyuPy.Runtime/PyInspectCleanDoc.cs
       - runtime/RyuPy.Runtime/PyIdentifierData.cs
