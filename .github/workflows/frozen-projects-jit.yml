@@ -5,6 +5,11 @@ on:
     branches: [wip/real-project-aot-20261212]
     paths:
       - .github/workflows/frozen-projects-jit.yml
+      - runtime/RyuPy.Runtime/PyOps.cs
+      - runtime/RyuPy.Runtime/PyInspectCleanDoc.cs
+      - runtime/RyuPy.Runtime/PyIdentifierData.cs
+      - runtime/RyuPy.Runtime/PyTextPredicates.cs
+      - runtime/RyuPy.Runtime/PyTextExpandTabs.cs
       - tests/e2e/phase3/m3_7_integer_roots.py
       - runtime/RyuPy.Runtime/PyBuiltinTypes.cs
       - runtime/RyuPy.Runtime/PyObjectExceptions.cs
