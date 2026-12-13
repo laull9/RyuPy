@@ -16,8 +16,8 @@
 #endif
 
 typedef struct {
-    int phase, origin;
-    char *file, *function;
+    int phase, origin, first_line;
+    char *file, *function, *qualname;
     int64_t calls;
 } rp_audit_row;
 static rp_audit_row audit_rows[4096];
@@ -29,28 +29,43 @@ static int64_t audit_counts[3];
 static _PyFrameEvalFunction audit_previous;
 static PyInterpreterState *audit_interpreter;
 
+/* C 字符串不能无损表示含 NUL 的 code.replace 元数据。拒绝整行并计入 dropped，
+ * 不能把被截断路径或函数名拼接到另一行，使普通 Python 帧看似来自已登记胶水。 */
+static const char *audit_text(PyObject *text) {
+    Py_ssize_t length;
+    const char *bytes = PyUnicode_AsUTF8AndSize(text, &length);
+    return bytes && !memchr(bytes, 0, (size_t)length) ? bytes : NULL;
+}
+
 /* 持 GIL 且只读真实 code 对象；转换失败时恢复原 raised exception，保护业务错误通道。 */
 static void audit_record(PyCodeObject *code) {
     PyObject *saved = PyErr_GetRaisedException();
-    const char *file = PyUnicode_AsUTF8(code->co_filename);
-    const char *function = file ? PyUnicode_AsUTF8(code->co_name) : NULL;
+    const char *file = audit_text(code->co_filename);
+    const char *function = file ? audit_text(code->co_name) : NULL;
+    const char *qualname = function ? audit_text(code->co_qualname) : NULL;
+    int first_line = code->co_firstlineno;
     int origin = rp_code_origin_kind((PyObject *)code);
     audit_counts[audit_phase]++;
-    if (!file || !function) { audit_dropped++; goto done; }
+    if (!qualname) { audit_dropped++; goto done; }
     for (int i = 0; i < audit_row_count; i++) {
         rp_audit_row *row = &audit_rows[i];
-        if (row->phase == audit_phase && row->origin == origin && !strcmp(row->file, file) && !strcmp(row->function, function)) {
+        if (row->phase == audit_phase && row->origin == origin && row->first_line == first_line &&
+            !strcmp(row->file, file) && !strcmp(row->function, function) && !strcmp(row->qualname, qualname)) {
             row->calls++; goto done;
         }
     }
     if (audit_row_count == 4096) { audit_dropped++; goto done; }
     size_t file_size = strlen(file) + 1, function_size = strlen(function) + 1;
     char *file_copy = (char *)malloc(file_size), *function_copy = (char *)malloc(function_size);
-    if (!file_copy || !function_copy) {
-        free(file_copy); free(function_copy); audit_dropped++; goto done;
+    size_t qualname_size = strlen(qualname) + 1;
+    char *qualname_copy = (char *)malloc(qualname_size);
+    if (!file_copy || !function_copy || !qualname_copy) {
+        free(file_copy); free(function_copy); free(qualname_copy); audit_dropped++; goto done;
     }
     memcpy(file_copy, file, file_size); memcpy(function_copy, function, function_size);
+    memcpy(qualname_copy, qualname, qualname_size);
     rp_audit_row *row = &audit_rows[audit_row_count++];
+    row->first_line = first_line; row->qualname = qualname_copy;
     row->phase = audit_phase; row->origin = origin; row->file = file_copy; row->function = function_copy; row->calls = 1;
 done:
     PyErr_Clear(); PyErr_SetRaisedException(saved);
@@ -127,3 +142,11 @@ API int rp_execution_audit_row(int index, int *phase, const char **file, const c
 
 /* 来源只按原生注册code身份读取；0普通Python，1静态薄体胶水，2原生调用现场胶水。 */
 API int rp_execution_audit_row_origin(int index) { return index >= 0 && index < audit_row_count ? audit_rows[index].origin : 0; }
+
+/* 旧行接口保持不变。源码坐标仅用于诊断：即使全部相同也不能推导 code 对象身份。 */
+API int rp_execution_audit_row_location(int index, const char **qualname, int *first_line) {
+    if (index < 0 || index >= audit_row_count) return 0;
+    *qualname = audit_rows[index].qualname;
+    *first_line = audit_rows[index].first_line;
+    return 1;
+}

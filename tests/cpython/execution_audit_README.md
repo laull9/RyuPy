@@ -27,13 +27,18 @@ Python helper、不保留 Python 对象引用，原 raised exception 在观测�
 - `python_version`、`hook_installed`、`finalized`：选中 ABI、安装及关闭状态。
 - `startup_frames`、`runtime_frames`、`shutdown_frames`：真实求值帧进入次数；
   生成器每次恢复也计一次。零次可能是该阶段没有执行 Python。
-- `frames`：按 `phase/file/function` 聚合的行，每行含 `calls`。
-- `dropped_frames`：元数据复制失败或超过 4096 个聚合行的次数。
+- `frames`：按 `phase/origin/file/function/qualname/first_line` 聚合的行，每行含 `calls`。
+  限定名和首行防止同文件同短名记录混计，不是可信身份；即使全部坐标重合也不能证明属于胶水。
+  `origin` 以原生注册的 code 对象身份为准，不能据文件路径或函数名直接放行。
+- `dropped_frames`：元数据复制失败、文本含 NUL 或超过 4096 个聚合行的次数。
 - `coverage_failures`：阶段边界或原生审计事件观察到其他解释器/求值 hook 被替换的次数。
 
 禁用模式仅输出前四个覆盖字段，且不调用新增原生 ABI，兼容未开启审计的旧 shim。
-新增静态导出为 `rp_execution_audit_start/phase/count/status/row`；UTF-8 行文本由 shim
+新增静态导出为 `rp_execution_audit_start/phase/count/status/row/row_origin/row_location`；UTF-8 行文本由 shim
 持有至进程退出，调用方只读，不承担 Python 引用或内存释放。
+启用审计时需配套更新 shim；缺少 `row_location` 会在解释器启动前明确拒绝。
+`dateutil-automatic.yml` 在 3.12.13 同时运行本门、严格审计单测和原始项目的 JIT、单文件及
+入口委派反证，区分解析器同文件同短名的两层调用。
 
 ## 当前覆盖边界
 

@@ -107,13 +107,20 @@ def manifest(data, control, files, logs, arm):
 
 
 def witness(report, control):
-    """解析器的两个 parse 定义同名；以内部 _parse 和 _build_naive 的真实调用计数为准。"""
+    """固定发行中两层 parse 位于同一文件，按限定名和行号验证两者，不以标签证明 code 身份。"""
     audit = report['execution_audit']
     assert audit['enabled'] and audit['hook_installed'] and audit['finalized']
     assert not audit['complete'] and not audit['startup_complete'] and audit['python_version'] == '3.12.13'
     assert audit['dropped_frames'] == audit['coverage_failures'] == 0
     root = Path(report['shim_library']).parent
     frames = audit['frames']
+    for phase in ('startup', 'runtime', 'shutdown'):
+        assert sum(r['calls'] for r in frames if r['phase'] == phase) == audit[phase + '_frames']
+    parser = report['module_paths']['dateutil.parser._parser']
+    locations = sorted((r['qualname'], r['first_line'], r['calls']) for r in frames
+                       if r['phase'] == 'runtime' and r['origin'] == 'python'
+                       and r['file'] == parser and r['function'] == 'parse')
+    assert locations == [('parse', 1270, 2), ('parser.parse', 572, 2)], locations
     for module, expected in {
         'dateutil.parser._parser': {'_parse': 2, '_build_naive': 2},
         'dateutil.relativedelta': {'__radd__': 1, '__add__': 1},

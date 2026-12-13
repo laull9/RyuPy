@@ -32,7 +32,23 @@ def shutdown_leaf():
     print('audit shutdown observed', flush=True)
 
 
+# 相同文件、短名，不同类/行；另复制一次只改限定名，另一次只改行号。
+class First:
+    def shared():
+        return 3
+
+
+class Second:
+    def shared():
+        return 5
+
+
 def run_calls():
+    assert First.shared() + Second.shared() == 8
+    code = First.shared.__code__
+    if hasattr(code, 'co_qualname'):  # 其他 ABI 的禁用审计对照不要求 3.11 新字段。
+        assert type(First.shared)(code.replace(co_qualname='Other.shared'), globals())() == 3
+    assert type(First.shared)(code.replace(co_firstlineno=998), globals())() == 3
     assert direct_outer() == 42
     assert native_callback(callback_leaf) == 7
     try:

@@ -153,10 +153,12 @@ def main():
             log.write('REPORT '+json.dumps(report)+'\n')
             if args.audit and case == 'call-carrier':
                 frames = report['execution_audit']['frames']
+                assert all(type(row['first_line']) is int and type(row['qualname']) is str for row in frames)
                 matching = [row for row in frames if row['file'] == '真实 thin 来源.py' and row['function'] == 'native_reader']
+                assert {(row['qualname'], row['first_line']) for row in matching} == {('native_reader', 7)}, matching
                 assert {row['origin'] for row in matching} == {'python', 'stock_thin_glue'}, matching
                 assert any(row['origin'] == 'call_carrier_glue' for row in frames), frames
-                print('PASS audit exact-code origins with identical filename/name', flush=True)
+                print('PASS audit exact-code origins with identical filename/name/qualname/line', flush=True)
             carriers = report['call_carriers']
             diagnostic &= all(carriers[key] == 0 for key in ('native_live','managed_handles','code_origin_records','code_origin_active'))
             diagnostic &= terminal['permission'] and terminal['terminal'] and all(terminal[key] == 0 for key in

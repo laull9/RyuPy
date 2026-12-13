@@ -41,8 +41,10 @@ del protocol_environment
         Require(CarrierText(CarrierItem(thinFacts, 2)) == "真实 thin 来源.py", "薄函数原生code来源");
         Require(CarrierText(PyObject.GetAttr(thinCode!, "co_name")) == "native_reader", "薄函数原生code名");
         Require(PyObject.GetAttr(thinCode!, "co_firstlineno") is 7L, "薄函数真实定义首行");
-        // 同file/name的真实Python code必须保留python归属，不能继承native code身份。
-        Run("exec(compile('def native_reader(x): return x\\nnative_reader(1)\\n', '真实 thin 来源.py', 'exec'))\n");
+        // 同文件、短名、限定名和首行的真实 Python code，不能借来源坐标继承原生注册身份。
+        Run("""
+exec(compile('\n'*6 + 'def native_reader(x): return x\nnative_reader(1)\n', '真实 thin 来源.py', 'exec'))
+""");
         carrierReplay = (PythonObject)callback.GetAttr("replay")!;
         carrierForget = (PythonObject)callback.GetAttr("forget")!;
         // 第二个真实D的嵌套CIL模块现场，返回后恢复A；没有借__main__伪装B。

@@ -7,6 +7,12 @@ on:
     paths:
       - .github/workflows/dateutil-automatic.yml
       - tests/general_projects/dateutil_automatic/**
+      - runtime/RyuPy.CPython/CPythonExecutionAudit.cs
+      - runtime/RyuPy.CPython/native/execution_audit.h
+      - tests/cpython/execution_audit.py
+      - tests/cpython/execution_audit/**
+      - tests/cil_execution/check_audit.py
+      - tests/cil_execution/test_audit_gate.py
 permissions:
   contents: read
 jobs:
@@ -51,6 +57,12 @@ jobs:
           curl -fsSL --retry 3 --retry-all-errors -O https://files.pythonhosted.org/packages/d9/5a/e7c31adbe875f2abbb91bd84cf2dc52d792b5a01506781dbcf25c91daf11/six-1.16.0-py2.py3-none-any.whl
           curl -fsSL --retry 3 --retry-all-errors -O https://files.pythonhosted.org/packages/66/c0/0c8b6ad9f17a802ee498c46e004a0eb49bc148f2fd230864601a86dcf6db/python-dateutil-2.9.0.post0.tar.gz
           curl -fsSL --retry 3 --retry-all-errors -O https://files.pythonhosted.org/packages/71/39/171f1c67cd00715f190ba0b100d606d440a28c93c7714febeca8b79af85e/six-1.16.0.tar.gz
+      - name: 执行审计源码坐标与不完整覆盖拒绝
+        run: |
+          set -euo pipefail
+          py="$RUNNER_TEMP/seed/bin/python"
+          "$py" -B tests/cpython/execution_audit.py --python "$py"
+          "$py" -IB -m unittest discover -s tests/cil_execution -p test_audit_gate.py
       - name: 准备固定 PBS 缓存
         env:
           GH_TOKEN: ${{ github.token }}

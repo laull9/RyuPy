@@ -20,6 +20,7 @@ extern int rp_execution_audit_start(void);
 extern void rp_execution_audit_phase(int);
 extern int64_t rp_execution_audit_count(int);
 extern int rp_execution_audit_status(int);
+extern int rp_execution_audit_row_location(int, const char **, int *);
 extern int rp_execution_audit_row(int, int *, const char **, const char **, int64_t *);
 
 static PyObject *callback(intptr_t identity, int op, PyObject *a, PyObject *b, PyObject *c, int64_t n, const char *s) {
@@ -88,7 +89,9 @@ int main(int argc, char **argv) {
     for (int i = 0; ; i++) {
         int phase; const char *file, *function; int64_t calls;
         if (!rp_execution_audit_row(i, &phase, &file, &function, &calls)) break;
-        printf("frame %d %lld %s\t%s\n", phase, (long long)calls, function, file);
+        int first_line; const char *qualname;
+        if (!rp_execution_audit_row_location(i, &qualname, &first_line)) return 7;
+        printf("frame %d %lld %s\t%s\t%s\t%d\n", phase, (long long)calls, function, file, qualname, first_line);
     }
     return 0;
 error:

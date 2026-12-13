@@ -34,8 +34,8 @@ def build(python, root, env):
             library / ('python' + version) / 'lib-dynload', FIXTURES / 'fixture.py']
 
 
-def read_frames(stdout):
-    """原生快照按阶段/文件/函数聚合，独立复核总计与逐行计数一致。"""
+def read_frames(stdout, *, runtime_drops=0):
+    """原生快照按阶段/文件/函数/限定名/行号聚合，独立复核总计与逐行计数一致。"""
     lines = stdout.decode().splitlines()
     totals = next(line for line in lines if line.startswith('totals '))
     startup, runtime, shutdown, installed, finalized, dropped, failures = map(int, totals.split()[1:])
@@ -44,11 +44,21 @@ def read_frames(stdout):
         if not line.startswith('frame '):
             continue
         tag, phase, count, location = line.split(' ', 3)
-        function, file = location.split('\t', 1)
-        frames.append((int(phase), int(count), function, file))
+        function, file, qualname, first_line = location.split('\t')
+        frames.append((int(phase), int(count), function, file, qualname, int(first_line)))
+    assert dropped == runtime_drops, (dropped, runtime_drops)
     for phase, count in enumerate((startup, runtime, shutdown)):
-        assert count == sum(row[1] for row in frames if row[0] == phase), (phase, count)
+        assert count - (runtime_drops if phase == 1 else 0) == sum(row[1] for row in frames if row[0] == phase), (phase, count)
     return (startup, runtime, shutdown, installed, finalized, dropped, failures), frames
+
+
+def verify_coordinates(frames):
+    rows = [row for row in frames if row[2] == 'shared' and row[3] == 'execution_audit_fixture.py']
+    assert len(rows) == 4 and all(row[:2] == (1, 1) for row in rows), rows
+    lines = (FIXTURES / 'fixture.py').read_text(encoding='utf-8').splitlines()
+    first, second = [n for n, line in enumerate(lines, 1) if line.strip() == 'def shared():']
+    assert {row[4:] for row in rows} == {('First.shared', first), ('Second.shared', second),
+                                         ('First.shared', 998), ('Other.shared', first)}, rows
 
 
 def main():
@@ -64,6 +74,41 @@ def main():
         command = build(args.python, root, env)
         observed = checked(execute(command + ['enabled'], cwd=root, env=env), '真实逐帧执行')
         totals, frames = read_frames(observed.stdout)
+        verify_coordinates(frames)
+        # 三个字段分别注入 NUL；业务正常运行，不得截断后悄悄计入原记录。
+        malformed = root / 'nul.py'
+        malformed.write_text(command[-1].read_text(encoding='utf-8') + r"""
+for field in ('co_filename', 'co_name', 'co_qualname'):
+    code = First.shared.__code__
+    changed = code.replace(**{field: getattr(code, field) + '\0suffix'})
+    assert type(First.shared)(changed, globals())() == 3
+
+# throw 在入口已有异常；无法编码的源码路径又导致 UTF-8 转换异常，必须恢复原对象。
+def receiver():
+    try:
+        yield 42
+    except ValueError as caught:
+        assert caught is sentinel
+    else:
+        raise AssertionError('lost pending exception')
+
+
+sentinel = ValueError('original')
+receiver.__code__ = receiver.__code__.replace(co_filename='broken\ud800')
+instance = receiver()
+assert next(instance) == 42
+try:
+    instance.throw(sentinel)
+except StopIteration:
+    pass
+else:
+    raise AssertionError('receiver failed to terminate')
+""", encoding='utf-8')
+        result = checked(execute(command[:-1] + [malformed, 'enabled'], cwd=root, env=env), '含 NUL 或不可编码的源码坐标')
+        # 3 次 NUL + 生成器建立、首次进入、异常恢复各一次。
+        bad, rows = read_frames(result.stdout, runtime_drops=6)
+        assert bad[3:] == (1, 1, 6, 0), bad
+        verify_coordinates(rows)
         assert all(count > 0 for count in totals[:3]), totals
         assert totals[3:] == (1, 1, 0, 0), totals
         expected = {(0, 'bootstrap_helper'): 1, (1, 'direct_outer'): 1,
