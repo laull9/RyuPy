@@ -68,7 +68,15 @@ internal static class PyModuleConstructor
         else if (name == "__doc__") value = Doc;
         else if (name == "__init__") value = new Initializer(module);
         else if (name is "__new__" or "__dir__" or "__repr__") throw Unsupported(name);
-        else if (dict.TryGet("__getattr__", out _)) throw Unsupported("module __getattr__");
+        else if (dict.TryGet("__getattr__", out var hook))
+        {
+            // 仅独立构造模块的普通缺名；保留类型描述符、缓存别名和外来协议边界。
+            if (name.StartsWith("__", StringComparison.Ordinal) || hook is not (PyFunction or PyNone)
+                || PyProvider.Current is not null || PyModules.IsPublishedAlias(module))
+                throw Unsupported("module __getattr__");
+            // 模块字典不绑定描述符。钩子自行决定是否缓存，异常由调用方处理。
+            value = PyOps.CallValue(hook, [name], [], []);
+        }
         else
         {
             string prefix = dict.TryGet("__name__", out var raw) && PyStringLayout.TryGet(raw, out var text)

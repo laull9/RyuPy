@@ -10,6 +10,15 @@ public static partial class PyModules
     // 与 Cache 同寿命且不逐出：每个合法新键增加一个强缓存引用和一个名字标记。
     private static HashSet<string>? CacheAliasNames;
 
+    // 独立构造模块只能经新增别名进入本域缓存；确认实际身份而非公开模块名。
+    internal static bool IsPublishedAlias(PyModule module)
+    {
+        if (CacheAliasNames is null) return false;
+        foreach (string key in CacheAliasNames)
+            if (Cache.TryGetValue(key, out var current) && ReferenceEquals(module, current)) return true;
+        return false;
+    }
+
     internal static object AddCacheAlias(object? key, object? value)
     {
         // 精确 CLR string 与 sealed PyModule 不触发 hash/eq/repr/属性或用户转换协议。
