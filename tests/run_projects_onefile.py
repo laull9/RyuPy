@@ -98,7 +98,7 @@ def relocate(binary, workspace, evidence):
     return result, streams(evidence, "native")
 
 
-def run_case(cli, python, original_store, env, project, archives, case):
+def run_case(cli, python, original_store, env, project, archives, case, owners=None):
     case.mkdir()
     evidence = case / "evidence"
     evidence.mkdir()
@@ -126,13 +126,21 @@ def run_case(cli, python, original_store, env, project, archives, case):
         cp = streams(evidence, "cp")
         row, binary = build(cli, entry, paths, workspace / "build", evidence, env)
         if binary is not None:
+            if owners is not None:
+                # 观察失败不能改变原入口结果；只有独立性能报告拒收归属不全的样本。
+                from project_cost import product
+                try:
+                    dist = workspace / 'build' / (entry.stem + '.dist')
+                    owners[project['id']] = product(dist, entry.stem, [project['import']])
+                except (OSError, ValueError, KeyError, TypeError, AssertionError) as exc:
+                    owners[project['id']] = {'error': str(exc)}
             result, native = relocate(binary, workspace, evidence)
             row.update(status=execution_status(result, cp, native), runtime_exit=result["exit"])
         row.update(id=project["id"], version=project["version"], mode=MODE, cp_passed=True)
         return row
 
 
-def execute(cli, store, output):
+def execute(cli, store, output, profile=False):
     if host_rid() != "linux-x64" or sys.implementation.name != "cpython":
         raise GateError("该门仅验收 Linux x64 和固定 CPython")
     if ".".join(map(str, sys.version_info[:3])) != (ROOT / "tests/pinned-python.txt").read_text().strip():
@@ -158,10 +166,11 @@ def execute(cli, store, output):
     write_json(output / "run.json", {"mode": MODE, "head": identity["head"], "sdk": sdk,
                "tools": {str(path): digest for path, digest in tools.items()}, "sources": sources})
     results = []
+    owners = {} if profile else None
     for project in rows:
         pid = project["id"]
         try:
-            row = run_case(cli, python, store, env, project, archives, output / pid)
+            row = run_case(cli, python, store, env, project, archives, output / pid, owners)
         except (OSError, ValueError, AssertionError) as error:
             row = {"id": pid, "mode": MODE, "status": "invalid-evidence", "detail": str(error)}
         results.append(row)
@@ -180,6 +189,22 @@ def execute(cli, store, output):
     write_json(output / "summary.json", report)
     print(json.dumps({key: value for key, value in report.items() if key != "results"},
                      ensure_ascii=False), flush=True)
+    if profile and valid:
+        from project_cost import suite
+        try:
+            diagnostic = suite(cli, python, store, env, rows, results, archives, output, build, owners)
+            if (candidate_identity(ROOT) != identity or audit_sources(ROOT, store, rows)[0] != sources
+                    or any(sha256(path) != sha for path, sha in tools.items())):
+                raise GateError("诊断期间候选、工具或固定输入发生变化")
+            diagnostic.update(host=host_rid(), candidate_tools_sources_unchanged=True)
+            write_json(output / 'cost.json', diagnostic)
+            return 0 if diagnostic['diagnostics_complete'] else 2
+        except (OSError, ValueError, AssertionError, subprocess.SubprocessError) as error:
+            # 不能让额外观察抹掉已完成的原 20 项成绩。
+            write_json(output / 'cost.json', dict(diagnostics_complete=False, error=str(error)))
+            print(str(error), file=sys.stderr)
+            return 2
+    print(f"全局成本诊断未运行（{host_rid()}，未评估计时漂移或性能收益）", flush=True)
     return 0 if valid else 2
 
 
@@ -188,6 +213,7 @@ def main():
     parser.add_argument("--cli", required=True)
     parser.add_argument("--source-store", type=Path, default=ROOT / "third_party/projects")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--profile", action="store_true", help="附加原版进程与组合吞吐诊断，独立报告")
     args = parser.parse_args()
     output = args.output.resolve()
     if output.is_relative_to(ROOT) or args.output.is_symlink():
@@ -197,7 +223,7 @@ def main():
     except OSError as error:
         parser.error(str(error))
     try:
-        return execute(executable(args.cli), args.source_store.resolve(strict=True), output)
+        return execute(executable(args.cli), args.source_store.resolve(strict=True), output, args.profile)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         write_json(output / "summary.json", {"mode": MODE, "valid": False, "error": str(error)})
         print(str(error), file=sys.stderr)

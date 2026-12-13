@@ -2,6 +2,11 @@
 name: Frozen Python projects NativeAOT onefile
 on:
   workflow_dispatch:
+    inputs:
+      profile:
+        type: boolean
+        default: false
+        description: '追加同轮 20 个入口与组合负载成本诊断'
   push:
     branches: [wip/real-project-aot-20261212]
     paths:
@@ -15,6 +20,9 @@ on:
       - runtime/RyuPy.Runtime/PyBuiltinTypes.cs
       - runtime/RyuPy.Runtime/PyObjectExceptions.cs
       - tests/run_projects_onefile.py
+      - tests/project_cost.py
+      - tests/test_project_cost.py
+      - tests/projects/probes/batch_report.py
       - tests/test_projects_onefile.py
       - tests/aot/default_source_aot/large_graph.py
       - tests/aot/ordinary_mi/sequence_abc_release.py
@@ -124,6 +132,7 @@ jobs:
           uv venv --managed-python --python "$(cat tests/pinned-python.txt)" "$RUNNER_TEMP/cp"
           "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py
           "$RUNNER_TEMP/cp/bin/python" -B tests/test_projects_onefile.py
+          "$RUNNER_TEMP/cp/bin/python" -B tests/test_project_cost.py
           git status --porcelain
           test -z "$(git status --porcelain)"
           test "$(dotnet --version)" = 10.0.403
@@ -141,9 +150,19 @@ jobs:
             grep -F '1 passed; 0 failed' "$log"
           done
       - name: 原样跑完 20 个入口和实际单文件
+        env:
+          PROFILE: ${{ inputs.profile }}
         run: |
+          args=()
+          # push 仍受上面的 paths 约束；只读已检出提交标题，不把消息插入 shell 源码。
+          if [[ "$PROFILE" == true ]] || {
+            [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/wip/real-project-aot-20261212 ]] &&
+            [[ "$(git log -1 --format=%s)" == "[profile:onefile] "* ]]
+          }; then
+            args+=(--profile)
+          fi
           "$RUNNER_TEMP/cp/bin/python" -B tests/run_projects_onefile.py \
-            --cli target/release/ryupy --output "$RUNNER_TEMP/onefile-evidence"
+            --cli target/release/ryupy --output "$RUNNER_TEMP/onefile-evidence" "${args[@]}"
       - name: 282 自动位置单文件与 513 上限反证
         if: ${{ !cancelled() }}
         run: |
