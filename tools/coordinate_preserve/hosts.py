@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -86,7 +87,30 @@ def single_reference(refs, expected):
     assert path.is_absolute() and path.resolve(strict=True) == expected.resolve(strict=True) and not expected.is_symlink()
 
 
-def inspect_aot(output, source, log, rt, proof):
+def win_ilc_response(host, assembly, proof):
+    # SDK .403 + MSVC 环境 Platform=x64：只接受当前项目/程序集的严格位置，不递归挑选。
+    assert rid() == "win-x64" and os.environ["Platform"] == "x64"
+    assert re.fullmatch(r"RyuPyAotHost_[0-9]+_[0-9]+_[0-9]+", assembly)
+    directory = host / "obj/x64/Release/net10.0/win-x64/native"
+    rsp = directory / (assembly + ".ilc.rsp")
+    old = host / "obj/Release/net10.0/win-x64/native"
+    stdout, stderr = (host.parent / f"publish.{stream}.log" for stream in ("stdout", "stderr"))
+    rows = list(directory.glob("*.ilc.rsp"))
+    counts = dict(platform="x64", relative=rsp.relative_to(host).as_posix(),
+                  expected_found=rsp.is_file(), candidates=len(rows), no_platform_empty=not any(old.glob("*.ilc.rsp")),
+                  native_log=b"Generating native code" in stdout.read_bytes(),
+                  publish_stdout=sha(stdout), publish_stderr=sha(stderr))
+    if counts["expected_found"] and not rsp.is_symlink() and rsp.resolve(strict=True).is_relative_to(host):
+        counts["response_sha256"] = sha(rsp)
+    save(proof / "sdk-output.json", counts)
+    print("Win ILC", counts, flush=True)
+    assert counts["native_log"] and counts["no_platform_empty"] and counts["expected_found"]
+    assert rows == [rsp] and rows[0].name == rsp.name
+    assert not rsp.is_symlink() and rsp.resolve(strict=True) == host.resolve(strict=True) / rsp.relative_to(host)
+    return rsp
+
+
+def inspect_aot(output, source, log, rt, proof, win_only=False):
     layout = standalone_layout(log, output, source.stem, rid())
     attempt, = layout.build.glob("attempt-*")
     host, = attempt.glob("ryupy-aot-*/host")
@@ -97,12 +121,17 @@ def inspect_aot(output, source, log, rt, proof):
     assert xml.findtext(".//PublishAot") == "true" and program.read_text(encoding="utf-8") == STATIC
     data = verify_manifest(layout.dist, layout.native, rid(), SDK, expected_instance_modules=())
     assert [(r["module_name"], r["logical_source"]) for r in data["sources"]] == [("__main__", "entry/" + source.name)]
-    rsp, = host.glob("obj/Release/net10.0/" + rid() + "/native/*.ilc.rsp")
+    if win_only:
+        rsp = win_ilc_response(host, xml.findtext(".//AssemblyName"), proof)
+    else:
+        rsp, = host.glob("obj/Release/net10.0/" + rid() + "/native/*.ilc.rsp")
     lines = rsp.read_text(encoding="utf-8-sig").splitlines()
     refs = [Path(s[3:].strip('"')) for s in lines if s.startswith("-r:")]
     assert not any(k in p.name.lower() for p in refs for k in PROVIDER + HOST)
     main, = [host / s.strip('"') for s in lines if not s.startswith("-") and s.strip('"').endswith(".dll")]
     assert main.name == xml.findtext(".//AssemblyName") + ".dll" and main.resolve(strict=True).is_relative_to(host)
+    if win_only:
+        assert main.resolve(strict=True) == (rsp.parent.parent / main.name).resolve(strict=True)
     for f, role in ((pe, "compiled_managed_input"), (runtime_input, "runtime_managed_input")):
         single_reference(refs, f)
         hints = [Path(unquote(s.text)) for s in xml.findall(".//Reference/HintPath")]
@@ -144,7 +173,7 @@ def jit_witness(exe, clean, cwd, proof, expected):
         parked.rename(runtime)
 
 
-def check_case(work, evidence, cli, target, entry, raw, rt, expected, aot=False):
+def check_case(work, evidence, cli, target, entry, raw, rt, expected, aot=False, win_only=False):
     proof = evidence / target
     proof.mkdir()
     work = work / ("u" if entry == "unicode_coordinates.py" else "r")
@@ -159,7 +188,7 @@ def check_case(work, evidence, cli, target, entry, raw, rt, expected, aot=False)
     _, log = invoke([cli, "--native", "build", source, *flags, "-o", out], folder, env, proof, "build", limit=720)
     assert source.read_bytes() == raw
     if aot:
-        package, entry_name = inspect_aot(out, source, log, rt, proof)
+        package, entry_name = inspect_aot(out, source, log, rt, proof, win_only)
     else:
         layout = built_product(log, out, source.stem, "jit")
         package, entry_name = layout.root, layout.entry.name
@@ -204,7 +233,9 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT)
 
 
-def main(want):
+def main(want, win_only=False):
+    if win_only:
+        assert want == "win-x64" and os.name == "nt" and os.environ["Platform"] == "x64"
     assert rid() == want and want in ("win-x64", "osx-arm64")
     assert sys.implementation.name == "cpython" and sys.version_info[:3] == (3, 12, 13)
     assert not any(k.startswith("RYUPY_") or k.lower() == "experimentaltextcoordinates" for k in os.environ)
@@ -212,10 +243,13 @@ def main(want):
     git("diff", "--exit-code", "HEAD^", "HEAD", "--", ".", ":(exclude)tools/coordinate_preserve/hosts.py",
         ":(exclude).github/workflows/coordinate-hosts.yml")
     product = git("rev-parse", "HEAD:runtime", "HEAD:crates", "HEAD:tests").decode().splitlines()
+    tests_tree = ("39476eb3978689cedaca78e23dacebc2c5fbb220" if win_only else
+                  "12fe6e5013c6366b5cc666aaf9b3858b7887309f")
     assert product == ["f37b63024bcf094a3f8ea7e8a9ed5fb9e46620c2", "961d376dbd363b48d5babce11793701990218f1e",
-                       "12fe6e5013c6366b5cc666aaf9b3858b7887309f"]
+                       tests_tree]
     parent = git("rev-parse", "HEAD^").decode().strip()
-    assert parent == "ee3fa20759b3c26f1eba652116055d86cdfcbb3f"
+    assert parent == ("d330b5dcc3bd36fb675465e1d2ae2ceaf98508ce" if win_only else
+                      "ee3fa20759b3c26f1eba652116055d86cdfcbb3f")
     git("diff", "--exit-code", "HEAD")
     rust = subprocess.check_output(["rustc", "-vV"]).decode().splitlines()
     target = {"win-x64": "x86_64-pc-windows-msvc", "osx-arm64": "aarch64-apple-darwin"}[want]
@@ -234,14 +268,17 @@ def main(want):
                  tests_tree=product[2])
     save(proof / "tools.json", tools)
     print("source/tools", tools, flush=True)
-    a, tests = runtime("A", temp, proof)
+    if not win_only:
+        a, tests = runtime("A", temp, proof)
     b, other = runtime("B", temp, proof)
-    assert tests == other and a.read_bytes() != b.read_bytes()
-    signed = [sha(a), sha(b)]
+    if not win_only:
+        assert tests == other and a.read_bytes() != b.read_bytes()
+    runtimes = [b] if win_only else [a, b]
+    signed = list(map(sha, runtimes))
     inputs = []
     with tempfile.TemporaryDirectory(dir=temp, prefix="h") as tmp:
         work = Path(tmp).resolve()
-        for path, count, blob in INPUTS:
+        for path, count, blob in (INPUTS[:1] if win_only else INPUTS):
             # 不受检出目录自动 CRLF 转换影响；测试 stdout 始终按目标 OS 原字节逐一核对。
             assert git("rev-parse", "HEAD:" + path).decode().strip() == blob
             raw = git("cat-file", "blob", blob)
@@ -256,6 +293,9 @@ def main(want):
             assert out.count(b"\r") == (count if os.name == "nt" else 0)
             keep_streams(folder, "cp", expected)
             inputs.append((entry, raw, expected, folder))
+            if win_only:
+                save(folder / "input.json", dict(blob=blob, source=hashlib.sha256(raw).hexdigest(), lines=count))
+                continue
             pair = [check_case(work, folder, cli, arm, entry.name, raw, rt, expected)
                     for arm, rt in (("A", a), ("B", b))]
             pe = paired(*pair)
@@ -263,13 +303,18 @@ def main(want):
             save(folder / "pair.json", dict(pe=pe, blob=blob,
                                            source=hashlib.sha256(raw).hexdigest(), lines=count))
         entry, raw, expected, folder = inputs[0]
-        check_case(work, folder, cli, "B-aot", entry.name, raw, b, expected, True)
+        check_case(work, folder, cli, "B-aot", entry.name, raw, b, expected, True, win_only)
     assert sha(cli) == tools["cli"] and sha(sys.executable) == tools["python"]
-    assert signed == [sha(a), sha(b)]
+    assert signed == list(map(sha, runtimes))
     git("diff", "--exit-code", "HEAD")
+    if win_only:
+        save(proof / "complete.json", dict(host=want, jit=0, b_standalone=1, b_tests=len(other),
+                                           promotion=False, runtime_B=sha(b)))
+        return
     save(proof / "complete.json", dict(host=want, jit=4, b_standalone=1, tests_per_arm=len(tests),
                                        promotion=False, runtime_A=sha(a), runtime_B=sha(b)))
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    assert sys.argv[2:] in ([], ["--win-aot"])
+    main(sys.argv[1], bool(sys.argv[2:]))
