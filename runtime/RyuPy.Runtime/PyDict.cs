@@ -111,8 +111,15 @@ public sealed partial class PyDict
     /// <param name="fallback">默认值。</param>
     public object? GetOrDefault(object? key, object? fallback)
     {
-        if (key is PyInstance instance && Count == 0) PyHash.RequireOrdinaryHashable(instance);
-        return key is not null && _index.TryGetValue(key, out int slot) ? _values[slot] : fallback;
+        // CLR null 不是 Python None，保留内部未提供键的缺省路径。
+        if (key is null) return fallback;
+        if (Count == 0)
+        {
+            if (key is PyInstance instance) PyHash.RequireOrdinaryHashable(instance);
+            // 新表未分配桶时 CLR 会跳过 comparer。先分配，再由同一次查找执行 hash 并观察重入写入。
+            _index.EnsureCapacity(1);
+        }
+        return _index.TryGetValue(key, out int slot) ? _values[slot] : fallback;
     }
 
     /// <summary>尝试取值。</summary>
