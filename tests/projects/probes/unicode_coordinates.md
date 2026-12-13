@@ -11,20 +11,23 @@ push，且提交标题以 `[profile:coordinates] ` 开头。原 20 项仍按默�
 `coordinates.json` 不修改计分。两臂各跑文本、Unicode 和正则 Runtime 测试；使用同一 CLI，
 先确认 Runtime DLL 确实不同，再核对 ILC 实际 HintPath 与两份真实 Runtime。只有应用 CIL
 可忽略 COFF 时间戳，其它字节必须相同。拆除构建输入后，目录及 OneFile 分别比较同轮
-CPython。额外核对同轮原 20 项的版本、工具、输入和报告摘要，docopt、Markdown 的 CP
+CPython。额外核对同轮原 20 项的版本、工具、输入和报告摘要，五个原入口的 CP
 及产品字节还须与原门一致（仅允许替换 CP SyntaxWarning 的临时源码目录前缀）。
 保留实际模块发射清单，不从中推断执行归属。
 
-四项：专门码点反例、锁定 docopt 及 Markdown 原入口、驻留组合。先验证输出，驻留样本的
-进程身份和内存另轮观察；计时执行 CP、A（关闭）、B（打开）的全部排列两次，逐臂、逐项
-保留配对比、前后半段和 AB/BA 顺序差别。另启动进程采集 RYUPY_STATS，记录其墙钟，
-不并入计时样本。alloc_bytes 是整个托管进程累计分配，含启动、全部线程及统计准备；
-heap_bytes 是退出时未强制 GC 的堆量，并非可达活对象。此门不认证漂移、不报告 p95，
-不得用降低采样分配量代替跨项目收益或直接默认晋升。另保留 Gen0/1/2 和暂停时间，
-避免将分配减少误解为所有代都回收更少。
+源与工具不变时，保留码点反例、docopt、Markdown，另测同锁 tomli、sortedcontainers、
+tabulate 三个原入口与 batch_report 组合。原件只看整进程；组合区分 ready、首请求、
+8 次预热、64 次不同输入的稳态批次、退出与整进程。每项两形态都按 CP/A/B 全排列两遍。
+A/B 是编译期开关的两份 Runtime 与两套原生产物，不是同一镜像动态切换。
 
-每个指标单独检查 CP、A、B 后半/前半的中位数比、配对比的后半/前半、AB/BA 两种
-先后顺序的配对比。任一超出预设的 [1/1.10, 1.10]，则该指标标为
-`unstable-no-result`，总体配对值置空，原始诊断保留。任一指标不稳使整个报告
-`timing_status` 同样无结果；其余仅为 `diagnostic-only`，不做显著性或推广判断。
-`complete` 仅表示取证完成。
+三原件和组合分别在计时外重启 A/B 两形态收取 RYUPY_STATS。目录直启核对独立私有文件；
+OneFile 还核对内层继承路径，首个 stdout 写入可能被反压。两者均不声称知道写入者 PID。
+alloc_bytes 是整个托管进程累计分配，含启动、所有线程及统计准备；heap_bytes 是退出时
+未强制 GC 的堆量，不是可达活对象。保留各代 GC 与暂停；非业务栈或稳态独占分配。
+缺失或无效的观察标记 unknown，实验不完整并拒收，不改变原 20 项评分。
+
+逐指标校验 CP、A、B 后半/前半、配对比后半/前半、AB/BA 顺序的中位数比。
+任一超出 [1/1.10, 1.10]，整轮标记 unstable-no-result；漂移或不完整时，所有
+paired_B_over_A 和 consistent_decrease 均为空。保留原始诊断，不挑选有利时段。
+完整且无漂移时，只在组合两种形态的 batch_ns 与 process_ns 前后半、AB/BA
+均下降时标记 consistent_decrease=true。仅为方向性诊断，不认证漂移、显著性、p95 或晋升。

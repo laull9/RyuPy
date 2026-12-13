@@ -12,7 +12,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from urllib.parse import unquote
 
-from project_cost import cp_arm, product, sample, require, warning_paths
+from project_cost import allocation_record, allocations, cp_arm, product, sample, require, warning_paths
 from project_gate_contract import audit_sources, load_inputs, stderr_matches
 from run_projects_gate import ROOT, candidate_identity, write_json
 from run_projects_onefile import build, sha256
@@ -20,8 +20,10 @@ from instance_class.contract import pe_timestamp_equivalence
 
 TESTS = ROOT / 'tests/projects'
 STORE = ROOT / 'third_party/projects'
+ORIGINALS = ('tomli', 'sortedcontainers', 'tabulate')
+MODES = ('standalone', 'onefile')
 CASES = (('unicode_coordinates', ()), ('docopt', ('docopt',)), ('markdown', ('markdown',)),
-         ('batch_report', ('tomli', 'tabulate', 'sortedcontainers')))
+         *((name, (name,)) for name in ORIGINALS), ('batch_report', ORIGINALS))
 
 
 def prepare(cli, arm, runtime, work, dest, src, paths, roots, logs, env):
@@ -87,7 +89,64 @@ def original_streams(evidence, src):
     return streams
 
 
-def measure(oracle, products, mode, tmp, streaming, child, original=None):
+def orders():
+    return list(itertools.permutations(('cp', 'A', 'B'))) * 2
+
+
+def finish(report):
+    """完整取证后才计算配对比；其余共享 summarize 的试验不受影响。"""
+    cases = report['cases']
+    require(set(cases) == {name for name, _ in CASES}, '缺少坐标对照项')
+    missing = []
+    summaries = []
+    for name, case in cases.items():
+        for mode in MODES:
+            result = case[mode]
+            if name in ORIGINALS or name == 'batch_report':
+                for arm in ('A', 'B'):
+                    if 'process' not in result['stats'].get(arm, {}):
+                        missing.append([name, mode, arm])
+            blocks = result['blocks']
+            result['summary'] = {key: summarize(blocks, orders(), key) for key in blocks[0]['A']}
+            summaries.extend(result['summary'].values())
+    unstable = any(row['drift_failures'] for row in summaries)
+    report['allocation_audit'] = dict(complete=not missing, unknown=missing, timing=False,
+                                      attribution='unknown', onefile_stdout_backpressure=True)
+    report['complete'] = not missing
+    report['timing_status'] = ('incomplete' if missing else
+                               'unstable-no-result' if unstable else 'diagnostic-only')
+    report['consistent_decrease'] = None
+    if missing or unstable:
+        for row in summaries:
+            row['paired_B_over_A'] = None
+            row['status'] = report['timing_status']
+        return
+    # 只对组合 64 次批处理及整进程看双向趋势，不把短 CLI 的启动当吞吐。
+    report['consistent_decrease'] = all(
+        max(row['first_half'], row['last_half'], *row['by_order'].values()) < 1
+        for mode in MODES for key in ('batch_ns', 'process_ns')
+        for row in [cases['batch_report'][mode]['summary'][key]])
+
+
+def observe(oracle, binary, mode, child, tmp, streaming, expected, before):
+    """独立进程，观察轮不返回墙钟。只在 OneFile 声称检查了内层路径继承。"""
+    if mode == 'onefile':
+        return allocations({'oracle': oracle, 'onefile': ([binary], child)}, tmp, streaming,
+                           expected, before)
+    require(mode == 'standalone' and 'RYUPY_STATS' not in child, '目录观察臂不正确')
+    with tempfile.TemporaryDirectory(dir=tmp) as private:
+        target = Path(private) / 'stats.json'
+        require(not os.listdir(private) and Path(private).stat().st_mode & 0o777 == 0o700,
+                '统计目录非私有空目录')
+        actual, _ = sample([binary], mode, dict(child, RYUPY_STATS=str(target)), tmp, streaming)
+        require(actual == expected, '统计轮目录输出改变')
+        record = allocation_record(target)
+    require(not os.path.lexists(private), '统计路径残留')
+    return dict(image_sha256=before[0], source_sha256=before[1], process=record,
+                worker_env_checked=False, writer_pid='unknown')
+
+
+def measure(oracle, products, mode, tmp, streaming, child, original=None, *, collect=False):
     """先取完整 CP 输出。观察、平衡交错计时、完整进程分配三轮分离。"""
     expected, _ = sample(oracle[0], 'oracle', oracle[1], tmp, streaming)
     require(expected[0], 'CP 对照无输出')
@@ -95,35 +154,33 @@ def measure(oracle, products, mode, tmp, streaming, child, original=None):
         require(expected[:2] == original['cp'], 'CP 与冻结原门输出不符')
     images = {arm: sha256(pair[mode]) for arm, pair in products.items()}
 
-    def trial(arm, observe=False, stats=None):
+    source_hash = sha256(oracle[0][-1])
+    plain = {}
+
+    def trial(arm, observe=False):
         command, env = oracle if arm == 'cp' else ([products[arm][mode]], child)
-        if stats is not None:
-            require(arm != 'cp' and not stats.exists(), '分配统计路径非全新')
-            env = dict(env, RYUPY_STATS=str(stats))
         output, result = sample(command, 'oracle' if arm == 'cp' else mode, env, tmp, streaming, observe)
         require(output[0] == expected[0] and stderr_matches(output[1], expected[1])
                 and output[2] == expected[2], f'{arm} {mode} 结果与 CP 不同')
         if original:
             require(output[:2] == original['cp' if arm == 'cp' else 'native'], '与冻结门字节不符')
+        if collect and arm != 'cp':
+            require(plain.setdefault(arm, output) == output, '对照轮业务流不一致')
         return result
 
     controls = {arm: trial(arm, streaming) for arm in ('cp', 'A', 'B')}
-    orders = list(itertools.permutations(('cp', 'A', 'B'))) * 2
-    blocks = [{arm: trial(arm) for arm in order} for order in orders]
-    summary = {key: summarize(blocks, orders, key) for key in blocks[0]['A']}
-    # 退出统计含完整业务、启动和全部托管线程分配；非活对象数，亦非稳态独占。
+    blocks = [{arm: trial(arm) for arm in order} for order in orders()]
     stats = {}
-    if streaming:
+    if collect:
         for arm in ('A', 'B'):
-            target = tmp / f'{arm}-{mode}.json'
-            timing = trial(arm, stats=target)
-            record = json.loads(target.read_bytes())
-            require(record['alloc_bytes'] > 0 and record['main_ms'] > 0 and record['gc_pause_ms'] >= 0
-                    and all(type(record[k]) is int and record[k] >= 0 for k in ('gc0', 'gc1', 'gc2')),
-                    '缺少完整进程统计')
-            stats[arm] = dict(process=record, instrumented=timing)
+            try:
+                stats[arm] = observe(oracle, products[arm][mode], mode, child, tmp, streaming,
+                                     plain[arm], (images[arm], source_hash))
+            except (OSError, ValueError, KeyError, TypeError, AssertionError) as error:
+                stats[arm] = dict(status='unknown', error=type(error).__name__)
+    require(source_hash == sha256(oracle[0][-1]), '观察期间入口变化')
     require(images == {arm: sha256(pair[mode]) for arm, pair in products.items()}, '运行期间产品变化')
-    return dict(images=images, controls=controls, blocks=blocks, summary=summary, stats=stats,
+    return dict(images=images, controls=controls, blocks=blocks, stats=stats,
                 stdout_sha256=hashlib.sha256(expected[0]).hexdigest(), frozen_checked=bool(original))
 
 
@@ -197,18 +254,17 @@ def run(cli, runtimes, output):
             require(not work.exists(), '未删除构建输入')
             oracle = cp_arm(python, src, audit_sources(ROOT, STORE, selected)[1], child)
             case = report['cases'][name] = dict(cil=proof, products=details)
-            for mode in ('standalone', 'onefile'):
-                case[mode] = measure(oracle, entries, mode, dest, name == 'batch_report', child, original)
+            for mode in MODES:
+                case[mode] = measure(oracle, entries, mode, dest, name == 'batch_report', child, original,
+                                     collect=name in ORIGINALS or name == 'batch_report')
                 write_json(target, report)
-                print(name, mode, case[mode]['summary'], flush=True)
+                print(name, mode, 'observed', flush=True)
     require(sha256(frozen / 'summary.json') == report['frozen_summary_sha256'], '冻结门报告被修改')
     require(candidate_identity(ROOT) == identity and audit_sources(ROOT, STORE, rows)[0] == sources
             and {key: sha256(path) for key, path in tools.items()} == digests, '试验期间身份漂移')
-    unstable = any(row['drift_failures'] for case in report['cases'].values()
-                   for mode in ('standalone', 'onefile') for row in case[mode]['summary'].values())
-    report['timing_status'] = 'unstable-no-result' if unstable else 'diagnostic-only'
-    report['complete'] = True
+    finish(report)
     write_json(target, report)
+    require(report['complete'], '独立分配收据缺失或无效；本次实验无结论')
 
 
 if __name__ == '__main__':

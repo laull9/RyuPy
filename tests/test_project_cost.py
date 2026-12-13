@@ -183,6 +183,76 @@ class Controls(unittest.TestCase):
                  self.assertRaisesRegex(cost.GateError, '释放前'):
                 cost.sample([binary], 'onefile', {}, self.root, False, stats_target=target)
 
+    def test_coordinate_receipts_per_product_and_missing_observer(self):
+        import profile_text_coordinates as profile
+        src = self.root / 'src.py'
+        src.write_text('pass')
+        images = {arm: {mode: self.root / (arm + mode) for mode in profile.MODES} for arm in 'AB'}
+        for paths in images.values():
+            for file in paths.values():
+                file.write_text(file.name)
+        oracle = ([Path(sys.executable), '-SB', src], {})
+        streams = (b'ok\n', b'', {})
+        observed = []
+
+        def fake(command, mode, env, root, streaming, observe=False, *, stats_target=None):
+            if 'RYUPY_STATS' not in env:
+                return streams, dict(process_ns=1)
+            target = Path(env['RYUPY_STATS'])
+            self.assertEqual(target if mode == 'onefile' else None, stats_target)
+            self.assertFalse(any(old.parent.exists() for _, old in observed))
+            observed.append((command[0], target))
+            if command[0] != images['B']['standalone']:
+                target.write_text(json.dumps(self.stats))
+            return streams, {}
+
+        with mock.patch.object(cost, 'sample', side_effect=fake), \
+             mock.patch.object(profile, 'sample', side_effect=fake):
+            for mode in profile.MODES:
+                result = profile.measure(oracle, images, mode, self.root, False, {}, collect=True)
+                self.assertEqual(len(result['blocks']), 12)
+                for arm in 'AB':
+                    row = result['stats'][arm]
+                    if (mode, arm) == ('standalone', 'B'):
+                        self.assertEqual(row['status'], 'unknown')
+                        continue
+                    self.assertEqual(row['worker_env_checked'], mode == 'onefile')
+                    self.assertEqual(row['image_sha256'], cost.digest(images[arm][mode]))
+                    self.assertEqual(row['source_sha256'], cost.digest(src))
+                    self.assertEqual(row['process'], self.stats)
+        self.assertEqual([p for p, _ in observed], [images[a][m] for m in profile.MODES for a in 'AB'])
+
+    def test_coordinate_whole_group_or_no_result(self):
+        import profile_text_coordinates as profile
+        self.assertEqual(set(profile.ORIGINALS), {'tomli', 'tabulate', 'sortedcontainers'})
+        self.assertEqual(set(dict(profile.CASES)['batch_report']), set(profile.ORIGINALS))
+        report = {'cases': {}}
+        for name, _ in profile.CASES:
+            case = report['cases'][name] = {}
+            for mode in profile.MODES:
+                blocks = [{a: dict(process_ns=n, batch_ns=n) for a, n in zip(('cp', 'A', 'B'), (100, 100, 98))}
+                          for _ in profile.orders()]
+                case[mode] = dict(blocks=blocks, stats={a: dict(process=self.stats) for a in 'AB'})
+        profile.finish(report)
+        self.assertTrue(report['consistent_decrease'])
+        batch = report['cases']['batch_report']['onefile']
+        for row, order in zip(batch['blocks'], profile.orders()):
+            if order.index('B') < order.index('A'):
+                row['B']['batch_ns'] = 101
+        profile.finish(report)
+        self.assertFalse(report['consistent_decrease'])
+        for row in report['cases']['tomli']['standalone']['blocks'][6:]:
+            row['cp']['process_ns'] = 150
+        profile.finish(report)
+        self.assertEqual(report['timing_status'], 'unstable-no-result')
+        self.assertIsNone(report['consistent_decrease'])
+        self.assertIsNone(batch['summary']['batch_ns']['paired_B_over_A'])
+        del batch['stats']['B']
+        profile.finish(report)
+        self.assertFalse(report['complete'])
+        self.assertEqual(report['allocation_audit']['unknown'], [['batch_report', 'onefile', 'B']])
+        self.assertIsNone(batch['summary']['process_ns']['paired_B_over_A'])
+
     def test_profile_observes_after_timing_only(self):
         entry = self.root / 'test.py'
         entry.write_text('print("ok")')
