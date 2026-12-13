@@ -133,7 +133,7 @@ def run(base, work):
     assert all(arms['A'][k] != arms['D'][k] for k in ('tree', 'runtime', 'cli'))
     source = ROOT / 'tests/benchmarks/records.py'
     assert digest(source) == ORIGINAL
-    cmd = {'C': [sys.executable, '-BS', str(source)]}
+    cmd = {'C': [Path(sys.executable), '-BS', str(source)]}
     builds = {role: publish(base, work, 'records', arm, arms[arm], single, cmd)
               for role, arm, single in [('A', 'A', False), ('I', 'A', True), ('D', 'D', True)]}
     calls = builds['A']['pe']['calls']
