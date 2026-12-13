@@ -29,12 +29,65 @@ def sha(path):
 
 
 def snapshot(root):
-    result = hashlib.sha256()
+    result = {}
     for p in sorted(root.rglob("*")):
         key = p.relative_to(root).as_posix()
         value = os.readlink(p) if p.is_symlink() else sha(p) if p.is_file() else None
-        result.update(json.dumps([key, p.lstat().st_mode, value]).encode())
-    return result.hexdigest()
+        result[key] = [p.lstat().st_mode, value]
+    return result
+
+
+def digest(index):
+    return hashlib.sha256(json.dumps(index, sort_keys=True).encode()).hexdigest()
+
+
+def changes(before, after):
+    return [{"path": key, "before": before.get(key), "after": after.get(key)}
+            for key in sorted(before.keys() | after.keys()) if before.get(key) != after.get(key)]
+
+
+def audit(receipt, policy, mode, roots):
+    record = {"arm": policy, "layout": mode, "trees": {}}
+    failed = []
+    for name, (root, before) in roots.items():
+        after = snapshot(root)
+        diff = changes(before, after)
+        record["trees"][name] = {"before_sha256": digest(before), "after_sha256": digest(after),
+                                 "changed": len(diff), "diff": diff}
+        if diff:
+            failed.append((name, len(diff), diff[0]))
+    with receipt.open("a") as f:
+        print(json.dumps(record, sort_keys=True), file=f)
+    assert not failed, (policy, mode, "changed trees: count, first path and mode/hash or link", failed)
+
+
+def warm_tools(repo, cache, env, receipt):
+    # b714 的 pip 子进程用 -I 但无 -B；--no-compile 不阻止它重写解释器自己的 pyc。
+    # 仅一次性副本做冷启动，复用真正的隔离安装器，不对 PBS/venv/源码豁免任何路径。
+    helper = repo / "crates/ryupy-driver/src/cpython_build_tools.py"
+    target = cache.parents[1] / "build-tools/packaging-25.0"
+    assert not target.exists()
+    with tempfile.TemporaryDirectory(prefix="pip-private-") as temp:
+        private = Path(temp).resolve() / "python"
+        shutil.copytree(cache, private, symlinks=True)
+        before = snapshot(private)
+        py = private / "bin/python3.9"
+        assert py.resolve(strict=True).is_relative_to(private)
+        command = helper.read_text(encoding="utf-8") + """
+assert Path(sys.prefix).resolve() == Path(sys.argv[1])
+assert prepare_build_tools(sys.argv[2]) == sys.argv[3]
+"""
+        subprocess.run([py, "-I", "-X", "utf8", "-S", "-B", "-c", command,
+                        private, cache.parents[1], target], cwd=temp, env=env, check=True, timeout=360)
+        diff = changes(before, snapshot(private))
+        with receipt.open("a") as f:
+            print(json.dumps({"arm": "private-pip", "layout": "disposable", "changed": len(diff),
+                              "helper_sha256": sha(helper), "diff": diff}), file=f)
+        print("PRIVATE_PIP", len(diff), diff[:1], flush=True)
+        assert all(row["path"].endswith("/__pycache__") or
+                   ("/__pycache__/" in row["path"] and row["path"].endswith(".cpython-39.pyc"))
+                   for row in diff), "unexpected writes in private installer copy"
+    return target
 
 
 def tool(*command):
@@ -181,12 +234,20 @@ def main(args):
     cli = args.ryupy.resolve(strict=True)
     py = args.python.absolute()
     env = {k: v for k, v in duck.environment().items() if not k.startswith(("VIRTUAL_ENV", "CONDA"))}
+    env["SOURCE_DATE_EPOCH"] = "1704067200"
     assert duck.rid() == "linux-x64" and (py.parent.parent / "pyvenv.cfg").is_file()
     duck.image_header(cli, "linux-x64")
     cache = (Path(env["XDG_CACHE_HOME"]) / "ryupy/cpython-auto/"
              "cpython-3.9.25+20251031-x86_64-unknown-linux-gnu").resolve(strict=True)
     base = original(cache)
     before_cache = snapshot(cache)
+    receipt = args.output.with_suffix(".inputs.jsonl")
+    roots = {"pbs": (cache, before_cache)}
+    try:
+        tools = warm_tools(args.repo.resolve(), cache, env, receipt)
+    finally:
+        audit(receipt, "prepare", "build-tools", roots)
+    roots["packaging"] = (tools, snapshot(tools))
     products = {}
     with tempfile.TemporaryDirectory(prefix="duck-strip-") as temp:
         work = Path(temp).resolve()
@@ -205,13 +266,25 @@ def main(args):
         html = (work / "report.html").read_bytes()
         assert sha(work / "report.html") == HTML and html.count(b"<tr>") == 14 and db.read_bytes() == before
         frozen = snapshot(inputs)
+        roots["inputs"] = (inputs, frozen)
         for policy in POLICIES:
             folder = work / policy
             (folder / "oracle").mkdir(parents=True)
             shutil.copy2(work / "report.html", folder / "oracle/report.html")
             for mode in MODES:
-                products[policy, mode] = build(cli, inputs, folder, env, mode, policy, base)
-                assert snapshot(inputs) == frozen and snapshot(cache) == before_cache
+                with tempfile.TemporaryDirectory(prefix="arm-xdg-") as isolated:
+                    build_env = dict(env, XDG_CACHE_HOME=isolated)
+                    build_roots = dict(roots)
+                    for name in ("pbs", "packaging"):
+                        src, index = roots[name]
+                        dest = Path(isolated) / src.relative_to(cache.parents[2])
+                        shutil.copytree(src, dest, symlinks=True)
+                        build_roots["clone-" + name] = (dest, index)
+                    audit(receipt, policy, mode + "-before", build_roots)
+                    try:
+                        products[policy, mode] = build(cli, inputs, folder, build_env, mode, policy, base)
+                    finally:
+                        audit(receipt, policy, mode + "-after", build_roots)
         shutil.rmtree(inputs)
         assert not inputs.exists() and not list(work.glob("*/build-*"))
         empty = work / "empty"
@@ -224,7 +297,7 @@ def main(args):
         signature_control(*(products[p, "standalone"][0].parent / "internal" / PAIR[0] for p in POLICIES))
         samples = exercise(products, work, polluted, db, before, oracle, html)
         report = {"scope": "linux-x64-duckdb-complete-process-warm-cache", "samples_ns": samples,
-                  "cache": before_cache, "inputs": frozen, "html": HTML, "source": base, "products": {}}
+                  "cache": digest(before_cache), "inputs": digest(frozen), "html": HTML, "source": base, "products": {}}
         for mode in MODES:
             # 原项目验证会主动移走目录中的 _duckdb，因此放在所有完整产品采样之后。
             for policy in POLICIES:
