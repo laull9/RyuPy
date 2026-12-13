@@ -344,12 +344,16 @@ pub(crate) fn emit_init_functions(
                     refs.function_objects.definition_with_source,
                 ));
                 #[cfg(feature = "native-forward")]
-                if let Some(definition) = &func.definition && definition.forward_code != 0 {
+                if let Some(definition) = &func.definition
+                    && definition.forward_code != 0
+                {
                     ins.push(Instruction::LoadStaticField {
                         volatile: false,
                         param0: signature_field.into(),
                     });
-                    ins.push(Instruction::LoadConstantInt64(i64::from(definition.forward_code)));
+                    ins.push(Instruction::LoadConstantInt64(i64::from(
+                        definition.forward_code,
+                    )));
                     ins.push(Instruction::call(refs.function_objects.forward_signature));
                 }
             } else {

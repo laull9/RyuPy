@@ -127,7 +127,10 @@ def check(o, src):
                              if line.startswith("CIL 中间产物：")]
             assert intermediate.resolve().is_relative_to(base / "build") and intermediate.name == label + ".dll"
             assert gate.sha256(intermediate.parent / "RyuPy.Runtime.dll") == o.runtime_sha
-            result, streams = gate.relocate(binary, base, proof)
+            # relocate 在证据目录的同级创建搬迁和运行目录；每个用例必须独占该父目录。
+            evidence = proof / "onefile"
+            evidence.mkdir()
+            result, streams = gate.relocate(binary, base, evidence)
             assert gate.execution_status(result, (cp, b""), streams) == "native"
     print(label, "明确拒绝" if reject else "双 PIC 一致", flush=True)
 
