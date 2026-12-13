@@ -3,6 +3,9 @@ use crate::*;
 
 fn unit(name: &str) -> (Program, UnitMeta) {
     let source = "def fixed(x: int) -> int:\n    return x + 1\ndef dynamic(x):\n    return x\nprint(fixed(1))\n";
+    source_unit(name, source)
+}
+fn source_unit(name: &str, source: &str) -> (Program, UnitMeta) {
     let mut sources = ryupy_base::SourceDb::default();
     let file = sources.add("__init__.py", source);
     let (parsed, errors) = ryupy_syntax::parse(file, source);
@@ -346,3 +349,144 @@ fn legacy_export_requires_real_reset_and_bound_publication() {
         assert!(source_provenance::require_linked(&linked).is_err());
     }
 }
+
+#[cfg(feature = "native-type-factory")]
+#[test]
+fn owned_type_binding_is_owned_by_the_real_declaration_after_link() {
+    const SOURCE: &str = "class M(type):\n    def __call__(cls):\n        return type.__call__(cls)\nclass N(type):\n    pass\nclass X(metaclass=M):\n    __slots__=()\nclass Y(metaclass=N):\n    __slots__=()\n";
+    // Same filename and declarations: a name comparison alone cannot distinguish these.
+    for mutation in 0..16 {
+        let mut linked = link(
+            vec![source_unit("first", SOURCE), source_unit("second", SOURCE)],
+            0,
+        );
+        source_provenance::require_linked(&linked).unwrap();
+        let entries: Vec<_> = linked
+            .globals
+            .iter()
+            .filter_map(|(index, g)| match &g.storage {
+                GlobalStorage::CodeSource {
+                    entry,
+                    legacy_entry: Some(e),
+                    ..
+                } => Some((index, *entry, e.owned_sites.clone())),
+                _ => None,
+            })
+            .collect();
+        let [(source, init, first), (_, other, second)] = entries.as_slice() else {
+            panic!("two genuine sources required")
+        };
+        assert_eq!(first.len(), 4);
+        assert_eq!(second.len(), 4);
+        assert_ne!(first[0].binding, second[0].binding);
+        assert_eq!(first[2].metaclass, Some((first[0].site, first[0].binding)));
+        let GlobalStorage::CodeSource {
+            entry,
+            legacy_entry: Some(e),
+            ..
+        } = &mut linked.globals[*source].storage
+        else {
+            unreachable!()
+        };
+        match mutation {
+            0 => e.owned_sites.push(first[0].clone()),
+            1 => e.owned_sites.swap(0, 1),
+            2 => e.owned_sites = second.clone(),
+            3 => e.owned_sites[2].metaclass = first[3].metaclass,
+            4 => *entry = *other,
+            5 => {
+                e.owned_sites.pop();
+            }
+            13 => e.owned_sites[0].methods = second[0].methods.clone(),
+            14 => e.owned_sites[0].methods.clear(),
+            15 => {
+                let mut changed = false;
+                for (_, block) in linked.functions[first[0].methods[0]].body.blocks.iter_mut() {
+                    for stmt in &mut block.stmts {
+                        if let Statement::Assign {
+                            value:
+                                Rvalue::Call {
+                                    callee: Callee::Runtime(RuntimeFn::TypeObject),
+                                    args,
+                                },
+                            ..
+                        } = stmt
+                            && matches!(args.as_slice(),[Operand::Const(Constant::Str(name))] if name=="type")
+                        {
+                            args[0] = Operand::Const(Constant::Str("object".into()));
+                            changed = true;
+                        }
+                    }
+                }
+                assert!(changed, "missing genuine type.__call__");
+            }
+            _ => {
+                let mut changed = false;
+                'scan: for (_, block) in linked.functions[*init].body.blocks.iter_mut() {
+                    for stmt in &mut block.stmts {
+                        if mutation == 12
+                            && let Statement::SetGlobal { dest, .. } = stmt
+                            && *dest == first[2].binding
+                        {
+                            *dest = second[2].binding;
+                            changed = true;
+                            break 'scan;
+                        }
+                        let Statement::Assign { value, .. } = stmt else {
+                            continue;
+                        };
+                        let Rvalue::Call {
+                            callee: Callee::Runtime(op),
+                            args,
+                        } = value
+                        else {
+                            continue;
+                        };
+                        if *op == RuntimeFn::LoadName
+                            && matches!(args.first(),Some(Operand::Global(slot)) if *slot==first[0].binding)
+                        {
+                            match mutation {
+                                6 => args[0] = Operand::Global(second[0].binding),
+                                7 => args[0] = Operand::Global(first[1].binding),
+                                8 => {
+                                    *value = Rvalue::Use(Operand::Const(Constant::Str("M".into())))
+                                }
+                                9 => *value = Rvalue::Use(Operand::Global(first[0].binding)),
+                                _ => continue,
+                            }
+                        } else if *op == RuntimeFn::PrepareOwnedType
+                            && matches!(&args[3],Operand::Const(Constant::I64(site)) if *site==first[2].site)
+                        {
+                            match mutation {
+                                10 => args[3] = Operand::Const(Constant::I64(first[3].site)),
+                                11 => {
+                                    let Operand::Array(pair) = &mut args[2] else {
+                                        panic!("expected actual and witness")
+                                    };
+                                    pair[1] = pair[0].clone();
+                                }
+                                _ => continue,
+                            }
+                        } else {
+                            continue;
+                        }
+                        changed = true;
+                        break 'scan;
+                    }
+                }
+                assert!(
+                    changed,
+                    "test mutation {mutation} did not change a real instruction"
+                );
+            }
+        }
+        assert!(
+            source_provenance::require_linked(&linked).is_err(),
+            "mutation {mutation} escaped"
+        );
+    }
+}
+
+#[cfg(feature = "native-type-factory")]
+#[path = "owned_type_flow_tests.rs"]
+mod flow_tests;

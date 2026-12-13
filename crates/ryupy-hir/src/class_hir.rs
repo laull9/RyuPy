@@ -21,6 +21,10 @@ pub struct Class {
     /// Some为有延后发布合同的普通MI族；逐个保留真实运行时基表达式，含单基后代。
     pub ordinary_mi_bases: Option<Vec<ExprId>>,
     /// 未知动态单基仅选择延后发布合同；不证明MI身份，不改变真实基值与专用布局判断。
+    #[cfg(feature = "native-type-factory")]
+    pub owned_type: bool,
+    #[cfg(feature = "native-type-factory")]
+    pub factory_meta: Option<(ModuleVarId, ClassId)>,
     pub deferred_runtime_base: bool,
     #[cfg(feature = "native-int-subclass")]
     pub int_subclass: bool,

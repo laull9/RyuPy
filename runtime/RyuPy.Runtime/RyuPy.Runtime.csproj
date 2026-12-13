@@ -4,6 +4,7 @@
     <!-- 与 crates/ryupy-codegen-cil/src/runtimeconfig.rs 的 TARGET_FRAMEWORK_MAJOR 保持一致 -->
     <TargetFramework>net10.0</TargetFramework>
     <DefineConstants Condition="'$(RyuPyNativeTextAbi)' == 'true'">$(DefineConstants);RYUPY_NATIVE_TEXT_ABI</DefineConstants>
+    <DefineConstants Condition="'$(NativeTypeFactory)' == 'true'">$(DefineConstants);NATIVE_TYPE_FACTORY</DefineConstants>
     <DefineConstants Condition="'$(NativeModuleSubclass)' == 'true'">$(DefineConstants);NATIVE_MODULE_SUBCLASS</DefineConstants>
     <!-- 符号随同一DLL字节交付，NativeAOT无需回读共享obj目录的外部PDB。 -->
     <DebugType>embedded</DebugType>

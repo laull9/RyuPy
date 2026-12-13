@@ -77,6 +77,10 @@ fn sample() -> LinkedProgram {
                 legacy_entry: Some(LegacySourceEntry {
                     initial_name: prefix.into(),
                     name_global: name,
+                    #[cfg(feature = "native-type-factory")]
+                    owned_sites: vec![],
+                    #[cfg(feature = "native-type-factory")]
+                    owned_calls: vec![],
                 }),
             },
         });

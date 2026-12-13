@@ -75,6 +75,9 @@ public static partial class PyObject
 #else
         PyModule => PyType.Get("module"),
 #endif
+#if NATIVE_TYPE_FACTORY
+        PyClass { PublishedMetaclass: { } meta } => meta,
+#endif
         PyClass cls when cls.HasEnumMetadata => PyEnum.MetaType,
         PyClass cls when cls.ForeignClass is not null =>
             PyForeignClassBridge.IsPlainType(cls.ForeignClass.ForeignType)
@@ -405,6 +408,11 @@ public static partial class PyObject
         ? PyTypingGenericMetadata.InstanceOf(value, cls) : cls.IsTypingIoFamily
         ? value is PyInstance familyInstance && familyInstance.Class.IsSubclassOf(cls) : value switch
     {
+#if NATIVE_TYPE_FACTORY
+        PyClass item when item.IsPublishedType || cls.IsPublishedType =>
+            cls.IsTypeSubclass && ReferenceEquals(item.PublishedMetaclass, cls),
+        _ when cls.IsPublishedType && value is not PyInstance => false,
+#endif
         PyNamedTupleInstance instance => instance.Class.IsSubclassOf(cls),
         PyInstance instance => instance.Class.IsSubclassOf(cls),
         IPyForeignObject foreign => PyForeignClassBridge.IsInstance(foreign, cls),
@@ -524,6 +532,10 @@ public static partial class PyObject
                 return cls.DirectBasesTuple();
             case "__mro__":
                 return cls.MroTuple();
+#if NATIVE_TYPE_FACTORY
+            case "__base__" when cls.IsTypeSubclass: return PyType.Get("type");
+            case "__dict__" when cls.IsPublishedType: return cls.PublishedProxy();
+#endif
             case "__base__":
 #if NATIVE_MODULE_SUBCLASS
                 if (cls.HasModuleLayout) return PyModuleIdentity.Root;
@@ -543,6 +555,10 @@ public static partial class PyObject
         if (cls.HasDictC3Layout && cls.TryResolveDictC3(name, out var resolved)) return resolved.Bind(cls, classAccess: true);
         if (!cls.TryLookup(name, out PyClass owner, out object? raw))
         {
+#if NATIVE_TYPE_FACTORY
+            if (cls.PublishedMetaclass is { } meta && meta.TryLookup(name, out var metaOwner, out var member))
+                return Bind(member, metaOwner, cls);
+#endif
             // ABCMeta 的方法仅在实际类对象查找失败后参与，不进入 Mapping.__dict__ 或实例。
             if (name == "register" && PyAbc.TryRegistration(cls, out object? registration)) return registration;
             if (cls.TryRootConstructionAttribute(name, null, out object? rootMethod)) return rootMethod;

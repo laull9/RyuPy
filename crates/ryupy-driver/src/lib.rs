@@ -206,6 +206,12 @@ fn compile_module(
     sess.diagnostics.extend(diags);
     stop_if_errors(sess)?;
     trace.mark("end", "mir-build", &module.name);
+    // A folded branch must not turn an uncertified declaration into a signed site.
+    #[cfg(feature = "native-type-factory")]
+    if hir.classes.iter().any(|(_, class)| class.owned_type) {
+        ryupy_mir::source_provenance::require_program(&mir)
+            .map_err(|errors| anyhow::anyhow!(errors.join("\n")))?;
+    }
     trace.mark("begin", "pipeline", &module.name);
     let passes = accumulator_options::pipeline(sess, plan)?;
     if sess.diagnostic_stages {

@@ -133,7 +133,69 @@ pub fn parse_class_def(
     } else {
         None
     };
-    let parsed_base = if let Some((_, Some(expr))) = &template {
+    #[cfg(feature = "native-type-factory")]
+    let owned_type = globals.owned_types.contains(&class_def.range);
+    #[cfg(not(feature = "native-type-factory"))]
+    let owned_type = false;
+    #[cfg(feature = "native-type-factory")]
+    let factory_meta = if owned_type
+        && let Some(kw) = class_def
+            .arguments
+            .as_ref()
+            .and_then(|a| a.keywords.first())
+    {
+        let ast::Expr::Name(value) = &kw.value else {
+            unreachable!("checked factory expression")
+        };
+        let Some(&var) = module_vars.get(&Name::from(value.id.as_str())) else {
+            diags.push(unsupported_class_statement(
+                file,
+                class_def.range,
+                "缺失元类模块绑定",
+            ));
+            return None;
+        };
+        let Some(crate::scope::Resolution::Class(root)) =
+            globals.names.get(&Name::from(value.id.as_str()))
+        else {
+            diags.push(unsupported_class_statement(
+                file,
+                class_def.range,
+                "缺失元类声明",
+            ));
+            return None;
+        };
+        if !classes[*root].owned_type || classes[*root].decorated_binding != Some(var) {
+            diags.push(unsupported_class_statement(
+                file,
+                class_def.range,
+                "元类声明与公开槽不一致",
+            ));
+            return None;
+        }
+        Some((var, *root))
+    } else {
+        None
+    };
+    let parsed_base = if owned_type {
+        class_def
+            .arguments
+            .as_ref()
+            .and_then(|a| a.args.first())
+            .map(|expr| {
+                ClassBase::Runtime(lower_class_expr(
+                    None,
+                    file,
+                    globals,
+                    module_vars,
+                    nested_funcs,
+                    nested_defaults,
+                    main_body,
+                    diags,
+                    expr,
+                ))
+            })
+    } else if let Some((_, Some(expr))) = &template {
         // 只由真实类绑定取一次值；禁把原 ClassId 当成装饰后可见的基类。
         Some(ClassBase::Expr(lower_class_expr(
             None,
@@ -417,6 +479,10 @@ pub fn parse_class_def(
         name: class_name,
         base,
         ordinary_mi_bases,
+        #[cfg(feature = "native-type-factory")]
+        owned_type,
+        #[cfg(feature = "native-type-factory")]
+        factory_meta,
         deferred_runtime_base,
         #[cfg(feature = "native-int-subclass")]
         int_subclass: globals.int_subclass.contains(&class_def.range),

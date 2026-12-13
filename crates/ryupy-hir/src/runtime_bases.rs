@@ -5,6 +5,10 @@ use crate::scope::{GlobalScope, Resolution};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryupy_syntax::ast;
 
+#[cfg(feature = "native-type-factory")]
+#[path = "owned_type.rs"]
+mod owned_type;
+
 #[cfg(feature = "native-int-subclass")]
 #[path = "int_subclass.rs"]
 mod int_subclass;
@@ -33,6 +37,8 @@ pub(crate) fn register(
             _ => None,
         })
         .collect();
+    #[cfg(feature = "native-type-factory")]
+    owned_type::register(statements, globals, module_vars, &declared);
     #[cfg(feature = "native-int-subclass")]
     int_subclass::register(statements, globals, module_vars, &declared);
     // 每次成功迭代至少增加一个定义名；上界只是当前模块定义数，不是全程序分析。

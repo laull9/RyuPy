@@ -394,7 +394,14 @@ impl<'a> ExprBuilder<'a> {
                 self.build_class_lookup(name.as_str(), *fallback)
             }
             ExprKind::ClassLocal(name) => self.runtime_call(
-                RuntimeFn::ClassNamespaceGet,
+                if cfg!(feature = "native-type-factory")
+                    && self.lexical_namespace
+                    && self.current_hir_fn == self.hir.main
+                {
+                    RuntimeFn::LexicalNamespaceGet
+                } else {
+                    RuntimeFn::ClassNamespaceGet
+                },
                 vec![
                     self.class_namespace
                         .clone()

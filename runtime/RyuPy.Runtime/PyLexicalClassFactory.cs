@@ -6,7 +6,7 @@ using System.Runtime.CompilerServices;
 namespace RyuPy.Runtime;
 
 /// <summary>静态编译的词法类体使用的冷事务入口；成功终结后由编译代码填cell并发布。</summary>
-public static class PyLexicalClassFactory
+public static partial class PyLexicalClassFactory
 {
     private class Frame(string name, PyClass? parent, object? module, string qualname, object?[]? bases = null, IPyForeignObject? foreignBase = null, Dictionary<string, object?>? prepared = null)
     {
@@ -174,6 +174,9 @@ public static class PyLexicalClassFactory
     public static bool NamespaceContains(object frame, string name)
     {
         Frame current = Open(frame);
+#if NATIVE_TYPE_FACTORY
+        if (current is OwnedFrame owned) return owned.Fields.Contains(name);
+#endif
         return current is ForeignFrame foreign && PyForeignClassConstruction.TryGet(foreign.Owner, out IPyForeignClassDefinition definition)
             ? definition.Contains(name) : current.Namespace.ContainsKey(name);
     }
@@ -182,6 +185,11 @@ public static class PyLexicalClassFactory
     public static object? NamespaceGet(object frame, string name)
     {
         Frame current = Open(frame);
+#if NATIVE_TYPE_FACTORY
+        if (current is OwnedFrame owned)
+            return owned.Fields.TryGet(name, out var item) ? item
+                : throw (PyBaseException)PyErrors.PrepareRaise(new PyNameError($"name '{name}' is not defined"));
+#endif
         if (current is ForeignFrame foreign && PyForeignClassConstruction.TryGet(foreign.Owner, out IPyForeignClassDefinition definition)) return definition.Get(name);
         return current.Namespace.TryGetValue(name, out object? value) ? value
             : throw (PyBaseException)PyErrors.PrepareRaise(new PyNameError($"name '{name}' is not defined"));
@@ -191,6 +199,9 @@ public static class PyLexicalClassFactory
     public static void NamespaceSet(object frame, string name, object? value)
     {
         Frame current = Open(frame);
+#if NATIVE_TYPE_FACTORY
+        if (current is OwnedFrame owned) { owned.Fields.Set(name, value); return; }
+#endif
         if (current is NamedTupleFrame && (name != "__annotations__" || value is not PyDict))
             throw (PyBaseException)PyErrors.PrepareRaise(Unsupported("non-annotation write to a lexical NamedTuple"));
         if (current is ForeignFrame foreign) foreign.Owner.SetAttr(name, value);
@@ -212,6 +223,14 @@ public static class PyLexicalClassFactory
         current.Phase = 1;
         try
         {
+#if NATIVE_TYPE_FACTORY
+            if (current is OwnedFrame owned)
+            {
+                var cls = PyClass.BuildOwnedType(owned.Meta, owned.Name, owned.Declared, owned.Fields);
+                current.Phase = 2;
+                return cls;
+            }
+#endif
             if (current is NamedTupleFrame record)
             {
                 if (!PyTypingNamedTuple.TryFinishDefinition(record.Shell))
@@ -272,6 +291,10 @@ public static class PyLexicalClassFactory
     {
         if (value is not Frame { Phase: 0 } frame)
             throw (PyBaseException)PyErrors.PrepareRaise(Unsupported("inactive definition namespace"));
+#if NATIVE_TYPE_FACTORY
+        if (frame is OwnedFrame owned && !ReferenceEquals(PyTraceback.CallerSource(1).Origin, owned.Origin))
+            throw Unsupported("definition owner mismatch");
+#endif
         return frame;
     }
 
@@ -376,7 +399,11 @@ public static class PyLexicalClassFactory
 public sealed partial class PyClass
 {
     // 普通完成事实来自现有终结协议；既有类不新增守卫或改变布局。
-    internal bool IsCompletedOrdinaryLexicalBase => _ordinaryFinalized && HasOrdinaryLexicalLayout;
+    internal bool IsCompletedOrdinaryLexicalBase =>
+#if NATIVE_TYPE_FACTORY
+        !IsPublishedType &&
+#endif
+        _ordinaryFinalized && HasOrdinaryLexicalLayout;
     internal bool HasOrdinaryLexicalLayout => BuiltinBase is null && ExceptionFactory is null
         && !HasStringLayout && !HasListLayout && !HasDictLayout && NamedTupleLayout is null
         && !HasEnumMetadata && !DataclassActive && !IsNativeRuntimeClass

@@ -43,6 +43,8 @@ pub struct GlobalScope {
     pub(crate) provider_namespace: bool,
     /// provider 类体允许 prepared mapping 注入任意裸名。
     pub(crate) foreign_class_construction: bool,
+    #[cfg(feature = "native-type-factory")]
+    pub(crate) owned_types: FxHashSet<TextRange>,
     /// 整数布局仅认可本模块的直接定义位置。
     #[cfg(feature = "native-int-subclass")]
     pub(crate) int_subclass: FxHashSet<TextRange>,

@@ -15,6 +15,10 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
         RuntimeFn::LexicalClassPrepare | RuntimeFn::LexicalNamedTuplePrepare => {
             (&[Str, Str, Dynamic, Dynamic], Dynamic)
         }
+        #[cfg(feature = "native-type-factory")]
+        RuntimeFn::PrepareOwnedType => (&[Str, Dynamic, Dynamic, MirType::I64], Dynamic),
+        #[cfg(feature = "native-type-factory")]
+        RuntimeFn::CaptureOwnedTypeCall => (&[Dynamic, MirType::I64], Dynamic),
         RuntimeFn::LexicalClassFinish => (&[Dynamic], Dynamic),
         RuntimeFn::ClassDefinitionAbort => (&[Dynamic], Unit),
         RuntimeFn::LexicalNamespaceContains => (&[Dynamic, Str], Bool),

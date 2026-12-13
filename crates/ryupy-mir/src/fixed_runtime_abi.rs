@@ -40,6 +40,19 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
 }
 
 pub(crate) fn valid_values(runtime: RuntimeFn, args: &[Operand]) -> bool {
+    #[cfg(feature = "native-type-factory")]
+    if runtime == RuntimeFn::PrepareOwnedType {
+        return matches!(args,[Operand::Const(Constant::Str(name)),Operand::Array(bases),Operand::Array(explicit),Operand::Const(Constant::I64(0..))]
+        if !name.is_empty() && matches!(bases.as_slice(),[]|[Operand::Local(_)])
+        && matches!(explicit.as_slice(),[]|[Operand::Local(_), Operand::Local(_)]));
+    }
+    #[cfg(feature = "native-type-factory")]
+    if runtime == RuntimeFn::CaptureOwnedTypeCall {
+        return matches!(
+            args,
+            [Operand::Local(_), Operand::Const(Constant::I64(0..))]
+        );
+    }
     #[cfg(feature = "native-int-subclass")]
     if runtime == RuntimeFn::PrepareIntSubclass {
         return matches!(args, [Operand::Const(Constant::Str(name)), Operand::Array(bases)]

@@ -131,6 +131,9 @@ public sealed partial class PyClass
     /// <summary>写入 / 替换类属性。</summary>
     public void SetAttr(string name, object? value)
     {
+#if NATIVE_TYPE_FACTORY
+        if (_publishedType is not null) CheckPublishedWrite(name, value);
+#endif
         GuardLocalDataclassWrite();
         if (ForeignClass is null && PyForeignClassConstruction.TryGet(this, out IPyForeignClassDefinition definition))
         {
@@ -160,6 +163,9 @@ public sealed partial class PyClass
         GuardTypingIoMutation(name, deleting: false);
         PyTypingGenericMetadata.MutateClass(this, name);
         PyForeignClassBridge.Current?.SynchronizeMirrorAttribute(this, name, value, deleting: false);
+#if NATIVE_TYPE_FACTORY
+        _publishedType?.Fields.Set(name, value);
+#endif
         Attributes[name] = value;
         Touch();
     }
@@ -167,6 +173,9 @@ public sealed partial class PyClass
     /// <summary>删除类属性；不存在时返回 <c>false</c>。</summary>
     public bool DeleteAttr(string name)
     {
+#if NATIVE_TYPE_FACTORY
+        if (_publishedType is not null) CheckPublishedWrite(name, null);
+#endif
         GuardLocalDataclassWrite();
         if (ForeignClass is null && PyForeignClassConstruction.TryGet(this, out IPyForeignClassDefinition definition))
         {
@@ -203,6 +212,9 @@ public sealed partial class PyClass
             return false;
         }
         PyForeignClassBridge.Current?.SynchronizeMirrorAttribute(this, name, null, deleting: true);
+#if NATIVE_TYPE_FACTORY
+        _publishedType?.Fields.Delete(name);
+#endif
         Attributes.Remove(name);
         Touch();
         return true;
@@ -367,6 +379,9 @@ public sealed partial class PyClass
     /// <summary>创建实例并执行 `__init__`。</summary>
     public object? Invoke(object?[] args, string[] kwNames, object?[] kwValues)
     {
+#if NATIVE_TYPE_FACTORY
+        if (_publishedType is not null) return InvokePublished(args, kwNames, kwValues);
+#endif
         RequireLexicalFactoryReady();
         if (HasForeignHierarchy) return ForeignInvoke(args, kwNames, kwValues);
         PyAbc.RequireConcrete(this, args.Length + kwNames.Length);

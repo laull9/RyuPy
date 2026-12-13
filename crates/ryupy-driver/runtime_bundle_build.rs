@@ -83,6 +83,11 @@ pub(crate) fn build() {
         ])
         .arg(&artifacts)
         .arg(records_diagnostics)
+        .arg(if cfg!(feature = "native-type-factory") {
+            "-p:NativeTypeFactory=true"
+        } else {
+            "-p:NativeTypeFactory=false"
+        })
         .arg(if cfg!(feature = "native-int-subclass") {
             "-p:NativeIntSubclass=true"
         } else {

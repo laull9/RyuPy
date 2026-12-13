@@ -21,6 +21,8 @@ pub(crate) struct FunctionBuilder<'a> {
     pub(crate) fn_sources: &'a FxHashMap<ryupy_hir::FuncId, crate::mir::GlobalId>,
     /// HIR 类 → MIR 类定义。
     pub(crate) class_map: &'a FxHashMap<ryupy_hir::ClassId, crate::mir::ClassDefId>,
+    #[cfg(feature = "native-type-factory")]
+    pub(crate) owned_declarations: FxHashMap<ryupy_hir::ClassId, MirLocalId>,
     /// HIR 类 → 类对象静态槽位（表达式构建直接使用）。
     pub(crate) hir_class_globals: &'a FxHashMap<ryupy_hir::ClassId, crate::mir::GlobalId>,
     /// 异常类 → CLR 工厂委托的静态槽位。

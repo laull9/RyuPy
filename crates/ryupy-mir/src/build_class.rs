@@ -15,6 +15,10 @@
 //! 运行时通过委托创建它，从而保持 CLR 与 Python 继承树同构（`except ValueError`
 //! 才能直接映射成类型化 catch）。
 
+#[cfg(feature = "native-type-factory")]
+#[path = "build_owned_type.rs"]
+mod build_owned_type;
+
 use ryupy_hir::{ClassBase, ClassItemKind};
 
 use crate::build::FunctionBuilder;
@@ -36,6 +40,11 @@ impl FunctionBuilder<'_> {
     pub(crate) fn build_class_def(&mut self, cls_id: ryupy_hir::ClassId) {
         if self.hir.classes[cls_id].lexical.is_some() {
             self.build_lexical_class_def(cls_id);
+            return;
+        }
+        #[cfg(feature = "native-type-factory")]
+        if self.hir.classes[cls_id].owned_type {
+            self.build_owned_type(cls_id);
             return;
         }
         let class_global = self.hir_class_globals.get(&cls_id).copied();

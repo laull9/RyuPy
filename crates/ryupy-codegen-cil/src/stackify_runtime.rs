@@ -8,6 +8,14 @@ use ryupy_mir::RuntimeFn;
 pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &LowerCtx<'_>) {
     let system = &ctx.runtime_refs.system;
     match rt_fn {
+        #[cfg(feature = "native-type-factory")]
+        RuntimeFn::PrepareOwnedType => ins.push(Instruction::call(
+            ctx.runtime_refs.classes.prepare_owned_type,
+        )),
+        #[cfg(feature = "native-type-factory")]
+        RuntimeFn::CaptureOwnedTypeCall => ins.push(Instruction::call(
+            ctx.runtime_refs.classes.capture_owned_type_call,
+        )),
         RuntimeFn::ForeignClassPrepare => {
             ins.push(Instruction::call(ctx.runtime_refs.classes.foreign_prepare))
         }

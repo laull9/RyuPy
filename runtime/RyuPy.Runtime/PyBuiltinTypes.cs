@@ -210,6 +210,9 @@ public static partial class PyOps
         (PyType or PyNativeType or PyTypedDictType, PyClass target) when target.IsTypingIoFamily => false,
         (_, PyClass target) when target.IsTypingIoFamily => throw new PyTypeError("issubclass() arg 1 must be a class"),
         (PyType or PyNativeType, PyClass) => false,
+#if NATIVE_TYPE_FACTORY
+        (PyClass { IsTypeSubclass: true }, PyType b) when ReferenceEquals(b, PyType.Get("type")) => true,
+#endif
         (PyClass derived, PyType builtin) => (derived.HasStringLayout && ReferenceEquals(builtin, PyType.Get("str")))
             || (derived.HasListLayout && ReferenceEquals(builtin, PyType.Get("list")))
             || (derived.HasDictLayout && ReferenceEquals(builtin, PyType.Get("dict")))

@@ -10,6 +10,7 @@ publish.workspace = true
 # 只签发真实 module 直接派生布局，与编译期私名机制独立。
 native-module-subclass = []
 # 整数派生布局使用独立的冷发布入口，默认关闭。
+native-type-factory = ["ryupy-mir/native-type-factory", "ryupy-codegen-cil/native-type-factory"]
 native-int-subclass = ["ryupy-mir/native-int-subclass", "ryupy-codegen-cil/native-int-subclass"]
 # 仅实验：保留空字段插槽模板的真实装饰器与子类回调。
 native-dataclass-templates = ["ryupy-mir/native-dataclass-templates"]

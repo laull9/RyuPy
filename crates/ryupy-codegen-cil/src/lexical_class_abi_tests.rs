@@ -30,6 +30,13 @@ fn lexical_class_factory_references_have_exact_clr_signatures() {
             "PrepareRuntimeDerivedClass",
             msig! { static object(string, object[]) },
         ),
+        #[cfg(feature = "native-type-factory")]
+        (
+            "PrepareOwned",
+            msig! {static object(string,object[],object[],long)},
+        ),
+        #[cfg(feature = "native-type-factory")]
+        ("CaptureOwnedTypeCall", msig! {static object(object,long)}),
         #[cfg(feature = "native-int-subclass")]
         (
             "PrepareIntSubclass",

@@ -39,6 +39,8 @@ impl<'a> FunctionBuilder<'a> {
             fn_defaults,
             fn_sources,
             class_map,
+            #[cfg(feature = "native-type-factory")]
+            owned_declarations: FxHashMap::default(),
             hir_class_globals,
             class_factories,
             module_vars,

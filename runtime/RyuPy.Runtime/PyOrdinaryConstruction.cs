@@ -135,6 +135,9 @@ public sealed partial class PyClass
                 throw PyTypingGeneric.Error(new PyTypeError("typing.Generic() takes no arguments"));
             return new PyInstance(this);
         }
+#if NATIVE_TYPE_FACTORY
+        if (IsTypeSubclass) throw FactoryUnsupported("object.__new__ on a metaclass");
+#endif
         if (HasStringLayout || HasListLayout || HasDictLayout)
             throw new PyTypeError($"object.__new__({Name}) is not safe, use {Name}.__new__()");
         // 显式 object.__new__ 不经 Invoke，未完成 IO 族仍不能由此提前分配。

@@ -166,6 +166,9 @@ public sealed partial class PyClass
 #if NATIVE_MODULE_SUBCLASS
         : HasModuleLayout ? ModuleBases
 #endif
+#if NATIVE_TYPE_FACTORY
+        : _publishedType is not null ? RequirePublished(duringInit: true).Bases
+#endif
         : _miBasesTuple is { } bases ? bases
         : BaseClass is { } parent ? new PyTuple([parent])
         : ForeignBase is { } foreign ? new PyTuple([foreign])
@@ -174,6 +177,9 @@ public sealed partial class PyClass
     internal PyTuple MroTuple()
     {
         RequireLexicalFactoryReady();
+#if NATIVE_TYPE_FACTORY
+        if (_publishedType is not null) return RequirePublished(duringInit: true).Mro;
+#endif
         if (ForeignClass is { } fc) return ToPyTuple(PyObject.GetAttr(fc, "__mro__"));
 #if NATIVE_MODULE_SUBCLASS
         if (HasModuleLayout) return ModuleMro;

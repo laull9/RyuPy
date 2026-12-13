@@ -7,6 +7,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[path = "source_provenance_entry.rs"]
 mod entry;
 use entry::{entry_name, name_export};
+#[cfg(feature = "native-type-factory")]
+#[path = "owned_type_proof.rs"]
+mod owned_type_proof;
 
 pub(crate) fn allocate(
     hir: &ryupy_hir::Module,
@@ -35,6 +38,42 @@ pub(crate) fn allocate(
                         Some(LegacySourceEntry {
                             initial_name: name.to_string(),
                             name_global: variables[var],
+                            #[cfg(feature = "native-type-factory")]
+                            owned_calls: owned_type_proof::calls(hir, functions),
+                            #[cfg(feature = "native-type-factory")]
+                            owned_sites: hir
+                                .top_classes
+                                .iter()
+                                .filter_map(|id| {
+                                    let class = &hir.classes[*id];
+                                    if !class.owned_type {
+                                        return None;
+                                    }
+                                    let binding = class.decorated_binding?;
+                                    Some(crate::module_execution::OwnedSite {
+                                        methods: class
+                                            .body
+                                            .iter()
+                                            .filter_map(|item| match &item.kind {
+                                                ryupy_hir::ClassItemKind::Method {
+                                                    func, ..
+                                                } => Some(functions[func]),
+                                                _ => None,
+                                            })
+                                            .collect(),
+                                        site: i64::from(id.into_raw().into_u32()),
+                                        name: class.name.to_string(),
+                                        decorated: !class.decorators.is_empty(),
+                                        binding: variables[&binding],
+                                        metaclass: class.factory_meta.map(|(slot, issuer)| {
+                                            (
+                                                i64::from(issuer.into_raw().into_u32()),
+                                                variables[&slot],
+                                            )
+                                        }),
+                                    })
+                                })
+                                .collect(),
                         })
                     }
                     _ => None,
@@ -164,6 +203,12 @@ pub(crate) fn validate_linked(program: &LinkedProgram, errors: &mut Vec<String>)
             errors.push("代码来源没有唯一真实模块入口".into());
             continue;
         };
+        #[cfg(feature = "native-type-factory")]
+        if let Some(initial) = legacy_entry
+            && !owned_type_proof::exports(program, module, initial)
+        {
+            errors.push("元类来源槽不属于该编译单元".into());
+        }
         if (module.execution == ModuleExecutionKind::LegacySingleton) != legacy_entry.is_some() {
             errors.push("代码来源的环境种类与模块注册不一致".into());
         }
@@ -208,6 +253,25 @@ fn validate(functions: &Arena<Function>, globals: &Arena<GlobalDecl>, errors: &m
                 errors.push("代码来源的入口/signature分区不完整或重复".into());
             }
         }
+        #[cfg(feature = "native-type-factory")]
+        if let Some(source) = legacy_entry {
+            let mut seen = FxHashSet::default();
+            if !source
+                .owned_sites
+                .iter()
+                .flat_map(|s| &s.methods)
+                .all(|id| members.contains(id) && seen.insert(*id))
+            {
+                errors.push("元类方法来源缺失、重复或跨模块".into());
+            }
+            if !source.owned_calls.iter().all(|(owner, site)| {
+                *site >= 0
+                    && !source.owned_sites.is_empty()
+                    && (owner == entry || seen.contains(owner))
+            }) {
+                errors.push("元类调用点与声明作用域不一致".into());
+            }
+        }
         if let Some((_, module)) = functions.iter().find(|(id, _)| id == entry) {
             if module.module_state.is_none() != legacy_entry.is_some() {
                 errors.push("代码来源环境种类与真实入口参数不一致".into());
@@ -243,6 +307,30 @@ fn validate(functions: &Arena<Function>, globals: &Arena<GlobalDecl>, errors: &m
             if private.contains(&global) {
                 errors.push("代码来源槽与函数元数据别名".into());
             }
+        }
+        #[cfg(feature = "native-type-factory")]
+        {
+            let entry = owners
+                .get(&id)
+                .and_then(|owner| match &globals[*owner].storage {
+                    GlobalStorage::CodeSource {
+                        entry,
+                        legacy_entry: Some(source),
+                        ..
+                    } => Some((*entry, source)),
+                    _ => None,
+                });
+            let allowed = entry
+                .into_iter()
+                .flat_map(|(_, src)| &src.owned_calls)
+                .filter_map(|(owner, site)| (*owner == id).then_some(*site))
+                .collect::<Vec<_>>();
+            owned_type_proof::verify(
+                function,
+                entry.filter(|(init, _)| *init == id).map(|(_, src)| src),
+                &allowed,
+                errors,
+            );
         }
         check_private_reads(function, globals, &private, &owners, id, errors);
         if let Some(source) = owners.get(&id) {

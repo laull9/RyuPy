@@ -444,6 +444,10 @@ pub enum RuntimeFn {
     PrepareNativeViewClass,
     /// 动态单基的延后发布准备；真实布局仍由运行时沿原单基规则验证。
     PrepareRuntimeDerivedClass,
+    #[cfg(feature = "native-type-factory")]
+    PrepareOwnedType,
+    #[cfg(feature = "native-type-factory")]
+    CaptureOwnedTypeCall,
     #[cfg(feature = "native-int-subclass")]
     PrepareIntSubclass,
     /// `PyOps.SetAttr(object, string, object)`：实例 / 类属性写入。

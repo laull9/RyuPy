@@ -70,6 +70,10 @@ public static partial class PyOps
                     throw PyOrderedDict.Unsupported("inheritance");
                 case PyNativeType native when ReferenceEquals(native, PyLexicalSuper.Type):
                     throw new PyNotImplementedError("super type inheritance is not supported");
+#if NATIVE_TYPE_FACTORY
+                case PyClass { IsPublishedType: true }:
+                    throw new PyNotImplementedError("metaclass selection requires a verified namespace");
+#endif
                 case PyClass baseClass:
                     if (baseClass.HasMultipleInheritance)
                         throw new PyNotImplementedError("MI base requires a compiled deferred-publication class definition");

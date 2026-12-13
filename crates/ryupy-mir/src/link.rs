@@ -143,6 +143,25 @@ pub(crate) fn link_with_origins(
                     legacy_entry: legacy_entry.as_ref().map(|value| crate::LegacySourceEntry {
                         initial_name: value.initial_name.clone(),
                         name_global: global_map[&value.name_global],
+                        #[cfg(feature = "native-type-factory")]
+                        owned_calls: value
+                            .owned_calls
+                            .iter()
+                            .map(|(f, id)| (fn_map[f], *id))
+                            .collect(),
+                        #[cfg(feature = "native-type-factory")]
+                        owned_sites: value
+                            .owned_sites
+                            .iter()
+                            .map(|s| crate::module_execution::OwnedSite {
+                                methods: s.methods.iter().map(|id| fn_map[id]).collect(),
+                                site: s.site,
+                                decorated: s.decorated,
+                                name: s.name.clone(),
+                                binding: global_map[&s.binding],
+                                metaclass: s.metaclass.map(|(id, slot)| (id, global_map[&slot])),
+                            })
+                            .collect(),
                     }),
                 };
             }

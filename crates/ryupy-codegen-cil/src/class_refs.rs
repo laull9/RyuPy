@@ -3,6 +3,10 @@ use dotnetdll::prelude::*;
 pub(crate) struct ClassRefs {
     #[cfg(feature = "native-abc-views")]
     pub prepare_view: MethodRefIndex,
+    #[cfg(feature = "native-type-factory")]
+    pub prepare_owned_type: MethodRefIndex,
+    #[cfg(feature = "native-type-factory")]
+    pub capture_owned_type_call: MethodRefIndex,
     pub prepare_sibling: MethodRefIndex,
     pub prepare_ordinary_mi: MethodRefIndex,
     #[cfg(feature = "native-int-subclass")]
@@ -34,6 +38,14 @@ impl ClassRefs {
             #[cfg(feature = "native-abc-views")]
             prepare_view: res.push_method_reference(
                 method_ref! { static object @ops::PrepareNativeViewClass(string, object[], string) },
+            ),
+            #[cfg(feature = "native-type-factory")]
+            prepare_owned_type: res.push_method_reference(
+                method_ref! { static object @factory::PrepareOwned(string, object[], object[], long) },
+            ),
+            #[cfg(feature = "native-type-factory")]
+            capture_owned_type_call: res.push_method_reference(
+                method_ref! { static object @factory::CaptureOwnedTypeCall(object, long) },
             ),
             prepare_sibling: res.push_method_reference(
                 method_ref! { static object @ops::PrepareSiblingClass(string, object[], string) },

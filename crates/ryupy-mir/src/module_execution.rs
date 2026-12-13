@@ -51,4 +51,19 @@ pub enum GlobalStorage {
 pub struct LegacySourceEntry {
     pub initial_name: String,
     pub name_global: crate::GlobalId,
+    #[cfg(feature = "native-type-factory")]
+    pub owned_sites: Vec<OwnedSite>,
+    #[cfg(feature = "native-type-factory")]
+    pub owned_calls: Vec<(crate::FnId, i64)>,
+}
+
+#[cfg(feature = "native-type-factory")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnedSite {
+    pub site: i64,
+    pub decorated: bool,
+    pub methods: Vec<crate::FnId>,
+    pub name: String,
+    pub binding: crate::GlobalId,
+    pub metaclass: Option<(i64, crate::GlobalId)>,
 }

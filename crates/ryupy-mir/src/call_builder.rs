@@ -60,7 +60,7 @@ impl ExprBuilder<'_> {
             ExprKind::Class(cls_id) => self.build_class_call(cls_id, args),
             ExprKind::Builtin(builtin) => self.build_builtin_call(builtin, args, &call_ty),
             ExprKind::Attribute { base, name } => {
-                self.build_method_call(base, name.as_str().to_owned(), args, &call_ty)
+                self.build_method_call(base, name.as_str().to_owned(), args, &call_ty, call_expr)
             }
             _ => {
                 let callee_op = self.build_expr(callee);
@@ -396,7 +396,22 @@ impl ExprBuilder<'_> {
         name: String,
         args: &[CallArg],
         call_ty: &Ty,
+        _call_expr: ExprId,
     ) -> Operand {
+        #[cfg(feature = "native-type-factory")]
+if name == "__call__" && matches!(
+            self.hir.functions[self.current_hir_fn].body.exprs[base].kind,
+            ExprKind::Builtin(ryupy_hir::Builtin::Type)
+        ) && self.hir.classes.iter().any(|(_, c)| {
+            c.owned_type && (self.current_hir_fn == self.hir.main || c.body.iter().any(|item| {
+                matches!(&item.kind, ryupy_hir::ClassItemKind::Method {func,..} if *func == self.current_hir_fn)
+            }))
+        }) {
+            let root = self.build_expr(base);
+            let target = self.runtime_call(RuntimeFn::CaptureOwnedTypeCall, vec![root,Operand::Const(Constant::I64(i64::from(_call_expr.into_raw().into_u32())))], MirType::Dynamic);
+            let value = self.call_value(target, args);
+            return self.coerce(value, &Ty::Dynamic, &ty_to_mir(call_ty));
+        }
         if let Some(direct) = self.try_build_private_comp_append(base, &name, args, call_ty) {
             return direct;
         }
