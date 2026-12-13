@@ -24,6 +24,9 @@ public static partial class PyOps
         // 外来检查仍交既有桥；真实模块代理亦为 PyModule，不把普通同名用户实例误判为模块。
         PyType root when ReferenceEquals(root, PyModuleIdentity.Root)
             && value is not (IPyForeignObject or PyInstance { ForeignInstance: not null }) => value is PyModule,
+        // 内建 PyType 按名驻留；同名 PyClass 及普通实例不能冒充 None 单例。
+        PyType { Name: "NoneType" } when value is not (IPyForeignObject or PyInstance { ForeignInstance: not null })
+            => value is null or PyNone,
         PyType { Name: "complex" } => value is PyComplex,
         PyType root when ReferenceEquals(root, PySlice.Type) => value is PySlice,
         PyNativeType native => native.Accepts(value),
@@ -232,7 +235,7 @@ public static partial class PyOps
     // 本族真实普通实例只由类型链的调用槽决定；实例同名字段不改变 callable。
     private static bool IsCallable(object? value) => value is PyInstance instance && (instance.Class.IsTypingIoFamily || instance.Class.IsTypingGenericFamily)
         ? instance.Class.TryLookup("__call__", out _, out _) : value is PyType type
-        && (IsBuiltinConstructor(type.Name) || ReferenceEquals(type, PyModuleIdentity.Root) || PyExceptionTypes.IsKnown(type.Name) || PyOptParseExceptions.IsType(type.Name) || type.Name is "JSONDecodeError" or "GetoptError" or "BadZipFile" or "error" or "UnsupportedOperation" or "ellipsis" or "_TypedDictMeta") || value is
+        && (IsBuiltinConstructor(type.Name) || ReferenceEquals(type, PyModuleIdentity.Root) || PyExceptionTypes.IsKnown(type.Name) || PyOptParseExceptions.IsType(type.Name) || type.Name is "JSONDecodeError" or "GetoptError" or "BadZipFile" or "error" or "UnsupportedOperation" or "ellipsis" or "NoneType" or "_TypedDictMeta") || value is
         IPyNativeCallable or PyFunction or PyBuiltinFunction or PyBuiltinMethod or PyNativeType or PyClass or PyBoundMethod or PyStaticMethod or PyClassMethod
         or PyInstance;
     private static object? BuiltinGetAttr(object?[] args, string[] names)

@@ -37,7 +37,7 @@ public static partial class PyObject
             "__module__" when PyOptParseExceptions.IsType(type.Name) => "optparse",
             "__module__" when PyTyping.IsMetadataType(type.Name) => "typing",
             "__module__" when type.Name == "complex" => "builtins",
-            "__module__" when type.Name == "ellipsis" => "builtins",
+            "__module__" when type.Name is "ellipsis" or "NoneType" => "builtins",
             _ => throw new PyAttributeError($"type object '{type.Name}' has no attribute '{name}'"),
         };
 

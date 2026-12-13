@@ -18,6 +18,8 @@ on:
       - tests/e2e/phase3/m3_12_module_constructor.py
       - runtime/RyuPy.Runtime/PyThreadLocal.cs
       - runtime/RyuPy.Runtime/PyContextRoot.cs
+      - runtime/RyuPy.Runtime/PyCallOps.cs
+      - tests/e2e/phase3/m3_7_none_constructor.py
       - tests/e2e/phase3/typing_context_manager_rebind.py
       - runtime/RyuPy.Runtime/PyOsPath.cs
       - tests/e2e/phase3/thread_local.py

@@ -85,6 +85,9 @@ public static partial class PyOps
             PyType type when PyExceptionHierarchy.IsSubclass(type.Name, "Warning") =>
                 ConstructWarning(type.Name, args, names),
             PyType type when ReferenceEquals(type, PyModuleIdentity.Root) => PyModuleConstructor.Create(args, names, values),
+            PyType { Name: "NoneType" } => args.Length == 0 && names.Length == 0
+                ? PyNone.Instance
+                : throw (PyTypeError)PyErrors.PrepareRaise(new PyTypeError("NoneType takes no arguments")),
             PyType { Name: "ellipsis" } => PyEllipsis.Create(args, names),
             PyType { Name: "_TypedDictMeta" } => throw new PyNotImplementedError("direct TypedDict metaclass construction is not supported"),
             PyType { Name: "NotImplementedType" } => PyNotImplemented.Create(args, names),
