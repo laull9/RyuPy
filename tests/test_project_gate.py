@@ -150,7 +150,7 @@ class ProjectGateTests(unittest.TestCase):
     def test_original_bytes_and_complete_artifacts_are_required(self):
         changes = ("jit.stdout", "jit.stderr", "compile.diagnostics.txt", "jit-product/tomli_sample",
                    "jit-product/internal/.ryupy-layout.json", "jit-product/internal/tomli_sample.dll",
-                   "jit-product/internal/tomli_sample.runtimeconfig.json")
+                   "jit-product/internal/tomli_sample.runtimeconfig.json", "jit-product/internal/RyuPy.Runtime.dll")
         for name in changes:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 row, project, directory, golden, sha = self.evidence(Path(tmp))
@@ -223,6 +223,65 @@ class ProjectGateTests(unittest.TestCase):
                     run_process([sys.executable, "-c", script], directory, os.environ,
                                 directory / "process", 0.15, directory)
                 self.assertTrue((directory / "process.json").is_file())
+
+    @unittest.skipUnless(os.name == "posix", "当前进程组监管只支持 POSIX")
+    def test_live_jit_publish_during_notice_stat(self):
+        # 子进程等到真实 rename 才退出，不靠 sleep 碰运气。覆盖枚举后、首次 stat
+        # 后两个窗口；后者在旧门上稳定触发 is_file()/stat() 之间的 ENOENT。
+        for before, oversized in ((False, False), (True, False), (True, True)):
+            with self.subTest(before=before, oversized=oversized), tempfile.TemporaryDirectory() as tmp:
+                watch = Path(tmp) / "toml"
+                directory = watch / "native" / watch.name
+                candidate = directory / ".ryupy-cpython-jit-5129-0"
+                product = directory / "jit-product"
+                notice = candidate / "internal/ThirdPartyNotices.sqlite3.txt"
+                notice.parent.mkdir(parents=True)
+                notice.write_bytes(b"x" * (1025 if oversized else 16))
+                original = Path.stat
+
+                def publish(path, *args, **kwargs):
+                    if path != notice:
+                        return original(path, *args, **kwargs)
+                    if before:
+                        candidate.rename(product)
+                        return original(path, *args, **kwargs)
+                    info = original(path, *args, **kwargs)
+                    candidate.rename(product)
+                    return info
+
+                script = ("from pathlib import Path; import time\n"
+                          "while not Path('native/toml/jit-product').exists(): time.sleep(.01)\n"
+                          + ("time.sleep(60)" if oversized else "print('ok')"))
+                with patch.object(Path, "stat", publish), patch.object(gate, "MAX_STREAM", 1024):
+                    result = run_process([sys.executable, "-BS", "-c", script], watch, os.environ,
+                                         watch / "runner", 10, watch, check=False)
+                self.assertTrue((product / "internal" / notice.name).is_file())
+                if oversized:
+                    self.assertEqual(result["failure"], "stream-limit")
+                    self.assertFalse(result["raw_streams_complete"])
+                    self.assertLess(result["exit"], 0)
+                else:
+                    self.assertEqual((result["exit"], result["failure"]), (0, None))
+                    self.assertTrue(result["raw_streams_complete"])
+                    self.assertEqual((watch / "runner.stdout").read_bytes(), b"ok\n")
+
+    def test_live_scan_does_not_swallow_other_errors(self):
+        for subdir, error in (("jit-product", FileNotFoundError),
+                              (".ryupy-cpython-jit-5129-0", PermissionError)):
+            with self.subTest(subdir=subdir), tempfile.TemporaryDirectory() as tmp:
+                watch = Path(tmp)
+                notice = watch / "native" / watch.name / subdir / "internal/notice.txt"
+                notice.parent.mkdir(parents=True)
+                notice.touch()
+                original = Path.stat
+
+                def fail(path, *args, **kwargs):
+                    if path == notice:
+                        raise error(path)
+                    return original(path, *args, **kwargs)
+
+                with patch.object(Path, "stat", fail), self.assertRaises(error):
+                    gate._live_stream_limit(watch)
 
     @unittest.skipUnless(os.name == "posix", "当前进程组监管只支持 POSIX")
     def test_collect_nonzero_preserves_failure_record(self):

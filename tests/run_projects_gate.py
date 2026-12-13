@@ -8,8 +8,10 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -29,6 +31,26 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _live_stream_limit(watch):
+    """只在子进程还活着时容忍已搬走的 JIT 候选路径；终局核验不走此分支。"""
+    for path in watch.rglob("*"):
+        if path.suffix not in (".stdout", ".stderr", ".txt"):
+            continue
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            # cpython_jit::publish 会把候选原子改名为 jit-product。目录枚举后，
+            # 候选内单个文件也可能刚移入 internal。下一轮及退出后仍检查发布树。
+            parts = path.relative_to(watch).parts
+            if (len(parts) >= 4 and parts[:2] == ("native", watch.name)
+                    and re.fullmatch(r"\.ryupy-cpython-jit-[0-9]+-[0-9]+", parts[2])):
+                continue
+            raise
+        if stat.S_ISREG(info.st_mode) and info.st_size > MAX_STREAM:
+            return True
+    return False
+
+
 def run_process(command, cwd, env, prefix, timeout, watch, *, check=True):
     """保留原字节流；限时/超量时终止并回收进程组，绝不把截断流当作通过证据。"""
     if os.name != "posix":
@@ -42,8 +64,7 @@ def run_process(command, cwd, env, prefix, timeout, watch, *, check=True):
             while process.poll() is None:
                 if time.monotonic() - start > timeout:
                     reason = "timeout"
-                elif any(p.stat().st_size > MAX_STREAM for p in watch.rglob("*")
-                         if p.is_file() and p.suffix in (".stdout", ".stderr", ".txt")):
+                elif _live_stream_limit(watch):
                     reason = "stream-limit"
                 if reason:
                     break
