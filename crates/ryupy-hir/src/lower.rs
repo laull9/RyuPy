@@ -44,10 +44,11 @@ pub fn lower_legacy_source(
         } else if info.instance_capabilities.provider_namespace {
             crate::provider_namespace::validate_provider_namespace_aot(parsed)
         } else {
-            crate::instance_globals::validate(
+            crate::instance_globals::validate_profile(
                 &parsed.module.body,
                 parsed.file,
                 info.instance_capabilities,
+                !info.foreign_class_construction && !info.introspection_profile,
             )
         };
         if !diagnostics.is_empty() {

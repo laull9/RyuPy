@@ -9,7 +9,25 @@ pub(crate) fn validate(
     file: FileId,
     capabilities: ryupy_base::InstanceCapabilities,
 ) -> Vec<Diagnostic> {
+    // catalog/自动选择、入口及旁路查询沿用旧资格，不因下游局部语义而扩大选图。
+    validate_profile(body, file, capabilities, false)
+}
+
+pub(crate) fn validate_profile(
+    body: &[ast::Stmt],
+    file: FileId,
+    capabilities: ryupy_base::InstanceCapabilities,
+    ordinary: bool,
+) -> Vec<Diagnostic> {
     let mut check = Check {
+        local_annotations: ordinary
+            && capabilities.relative_from_import
+            && capabilities.ordinary_name_handlers
+            && !capabilities.package_globals
+            && !capabilities.entry_namespace
+            && !capabilities.provider_namespace
+            && !capabilities.direct_globals,
+        nonlocals: Vec::new(),
         requirements: Vec::new(),
         scope: Default::default(),
         generator: false,
@@ -52,6 +70,8 @@ enum Requirement {
 }
 
 struct Check {
+    local_annotations: bool,
+    nonlocals: Vec<crate::Name>,
     requirements: Vec<(TextRange, Requirement)>,
     scope: crate::module_deletions::DeleteScope,
     generator: bool,
@@ -65,6 +85,20 @@ impl Check {
     fn reject(&mut self, range: TextRange, feature: &str) {
         self.requirements
             .push((range, Requirement::Unsupported(feature.to_owned())));
+    }
+
+    // 仅非生成器 def 的简单局部裸名。不消费环境名字、生成器、类或复杂目标资格。
+    fn local_annotation(&self, annotation: &ast::StmtAnnAssign) -> bool {
+        let ast::Expr::Name(target) = annotation.target.as_ref() else {
+            return false;
+        };
+        self.local_annotations
+            && annotation.simple
+            && !self.generator
+            && matches!(self.scope, crate::module_deletions::DeleteScope::Function(_))
+            && !self.scope.owns_module_name(target.id.as_str())
+            && !self.nonlocals.iter().any(|n| n.as_str() == target.id.as_str())
+            && crate::annotation_stmts::invalid_postponed_annotation(&annotation.annotation).is_none()
     }
 
     fn name(&mut self, name: &str, range: TextRange) {
@@ -90,6 +124,13 @@ impl Check {
 impl<'a> Visitor<'a> for Check {
     fn visit_stmt(&mut self, statement: &'a ast::Stmt) {
         let previous_generator = self.generator;
+        let previous_nonlocals = match statement {
+            ast::Stmt::FunctionDef(def) if self.local_annotations => Some(std::mem::replace(
+                &mut self.nonlocals,
+                crate::closures_find::collect_nonlocal_names(&def.body),
+            )),
+            _ => None,
+        };
         match statement {
             ast::Stmt::FunctionDef(def) => {
                 self.generator = crate::generator_scan::contains_yield(&def.body)
@@ -113,6 +154,7 @@ impl<'a> Visitor<'a> for Check {
                 self.reject(class.range, "PEP695 泛型类的注解作用域");
             }
             ast::Stmt::AnnAssign(_) if self.provider_namespace => {}
+            ast::Stmt::AnnAssign(a) if self.local_annotation(a) => {}
             ast::Stmt::AnnAssign(_)
                 if self.entry_namespace
                     && matches!(self.scope, crate::module_deletions::DeleteScope::Class) => {}
@@ -165,6 +207,9 @@ impl<'a> Visitor<'a> for Check {
         // 即使整个语句被拒绝，仍扫描所有子节点，统一报告隐藏的非法结构。
         walk_stmt(self, statement);
         self.generator = previous_generator;
+        if let Some(names) = previous_nonlocals {
+            self.nonlocals = names;
+        }
         if let Some(scope) = saved {
             self.scope = scope;
         }

@@ -283,7 +283,7 @@ mod named_annotation_tests {
 }
 
 /// future注解禁止当前作用域的yield/await/海象；lambda/推导式内部是独立作用域。
-fn invalid_postponed_annotation(expr: &ast::Expr) -> Option<TextRange> {
+pub(crate) fn invalid_postponed_annotation(expr: &ast::Expr) -> Option<TextRange> {
     use ryupy_base::Ranged;
     struct Check(Option<TextRange>);
     impl<'a> Visitor<'a> for Check {

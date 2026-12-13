@@ -28,7 +28,7 @@ fn validate_profile(
     direct_globals: bool,
     introspection_profile: bool,
 ) -> Vec<Diagnostic> {
-    let mut errors = crate::instance_globals::validate(
+    let mut errors = crate::instance_globals::validate_profile(
         &parsed.module.body,
         parsed.file,
         ryupy_base::InstanceCapabilities {
@@ -40,6 +40,7 @@ fn validate_profile(
             ordinary_name_handlers: true,
             relative_from_import: true,
         },
+        !introspection_profile,
     );
     let mut scan = Scan {
         introspection_profile,
