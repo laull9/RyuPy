@@ -5,7 +5,7 @@ using System.Collections.Generic;
 
 namespace RyuPy.Runtime;
 
-/// <summary>公开有限find_spec/module_from_spec；所有别名和容器调用共享同一函数对象。</summary>
+/// <summary>公开有限find_spec/spec_from_loader/module_from_spec；所有别名和容器调用共享同一函数对象。</summary>
 public static class PyImportlibUtil
 {
     private static readonly PyFunction FindSpecFunction = CreateFunction();
@@ -20,7 +20,12 @@ public static class PyImportlibUtil
     }
 
     /// <summary>新属性字典保持原函数身份；模块属性重绑定仍走普通模块协议。</summary>
-    public static Dictionary<string, object?> CreateAttributes() => new() { ["find_spec"] = FindSpecFunction, ["module_from_spec"] = PyImportlibModuleFromSpec.Function };
+    public static Dictionary<string, object?> CreateAttributes() => new()
+    {
+        ["find_spec"] = FindSpecFunction,
+        ["spec_from_loader"] = PyImportlibSpecFromLoader.Function,
+        ["module_from_spec"] = PyImportlibModuleFromSpec.Function,
+    };
 
     // 通用绑定器目前不报告带默认值的参数范围；本API窄绑定还保留CP关键字错误优先级。
     private static object? Invoke(object?[] args, string[] names, object?[] values)
