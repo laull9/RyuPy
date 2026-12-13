@@ -167,6 +167,8 @@ fn ordinary_annotation_rejects_nonlocals_and_unsupported_targets() {
         "def outer(x):\n    def inner():\n        x: int\n        nonlocal x\n",
         "def f():\n    x: int\n    del x\n",
         "def f():\n    x: (name := 2)\n",
+        "from __future__ import annotations\ny = 99\ndef f():\n    x: ((y := i) for i in (1,))\n    return y\n",
+        "from __future__ import annotations\ndef f():\n    x: (lambda: (y := 1))\n",
         "def f():\n    x: (yield 1)\n",
         "def f():\n    x: int = 2\n    yield x\n",
         "def f():\n    if False:\n        x: globals()\n",

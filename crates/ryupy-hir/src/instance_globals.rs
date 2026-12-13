@@ -98,6 +98,8 @@ impl Check {
             && matches!(self.scope, crate::module_deletions::DeleteScope::Function(_))
             && !self.scope.owns_module_name(target.id.as_str())
             && !self.nonlocals.iter().any(|n| n.as_str() == target.id.as_str())
+            // future 只查直接作用域；隐藏海象仍可改变外层符号。局部准入宁可拒绝独立 lambda。
+            && !crate::annotation_stmts::contains_named_expression(&annotation.annotation)
             && crate::annotation_stmts::invalid_postponed_annotation(&annotation.annotation).is_none()
     }
 

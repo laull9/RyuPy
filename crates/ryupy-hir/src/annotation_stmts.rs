@@ -4,6 +4,23 @@ use ryupy_base::TextRange;
 use ryupy_syntax::ast;
 use ryupy_syntax::ast::visitor::{Visitor, walk_stmt};
 
+/// 在局部注解的完整语法树查找海象，包括生成器元素、过滤条件和 lambda 的独立作用域。
+pub(crate) fn contains_named_expression(annotation: &ast::Expr) -> bool {
+    struct FindNamedExpression(bool);
+    impl<'a> Visitor<'a> for FindNamedExpression {
+        fn visit_expr(&mut self, expr: &'a ast::Expr) {
+            if matches!(expr, ast::Expr::Named(_)) {
+                self.0 = true;
+            } else {
+                ryupy_syntax::ast::visitor::walk_expr(self, expr);
+            }
+        }
+    }
+    let mut scan = FindNamedExpression(false);
+    scan.visit_expr(annotation);
+    scan.0
+}
+
 /// SETUP_ANNOTATIONS 按语法扫描，包含未执行分支，但排除类和函数的独立命名空间。
 pub(crate) fn has_module_annotations(body: &[ast::Stmt]) -> bool {
     #[derive(Default)]
@@ -84,19 +101,7 @@ impl crate::lower::StmtLowerCtx<'_> {
         annotation: &ast::StmtAnnAssign,
     ) -> Option<StmtId> {
         // 注解虽不执行，海象仍会改变CPython局部符号绑定；未实现时不能悄悄忽略。
-        struct FindNamedExpression(bool);
-        impl<'a> Visitor<'a> for FindNamedExpression {
-            fn visit_expr(&mut self, expr: &'a ast::Expr) {
-                if matches!(expr, ast::Expr::Named(_)) {
-                    self.0 = true;
-                } else {
-                    ryupy_syntax::ast::visitor::walk_expr(self, expr);
-                }
-            }
-        }
-        let mut scan = FindNamedExpression(false);
-        scan.visit_expr(&annotation.annotation);
-        if scan.0 {
+        if contains_named_expression(&annotation.annotation) {
             self.diagnostics.push(
                 ryupy_base::Diagnostic::error(
                     ryupy_base::Span::new(self.file, annotation.range),

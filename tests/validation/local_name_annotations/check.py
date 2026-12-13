@@ -121,6 +121,24 @@ try:
 except Exception as exc:
     print(type(exc).__name__)
 """
+# 两版 CP 均允许这些形式。推导式海象在外层绑定，lambda 体是独立作用域。
+# 当前实例准入保守拒绝两类；拒绝不表示 CPython 语法错误。
+HIDDEN = {
+    'generator': '((y := i) for i in (1,))',
+    'nested': 'tuple(((y := j) for j in (i,)) for i in (1,))',
+    'list': '[(y := i) for i in (1,)]',
+    'set': '{(y := i) for i in (1,)}',
+    'dict': '{i: (y := i) for i in (1,)}',
+    'condition': '(i for i in (1,) if (y := i))',
+    'lambda': '(lambda: (y := 1))',
+}
+HIDDEN_MAIN = """import subject
+try:
+    print(subject.f())
+except UnboundLocalError:
+    print('unbound')
+print(subject.y)
+"""
 BAD = {
     'global': "def f():\n    global x\n    x: int = 1\n",
     'nonlocal': "def f(x):\n    def inner():\n        nonlocal x\n        x: int\n",
@@ -154,7 +172,16 @@ def same(proc, expected):
     check((proc.returncode, proc.stdout, proc.stderr) == (0, expected, b''), '输出不一致，查看原始三流')
 
 
-def run_case(root, options, tag, sources, expected, *, syntax_error=False, rejected=None, build=False):
+def denied(proc, tag, line):
+    # 不能借生成器/AOT 通用禁令、其它函数或其它模块的拒绝冒充注解守门。
+    rows = proc.stderr.decode().splitlines()
+    header = '[E0100] Error: 实例模块首切暂不支持注解与类型别名'
+    sites = [rows[n + 1] for n, row in enumerate(rows[:-1]) if row == header]
+    check(proc.returncode != 0 and not proc.stdout and len(sites) == 1
+          and sites[0].endswith(f'subject.py:{line}:5 ]'), (tag, sites))
+
+
+def run_case(root, options, tag, sources, expected, *, syntax_error=False, rejected=None, build=False, reject_line=None):
     folder = root / tag
     folder.mkdir()
     src = folder / 'source'
@@ -184,18 +211,25 @@ def run_case(root, options, tag, sources, expected, *, syntax_error=False, rejec
     for name in names:
         explicit.extend(['--instance-module', name])
     jit = invoke([*explicit, 'run', main], folder, env, tag + '-jit')
-    if rejected:
+    if reject_line:
+        denied(jit, tag, reject_line)
+    elif rejected:
         error = jit.stderr.decode()
         check(jit.returncode != 0 and not jit.stdout and '[E0100]' in error and rejected in error, tag)
     else:
         same(jit, expected)
     check(files == {k: digest(src / k) for k in files}, '编译入口被改写')
-    if not build:
+    if not build and not reject_line:
         return
     resources = folder / 'resources.json'
     resources.write_text(json.dumps({'schema_version': 1, 'modules': [{'module': n, 'files': []} for n in names]}))
     dest = folder / 'package'
-    p = invoke([*explicit, 'build', main, '--onefile', '--resources', resources, '-o', dest], folder, env, 'build')
+    p = invoke([*explicit, 'build', main, '--onefile', '--resources', resources, '-o', dest], folder, env, tag + '-build')
+    if reject_line:
+        denied(p, tag, reject_line)
+        check(not (dest / 'entry.onefile').exists(), tag)
+        check(files == {k: digest(src / k) for k in files}, tag)
+        return
     check(p.returncode == 0, 'OneFile 构建失败')
     check(files == {k: digest(src / k) for k in files}, '发布期间输入变化')
     manifest, = (dest / 'entry.dist').rglob('ryupy-artifact.json')
@@ -247,6 +281,14 @@ def main():
         run_case(root, opts, 'delete', {'entry.py':DELETE_MAIN, 'subject.py':DELETE},
                  b'UnboundLocalError\nUnboundLocalError\n', rejected='非模块/global裸名del目标')
         run_case(root, opts, 'capture', {'entry.py':CLOSURE_MAIN, 'subject.py':CLOSURE}, b'12\nNameError\n')
+        for name, expression in HIDDEN.items():
+            for future in (False, True):
+                prefix = 'from __future__ import annotations\n' if future else ''
+                body = prefix + 'y = 99\ndef f():\n    x: ' + expression + '\n    return y\n'
+                tag = ('future-' if future else 'eager-') + name
+                run_case(root, opts, tag, {'entry.py': HIDDEN_MAIN, 'subject.py': body},
+                         b'99\n99\n' if name == 'lambda' else b'unbound\n99\n',
+                         reject_line=4 if future else 3)
         run_case(root, opts, 'regular', {'entry.py':ENTRY, 'subject.py':SUBJECT,
                  'future_subject.py':'from __future__ import annotations\n' + SUBJECT}, SUCCESS, build=True)
 
