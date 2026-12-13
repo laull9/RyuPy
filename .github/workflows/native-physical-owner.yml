@@ -1,7 +1,12 @@
-# 仅同树真实 CLI/JIT；不计入项目分母，不宣称 AOT。
+# 常规同树 CLI/JIT 双臂；仅显式请求单独验证实验臂单文件，不计入项目分母。
 name: Native physical owner diagnostic
 on:
   workflow_dispatch:
+    inputs:
+      onefile:
+        type: boolean
+        default: false
+        description: 仅实验臂 JIT 和 primary 单文件
   push:
     branches: [wip/real-project-aot-20261212]
     paths:
@@ -17,8 +22,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [off_arm, on_arm]
+        arm: ${{ fromJSON((inputs.onefile || startsWith(github.event.head_commit.message, '[owners:onefile]')) && '["on_arm"]' || '["off_arm","on_arm"]') }}
     env:
+      ONEFILE: ${{ inputs.onefile || startsWith(github.event.head_commit.message, '[owners:onefile]') }}
       LOCKED_SHA: '12a17f894d5b582d1f89dcb16bc2b49a3b005da7'
       RUSTUP_TOOLCHAIN: '1.99.1'
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -49,6 +55,11 @@ jobs:
         with:
           version: '0.13.4'
           enable-cache: false
+      - name: 单文件原生工具
+        if: env.ONEFILE == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
       - name: 临时归档精确树；不改仓库 Runtime 或编译器
         run: |
           set -euo pipefail
@@ -109,6 +120,12 @@ jobs:
             dotnet build "$t/checks" -c Release -o "$t/check-out" -p:RuntimeReference="${dll[0]}"
             cmp "${dll[0]}" "$t/check-out/RyuPy.Runtime.dll"
             dotnet "$t/check-out/OwnerCheck.dll" | tee "$t/owners/admission.log"
+          fi
+          if [[ "$ONEFILE" == true && "$result" == 0 ]]; then
+            test "$arm" = on
+            "$t/3.12.13/bin/python" -IBS "$ctrl/onefile.py" \
+              --jit "$t/owners/on" --evidence "$t/owners/onefile" \
+              --cli "$out/debug/ryupy" --runtime "${dll[0]}" | tee "$t/owners/onefile.log" || result=1
           fi
           sha256sum -c "$t/owners/inputs.sha256"
           git -C "$GITHUB_WORKSPACE/control" diff --exit-code HEAD
