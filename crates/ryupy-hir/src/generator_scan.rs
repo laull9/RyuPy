@@ -11,6 +11,8 @@ use ryupy_syntax::ast::visitor::{Visitor, walk_expr, walk_stmt};
 struct Scan {
     // yield 决定函数的生成器身份；await 只影响当前执行片段的暂停准备。
     has_yield: bool,
+    return_values: Vec<ryupy_base::TextRange>,
+    delegations: Vec<ryupy_base::TextRange>,
     has_await: bool,
     // 局部注解不执行，但其中直接yield仍参与CPython的生成器符号判定。
     ignored_annotation: bool,
@@ -30,6 +32,7 @@ impl<'a> Visitor<'a> for Scan {
                 return;
             }
             ast::Stmt::ClassDef(_) => return,
+            ast::Stmt::Return(ret) if ret.value.is_some() => self.return_values.push(ret.range),
             ast::Stmt::AnnAssign(assign) => {
                 self.visit_expr(&assign.target);
                 if let Some(value) = &assign.value {
@@ -53,7 +56,11 @@ impl<'a> Visitor<'a> for Scan {
                 }
                 return;
             }
-            ast::Expr::Yield(_) | ast::Expr::YieldFrom(_) => self.has_yield = true,
+            ast::Expr::Yield(_) => self.has_yield = true,
+            ast::Expr::YieldFrom(expr) => {
+                self.has_yield = true;
+                self.delegations.push(expr.range);
+            }
             ast::Expr::Await(_) => self.has_await = true,
             ast::Expr::Call(call)
                 if matches!(call.func.as_ref(), ast::Expr::Name(name) if name.id.as_str() == "super")
@@ -82,6 +89,20 @@ pub(crate) fn analyze(
     let mut scan = Scan::default();
     for stmt in body {
         scan.visit_stmt(stmt);
+    }
+    if cfg!(feature = "native-async-generators") && coroutine && scan.has_yield {
+        for &range in &scan.return_values {
+            diagnostics.push(
+                Diagnostic::error(Span::new(file, range), "异步生成器不允许带返回值的 return")
+                    .with_code("E0100"),
+            );
+        }
+        for &range in &scan.delegations {
+            diagnostics.push(
+                Diagnostic::error(Span::new(file, range), "异步生成器不允许 yield from")
+                    .with_code("E0100"),
+            );
+        }
     }
     // 仅支持已证实的原生协程方法；普通生成器、异步生成器和 legacy 仍保留诊断。
     finish(scan, file, diagnostics, coroutine && !lexical_resume)

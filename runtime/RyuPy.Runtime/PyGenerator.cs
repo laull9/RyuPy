@@ -29,6 +29,9 @@ public sealed partial class PyGenerator : IPyIterator
     private bool _started;
     // 协程包装仅改变自身 PEP 479 的语言名称，子委托错误保持原来源。
     internal bool IsCoroutine { private get; set; }
+#if NATIVE_ASYNC_GENERATORS
+    internal bool IsAsyncGenerator { private get; set; }
+#endif
     private readonly PyExceptionContext _contextRoot = new(null, null);
     private PyExceptionContext? _context;
 
@@ -141,6 +144,20 @@ public sealed partial class PyGenerator : IPyIterator
             _current = value;
             return true;
         }
+#if NATIVE_ASYNC_GENERATORS
+        catch (PyBaseException stop) when (enteredBody && IsAsyncGenerator && stop is PyStopIteration or PyStopAsyncIteration)
+        {
+            PyErrors.PrepareRaise(stop);
+            string message = stop is PyStopIteration ? "async generator raised StopIteration"
+                : "async generator raised StopAsyncIteration";
+            var error = new PyRuntimeError(message).WithCause(stop);
+            error.Context = stop;
+            PyTraceback.Attach(error);
+            if (depth != 0 && !PyTraceProduct.Enabled) PyTraceback.ReceiveException(error, depth);
+            Finish();
+            throw error;
+        }
+#endif
         catch (PyStopIteration stop) when (enteredBody)
         {
             // PEP 479：函数体泄漏的 StopIteration 是错误，不能假装正常耗尽。

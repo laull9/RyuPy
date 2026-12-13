@@ -2,8 +2,8 @@
 use crate::mir::*;
 
 /// 包装实际工厂的返回值；恢复入口依旧是编译生成的 CIL，不执行 Python 源码。
-pub(crate) fn wrap_factories(program: &mut Program, functions: &[FnId]) {
-    for &id in functions {
+pub(crate) fn wrap_factories(program: &mut Program, functions: &[(FnId, bool)]) {
+    for &(id, asynchronous_generator) in functions {
         let body = &mut program.functions[id].body;
         for (_, block) in body.blocks.iter_mut() {
             if let Terminator::Return(Some(value)) = &mut block.terminator {
@@ -15,7 +15,11 @@ pub(crate) fn wrap_factories(program: &mut Program, functions: &[FnId]) {
                 block.stmts.push(Statement::Assign {
                     dest: wrapped,
                     value: Rvalue::Call {
-                        callee: Callee::Runtime(RuntimeFn::CoroutineCreate),
+                        callee: Callee::Runtime(if asynchronous_generator {
+                            RuntimeFn::AsyncGeneratorCreate
+                        } else {
+                            RuntimeFn::CoroutineCreate
+                        }),
                         args: vec![value.clone()],
                     },
                 });

@@ -41,6 +41,7 @@ fn await_is_an_explicit_hir_node_and_unsupported_async_domains_are_rejected() {
             .any(|(_, expression)| matches!(expression.kind, ExprKind::Await { .. }))
     }));
     for source in [
+        #[cfg(not(feature = "native-async-generators"))]
         "async def f():\n    yield 1\n",
         "def f(value):\n    return await value\n",
         "class C:\n    async def f(self):\n        return super()\n",
@@ -91,4 +92,92 @@ fn await_call_preparation_does_not_change_yield_identity() {
             .iter()
             .any(|error| error.message == "调用双星号实参暂未支持跨暂停的映射快照")
     );
+}
+
+#[test]
+fn async_generator_is_lexical_not_optimized_suspend_count() {
+    let source = "async def f():\n    if False:\n        yield 3\n";
+    let (module, diagnostics) = lower(source);
+    let function = module
+        .functions
+        .iter()
+        .find(|(_, f)| f.name.as_str() == "f")
+        .unwrap()
+        .1;
+    assert!(function.is_async_generator && function.is_coroutine && function.is_generator);
+    assert_eq!(
+        diagnostics.is_empty(),
+        cfg!(feature = "native-async-generators")
+    );
+    let (module, _) = lower("async def f():\n    def g():\n        yield 3\n    return g()\n");
+    assert!(!module.functions.iter().any(|(_, f)| f.is_async_generator));
+}
+
+#[cfg(feature = "native-async-generators")]
+#[test]
+fn async_generator_rejects_illegal_transfer_and_unqualified_profiles() {
+    for source in [
+        "async def f():\n    yield 1\n    return 2\n",
+        "async def f():\n    yield from g()\n",
+    ] {
+        let mut db = ryupy_base::SourceDb::default();
+        let file = db.add("invalid.py", source);
+        let (parsed, errors) = ryupy_syntax::parse(file, source);
+        if errors.is_empty() {
+            let (_, errors) = lower_module(&parsed, &ModuleInfo::default(), source);
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.code == Some("E0100") && e.message.contains("异步生成器不允许")),
+                "{errors:?}"
+            );
+        }
+    }
+    let free = "async def f():\n    yield 2\n";
+    let method = "class C:\n    async def f(self):\n        yield 2\n";
+    let instance = || ModuleInfo {
+        instance_globals: true,
+        ..Default::default()
+    };
+    let deferred = Some(ryupy_base::diagnostic::DeferredFailure::SupportBoundary);
+    // 入口/模块级先被实例预检拒绝，方法才走到生成器检查；二者不能互相替代。
+    for (source, info, message, failure) in [
+        (free, instance(), "实例模块首切暂不支持异步函数", None),
+        (
+            method,
+            instance(),
+            "异步生成器尚未接入原生协程候选",
+            deferred,
+        ),
+        (
+            free,
+            ModuleInfo {
+                instance_capabilities: provider_namespace_capabilities(),
+                ..instance()
+            },
+            "provider 异步函数含 yield：异步生成器尚未接入原生协程候选",
+            deferred,
+        ),
+        (
+            free,
+            ModuleInfo {
+                introspection_profile: true,
+                ..Default::default()
+            },
+            "异步生成器不支持 inspect profile",
+            None,
+        ),
+    ] {
+        let mut db = ryupy_base::SourceDb::default();
+        let file = db.add("unsupported.py", source);
+        let (parsed, errors) = ryupy_syntax::parse(file, source);
+        assert!(errors.is_empty(), "{errors:?}");
+        let (_, errors) = lower_module(&parsed, &info, source);
+        assert!(
+            errors.iter().any(|e| e.code == Some("E0100")
+                && e.message == message
+                && e.deferred_failure == failure),
+            "{source}: {errors:?}"
+        );
+    }
 }

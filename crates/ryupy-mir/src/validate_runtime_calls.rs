@@ -27,6 +27,8 @@ pub(super) fn fixed_abi(callee: RuntimeFn) -> bool {
             | RuntimeFn::TracebackOf
             | RuntimeFn::CoroutineEnterAwaitStart
             | RuntimeFn::CoroutineExitAwaitStart
+            | RuntimeFn::AsyncGeneratorCreate
+            | RuntimeFn::AsyncGeneratorItem
             | RuntimeFn::CoroutineCreate
             | RuntimeFn::CoroutineAwaitStart
             | RuntimeFn::MakeComprehensionList
@@ -83,6 +85,15 @@ pub(super) fn validate_call(
 ) {
     // 输出与累加器专用ABI校验，防止参数错配生成栈不平衡的CIL。
     if let Callee::Runtime(runtime) = callee {
+        if !crate::generator_product::NATIVE_ASYNC_GENERATORS
+            && matches!(
+                runtime,
+                RuntimeFn::AsyncGeneratorCreate | RuntimeFn::AsyncGeneratorItem
+            )
+        {
+            errors.push("未启用异步生成器 ABI".into());
+            return;
+        }
         if let Some((expected, _)) = crate::fixed_runtime_abi::signature(*runtime) {
             if (*runtime == RuntimeFn::LexicalClassPrepare
                 && !matches!(args.get(3), Some(Operand::Array(_))))
@@ -196,6 +207,8 @@ pub(super) fn validate_call(
             | RuntimeFn::TracebackOf
             | RuntimeFn::CoroutineEnterAwaitStart
             | RuntimeFn::CoroutineExitAwaitStart
+            | RuntimeFn::AsyncGeneratorCreate
+            | RuntimeFn::AsyncGeneratorItem
             | RuntimeFn::CoroutineCreate
             | RuntimeFn::CoroutineAwaitStart
             | RuntimeFn::MakeComprehensionList
@@ -414,6 +427,8 @@ pub(super) fn validate_destination(
             | RuntimeFn::TracebackOf
             | RuntimeFn::CoroutineEnterAwaitStart
             | RuntimeFn::CoroutineExitAwaitStart
+            | RuntimeFn::AsyncGeneratorCreate
+            | RuntimeFn::AsyncGeneratorItem
             | RuntimeFn::CoroutineCreate
             | RuntimeFn::CoroutineAwaitStart
             | RuntimeFn::MakeComprehensionList

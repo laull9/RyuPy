@@ -255,6 +255,7 @@ fn register_discovered(
             closure: ClosureInfo::default(),
             is_generator: false,
             is_coroutine: false,
+            is_async_generator: false,
             docstring: None,
             annotation_values: Vec::new(),
         });

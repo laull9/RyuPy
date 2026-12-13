@@ -15,6 +15,10 @@ public static partial class PyOps
     public static object CoroutineExitAwaitStart(object? source) => AwaitStart(source, "__aexit__");
     private static object AwaitStart(object? source, string? context, bool asyncNext = false)
     {
+#if NATIVE_ASYNC_GENERATORS
+        if (source is PyAsyncGenerator.Operation operation)
+            return new PyGeneratorDelegation(operation, operation);
+#endif
         if (source is PyCoroutine coroutine)
         {
             var wrapper = coroutine.AwaitIterator(true, asyncNext);

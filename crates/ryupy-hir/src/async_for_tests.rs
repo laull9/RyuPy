@@ -115,7 +115,7 @@ fn only_next_and_await_are_inside_the_synthetic_exhaustion_region() {
 
 #[cfg(feature = "native-coroutines")]
 #[test]
-fn async_iteration_does_not_open_plain_functions_or_async_generators() {
+fn async_iteration_rejects_plain_functions_and_respects_async_generator_feature() {
     let (_, errors) = lower("def f(source):\n    async for value in source:\n        pass\n");
     assert!(
         errors
@@ -123,7 +123,7 @@ fn async_iteration_does_not_open_plain_functions_or_async_generators() {
             .any(|e| e.message == "await 只能出现在 async 函数体内")
     );
     let (_, errors) = lower("async def f():\n    yield 1\n");
-    assert!(!errors.is_empty());
+    assert_eq!(errors.is_empty(), cfg!(feature = "native-async-generators"));
     assert!(
         errors.iter().all(|e| e.deferred_failure
             == Some(ryupy_base::diagnostic::DeferredFailure::SupportBoundary))

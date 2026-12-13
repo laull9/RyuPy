@@ -5,7 +5,7 @@ use crate::mir::{BasicBlock, MirType, Operand, RuntimeFn, Terminator};
 use ryupy_hir::ExprId;
 
 impl ExprBuilder<'_> {
-    pub(crate) fn build_yield_expr(&mut self, value: Option<ExprId>) -> Operand {
+    pub(crate) fn build_yield_value(&mut self, value: Option<ExprId>) -> Operand {
         let value = match value {
             Some(value) => {
                 let ty = self.ty_of(value);
@@ -14,6 +14,16 @@ impl ExprBuilder<'_> {
             }
             None => self.runtime_call(RuntimeFn::DynNone, Vec::new(), MirType::Dynamic),
         };
+        // 仅显式 yield 带协议封套；await 的内部暂停值必须原样透传。
+        if self.hir.functions[self.current_hir_fn].is_async_generator {
+            self.runtime_call(RuntimeFn::AsyncGeneratorItem, vec![value], MirType::Dynamic)
+        } else {
+            value
+        }
+    }
+
+    pub(crate) fn build_yield_expr(&mut self, value: Option<ExprId>) -> Operand {
+        let value = self.build_yield_value(value);
         let input = self.alloc_temp(MirType::Dynamic);
         let resume = self.blocks.alloc(BasicBlock {
             stmts: Vec::new(),

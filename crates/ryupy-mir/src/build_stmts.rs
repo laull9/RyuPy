@@ -98,18 +98,7 @@ impl FunctionBuilder<'_> {
         }
         match &stmt.kind {
             StmtKind::Yield(value) => {
-                let value = match value {
-                    Some(value) => {
-                        let ty = self.expr_builder().ty_of(*value);
-                        let value = self.expr_builder().build_expr(*value);
-                        self.expr_builder().coerce(value, &ty, &MirType::Dynamic)
-                    }
-                    None => self.expr_builder().runtime_call(
-                        RuntimeFn::DynNone,
-                        Vec::new(),
-                        MirType::Dynamic,
-                    ),
-                };
+                let value = self.expr_builder().build_yield_value(*value);
                 let resume = self.new_block();
                 self.terminate_current(Terminator::Suspend {
                     value,

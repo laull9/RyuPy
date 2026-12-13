@@ -334,6 +334,10 @@ pub enum RuntimeFn {
     GeneratorDelegateStart,
     /// 将编译器生成的独立状态机包装为不可普通迭代的协程。
     CoroutineCreate,
+    /// 包装异步生成器的编译帧，不可同步迭代。
+    AsyncGeneratorCreate,
+    /// 用户 yield 的内部封套，区别于委托 await 的挂起值。
+    AsyncGeneratorItem,
     /// 通过类型级 __await__ 建立委托，不进行解释执行。
     CoroutineAwaitStart,
     CoroutineEnterAwaitStart,

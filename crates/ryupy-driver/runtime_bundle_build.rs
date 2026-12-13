@@ -92,6 +92,13 @@ pub(crate) fn build() {
             },
         )
         .arg(
+            if std::env::var_os("CARGO_FEATURE_NATIVE_ASYNC_GENERATORS").is_some() {
+                "-p:RyuPyNativeAsyncGenerators=true"
+            } else {
+                "-p:RyuPyNativeAsyncGenerators=false"
+            },
+        )
+        .arg(
             if std::env::var_os("CARGO_FEATURE_NATIVE_TEXT_ABI").is_some() {
                 "-p:RyuPyNativeTextAbi=true"
             } else {

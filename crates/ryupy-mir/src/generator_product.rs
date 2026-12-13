@@ -3,11 +3,14 @@
 use crate::{FnId, GlobalId, Program};
 use rustc_hash::FxHashMap;
 
+/// ABI ref 由 MIR 发布者与 codegen 消费者共同选择；关闭态不发射新方法引用。
+pub const NATIVE_ASYNC_GENERATORS: bool = cfg!(feature = "native-async-generators");
+
 #[derive(Debug, Default)]
 pub struct DeferredGenerators {
     pub(crate) functions: Vec<FnId>,
     /// 原生协程与普通生成器共享状态机，但工厂发布独立协议对象。
-    pub(crate) coroutines: Vec<FnId>,
+    pub(crate) coroutines: Vec<(FnId, bool)>,
     pub(crate) exceptions: FxHashMap<String, GlobalId>,
     // 关闭态sum计划的显式来源证据；不以生成函数名字或参数名字推断genexpr。
     #[cfg(any(test, feature = "generator-sum-experiment"))]
@@ -26,7 +29,7 @@ pub(crate) fn finish_build(
             .functions
             .iter()
             .filter(|(_, f)| f.is_coroutine)
-            .map(|(id, _)| functions[&id])
+            .map(|(id, f)| (functions[&id], f.is_async_generator))
             .collect(),
         #[cfg(any(test, feature = "generator-sum-experiment"))]
         comprehension_inputs: hir

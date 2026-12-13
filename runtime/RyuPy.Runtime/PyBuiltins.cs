@@ -506,6 +506,10 @@ public static partial class PyOps
         {
             throw new PyTypeError($"next expected 1 or 2 arguments, got {args.Length}");
         }
+#if NATIVE_ASYNC_GENERATORS
+        if (args[0] is PyAsyncGenerator.Operation operation)
+            return operation.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
+#endif
         if (args[0] is PyCoroutineIterator coroutine)
             return coroutine.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
         if (args[0] is PyGenerator generator)

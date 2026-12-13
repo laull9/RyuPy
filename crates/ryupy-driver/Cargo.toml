@@ -22,6 +22,7 @@ native-linked-diamond = ["native-abc-views"]
 # 显式实验的 Mapping / Set 视图构造，不改变默认 AOT 准入。
 native-abc-views = ["ryupy-mir/native-abc-views", "ryupy-codegen-cil/native-abc-views"]
 # ADR-0208 C3 显式原生协程候选；默认关闭。
+native-async-generators = ["native-coroutines", "ryupy-hir/native-async-generators", "ryupy-mir/native-async-generators"]
 native-coroutines = ["ryupy-hir/native-coroutines", "ryupy-mir/native-coroutines"]
 # 生成器消费融合候选；真实差分与性能验收前默认关闭。
 generator-sum-experiment = ["ryupy-mir/generator-sum-experiment"]

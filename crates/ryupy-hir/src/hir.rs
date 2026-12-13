@@ -121,8 +121,10 @@ pub struct Function {
     pub closure: ClosureInfo,
     /// 需要惰性显式状态机：含 yield（包括不可达分支）或 async def；具体协议由 is_coroutine 区分。
     pub is_generator: bool,
-    /// async def 的独立协程身份；同时使用生成器式显式状态机。
+    /// 函数来自 async def，允许 await；异步生成器另有独立发布协议。
     pub is_coroutine: bool,
+    /// 当前 async def 的词法作用域包含 yield；包括优化前不可达的产出。
+    pub is_async_generator: bool,
     /// 首条字符串语句的文档内容；没有文档时为 None。
     pub docstring: Option<FunctionDocstring>,
     /// 定义位置求值的真实注解对象，与静态类型线索分开保存。

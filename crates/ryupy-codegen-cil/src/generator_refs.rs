@@ -16,6 +16,8 @@ pub(crate) struct GeneratorRefs {
     pub ctor_with_origin: MethodRefIndex,
     pub input: MethodRefIndex,
     pub retry: MethodRefIndex,
+    pub async_generator_create: Option<MethodRefIndex>,
+    pub async_generator_item: Option<MethodRefIndex>,
     pub coroutine_create: MethodRefIndex,
     pub coroutine_await_start: MethodRefIndex,
     pub coroutine_enter_await_start: MethodRefIndex,
@@ -53,6 +55,20 @@ impl GeneratorRefs {
             ),
             coroutine_exit_await_start: res.push_method_reference(
                 method_ref! { static object @ops::CoroutineExitAwaitStart(object) },
+            ),
+            async_generator_create: ryupy_mir::generator_product::NATIVE_ASYNC_GENERATORS.then(
+                || {
+                    res.push_method_reference(
+                        method_ref! { static object @ops::AsyncGeneratorCreate(object) },
+                    )
+                },
+            ),
+            async_generator_item: ryupy_mir::generator_product::NATIVE_ASYNC_GENERATORS.then(
+                || {
+                    res.push_method_reference(
+                        method_ref! { static object @ops::AsyncGeneratorItem(object) },
+                    )
+                },
             ),
             coroutine_create: res
                 .push_method_reference(method_ref! { static object @ops::CoroutineCreate(object) }),

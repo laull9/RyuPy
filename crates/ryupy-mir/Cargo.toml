@@ -16,6 +16,7 @@ native-dataclass-templates = ["ryupy-hir/native-dataclass-templates"]
 # 显式实验的 Mapping / Set 视图构造，不改变默认 AOT 准入。
 native-abc-views = []
 # 显式协程候选及其真实HIR→MIR协议保护门，默认关闭。
+native-async-generators = ["native-coroutines", "ryupy-hir/native-async-generators"]
 native-coroutines = ["ryupy-hir/native-coroutines"]
 # 生成器消费融合候选；真实差分与性能验收前默认关闭。
 generator-sum-experiment = []

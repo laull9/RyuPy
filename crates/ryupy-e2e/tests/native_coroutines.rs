@@ -280,6 +280,7 @@ fn async_for_boundary_source(name: &str) -> PathBuf {
 #[test]
 fn async_for_keeps_async_generator_and_getattribute_support_boundaries() {
     for (name, expected) in [
+        #[cfg(not(feature = "native-async-generators"))]
         (
             "c3_async_for_async_generator_boundary_pending.py",
             "异步生成器尚未接入原生协程候选",
@@ -351,4 +352,18 @@ fn async_for_dynamic_exception_base_alias_keeps_explicit_runtime_boundary() {
     assert!(actual.stdout.is_empty());
     assert!(String::from_utf8_lossy(&actual.stderr).contains(
         "NotImplementedError: runtime bases currently require an ordinary user class; special classes and metaclass protocols are not supported"));
+}
+
+#[cfg(feature = "native-async-generators")]
+#[test]
+fn async_generator_protocol_matches_explicit_cpython_312_contract() {
+    for file in [
+        "tests/e2e/phase3/c3_async_for_async_generator_boundary_pending.py",
+        "tests/coroutines/async_generator/protocol.py",
+        "tests/coroutines/async_generator/ag_resource.py",
+        "tests/coroutines/async_generator/cancel.py",
+        "tests/coroutines/async_generator/abandon.py",
+    ] {
+        differential_mode(file, false);
+    }
 }

@@ -99,7 +99,12 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
             crate::generator_scan::analyze_lambda(file, &lambda.body, diagnostics)
         }
     };
-    if is_coroutine && contains_yield {
+    let is_async_generator = is_coroutine && contains_yield;
+    if is_async_generator
+        && (!cfg!(feature = "native-async-generators")
+            || global_scope.instance_globals
+            || global_scope.provider_namespace)
+    {
         diagnostics.push(
             Diagnostic::error(
                 Span::new(file, functions[func_id].range),
@@ -563,6 +568,7 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
     functions[func_id].is_comprehension = is_comprehension;
     functions[func_id].is_generator = is_generator;
     functions[func_id].is_coroutine = is_coroutine;
+    functions[func_id].is_async_generator = is_async_generator;
     functions[func_id].params = params;
     functions[func_id].ret = ret;
     functions[func_id].body = body;

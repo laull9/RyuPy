@@ -145,6 +145,18 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
             ctx.runtime_refs.native_traceback.generator_receive,
         )),
         RuntimeFn::TracebackOf => ins.push(Instruction::call(ctx.runtime_refs.native_traceback.of)),
+        RuntimeFn::AsyncGeneratorCreate => ins.push(Instruction::call(
+            ctx.runtime_refs
+                .generators
+                .async_generator_create
+                .expect("MIR 已校验异步生成器 ABI"),
+        )),
+        RuntimeFn::AsyncGeneratorItem => ins.push(Instruction::call(
+            ctx.runtime_refs
+                .generators
+                .async_generator_item
+                .expect("MIR 已校验异步生成器 ABI"),
+        )),
         RuntimeFn::CoroutineCreate => ins.push(Instruction::call(
             ctx.runtime_refs.generators.coroutine_create,
         )),

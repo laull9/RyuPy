@@ -6,9 +6,15 @@ public static partial class PyOps
     /// <summary>同步调用一次__aiter__并检查返回对象的anext槽存在性，不执行该槽描述符。</summary>
     public static object? AsyncIterStart(object? source)
     {
+#if NATIVE_ASYNC_GENERATORS
+        if (source is PyAsyncGenerator) return source;
+#endif
         if (!TryAsyncMethod(source, "__aiter__", out object? method))
             throw new PyTypeError($"'async for' requires an object with __aiter__ method, got {AsyncTypeName(source)}");
         object? iterator = CallValue(method, [], [], []);
+#if NATIVE_ASYNC_GENERATORS
+        if (iterator is PyAsyncGenerator) return iterator;
+#endif
         if (!HasAsyncMethod(iterator, "__anext__"))
             throw new PyTypeError($"'async for' received an object from __aiter__ that does not implement __anext__: {AsyncTypeName(iterator)}");
         return iterator;
@@ -17,6 +23,9 @@ public static partial class PyOps
     /// <summary>每轮重新取得并调用当前类型的anext槽；已开始的await不重新查询该方法。</summary>
     public static object? AsyncIterNext(object? iterator)
     {
+#if NATIVE_ASYNC_GENERATORS
+        if (iterator is PyAsyncGenerator generator) return generator.Next();
+#endif
         if (!TryAsyncMethod(iterator, "__anext__", out object? method))
             throw new PyTypeError($"'async for' requires an iterator with __anext__ method, got {AsyncTypeName(iterator)}");
         return CallValue(method, [], [], []);

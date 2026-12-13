@@ -246,7 +246,9 @@ pub(crate) fn build_program_cores(
                     #[cfg(not(feature = "native-forward"))]
                     forward_code: 0,
                     introspection_kind: hir.info.introspection_profile.then_some(
-                        if hir_fn.is_coroutine {
+                        if hir_fn.is_async_generator {
+                            crate::PythonFunctionKind::AsyncGenerator
+                        } else if hir_fn.is_coroutine {
                             crate::PythonFunctionKind::Coroutine
                         } else if hir_fn.is_generator {
                             crate::PythonFunctionKind::Generator
