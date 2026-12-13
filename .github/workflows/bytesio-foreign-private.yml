@@ -1,0 +1,122 @@
+# 托管嵌入边界；CLI 的 CPython 模式仍由 CPython 统一拥有完整标准库。
+name: 真 CP bytes 到内存 BytesIO 的私有 ABI 对照
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/bytesio-foreign-private.yml
+      - tests/validation/bytesio_foreign/**
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      BASE: 34ffb977b7bbac315489bbe5527a56d0e351e247
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: frozen
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/bytes-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 在冻结副本上分离原版 A 与临时 B
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          q=$GITHUB_WORKSPACE/tests/validation/bytesio_foreign
+          test "$(git -C frozen rev-parse HEAD)" = "$BASE"
+          test "$(git -C frozen rev-parse HEAD:runtime)" = 7310fdcae87caa86b8f3a584f446970225938273
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          mkdir "$t"/{A,B,logs}
+          sha256sum "$q"/{Program.cs,Probe.csproj,isolated.patch} > "$t/logs/inputs.sha256"
+          echo "3a61d6d6a927d1933fad8ca679940776a7d7a7cc81916f9039e95029fdf33a02  $q/isolated.patch" | sha256sum -c -
+          for arm in A B; do
+            git -C frozen archive HEAD runtime tests/cpython/fixtures | tar x -C "$t/$arm"
+            mkdir "$t/$arm/controlled"
+            cp "$q"/{Program.cs,Probe.csproj} "$t/$arm/controlled/"
+          done
+          cd "$t/B"
+          git init -q
+          git add -f -- runtime tests/cpython/fixtures
+          git apply --index --whitespace=error-all --unidiff-zero "$q/isolated.patch"
+          test "$(git write-tree --prefix=runtime/)" = 34e30f2dd68a20861959a752b4829e811674b4be
+          test "$(dotnet --version)" = 10.0.403
+          for arm in A B; do
+            dotnet build "$t/$arm/controlled/Probe.csproj" -c Release -m:1 -p:NuGetAudit=false
+          done
+      - name: 同域 Click 为真值；跨域仅为显式托管 sink
+        run: |
+          set -euo pipefail
+          cd frozen
+          t=$RUNNER_TEMP
+          for version in 3.12.13 3.9.25; do
+            uv venv --managed-python --python "$version" "$t/$version"
+            py=$t/$version/bin/python
+            test "$("$py" -EBS -c 'import platform; print(platform.python_implementation(),platform.python_version())')" = "CPython $version"
+            if test "$version" = 3.12.13; then "$py" -B tests/projects/probes/compare_text.py fetch; fi
+            "$py" -EBS tests/projects/probes/run_click_text_lifecycle.py "$t/store/_dist/click-8.1.7.tar.gz" > "$t/logs/cp-$version.txt"
+            echo "e6da0e5e1cc48d7cd1b19e4633414148add65b90bff8599234f0c2125635cbff  $t/logs/cp-$version.txt" | sha256sum -c -
+            export RYUPY_CPYTHON_TEST_HOME=$("$py" -EBS -c 'import sys;print(sys.base_prefix)')
+            export RYUPY_CPYTHON_TEST_VERSION=$version
+            export RYUPY_CPYTHON_TEST_REPOSITORY=$t/B
+            export RYUPY_CPYTHON_TEST_SHIM=$t/$version/libryupy_cpython.so
+            sh runtime/RyuPy.CPython/native/build.sh "$RYUPY_CPYTHON_TEST_HOME" "$t/$version" "${version%.*}"
+            sha256sum "$RYUPY_CPYTHON_TEST_SHIM" >> "$t/logs/inputs.sha256"
+            "$py" -EBS - "$t" "$version" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          t, version = Path(sys.argv[1]), sys.argv[2]
+          home = Path(sys.base_prefix)
+          series = version.rsplit(".", 1)[0]
+          lib = home / "lib" / ("python" + series)
+          compat, = (t / "store/click-8.1.7").rglob("click/_compat.py")
+          if hashlib.sha256(compat.read_bytes()).hexdigest() != "e77d7c6a04296ede24ae82ac6ea0ce6294d25b32ff6026555108934f4e325e67":
+              raise ValueError("changed Click")
+          config = dict(schema=1, development=True, python_version=version, home=str(home),
+                        library=str(home / "lib" / ("libpython" + series + ".so.1.0")),
+                        shim=str(t / version / "libryupy_cpython.so"),
+                        search_paths=list(map(str, [lib, lib/"lib-dynload", compat.parents[1]])),
+                        modules=["_io", "io", "sys", "click"], container_transfer="proxy")
+          (t / version / "controlled.json").write_text(json.dumps(config))
+          PY
+            for arm in A B; do
+              expected=7d7fcc099c1085431752d89f88bef66cae7accc6168cb6f83e056a84a0e84c6b
+              if test "$arm" = B; then expected=410782bd039a99b77a3f7f7c400a91514191a009cd163d21950e0a16e6ec2547; fi
+              p=$t/logs/$arm-$version
+              timeout 45 dotnet "$t/$arm/controlled/bin/Release/net10.0/Probe.dll" "$arm" "$t/$version/controlled.json" > "$p.out" 2> "$p.err"
+              test ! -s "$p.err"
+              echo "$expected  $p.out" | sha256sum -c -
+            done
+            dotnet test "$t/B/runtime/RyuPy.CPython.Tests" -c Release -m:1 -p:NuGetAudit=false --filter 'FullyQualifiedName~MemoryBytesIO' \
+              --results-directory "$t/logs" --logger "trx;LogFileName=abi-$version.trx"
+            "$py" -EBS - "$t/logs/abi-$version.trx" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          rows = ET.parse(sys.argv[1]).findall(".//{*}UnitTestResult")
+          if len(rows) != 3 or not all(x.get("outcome") == "Passed" for x in rows):
+              raise ValueError("all three ABI tests required")
+          PY
+          done
+          printf '%s\n' 'Embedding only. No native Click or CLI mixed-stdlib claim.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: bytesio-foreign-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/logs/*.*
+          retention-days: 5

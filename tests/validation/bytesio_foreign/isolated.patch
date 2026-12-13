@@ -1,0 +1,176 @@
+diff --git a/runtime/RyuPy.CPython.Tests/CPythonBytesIOTests.cs b/runtime/RyuPy.CPython.Tests/CPythonBytesIOTests.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4797dcfa5427af5f2e5ea0a8bc8541ca2c28cae2
+--- /dev/null
++++ b/runtime/RyuPy.CPython.Tests/CPythonBytesIOTests.cs
+@@ -0,0 +1,96 @@
++using RyuPy.Runtime;
++
++namespace RyuPy.CPython.Tests;
++
++public partial class CPythonClassBridgeTests
++{
++    private static object? BytesCall(object stream, string name, params object?[] args) =>
++        PyOps.CallValue(PyObject.GetAttr(stream, name), args, [], []);
++
++    private static byte[] BytesValue(object stream) =>
++        Assert.IsType<PyBytes>(BytesCall(stream, "getvalue")).Bytes;
++
++    [Fact]
++    public void MemoryBytesIO_RealProxyRoundTripAndEmptyWriteBeyondEnd()
++    {
++        RequireHost();
++        var source = PyModules.Import("bridge_fixture.bytes_io");
++        var payload = Assert.IsAssignableFrom<IPyForeignObject>(source.GetAttr("payload"));
++        var target = PyIO.CreateBytesIO([], [], [])!;
++        byte[] expected = [0, 255, 65, 0, 128];
++        int seen = 0;
++        var observe = PyNativeFunctions.Create("observe", ["item"], [null], 1, a =>
++        {
++            Assert.Same(payload, a[0]);
++            Assert.Equal(expected, Assert.IsType<PyBytes>(payload.ReadScalar("exact_bytes")).Bytes);
++            seen++;
++            return PyNone.Instance;
++        });
++        Assert.Equal(true, BytesCall(source, "relay", target, observe));
++        Assert.Equal(1, seen);
++        Assert.Equal(expected, BytesValue(target));
++        Assert.Equal(11L, BytesCall(target, "seek", 11L));
++        Assert.Equal(0L, BytesCall(target, "write", source.GetAttr("empty")));
++        Assert.Equal(11L, BytesCall(target, "tell"));
++        Assert.Equal(expected, BytesValue(target));
++        Assert.Equal(5L, BytesCall(target, "write", payload));
++        Assert.Equal([.. expected, .. new byte[6], .. expected], BytesValue(target));
++    }
++
++    [Fact]
++    public void MemoryBytesIO_RejectsForeignNonExactWithoutChangingPositionOrCallingHooks()
++    {
++        RequireHost();
++        var source = PyModules.Import("bridge_fixture.bytes_io");
++        var target = PyIO.CreateBytesIO([new PyBytes([1, 2, 3])], [], [])!;
++        BytesCall(target, "seek", 1L);
++        for (long i = 0; i < 5; ++i)
++        {
++            Assert.Equal(true, BytesCall(source, "denied", target, i));
++            Assert.Equal(1L, BytesCall(target, "tell"));
++            Assert.Equal(new byte[] { 1, 2, 3 }, BytesValue(target));
++        }
++        Assert.Equal(true, BytesCall(source, "traps_unused"));
++        var payload = source.GetAttr("payload");
++        var bad = PyOps.GetItem(source.GetAttr("bad"), 0L);
++        Assert.ThrowsAny<PyTypeError>(() => BytesCall(target, "writelines", new PyTuple([payload, bad, payload])));
++        Assert.Equal(6L, BytesCall(target, "tell"));
++        Assert.Equal(new byte[] { 1, 0, 255, 65, 0, 128 }, BytesValue(target));
++        BytesCall(target, "close");
++        Assert.Throws<PyValueError>(() => BytesCall(target, "write", bad));
++        Assert.Equal(true, BytesCall(source, "traps_unused"));
++    }
++
++    [Fact]
++    public void MemoryBytesIO_RepeatedCopiesSurviveOwnedReleaseAndDoNotAdmitOtherSinks()
++    {
++        RequireHost();
++        var source = PyModules.Import("bridge_fixture.bytes_io");
++        var target = PyIO.CreateBytesIO([], [], [])!;
++        var saved = PyObject.GetAttr(target, "write");
++        var expected = new List<byte>();
++        for (int i = 0; i < 64; ++i)
++        {
++            object value = BytesCall(source, "fresh")!;
++            try { Assert.Equal(5L, PyOps.CallValue(saved, [value], [], [])); }
++            finally { Bootstrap.Host.ReleaseObject(value); }
++            expected.AddRange([0, 255, 65, 0, 128]);
++        }
++        Assert.Equal(true, BytesCall(source, "traps_unused"));
++        Assert.Equal(expected.ToArray(), BytesValue(target));
++        object payload = source.GetAttr("payload")!;
++        string path = Path.GetTempFileName();
++        try
++        {
++            var disk = PyIO.Open([path, "wb"], [], [])!;
++            try { Assert.ThrowsAny<PyTypeError>(() => BytesCall(disk, "write", payload)); }
++            finally { BytesCall(disk, "close"); }
++            Assert.Empty(File.ReadAllBytes(path));
++        }
++        finally { File.Delete(path); }
++        var writer = new StringWriter();
++        Assert.ThrowsAny<PyTypeError>(() => BytesCall(new PyStandardStream("<stdout>", null, writer), "write", payload));
++        Assert.Equal("", writer.ToString());
++        Assert.ThrowsAny<PyTypeError>(() => PyIO.CreateBytesIO([payload], [], []));
++    }
++}
+diff --git a/runtime/RyuPy.Runtime/PyIOBinary.cs b/runtime/RyuPy.Runtime/PyIOBinary.cs
+index 7079820dfddf167bd13095d88f0a9ca83193fd5f..6591be6cd61670864f9177c4da62b4542b191623 100644
+--- a/runtime/RyuPy.Runtime/PyIOBinary.cs
++++ b/runtime/RyuPy.Runtime/PyIOBinary.cs
+@@ -130,0 +131,11 @@ public sealed class PyIOBinary : PyIOStream
++        // 只在真正的内存流消费外域精确 bytes。既不查询名称，也不执行 __bytes__/迭代协议。
++        // 关闭/可写检查已先执行；读取失败不更改流。跨域副本仅活到本次同步写入。
++        if (value is IPyForeignObject foreign && HasValue && !_raw && !_append
++            && CanRead && _stream.GetType() == typeof(MemoryStream))
++        {
++            if (foreign.ReadScalar("exact_bytes") is not PyBytes exact)
++                throw new PyTypeError("foreign exact_bytes did not return bytes");
++            // 空写不应因游标在末尾之后而延长 MemoryStream。
++            if (exact.Count != 0) _stream.Write(exact.Bytes);
++            return (long)exact.Count;
++        }
+diff --git a/tests/cpython/fixtures/bridge_fixture/bytes_io.py b/tests/cpython/fixtures/bridge_fixture/bytes_io.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..2e8a1539f767b5d994d281dfbc19082fa16ae1c2
+--- /dev/null
++++ b/tests/cpython/fixtures/bridge_fixture/bytes_io.py
+@@ -0,0 +1,52 @@
++"""Pure provider-side bytes provenance; no native stand-ins."""
++payload = bytes([0, 255, 65, 0, 128])
++empty = bytes()
++events = []
++
++
++class Derived(bytes):
++    def __bytes__(self):
++        events.append("bytes")
++        raise AssertionError
++
++    def __len__(self):
++        events.append("len")
++        raise AssertionError
++
++    def __iter__(self):
++        events.append("iter")
++        raise AssertionError
++
++
++class Impostor:
++    def __bytes__(self):
++        events.append("spoof")
++        raise AssertionError
++
++
++Impostor.__name__ = "bytes"
++bad = (Derived(payload), Impostor(), bytearray(payload), memoryview(payload), "text")
++
++
++def traps_unused():
++    return not events
++
++
++def fresh():
++    return bytes(bytearray(payload))
++
++
++def relay(raw, observe):
++    observe(payload)
++    count = raw.write(payload)
++    raw.seek(0)
++    result = raw.read()
++    return count == len(payload) and type(result) is bytes and result == payload
++
++
++def denied(raw, i):
++    try:
++        raw.write(bad[i])
++    except TypeError:
++        return True
++    return False
