@@ -6,6 +6,9 @@ on:
     paths:
       - .github/workflows/utf8_file.yml
       - tests/run_utf8_file.py
+      - tests/run_str_encode_aot.py
+      - tests/fixtures/str_encode/protocol.py
+      - runtime/RyuPy.Runtime/PyTextEncoder.cs
       - tests/validation/utf8_file/strict.py
       - runtime/RyuPy.Runtime/PyIOTextFile.cs
       - runtime/RyuPy.Runtime/PyGzipFile.cs
@@ -61,6 +64,18 @@ jobs:
           "$RUNNER_TEMP/3.12.13/bin/python" -B tests/run_utf8_file.py \
             "$RUNNER_TEMP/3.9.25/bin/python" "$RUNNER_TEMP/utf8_file"
           git diff --exit-code -- tests/validation/utf8_file/strict.py
+      - name: 原始 str.encode 双 CPython 与独立目录、单文件发布
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(dotnet --version)" = 10.0.403
+          for version in 3.9.25 3.12.13; do
+            "$t/$version/bin/python" -IBS -c 'import sys; assert sys.implementation.name == "cpython" and sys.version.split()[0] == sys.argv[1]' "$version"
+          done
+          "$t/3.12.13/bin/python" -IBS tests/run_str_encode_aot.py "$t/3.9.25/bin/python" "$t/utf8_file"
+          git diff --exit-code HEAD -- tests/fixtures/str_encode/protocol.py tests/run_str_encode_aot.py runtime crates
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
