@@ -222,6 +222,10 @@ pub struct Function {
 pub enum FunctionCore {
     #[default]
     Ordinary,
+    /// 只由真实状态机拆分签发，链接仅允许重定位；不作为公开 Python 函数。
+    #[cfg(feature = "native-coroutines")]
+    #[doc(hidden)]
+    InstanceResume(crate::generators::instance_resume::Binding),
     /// 显式候选静态薄体；真实Python形参后只接受object lease。
     StockThinStatic,
     /// 原typed核心保持ABI，冷缺省入口使用指定的通用体。

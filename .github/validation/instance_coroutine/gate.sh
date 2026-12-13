@@ -4,7 +4,7 @@ set -euo pipefail
 cp312=$1
 e="$RUNNER_TEMP/evidence"
 phase() { echo "$1" | tee "$e/stage"; }
-phase overlay
+phase export
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 tmp=$(mktemp -d "$RUNNER_TEMP"/contract.XXXXXXXX)
 trap 'rm -rf -- "$tmp"' EXIT
@@ -14,8 +14,6 @@ src=.github/validation/instance_coroutine
 suite=tests/aot/instance_coroutine_contract
 target=instance_coroutine_contract
 test ! -e "crates/ryupy-mir/tests/$target.rs"
-sha256sum "$src"/{overlay.py,instance_resume.rs,gate.sh,contract.rs} > "$e/overlay-inputs"
-"$cp312" -IBS "$src/overlay.py" | tee "$e/overlay.json"
 mkdir -p crates/ryupy-mir/tests
 mkdir "$suite"
 cp "$src/contract.rs" "crates/ryupy-mir/tests/$target.rs"
@@ -43,7 +41,7 @@ sha256sum "$bin" >> "$e/inputs"
 "$bin" --list | tee "$e/tests"
 grep -Fx '11 tests, 0 benchmarks' "$e/tests"
 
-# Run both controls before interpreting either mutation suite. A missing filter is not a pass.
+# 先实跑全部正常对照，再解释变异断言；不接受零匹配。
 failed=0
 run_case() {
     local name=$1

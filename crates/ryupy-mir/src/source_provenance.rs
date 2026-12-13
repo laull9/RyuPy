@@ -135,11 +135,7 @@ pub fn require_program(program: &Program) -> Result<(), Vec<String>> {
     if !has_entry(&program.globals, program.entry) {
         errors.push("源码unit缺少实际ModuleMain的必需来源".into());
     }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors)
-    }
+    errors.is_empty().then_some(()).ok_or(errors)
 }
 
 /// 普通源码link/发射边界无例外：每个真实注册模块都必须拥有完整来源。
@@ -164,11 +160,7 @@ pub fn require_modules(program: &LinkedProgram, modules: &[ModuleId]) -> Result<
             errors.push("源码模块缺少实际入口的必需来源".into());
         }
     }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors)
-    }
+    errors.is_empty().then_some(()).ok_or(errors)
 }
 
 fn has_entry(globals: &Arena<GlobalDecl>, init: FnId) -> bool {
@@ -316,6 +308,10 @@ fn validate(functions: &Arena<Function>, globals: &Arena<GlobalDecl>, errors: &m
         }
     }
     let has_sources = !owners.is_empty();
+    #[cfg(feature = "native-coroutines")]
+    if has_sources {
+        crate::generators::instance_resume::validate(functions, globals, &owners, errors);
+    }
     for (id, function) in functions.iter() {
         if has_sources
             && (function.signature_global.is_some()

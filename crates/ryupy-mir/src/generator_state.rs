@@ -329,6 +329,9 @@ pub(crate) fn build_program_with_generic(
         .copied()
         .filter(|id| !crate::generator_state::lower(&mut program, *id))
         .collect();
+    #[cfg(feature = "native-coroutines")]
+    crate::generators::lower_planned(&mut program, &fallback, &deferred);
+    #[cfg(not(feature = "native-coroutines"))]
     crate::generators::lower(&mut program, &fallback, &deferred.exceptions);
     #[cfg(feature = "generator-sum-experiment")]
     crate::generator_sum_emit::finish(&mut program, prepared);

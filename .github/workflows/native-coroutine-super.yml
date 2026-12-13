@@ -38,6 +38,7 @@ jobs:
           version: '0.13.4'
           enable-cache: false
       - name: Exact baseline, feature polarity and MIR mutation controls
+        id: baseline
         run: |
           set -euo pipefail
           e="$RUNNER_TEMP/evidence"
@@ -59,15 +60,20 @@ jobs:
             cargo test --locked -p ryupy-hir -p ryupy-mir --lib
             cargo test --locked -p ryupy-hir -p ryupy-mir --lib --features native-coroutines
             cargo test --locked -p ryupy-driver --lib --features native-coroutines relative_instance_capability_keeps_deployment_roles
-            cargo build --locked -p ryupy-cli --features native-coroutines
-            sha256sum target/debug/ryupy
           } 2>&1 | tee "$e/build.log"
           grep -q 'lexical_super_resume_uses_factory_origin_and_live_receiver .* ok' "$e/build.log"
           grep -q 'relative_instance_capability_keeps_deployment_roles .* ok' "$e/build.log"
           grep -q 'lexical_super_resume_never_promotes_sibling_or_nested_coroutines .* ok' "$e/build.log"
+      - name: 默认编译器、普通生成器与实例拒绝
+        run: bash tests/aot/coroutine_super/roles.sh default "$E" "$RUNNER_TEMP/3.12.13/bin/python"
+      - name: 协程特性编译器、普通生成器与实例拒绝
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: bash tests/aot/coroutine_super/roles.sh enabled "$E" "$RUNNER_TEMP/3.12.13/bin/python"
       - name: CPython 3.12/3.13 vs CIL and moved directory/OneFile
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         run: |
           set -euo pipefail
+          sha256sum -c "$E/enabled/toolchain.sha256"
           bash tests/aot/coroutine_super/check.sh "$PWD/target/debug/ryupy" "$E" \
             "$RUNNER_TEMP/3.12.13/bin/python" "$RUNNER_TEMP/3.13.3/bin/python"
           git diff --exit-code

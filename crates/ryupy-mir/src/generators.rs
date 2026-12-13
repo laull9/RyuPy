@@ -7,6 +7,30 @@
 use crate::mir::*;
 use la_arena::Arena;
 
+#[cfg(feature = "native-coroutines")]
+#[path = "instance_resume.rs"]
+pub(crate) mod instance_resume;
+
+#[cfg(feature = "native-coroutines")]
+pub(crate) fn lower_planned(
+    program: &mut Program,
+    generators: &[FnId],
+    plan: &crate::generator_product::DeferredGenerators,
+) -> Vec<crate::trace_lowering::GeneratorLayout> {
+    if generators.is_empty() || program.functions[program.entry].module_state.is_none() {
+        return lower(program, generators, &plan.exceptions);
+    }
+    let source = crate::source_provenance::for_function(&program.globals, program.entry);
+    let kinds: rustc_hash::FxHashMap<_, _> = plan.coroutines.iter().copied().collect();
+    generators
+        .iter()
+        .map(|&id| {
+            let role = source.map(|s| (s, kinds.get(&id).copied()));
+            lower_one(program, id, &plan.exceptions, false, role)
+        })
+        .collect()
+}
+
 pub(crate) fn lower(
     program: &mut Program,
     generators: &[FnId],
@@ -23,7 +47,16 @@ pub(crate) fn lower_with_trace(
 ) -> Vec<crate::trace_lowering::GeneratorLayout> {
     generators
         .iter()
-        .map(|&id| lower_one(program, id, exception_globals, product))
+        .map(|&id| {
+            lower_one(
+                program,
+                id,
+                exception_globals,
+                product,
+                #[cfg(feature = "native-coroutines")]
+                None,
+            )
+        })
         .collect()
 }
 
@@ -98,7 +131,12 @@ fn lower_one(
     id: FnId,
     exception_globals: &rustc_hash::FxHashMap<String, GlobalId>,
     product: bool,
+    #[cfg(feature = "native-coroutines")] role: Option<(GlobalId, Option<bool>)>,
 ) -> crate::trace_lowering::GeneratorLayout {
+    #[cfg(feature = "native-coroutines")]
+    let issuer = role.and_then(|(source, kind)| {
+        instance_resume::Issuer::capture(&program.functions[id], id, source, kind)
+    });
     let function = &mut program.functions[id];
     let mut body = std::mem::replace(&mut function.body, empty_body());
     let readonly_params =
@@ -377,6 +415,11 @@ fn lower_one(
         env: None,
         dynamic_origin: None,
     });
+
+    #[cfg(feature = "native-coroutines")]
+    if let Some(issuer) = issuer {
+        program.functions[resume].core = issuer.bind(resume);
+    }
 
     crate::class_cells::register_resume(
         &mut program.classes,

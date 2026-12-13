@@ -200,6 +200,10 @@ pub(crate) fn link_with_origins(
             let new_id = fn_map[&old];
             functions[new_id].core = match func.core {
                 crate::FunctionCore::Ordinary => crate::FunctionCore::Ordinary,
+                #[cfg(feature = "native-coroutines")]
+                crate::FunctionCore::InstanceResume(role) => {
+                    crate::FunctionCore::InstanceResume(role.rebase(&fn_map, &global_map))
+                }
                 crate::FunctionCore::StockThinStatic => crate::FunctionCore::StockThinStatic,
                 crate::FunctionCore::TypedWithGeneric { generic } => {
                     crate::FunctionCore::TypedWithGeneric {

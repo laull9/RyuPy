@@ -10,6 +10,8 @@ pub(crate) fn validate(
     for (id, function) in functions.iter() {
         match function.core {
             FunctionCore::Ordinary | FunctionCore::StockThinStatic => {}
+            #[cfg(feature = "native-coroutines")]
+            FunctionCore::InstanceResume(_) => {} // 非通用伴生，见 source_provenance。
             FunctionCore::TypedWithGeneric { generic } => {
                 let peer = functions
                     .iter()

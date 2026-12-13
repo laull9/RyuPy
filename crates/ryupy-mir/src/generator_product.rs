@@ -61,6 +61,9 @@ pub(crate) fn finish_build(
         *deferred = plan;
         Vec::new()
     } else {
+        #[cfg(feature = "native-coroutines")]
+        let layouts = crate::generators::lower_planned(program, &plan.functions, &plan);
+        #[cfg(not(feature = "native-coroutines"))]
         let layouts = crate::generators::lower(program, &plan.functions, &plan.exceptions);
         crate::coroutines::wrap_factories(program, &plan.coroutines);
         layouts
