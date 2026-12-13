@@ -9,7 +9,9 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
     }
     if matches!(
         runtime,
-        RuntimeFn::InstanceImportStar | RuntimeFn::InstanceImportStableStar
+        RuntimeFn::InstanceImportStar
+            | RuntimeFn::InstanceImportStableStar
+            | RuntimeFn::InstanceImportOrderedStar
     ) {
         return Some((
             &[MirType::Dynamic, MirType::Str, MirType::Str],

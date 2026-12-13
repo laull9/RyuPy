@@ -1,10 +1,25 @@
 //! 链接后模块导出协议验证：在进入 CIL 字段索引之前拒绝无效或自相矛盾的元数据。
 use crate::{ExportGuard, LinkedProgram, MirType};
 
+#[path = "validate_ordered_star.rs"]
+mod ordered_star;
+
 /// 验证导出槽与绑定守卫。错误由 driver 在阶段边界报告，不留给后端索引 panic。
 pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
-    validate_stable_star(program, &mut errors);
+    let ordered_calls = validate_stable_star(program, &mut errors);
+    if (ordered_calls
+        || program.modules.iter().any(|(_, module)| {
+            matches!(
+                module.instance_capabilities.stable_star,
+                ryupy_base::StableStarRole::OrderedOwner(_)
+                    | ryupy_base::StableStarRole::OrderedLeaf(_)
+            )
+        }))
+        && !ordered_star::validate(program)
+    {
+        errors.push("有序实例星号的顺序、端点或初始化路径与计划不一致".into());
+    }
     crate::validate_generic_cores::validate(&program.functions, &program.globals, &mut errors);
     crate::source_provenance::validate_linked(program, &mut errors);
     crate::source_handler_contract::validate_functions(&program.functions, &mut errors);
@@ -119,7 +134,9 @@ pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String
 }
 
 // 只有同一次最终链接中的两个明确角色，才能组合为唯一的实例安全覆盖。
-fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) {
+fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bool {
+    // 利用原有遍历发现无端点的孤立新操作；默认程序不重复扫描全图指令。
+    let mut ordered = false;
     use crate::{
         Callee, Constant, InstanceStateSource, ModuleExecutionKind, Operand, RuntimeFn, Rvalue,
         Statement,
@@ -141,6 +158,16 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) {
                 let (Statement::Eval(v) | Statement::Assign { value: v, .. }) = s else {
                     continue;
                 };
+                if matches!(
+                    v,
+                    Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::InstanceImportOrderedStar),
+                        ..
+                    }
+                ) {
+                    ordered = true;
+                    continue;
+                }
                 let Rvalue::Call {
                     callee: Callee::Runtime(RuntimeFn::InstanceImportStableStar),
                     args,
@@ -200,4 +227,5 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) {
     {
         errors.push("实例安全覆盖只允许一个原生有向边".into());
     }
+    ordered
 }

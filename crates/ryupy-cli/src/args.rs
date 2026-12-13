@@ -77,6 +77,14 @@ pub(super) struct Cli {
         requires = "experimental_instance_star_source"
     )]
     pub(super) experimental_instance_star_overlap: bool,
+    /// 显式有序实例实验：本次包内的完整来源序列，逗号分隔；不得混用旧单边合同。
+    #[arg(
+        long,
+        global = true,
+        hide = true,
+        requires = "experimental_package_globals"
+    )]
+    pub(super) experimental_instance_star_plan: Option<String>,
     /// 单一顶层源码包的静态 NativeAOT，必须具备完整显式资源锚点。
     #[arg(long, global = true, hide = true)]
     pub(super) native_aot_package: bool,
@@ -407,7 +415,7 @@ impl Cli {
         } else if self.experimental_package_globals {
             // clap 合并子命令两侧的 global 参数时可能覆盖整组值，包括重复/空值。
             // 不二次绑定参数，只对照实际出现次数，发生丢失即拒绝，避免选择错误的包。
-            let mut counts = [0usize; 5];
+            let mut counts = [0usize; 6];
             for arg in argv.into_iter().take_while(|arg| arg != "--") {
                 match arg.to_str().and_then(|s| s.split('=').next()) {
                     Some("--experimental-package-globals") => counts[0] += 1,
@@ -415,6 +423,7 @@ impl Cli {
                     Some("--instance-module") => counts[2] += 1,
                     Some("--experimental-instance-star-source") => counts[3] += 1,
                     Some("--experimental-instance-star-overlap") => counts[4] += 1,
+                    Some("--experimental-instance-star-plan") => counts[5] += 1,
                     _ => {}
                 }
             }
@@ -426,9 +435,11 @@ impl Cli {
                         1,
                         self.instance_modules.len(),
                         star,
-                        usize::from(self.experimental_instance_star_overlap)
+                        usize::from(self.experimental_instance_star_overlap),
+                        usize::from(self.experimental_instance_star_plan.is_some()),
                     ]
-                    && (!self.experimental_instance_star_overlap || star == 1),
+                    && (!self.experimental_instance_star_overlap || star == 1)
+                    && (self.experimental_instance_star_plan.is_none() || star == 0),
                 "实验包模式要求显式 --native，标志不可重复，全部 --instance-module 请放在子命令同一侧"
             );
             anyhow::ensure!(

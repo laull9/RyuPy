@@ -9,6 +9,19 @@ pub(crate) fn validate(
     entry: usize,
     aot: bool,
 ) -> anyhow::Result<Option<Plans>> {
+    if let Some(plan) = &sess.experimental_instance_star_plan {
+        if let Some(edges) = ordered(sess, sources, aot, plan) {
+            return Ok(Some(edges));
+        }
+        sess.diagnostics.push(
+            Diagnostic::error(
+                Span::new(sources[entry].parsed.file, TextRange::default()),
+                "有序实例星号要求唯一原生 JIT 包及逐点匹配的不同直系硬源码文件",
+            )
+            .with_code("E0100"),
+        );
+        return Err(HasErrors.into());
+    }
     let Some(name) = sess.experimental_instance_star_source.as_deref() else {
         if sess.experimental_instance_star_overlap {
             anyhow::bail!("实例覆盖需要显式星号来源");
@@ -69,4 +82,53 @@ pub(crate) fn validate(
         .with_code("E0100"),
     );
     Err(HasErrors.into())
+}
+
+fn ordered(sess: &Session, sources: &[SourceModule], aot: bool, names: &[String]) -> Option<Plans> {
+    let [owner] = sess.instance_modules.as_slice() else {
+        return None;
+    };
+    if !sess.experimental_package_globals
+        || sess.native_aot_package
+        || sess.instance_direct_globals
+        || sess.experimental_instance_star_source.is_some()
+        || sess.experimental_instance_star_overlap
+        || sess.module_environment_policy == ModuleEnvironmentPolicy::OrdinaryDynamicPilot
+        || owner.contains('.')
+        || names.len() < 2
+        || !Session::valid_package_selection(names)
+    {
+        return None;
+    }
+    let unique = |name: &str| {
+        let mut matches = sources.iter().filter(|s| s.name == name);
+        let source = matches.next()?;
+        matches.next().is_none().then_some(source)
+    };
+    let package = unique(owner)?;
+    if !package_globals_allowed(sess, package, aot) {
+        return None;
+    }
+    let mut peers = Vec::new();
+    for name in names {
+        let source = unique(name)?;
+        if source.kind != SourceKind::ModuleFile
+            || source.package != *owner
+            || !source.hard
+            || source.candidate
+            || source.catalog.is_some()
+            || !name
+                .rsplit_once('.')
+                .is_some_and(|(p, n)| p == owner && !n.is_empty())
+        {
+            return None;
+        }
+        peers.push((name.as_str(), &source.parsed));
+    }
+    Some(Plans {
+        instance_edge: true,
+        users: [owner.clone()].into(),
+        leaves: ryupy_hir::legacy_star::ordered_instance_edges(&package.parsed, owner, &peers)?,
+        denied: Leaves::new(),
+    })
 }

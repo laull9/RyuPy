@@ -104,7 +104,7 @@ public static partial class PyModuleInstances
             }
         }
         // 复用原getter/setter，legacy属性热路不增加CWT查询或实例state字段。
-        var module = new PyModule(code.Name, code.Package, code.File, () => Execute(state),
+        var module = new PyModule(code.Name, code.Package, code.File, () => Execute(code, state, registered: true),
             state.GetAttr, (_, name, value) => state.SetAttr(name, value), fileBackedByGlobal: true, instanceGlobals: true)
             { Metadata = metadata, ForeignObject = foreign?.Module };
         States.Add(module, state);
@@ -161,7 +161,7 @@ public static partial class PyModuleInstances
     private static void Execute(PyModuleInstanceState state) => Execute(state.Code
         ?? throw new PyNotImplementedError("module has no default import code"), state);
 
-    private static void Execute(PyCompiledModuleCode code, PyModuleInstanceState state)
+    private static void Execute(PyCompiledModuleCode code, PyModuleInstanceState state, bool registered = false)
     {
         // 与exec一致：缺键时在正文前真实补入共享默认环境；已有非法值不能被fallback吞掉。
         if (!state.TryGet("__builtins__", out object? value))
@@ -176,6 +176,11 @@ public static partial class PyModuleInstances
         var context = new PyModuleExecutionContext(state, builtins);
         if (state.ForeignGlobals is not null)
             PyCompiledExecutionRequest.Execute(state.View, context.BuiltinsView, code.File, () => code.Execute(context));
+        else if (orderedPlans is not null && orderedPlans.TryGetValue(code, out var plan))
+        {
+            if (!registered) throw RefuseStar("ordered initialization requires registered import");
+            ExecuteOrdered(code, context, plan);
+        }
         else code.Execute(context);
     }
     private static PyModuleExecutionContext Context(object state) => state as PyModuleExecutionContext

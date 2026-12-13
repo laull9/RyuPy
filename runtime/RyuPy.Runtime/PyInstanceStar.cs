@@ -13,7 +13,7 @@ public static partial class PyModuleInstances
     public static void ImportInstanceStarWithStableOverlap(object context, string owner, string source)
         => ImportStarCore(context, owner, source, stableOverlap: true);
 
-    private static void ImportStarCore(object context, string owner, string source, bool stableOverlap)
+    private static void ImportStarCore(object context, string owner, string source, bool stableOverlap, OrderedCursor? ordered = null)
     {
         var execution = Context(context);
         if (PyProvider.Current is not null || !ReferenceEquals(execution.Builtins, PyModuleBuiltins.Default)
@@ -22,6 +22,10 @@ public static partial class PyModuleInstances
             throw RefuseStar("invalid execution domain");
         var dstCode = PyModules.StarCode(owner, owner, package: true);
         var srcCode = PyModules.StarCode(source, owner, package: false);
+        if (ordered is not null
+            ? !ReferenceEquals(ordered.Owner, dstCode) || !ReferenceEquals(ordered.Sources[ordered.Next], srcCode)
+            : orderedPlans is not null && orderedPlans.TryGetValue(dstCode, out _))
+            throw RefuseStar("mismatched ordered registration");
         var dst = StarGlobals(dstCode, execution.State);
         ImportGuard(context);
         if (RelativePackage(execution.State) != owner) throw RefuseStar("changed package");
@@ -34,6 +38,7 @@ public static partial class PyModuleInstances
         if (PyProvider.Current is not null || !ReferenceEquals(dst, StarGlobals(dstCode, execution.State))
             || !PyModules.TryCached(source, out var current) || !ReferenceEquals(current, loaded))
             throw RefuseStar("changed module cache");
+        if (ordered is { Failed: true }) throw RefuseStar("ordered import reentered");
         // 失败目标以新实例重试时，已完成子模块的缓存命中不会重新写父挂接。
         bool attached = dst.TryGet(source[(owner.Length + 1)..], out object? child);
         if (attached ? !ReferenceEquals(loaded, child) : !ReferenceEquals(before, loaded))

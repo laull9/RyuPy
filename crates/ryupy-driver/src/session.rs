@@ -70,6 +70,8 @@ pub struct Session {
     pub experimental_instance_star_source: Option<String>,
     /// 同一条显式星号边的安全重绑实验；未声明边或其它执行域必须拒绝。
     pub experimental_instance_star_overlap: bool,
+    /// 精确的有序来源请求；只在硬源码图逐点验证后生效。
+    pub experimental_instance_star_plan: Option<Vec<String>>,
     /// 与实验 JIT 包分离的单包、单根、显式资源闭图模式。
     pub native_aot_package: bool,
     /// 编译会话的隔离候选策略；无公开CLI开关，也不改变运行时模式数。

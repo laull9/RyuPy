@@ -43,6 +43,8 @@ def build(work, label, entry, args, error=None, paths=(), *, expected_exit=1):
     if label in ("positive", "stable-values"):
         # 仅核入口 PE 新旧 helper 符号隔离。实际绑定和拒绝仍由搬迁后的执行确认。
         pe = (moved / "internal" / (entry.stem + ".dll")).read_bytes()
+        require(b"BindOrderedStarPlan\0" not in pe and b"ImportOrderedInstanceStar\0" not in pe,
+                (label, "unexpected ordered ABI"))
         expected = (b"ImportInstanceStar\0", b"ImportInstanceStarWithStableOverlap\0")
         require(tuple(x in pe for x in expected) == (label == "positive", label == "stable-values"),
                 (label, "unexpected instance star method references"))

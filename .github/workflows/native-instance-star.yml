@@ -1,4 +1,4 @@
-name: 单条实例星号边（仅原生 JIT 实验）
+name: 单条与有序实例星号边（仅原生 JIT 实验）
 on:
   workflow_dispatch:
   push:
@@ -10,6 +10,10 @@ on:
       - crates/ryupy-hir/src/legacy_star/instance.rs
       - runtime/RyuPy.Runtime/PyInstanceStar.cs
       - runtime/RyuPy.Runtime.Tests/InstanceStarTests.cs
+      - runtime/RyuPy.Runtime.Tests/OrderedInstanceStarTests.cs
+      - runtime/RyuPy.Runtime/PyOrderedInstanceStar.cs
+      - crates/ryupy-hir/src/legacy_star/ordered.rs
+      - crates/ryupy-mir/src/validate_ordered_star.rs
 permissions:
   contents: read
 jobs:
@@ -46,6 +50,7 @@ jobs:
           dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable
           cargo test --locked -p ryupy-hir --lib legacy_star
           cargo test --locked -p ryupy-driver --lib stable_star_link_requires_both_actual_endpoints_and_one_fixed_op
+          cargo test --locked -p ryupy-driver --lib ordered_star_link_proves_every_site_in_cfg_order
           dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter FullyQualifiedName~InstanceStarTests
       - name: 旧单边 strict 双版本对照，完整 dateutil 仍未通过
         run: |
@@ -61,4 +66,10 @@ jobs:
           set -euo pipefail
           for v in 3.9.25 3.12.13; do
             "$RUNNER_TEMP/cp-$v/bin/python" -IBS tests/validation/instance_star/gate.py target/debug/ryupy overlap
+          done
+      - name: 有序直系星号双版本对照，非循环或父包回读
+        run: |
+          set -euo pipefail
+          for v in 3.9.25 3.12.13; do
+            "$RUNNER_TEMP/cp-$v/bin/python" -IBS tests/validation/instance_star/ordered.py target/debug/ryupy
           done

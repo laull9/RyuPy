@@ -334,6 +334,7 @@ pub(crate) fn append_module_registration(
             refs.module_register
         }));
     }
+    crate::instance_refs::bind_ordered_stars(instructions, program, refs.instances.as_ref());
     if let Some(payload) = &program.optional_sources {
         instructions.push(Instruction::load_string(payload));
         instructions.push(Instruction::call(

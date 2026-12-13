@@ -129,7 +129,8 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                         callee:
                             Callee::Runtime(
                                 op @ (RuntimeFn::InstanceImportStar
-                                | RuntimeFn::InstanceImportStableStar),
+                                | RuntimeFn::InstanceImportStableStar
+                                | RuntimeFn::InstanceImportOrderedStar),
                             ),
                         args,
                     } = value
@@ -144,6 +145,9 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                                 ) | (
                                     RuntimeFn::InstanceImportStableStar,
                                     ryupy_base::StableStarRole::Owner
+                                ) | (
+                                    RuntimeFn::InstanceImportOrderedStar,
+                                    ryupy_base::StableStarRole::OrderedOwner(_)
                                 )
                             )
                             || !matches!(
@@ -190,6 +194,7 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                                 | RuntimeFn::InstanceImportGuard
                                 | RuntimeFn::InstanceImportStar
                                 | RuntimeFn::InstanceImportStableStar
+                                | RuntimeFn::InstanceImportOrderedStar
                                 | RuntimeFn::InstanceImportName
                                 | RuntimeFn::InstanceImportAttribute
                                 | RuntimeFn::InstanceDirectGlobals

@@ -148,12 +148,14 @@ impl FunctionBuilder<'_> {
                     if let Some(state) = self.module_state {
                         self.push_stmt(Statement::Eval(Rvalue::Call {
                             callee: Callee::Runtime(
-                                if self.hir.info.instance_capabilities.stable_star
-                                    == ryupy_base::StableStarRole::Owner
-                                {
-                                    RuntimeFn::InstanceImportStableStar
-                                } else {
-                                    RuntimeFn::InstanceImportStar
+                                match self.hir.info.instance_capabilities.stable_star {
+                                    ryupy_base::StableStarRole::OrderedOwner(_) => {
+                                        RuntimeFn::InstanceImportOrderedStar
+                                    }
+                                    ryupy_base::StableStarRole::Owner => {
+                                        RuntimeFn::InstanceImportStableStar
+                                    }
+                                    _ => RuntimeFn::InstanceImportStar,
                                 },
                             ),
                             args: vec![

@@ -22,6 +22,16 @@ pub(crate) fn enqueue(sess: &Session, module: &SourceModule, queue: &mut Vec<Str
     if enabled(sess) {
         queue.extend(edges(&module.parsed, &module.package).map(|(_, name)| name));
     } else if sess.experimental_package_globals
+        && let Some(plan) = &sess.experimental_instance_star_plan
+        && sess.instance_modules.contains(&module.name)
+    {
+        for (_, name) in edges(&module.parsed, &module.package) {
+            if plan.contains(&name) && name.rsplit_once('.').is_some_and(|(p, _)| p == module.name)
+            {
+                queue.push(name);
+            }
+        }
+    } else if sess.experimental_package_globals
         && let Some(source) = &sess.experimental_instance_star_source
         && source
             .rsplit_once('.')

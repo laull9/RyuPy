@@ -14,6 +14,8 @@ pub(crate) struct InstanceRefs {
     pub import_guard: MethodRefIndex,
     pub import_star: Option<MethodRefIndex>,
     pub import_stable_star: Option<MethodRefIndex>,
+    pub import_ordered_star: Option<MethodRefIndex>,
+    pub bind_ordered_star: Option<MethodRefIndex>,
     pub import_name: MethodRefIndex,
     pub import_attribute: MethodRefIndex,
     pub relative_import: MethodRefIndex,
@@ -50,6 +52,8 @@ impl InstanceRefs {
             import_attribute: res.push_method_reference(method_ref! { static object @instances::ImportAttribute(object, object, string) }),
             import_star: None,
             import_stable_star: None,
+            import_ordered_star: None,
+            bind_ordered_star: None,
             import_guard: res.push_method_reference(method_ref! { static void @instances::ImportGuard(object) }),
             execute_ctor: res.push_method_reference(method_ref! { void @execute::.ctor(object, nint) }),
             register: res.push_method_reference(method_ref! { static void @modules::RegisterInstanceSourceLocated(string, string, string, long, string, bool, @execute) }),
@@ -129,6 +133,15 @@ pub(crate) fn for_program(
                 let instances: MethodType = BaseType::class(instances).into();
                 refs.import_stable_star = Some(res.push_method_reference(method_ref! { static void @instances::ImportInstanceStarWithStableOverlap(object, string, string) }));
             }
+            if program.modules.iter().any(|(_, m)| matches!(
+                m.instance_capabilities.stable_star,
+                ryupy_base::StableStarRole::OrderedOwner(_)
+            )) {
+                let instances = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleInstances in #runtime });
+                let instances: MethodType = BaseType::class(instances).into();
+                refs.import_ordered_star = Some(res.push_method_reference(method_ref! { static void @instances::ImportOrderedInstanceStar(object, string, string) }));
+                refs.bind_ordered_star = Some(res.push_method_reference(method_ref! { static void @instances::BindOrderedStarPlan(string, string) }));
+            }
             refs
         })
 }
@@ -137,4 +150,32 @@ pub(crate) fn required(refs: &crate::stackify_refs::RuntimeRefs) -> &InstanceRef
     refs.instances
         .as_ref()
         .expect("validated instance module ABI")
+}
+
+// 由链接验证过的站点序号发射；只在全部真实注册后绑定代码，不触发正文或填充名称。
+pub(crate) fn bind_ordered_stars(
+    ins: &mut Vec<Instruction>,
+    program: &ryupy_mir::LinkedProgram,
+    refs: Option<&InstanceRefs>,
+) {
+    use ryupy_base::StableStarRole as Role;
+    let Some(bind) = refs.and_then(|r| r.bind_ordered_star) else {
+        return;
+    };
+    let mut leaves = Vec::new();
+    let mut owner = None;
+    for (_, m) in program.modules.iter() {
+        match m.instance_capabilities.stable_star {
+            Role::OrderedOwner(_) => owner = Some(m.name.as_str()),
+            Role::OrderedLeaf(index) => leaves.push((index, m.name.as_str())),
+            _ => {}
+        }
+    }
+    leaves.sort_by_key(|(index, _)| *index);
+    let names = leaves.into_iter().map(|(_, name)| name).collect::<Vec<_>>();
+    ins.push(Instruction::load_string(
+        owner.expect("validated star owner"),
+    ));
+    ins.push(Instruction::load_string(names.join(",")));
+    ins.push(Instruction::call(bind));
 }

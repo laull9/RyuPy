@@ -101,9 +101,12 @@ pub(crate) fn plan_validated(
         };
     }
     let admitted = !aot || validated.is_some_and(|v| v.selects(index));
+    let ordered = session.experimental_instance_star_plan.as_deref();
+    let ordinal = ordered.and_then(|names| names.iter().position(|n| n == &source.name));
     let star_child = session.experimental_package_globals
         && !aot
-        && session.experimental_instance_star_source.as_ref() == Some(&source.name)
+        && (ordinal.is_some()
+            || session.experimental_instance_star_source.as_ref() == Some(&source.name))
         && source.kind == SourceKind::ModuleFile;
     if admitted && (star_child || session.instance_modules.contains(&source.name)) {
         let package_globals = (session.experimental_package_globals
@@ -114,7 +117,15 @@ pub(crate) fn plan_validated(
         let ordinary = source.kind == SourceKind::ModuleFile && !session.fixed_binding_build;
         return ModuleEnvironmentPlan {
             capabilities: ryupy_base::InstanceCapabilities {
-                stable_star: if !session.experimental_instance_star_overlap {
+                stable_star: if let Some(names) = ordered {
+                    if let Some(index) = ordinal {
+                        ryupy_base::StableStarRole::OrderedLeaf(index)
+                    } else if package_globals {
+                        ryupy_base::StableStarRole::OrderedOwner(names.len())
+                    } else {
+                        ryupy_base::StableStarRole::None
+                    }
+                } else if !session.experimental_instance_star_overlap {
                     ryupy_base::StableStarRole::None
                 } else if star_child {
                     ryupy_base::StableStarRole::Leaf

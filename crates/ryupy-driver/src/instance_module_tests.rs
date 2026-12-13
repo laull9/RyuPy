@@ -363,3 +363,122 @@ fn stable_star_link_requires_both_actual_endpoints_and_one_fixed_op() {
         .push(original);
     assert!(validate_linked_exports(&program).is_err());
 }
+
+#[test]
+fn ordered_star_link_proves_every_site_in_cfg_order() {
+    use ryupy_mir::validate::validate_linked_exports;
+    use ryupy_mir::{
+        BasicBlock, Callee, Constant, Operand, RuntimeFn, Rvalue, Statement, Terminator,
+    };
+    let tree = Tree::new();
+    std::fs::create_dir(tree.0.join("book")).unwrap();
+    tree.write("main.py", "import book\nprint(book.mark)\n");
+    tree.write(
+        "book/__init__.py",
+        "from .z import *\nfrom .b import *\nfrom .a import *\n",
+    );
+    for (name, value) in [("z", "1"), ("b", "2"), ("a", "3")] {
+        tree.write(&format!("book/{name}.py"), &format!("mark={value}\n"));
+    }
+    let mut session = Session {
+        instance_modules: vec!["book".into()],
+        experimental_package_globals: true,
+        experimental_instance_star_plan: Some(vec![
+            "book.z".into(),
+            "book.b".into(),
+            "book.a".into(),
+        ]),
+        ..Default::default()
+    };
+    let (mut p, _, _) =
+        compile_linked(&mut session, &tree.0.join("main.py"), &[], false, None).unwrap();
+    validate_linked_exports(&p).unwrap();
+    let init = |name: &str| {
+        p.modules
+            .iter()
+            .find(|(_, m)| m.name == name)
+            .unwrap()
+            .1
+            .init
+    };
+    let owner = init("book");
+    let leaf = init("book.z");
+    let (bb, positions) = p.functions[owner]
+        .body
+        .blocks
+        .iter()
+        .find_map(|(id, b)| {
+            let sites: Vec<_> = b
+                .stmts
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| {
+                    matches!(
+                        s,
+                        Statement::Eval(Rvalue::Call {
+                            callee: Callee::Runtime(RuntimeFn::InstanceImportOrderedStar),
+                            ..
+                        })
+                    )
+                    .then_some(i)
+                })
+                .collect();
+            (sites.len() == 3).then_some((id, sites))
+        })
+        .unwrap();
+    let (first, second, third) = (positions[0], positions[1], positions[2]);
+    let original = p.functions[owner].body.blocks[bb].clone();
+    for mutation in 0..7 {
+        let b = &mut p.functions[owner].body.blocks[bb];
+        match mutation {
+            0 => b.stmts.swap(first, second),
+            1 => b.stmts.insert(second, original.stmts[first].clone()),
+            2 => {
+                b.stmts.remove(second);
+            }
+            3 => {
+                b.stmts[second] = original.stmts[first].clone();
+            }
+            _ => {
+                let Statement::Eval(Rvalue::Call { callee, args }) = &mut b.stmts[second] else {
+                    unreachable!()
+                };
+                match mutation {
+                    4 => args[0] = Operand::Const(Constant::Null),
+                    5 => args[2] = Operand::Const(Constant::Str("book.other".into())),
+                    _ => *callee = Callee::Runtime(RuntimeFn::InstanceImportStableStar),
+                }
+            }
+        }
+        assert!(validate_linked_exports(&p).is_err(), "mutation {mutation}");
+        p.functions[owner].body.blocks[bb] = original.clone();
+    }
+    let moved = p.functions[owner].body.blocks[bb].stmts.remove(second);
+    let other = p.functions[leaf].body.entry;
+    p.functions[leaf].body.blocks[other].stmts.push(moved);
+    assert!(validate_linked_exports(&p).is_err());
+    p.functions[leaf].body.blocks[other].stmts.pop().unwrap();
+    p.functions[owner].body.blocks[bb] = original.clone();
+
+    // 故意按反序分配两个块：唯一 Goto 顺序仍合法，直接跳到末块或分支绕过必须拒绝。
+    let blocks = &mut p.functions[owner].body.blocks;
+    let end = blocks.alloc(BasicBlock {
+        stmts: original.stmts[third..].to_vec(),
+        terminator: original.terminator.clone(),
+    });
+    let middle = blocks.alloc(BasicBlock {
+        stmts: original.stmts[second..third].to_vec(),
+        terminator: Terminator::Goto(end),
+    });
+    blocks[bb].stmts.truncate(second);
+    blocks[bb].terminator = Terminator::Goto(middle);
+    validate_linked_exports(&p).unwrap();
+    p.functions[owner].body.blocks[bb].terminator = Terminator::Goto(end);
+    assert!(validate_linked_exports(&p).is_err());
+    p.functions[owner].body.blocks[bb].terminator = Terminator::Branch {
+        cond: Operand::Const(Constant::Bool(true)),
+        then_: middle,
+        else_: end,
+    };
+    assert!(validate_linked_exports(&p).is_err());
+}

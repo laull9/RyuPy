@@ -1,6 +1,8 @@
 //! 只为原生 Legacy 普通源码叶子规划星号导入；真实值与模块初始化一律留到语句执行时。
 mod instance;
+mod ordered;
 pub use instance::{instance_edge, stable_instance_edge};
+pub use ordered::ordered_instance_edges;
 mod overlap;
 mod self_read;
 
