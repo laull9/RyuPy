@@ -9,6 +9,8 @@ import sys
 import xml.etree.ElementTree as ET
 
 ROOT = Path.cwd()
+sys.path.insert(0, str(ROOT / 'tests'))
+from benchlib.artifact import verified_managed
 FIXTURES = ROOT / 'tests/fixtures/trace_adapter_s2'
 TEMP = Path(os.environ['RUNNER_TEMP'])
 LOG = TEMP / 'logs'
@@ -69,10 +71,18 @@ def generate(tool, name, kind, reject=False):
     cli, _, env = tool
     out = TEMP / kind / name
     source = FIXTURES / (name + '.py')
+    if out.exists() or out.is_symlink():
+        raise RuntimeError(('非独占生成目录', out))
     run(kind + '-' + name, [cli, '--native', 'build', source, '--out-dir', out], env=env, reject=reject)
-    dll = out / (name + '.dll')
-    if reject and dll.exists():
-        raise RuntimeError('拒绝后仍有生成程序集')
+    if reject:
+        if out.is_symlink() or any(p.is_symlink() or p.suffix == '.dll' for p in out.rglob('*')):
+            raise RuntimeError('拒绝后仍有生成程序集或链接')
+        return None
+    # 公开根是 apphost，CIL 只取本次发布的规范 internal 目录；不允许退回旧式平铺布局。
+    dll = verified_managed(out, name)
+    if dll != out / 'internal' / (name + '.dll'):
+        raise RuntimeError(('生成程序集不在规范目录', dll))
+    print(dll, hashlib.sha256(dll.read_bytes()).hexdigest())
     return dll
 
 
