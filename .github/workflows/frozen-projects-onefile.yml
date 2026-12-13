@@ -20,6 +20,11 @@ on:
       - runtime/RyuPy.Runtime/PyBuiltinTypes.cs
       - runtime/RyuPy.Runtime/PyObjectExceptions.cs
       - tests/run_projects_onefile.py
+      - tests/profile_text_coordinates.py
+      - tests/projects/probes/unicode_coordinates.py
+      - runtime/RyuPy.Runtime.Tests/PyTextCoordinatesTests.cs
+      - runtime/RyuPy.Runtime/PyText.cs
+      - runtime/RyuPy.Runtime/PyRegexUnicode.cs
       - tests/project_cost.py
       - tests/test_project_cost.py
       - tests/projects/probes/batch_report.py
@@ -163,6 +168,32 @@ jobs:
           fi
           "$RUNNER_TEMP/cp/bin/python" -B tests/run_projects_onefile.py \
             --cli target/release/ryupy --output "$RUNNER_TEMP/onefile-evidence" "${args[@]}"
+      - name: 仅显式 WIP 坐标实验，A/B 同提交且不替代原 20 项
+        if: github.event_name == 'push' && github.ref == 'refs/heads/wip/real-project-aot-20261212' && startsWith(github.event.head_commit.message, '[profile:coordinates] ')
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          [[ "$(git log -1 --format=%s)" == "[profile:coordinates] "* ]] || exit 0
+          export PYTHON="$t/cp/bin/python" PYTHONDONTWRITEBYTECODE=1
+          for arm in A B; do
+            # --artifacts-path 在仓库外；测试从 AppContext.BaseDirectory 向上找预言输入。
+            mkdir -p "$t/runtime-$arm"
+            ln -s "$GITHUB_WORKSPACE/tests" "$t/runtime-$arm/tests"
+            enabled=false
+            if [[ $arm == B ]]; then enabled=true; fi
+            export RYUPY_COORDINATES_EXPECTED="$enabled"
+            dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release \
+              --artifacts-path "$t/runtime-$arm" -p:ExperimentalTextCoordinates="$enabled" \
+              --filter 'FullyQualifiedName~PyText|FullyQualifiedName~PyRegex|FullyQualifiedName~PyUnicode' \
+              --logger "trx;LogFileName=coordinates-$arm.trx" --results-directory "$t/coordinates-tests"
+            grep -F 'EncodedCodePointsAreDecodedBeforeProjection' "$t/coordinates-tests/coordinates-$arm.trx"
+            cmp "$t/runtime-$arm/bin/RyuPy.Runtime.Tests/release/RyuPy.Runtime.dll" \
+                "$t/runtime-$arm/bin/RyuPy.Runtime/release/RyuPy.Runtime.dll"
+          done
+          unset RYUPY_COORDINATES_EXPECTED
+          "$t/cp/bin/python" -B tests/profile_text_coordinates.py target/release/ryupy \
+            "$t/runtime-A/bin/RyuPy.Runtime/release" "$t/runtime-B/bin/RyuPy.Runtime/release" \
+            "$t/coordinate-evidence"
       - name: 282 自动位置单文件与 513 上限反证
         if: ${{ !cancelled() }}
         run: |
@@ -197,6 +228,9 @@ jobs:
         with:
           name: native-onefile-projects-${{ github.sha }}-${{ github.run_attempt }}
           path: |
+            ${{ runner.temp }}/coordinate-evidence/*.json
+            ${{ runner.temp }}/coordinate-evidence/*/evidence/*
+            ${{ runner.temp }}/coordinates-tests/coordinates-*.trx
             ${{ runner.temp }}/onefile-evidence/*.json
             ${{ runner.temp }}/onefile-evidence/*/evidence/*
           if-no-files-found: warn

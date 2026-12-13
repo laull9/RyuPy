@@ -94,21 +94,45 @@ internal sealed class PyRegexSet
 internal sealed class PyRegexText
 {
     internal string Text { get; }
+#if EXPERIMENTAL_TEXT_COORDINATES
+    // 只在公开文本确实逐码点等于 UTF-16 单元时省去边界数组。
+    // 保留原来含代理项的分支及数组边界检查，不根据模式、位置或库名猜测。
+    private readonly int[]? _offsets;
+    internal PyRegexText Offsets => this;
+    internal int this[int point] => _offsets is not null ? _offsets[point]
+        : point >= 0 && point <= Text.Length ? point : throw new IndexOutOfRangeException();
+    internal int Length => _offsets is null ? Text.Length : _offsets.Length - 1;
+#else
     internal int[] Offsets { get; }
     internal int Length => Offsets.Length - 1;
+#endif
     internal PyRegexText(string text)
     {
-        Text = text; var offsets = new List<int>();
+        Text = text;
+#if EXPERIMENTAL_TEXT_COORDINATES
+        if (PyText.IsUnitIndexed(text)) return;
+#endif
+        var offsets = new List<int>();
         for (int index = 0; index < text.Length;)
         {
             offsets.Add(index);
             index += char.IsHighSurrogate(text[index]) && index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]) ? 2 : 1;
         }
-        offsets.Add(text.Length); Offsets = offsets.ToArray();
+        offsets.Add(text.Length);
+#if EXPERIMENTAL_TEXT_COORDINATES
+        _offsets = offsets.ToArray();
+#else
+        Offsets = offsets.ToArray();
+#endif
     }
     internal int Point(int offset)
     {
+#if EXPERIMENTAL_TEXT_COORDINATES
+        int point = _offsets is not null ? Array.BinarySearch(_offsets, offset)
+            : offset <= Text.Length ? offset : -1;
+#else
         int point = Array.BinarySearch(Offsets, offset);
+#endif
         if (point < 0) throw new PyRuntimeError("regular expression split a Unicode code point");
         return point;
     }

@@ -28,10 +28,19 @@ namespace RyuPy.Runtime;
 /// </remarks>
 public static class PyText
 {
+    // 共享恒等映射证明：整个窗口不含代理项，故 UTF-16 偏移与 Python 码点位置逐一对应。
+    // 包括空串、NUL、组合记号和非 ASCII 的 BMP；所有代理（含分离边界元数据）留给原语义。
+    // 不构建映射表、不缓存用户字符串；只扫描当前操作需要的区间。
+    internal static bool IsUnitIndexed(ReadOnlySpan<char> text) =>
+        text.IndexOfAnyInRange('\uD800', '\uDFFF') < 0;
+
     /// <summary>码点个数（<c>len(s)</c>）。</summary>
     /// <param name="text">字符串。</param>
     public static long Length(string text)
     {
+#if EXPERIMENTAL_TEXT_COORDINATES
+        if (IsUnitIndexed(text)) return text.Length;
+#endif
         long count = 0;
         int index = 0;
         while (index < text.Length)
@@ -47,10 +56,18 @@ public static class PyText
     /// <param name="index">码点下标（调用方已处理负数）。</param>
     public static int OffsetOf(string text, long index)
     {
+#if EXPERIMENTAL_TEXT_COORDINATES
+        if (index < 0 || index > text.Length)
+        {
+            return -1;
+        }
+        if (IsUnitIndexed(text.AsSpan(0, (int)index))) return (int)index;
+#else
         if (index < 0)
         {
             return -1;
         }
+#endif
         long remaining = index;
         int offset = 0;
         while (offset < text.Length)
@@ -70,6 +87,14 @@ public static class PyText
     /// <param name="index">码点下标（支持负数）。</param>
     public static string At(string text, long index)
     {
+#if EXPERIMENTAL_TEXT_COORDINATES
+        // 正下标无需预先遍历全部文本，尾后位置能作为切片边界但不是可读字符。
+        int offset = OffsetOf(text, index < 0 ? index + Length(text) : index);
+        if (offset < 0 || offset == text.Length)
+        {
+            throw new PyIndexError("string index out of range");
+        }
+#else
         long length = Length(text);
         long normalized = index < 0 ? index + length : index;
         if (normalized < 0 || normalized >= length)
@@ -77,6 +102,7 @@ public static class PyText
             throw new PyIndexError("string index out of range");
         }
         int offset = OffsetOf(text, normalized);
+#endif
         int width = CodePointWidth(text, offset);
         return text.Substring(offset, width);
     }
