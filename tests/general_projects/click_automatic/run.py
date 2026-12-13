@@ -94,11 +94,29 @@ def witness(report, delegated):
                                 ('click.utils', 'echo', 2)]:
         path = report['module_paths'][module]
         assert sum(r['calls'] for r in rows if r['phase'] == 'runtime' and
-                   r['file'] == path and r['function'] == name) == count, (module, name)
-    app = [(Path(r['file']).name, r['function'], r['phase'], r['calls']) for r in rows
-           if Path(r['file']).name == ENTRY.name or r['function'] == 'greet']
-    wanted = [(ENTRY.name, name, 'runtime', 1) for name in ('<module>', 'greet')]
-    assert app == (wanted if delegated else []), app
+                   r['origin'] == 'python' and r['file'] == path and r['function'] == name) == count, (module, name)
+    # 原生胶水也借用 __main__.__file__，必须按 C0 的 code 身份区分，不能只看路径。
+    # 仅显式委派有一次外部调用，以及 FinishExit 的两次取流、两次取 flush 和两次调用。
+    # 这里锁定当前退出合同：任何新增胶水、重入或真实入口重复执行均须重新审查。
+    glue = 'call_carrier_glue'
+    entry = str(Path(report['shim_library']).parent / 'python/ryupy_entry' / ENTRY.name)
+    expected = []
+    if delegated:
+        assert report['module_paths']['__main__'] == entry
+        expected = [
+            ('runtime', glue, '<external CPython call>', '<module>', 1),
+            ('runtime', 'python', entry, '<module>', 1),
+            ('runtime', 'python', entry, 'greet', 1),
+            ('runtime', glue, entry, '<module>', 6),
+        ]
+    observed = [(r['phase'], r['origin'], r['file'], r['function'], r['calls']) for r in rows
+                if r['origin'] != 'python' or Path(r['file']).name == ENTRY.name or r['function'] == 'greet']
+    assert observed == expected, observed
+    carriers = report['call_carriers']
+    assert carriers['native_calls'] == (7 if delegated else 0), carriers
+    assert carriers['pre_shutdown_gc'] is delegated, carriers
+    assert all(carriers[k] == 0 for k in ('native_live', 'managed_handles', 'code_origin_records',
+                                          'code_origin_active')), carriers
 
 
 def run(work, logs, env, expected, arm, exe):
