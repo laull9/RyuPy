@@ -1,0 +1,123 @@
+# 仅同树真实 CLI/JIT；不计入项目分母，不宣称 AOT。
+name: Native physical owner diagnostic
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-physical-owner.yml
+      - tests/aot/native_owners/**
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [off_arm, on_arm]
+    env:
+      LOCKED_SHA: '12a17f894d5b582d1f89dcb16bc2b49a3b005da7'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: control
+          sparse-checkout: tests/aot/native_owners
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ env.LOCKED_SHA }}
+          path: pinned
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/owner-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 临时归档精确树；不改仓库 Runtime 或编译器
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          ctrl=$GITHUB_WORKSPACE/control/tests/aot/native_owners
+          test "$(git -C control rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C pinned rev-parse HEAD)" = "$LOCKED_SHA"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          test "$(dotnet --version)" = 10.0.404
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR" TMPDIR="$t"
+          unset RYUPY_RUNTIME_DIR PYTHONHOME PYTHONPATH VIRTUAL_ENV NativeTypeOwners
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          arm=${{ matrix.arm }}
+          arm=${arm%_arm}
+          mkdir "$t/source" "$t/owners"
+          git -C pinned archive "$LOCKED_SHA" | tar -x -C "$t/source"
+          git init --quiet --bare "$t/index.git"
+          cd "$t/source"
+          verify_tree() (
+            export GIT_DIR="$t/index.git" GIT_WORK_TREE="$PWD" GIT_INDEX_FILE="$t/tree.idx"
+            git -c core.autocrlf=false add --force --all -- .
+            tree=$(git write-tree)
+            git rev-parse "$tree" "$tree:runtime/RyuPy.Runtime" "$tree:crates" | tee -a "$t/owners/trees.log"
+            test "$tree" = "$1"
+            test "$(git rev-parse "$tree:runtime/RyuPy.Runtime")" = "$2"
+            test "$(git rev-parse "$tree:crates")" = bfcefc207c6c5e0e79015c8d9dba748465ca0311
+          )
+          echo "$GITHUB_SHA $LOCKED_SHA $arm" | tee "$t/owners/trees.log"
+          tree=ddb72f3009c072cca8b33eaa9d4c8302ac427ea4
+          runtime=e331be5bca1dcae4f4f398c3553a6396f4494c31
+          verify_tree "$tree" "$runtime"
+          "$t/3.12.13/bin/python" -IBS "$ctrl/stage.py" "$arm" | tee "$t/owners/stage.log"
+          if [[ "$arm" == on ]]; then
+            tree=5337924f03fb6d0a16b7e8a2da21e338beeff5d6
+            runtime=923fb703339e8ac33776e5423074d0b2f58027d7
+          fi
+          verify_tree "$tree" "$runtime"
+          out=$t/owners-target-$arm
+          test ! -e "$out"
+          if [[ "$arm" == on ]]; then
+            NativeTypeOwners=true cargo build --locked -p ryupy-cli --target-dir "$out"
+          else
+            cargo build --locked -p ryupy-cli --target-dir "$out"
+          fi
+          mapfile -t dll < <(find "$out/debug/build" -type f -path "*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll")
+          test "${#dll[@]}" = 1
+          test -s "${dll[0]}"
+          sha256sum "$out/debug/ryupy" "${dll[0]}" "$t"/3.*/bin/python Cargo.lock "$ctrl"/*.py "$ctrl"/owners/*.cs "$ctrl"/checks/* | tee "$t/owners/inputs.sha256"
+          result=0
+          "$t/3.12.13/bin/python" -IBS "$ctrl/gate.py" \
+            --cp39 "$t/3.9.25/bin/python" --evidence "$t/owners/$arm" --arm "$arm" \
+            --cli "$out/debug/ryupy" --runtime "${dll[0]}" | tee "$t/owners/run.log" || result=1
+          if [[ "$arm" == on ]]; then
+            cp -a "$ctrl/checks" "$t/checks"
+            dotnet build "$t/checks" -c Release -o "$t/check-out" -p:RuntimeReference="${dll[0]}"
+            cmp "${dll[0]}" "$t/check-out/RyuPy.Runtime.dll"
+            dotnet "$t/check-out/OwnerCheck.dll" | tee "$t/owners/admission.log"
+          fi
+          sha256sum -c "$t/owners/inputs.sha256"
+          git -C "$GITHUB_WORKSPACE/control" diff --exit-code HEAD
+          git -C "$GITHUB_WORKSPACE/pinned" diff --exit-code HEAD
+          exit "$result"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-owner-${{ matrix.arm }}-${{ github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 5
+          path: ${{ runner.temp }}/owners/
