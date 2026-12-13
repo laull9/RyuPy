@@ -60,7 +60,8 @@ def ordered(work):
     build(work, "unselected", entry, base, ["E0100", "from ... import *"])
     build(work, "old-single", entry, [*base, STAR, NAMES[0]], ["E0100", NAMES[0]])
     build(work, "mixed", entry, [*args, STAR, NAMES[0]], ["标志不可重复"])
-    build(work, "split-plan", entry, args, ["标志不可重复"], [PLAN, ORDER])
+    build(work, "split-plan-missing", entry, args, [BASE[0], "required arguments"], [PLAN, ORDER], expected_exit=2)
+    build(work, "split-plan", entry, args, ["标志不可重复"], [BASE[0], PLAN, ORDER])
     build(work, "repeat-plan", entry, [*args, PLAN, ORDER], [PLAN, "multiple times"], expected_exit=2)
     build(work, "ordered-aot", entry, args, ["原生 JIT"], ["--aot"])
     for label, names in [
