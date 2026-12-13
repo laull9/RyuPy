@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Embed.cs"/>
+    <Reference Include="Owner"><HintPath>$(OwnerDir)/Owner.dll</HintPath></Reference>
+    <Reference Include="Guest"><HintPath>$(OwnerDir)/Guest.dll</HintPath></Reference>
+    <Reference Include="RyuPy.Runtime"><HintPath>$(OwnerDir)/RyuPy.Runtime.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>
