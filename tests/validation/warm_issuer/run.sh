@@ -51,3 +51,28 @@ sites=re.findall(r"pyparsing/__init__\.py:(\d+:\d+)",diag)
 assert sites==['134:19','136:22'] and diag.count('[E0100]')==2,diag[:1600]
 print('unchanged upstream refusals',sites)
 PY
+
+# 必须先由未扩展的原版暖门真实接受正常入口、拒绝尾表达式；不靠静态猜测放宽。
+"$cp" -IBS "$D/retry.py" "$cli" current | tee "$E/attempt.txt"
+"$cp" -IBS "$D/retry_project.py" | tee "$E/retry-scope.txt"
+cargo test --locked -p ryupy-driver --lib warm_receiver_real_link_and_mutants -- --nocapture | tee "$E/retry-linked.log"
+grep -F 'warm receiver: genuine post-link' "$E/retry-linked.log"
+grep -F '1 passed; 0 failed' "$E/retry-linked.log"
+cargo build --locked -p ryupy-cli
+sha256sum "$cli" | tee "$E/retry.sha"
+if cmp -s "$E/retry.sha" "$E/trial.sha"; then exit 1; fi
+for v in 3.9.25 3.12.13; do
+  py="$RUNNER_TEMP/cp-$v/bin/python"
+  "$py" -IBS -u "$D/retry.py" "$cli" trial | tee "$E/retry-$v.txt"
+  "$py" -IBS tests/validation/instance_star/named_first.py "$cli" | tee "$E/prior-$v.txt"
+done
+mkdir "$E/post"
+RUNNER_TEMP="$E/post" "$cp" -IBS tests/validation/instance_star/source_receipt.py "$cli" "$old" | tee "$E/retry-real.log"
+"$cp" -IBS - "$E/post/native-source-receipts/full-default.json" <<'PY'
+import json, re, sys
+from pathlib import Path
+row=json.loads(Path(sys.argv[1]).read_text())
+assert re.findall(r"pyparsing/__init__\.py:(\d+:\d+)",row['stderr'])==['134:19','136:22'],row
+assert row['stderr'].count('[E0100]')==2 and row['exit']==1 and not row['product']
+print('retry trial: both original failures retained')
+PY
