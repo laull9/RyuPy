@@ -382,20 +382,40 @@ fn explicit_native_package_is_distinct_and_requires_one_reachable_name() {
         let tail = ["build", "main.py", mode, "--resources", "files.json"];
         let test = |head: &[&str]| ok(&[head, &tail].concat());
         assert!(test(&["--native", flag, "--instance-module=p"]));
-        assert!(ok(&[&tail[..], &["--native", flag, "--instance-module", "p"]].concat()));
+        assert!(ok(&[
+            &tail[..],
+            &["--native", flag, "--instance-module", "p"]
+        ]
+        .concat()));
         assert!(!test(&[flag, "--instance-module=p"]));
         assert!(!test(&["--native", flag]));
-        for conflict in ["--experimental-package-globals", "--onefile-symbols=detached"] {
+        for conflict in [
+            "--experimental-package-globals",
+            "--onefile-symbols=detached",
+        ] {
             assert!(!test(&["--native", flag, "--instance-module=p", conflict]));
         }
         for extra in [flag, "--native", "--instance-module=x"] {
             assert!(!ok(&[
-                "--native", flag, "--instance-module=p", "build", "main.py", mode,
-                "--resources", "files.json", extra,
+                "--native",
+                flag,
+                "--instance-module=p",
+                "build",
+                "main.py",
+                mode,
+                "--resources",
+                "files.json",
+                extra,
             ]));
         }
     }
     for command in ["run", "build"] {
-        assert!(!ok(&["--native", flag, "--instance-module=p", command, "main.py"]));
+        assert!(!ok(&[
+            "--native",
+            flag,
+            "--instance-module=p",
+            command,
+            "main.py"
+        ]));
     }
 }

@@ -10,7 +10,11 @@ impl Fixture {
     fn new() -> Self {
         let root = Root::new("package-aot");
         fs::create_dir(root.join("ledger")).unwrap();
-        fs::write(root.join("main.py"), "import ledger\nprint(ledger.total(7))\n").unwrap();
+        fs::write(
+            root.join("main.py"),
+            "import ledger\nprint(ledger.total(7))\n",
+        )
+        .unwrap();
         fs::write(
             root.join("ledger/__init__.py"),
             "from . import data\nrate = data.value\ndef total(count):\n    return rate * count\n",
@@ -132,14 +136,39 @@ fn explicit_package_missing_false_and_dynamic_edges() {
 fn explicit_package_old_paths_stay_closed() {
     let f = Fixture::new();
     for s in [
-        Session { native_aot_package: false, ..session() },
-        Session { experimental_package_globals: true, ..session() },
-        Session { experimental_package_globals: true, native_aot_package: false, ..session() },
-        Session { detached_onefile: true, ..session() },
-        Session { fixed_binding_build: true, ..session() },
-        Session { instance_direct_globals: true, ..session() },
-        Session { module_environment_policy: ModuleEnvironmentPolicy::CatalogOnly, ..session() },
-        Session { instance_modules: vec!["ledger.data".into()], ..session() },
+        Session {
+            native_aot_package: false,
+            ..session()
+        },
+        Session {
+            experimental_package_globals: true,
+            ..session()
+        },
+        Session {
+            experimental_package_globals: true,
+            native_aot_package: false,
+            ..session()
+        },
+        Session {
+            detached_onefile: true,
+            ..session()
+        },
+        Session {
+            fixed_binding_build: true,
+            ..session()
+        },
+        Session {
+            instance_direct_globals: true,
+            ..session()
+        },
+        Session {
+            module_environment_policy: ModuleEnvironmentPolicy::CatalogOnly,
+            ..session()
+        },
+        Session {
+            instance_modules: vec!["ledger.data".into()],
+            ..session()
+        },
     ] {
         f.rejects(s);
     }

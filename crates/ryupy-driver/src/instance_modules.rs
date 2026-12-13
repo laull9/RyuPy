@@ -130,7 +130,9 @@ impl ValidatedAot {
     }
 
     pub(crate) fn package_at(&self, index: usize, source: &SourceModule) -> bool {
-        self.package.as_ref().is_some_and(|proof| proof.selects(index, source))
+        self.package
+            .as_ref()
+            .is_some_and(|proof| proof.selects(index, source))
     }
 
     pub(crate) fn validate_location(
@@ -140,7 +142,11 @@ impl ValidatedAot {
         source: &SourceModule,
         location: &ryupy_mir::ModuleLocation,
     ) -> Result<()> {
-        if self.package.as_ref().is_some_and(|proof| !proof.matches(index, source, location)) {
+        if self
+            .package
+            .as_ref()
+            .is_some_and(|proof| !proof.matches(index, source, location))
+        {
             reject(sess, source, "单包最终位置不匹配已冻结来源")?;
         }
         let bundled = match (location, sess.cpython_provider_state.plan.as_ref()) {

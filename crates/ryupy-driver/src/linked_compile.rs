@@ -49,7 +49,10 @@ pub(super) fn compile_linked_traced(
     // 加载函数返回不等于无语法诊断：沿用原有逐模块 stop_if_errors 边界。
     trace.mark("end", "graph-load", "-");
     let automatic = default_aot::needed(sess, &sources);
-    anyhow::ensure!(!sess.native_aot_package || !automatic, "显式包不能复用自动来源计划");
+    anyhow::ensure!(
+        !sess.native_aot_package || !automatic,
+        "显式包不能复用自动来源计划"
+    );
     // 仅真正产生新默认域时排除旧trace准入；无需求None路径仍传原布尔。
     // 翻译目录走静态载荷，不把新注册协议误计入 trace V1 的封闭入口。
     let locale_requested = crate::native_locales::requested(&sources);
@@ -366,7 +369,9 @@ pub(super) fn compile_linked_traced(
             proof.validate_location(sess, index, src, &m.location)?;
             let selected = proof.package_at(index, src);
             anyhow::ensure!(
-                m.name == src.name && m.package == src.package && m.is_package == selected
+                m.name == src.name
+                    && m.package == src.package
+                    && m.is_package == selected
                     && m.instance_capabilities.package_globals == selected
                     && (m.execution == ryupy_mir::ModuleExecutionKind::InstanceGlobals) == selected,
                 "链接后模块身份或执行域改变"
