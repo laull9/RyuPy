@@ -19,7 +19,7 @@ jobs:
       MSBUILDDISABLENODEREUSE: '1'
       DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
       UseSharedCompilation: 'false'
-      BASE: 05cf63066caf8572ae3ddbf51612c76b09f6290d
+      BASE: a89901fba1ff50fa9a87745962eb85145f8d4332
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,7 +47,7 @@ jobs:
           sudo apt-get install -y clang zlib1g-dev patchelf binutils
           t=$RUNNER_TEMP
           test "$(git -C frozen rev-parse HEAD)" = "$BASE"
-          test "$(git -C frozen rev-parse HEAD^{tree})" = 501ed7a8af9ba4e06510e5830bcf137fb65a2cea
+          test "$(git -C frozen rev-parse HEAD^{tree})" = 59b9c00188fbecd75686f2c43073f556ad046ab4
           mkdir "$t"/{logs,A,B}
           test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
           dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
@@ -101,7 +101,7 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/B"
           "$RUNNER_TEMP/3.12.13/bin/python" -B tests/projects/probes/compare_text.py B 2>&1 | tee "$RUNNER_TEMP/logs/B.compare.txt"
-      - name: B 后验，必须双形态越过 core.py 2651
+      - name: B 后验，双形态越过 core.py 2651 和 2533
         if: ${{ !cancelled() && steps.compare_b.outcome == 'success' }}
         run: |
           set -euo pipefail

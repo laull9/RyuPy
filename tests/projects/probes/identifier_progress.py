@@ -8,6 +8,11 @@ import sys
 
 PRIOR = ("core:2536", "core:2111", "core:2651")
 CORE = {"core", "types", "_compat"}
+HELP = "Show this message and exit."
+OPTIONS = (
+    ("core:1077", "core:943", "core:1404", "core:1315", "core:1257", "core:1303"),
+    ("core:1077", "core:943", "core:1407", "core:1257", "core:1303"),
+)
 
 
 def trace(entry, source, output):
@@ -16,7 +21,18 @@ def trace(entry, source, output):
     sys.path.insert(0, str(source))
     before, after, calls = set(), set(), []
 
-    def watch(frame, event, _):
+    # 不以单独调用 cleandoc 代替项目路径；记录原包两次真实调用与返回。
+    clean, resumed = [], []
+
+    def watch(frame, event, value):
+        if (event in ("call", "return") and frame.f_code.co_name == "cleandoc"
+                and frame.f_code is sys.modules["inspect"].cleandoc.__code__):
+            parent = frame.f_back
+            if (Path(parent.f_code.co_filename) != package / "core.py"
+                    or parent.f_lineno != 2533 or frame.f_locals["doc"] != HELP
+                    or (event == "return" and value != HELP)):
+                raise ValueError("unexpected cleandoc call")
+            clean.append((event, frame.f_locals["doc"], value))
         if event != "line":
             return watch
         here = Path(frame.f_code.co_filename)
@@ -30,7 +46,11 @@ def trace(entry, source, output):
                 trace.append(f"{p.stem}:{cursor.f_lineno}")
             cursor = cursor.f_back
         key = tuple(reversed(trace))
-        (after if calls else before).add(key)
+        if here.stem == "core" and frame.f_lineno == 2536 and frame.f_locals["help"] is not None:
+            if frame.f_locals["help"] != HELP or len(clean) != 2 * (len(resumed) + 1):
+                raise ValueError("missing help continuation")
+            resumed.append(key)
+        (after if resumed else before).add(key)
         if here.stem == "core" and frame.f_lineno in (2651, 2678):
             if not calls and key != PRIOR:
                 raise ValueError(key)
@@ -49,7 +69,11 @@ def trace(entry, source, output):
     expected += [(2651, "--help", False), (2678, "help", True)] * 2
     if calls != expected:
         raise ValueError(calls)
-    output.write_text(json.dumps({"calls": calls, "later": sorted(after - before)}))
+    if clean != [("call", HELP, None), ("return", HELP, HELP)] * 2 or resumed != [
+            stack + ("core:2536",) for stack in OPTIONS]:
+        raise ValueError((clean, resumed))
+    output.write_text(json.dumps({"calls": calls, "clean": clean, "resumed": resumed,
+                                  "later": sorted(after - before)}))
 
 
 def verify_pair(pair, cp, frame, later):
@@ -62,9 +86,10 @@ def verify_pair(pair, cp, frame, later):
             continue
         frames = tuple(f"{k.decode()}:{n.decode()}" for k, n in frame.findall(err))
         if (meta["exit"] != 1 or frames not in later or "core:2651" in frames
+                or "core:2533" in frames or b"has no attribute 'cleandoc'" in err
                 or b"has no attribute 'isidentifier'" in err
                 or not err.startswith(b"Traceback (most recent call last):")):
-            raise ValueError(("unproved after 2651", frames, err[-300:]))
+            raise ValueError(("unproved after 2651 and 2533", frames, err[-300:]))
         results.append((frames, err.rstrip().splitlines()[-1], sha256(out).hexdigest()))
     if len(results) != 2 or results[0] != results[1]:
         raise ValueError(results)
