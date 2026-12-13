@@ -1,4 +1,4 @@
-# 常规同树 CLI/JIT 双臂；仅显式请求单独验证实验臂单文件，不计入项目分母。
+# 常规同树 CLI/JIT 双臂；显式请求单独验证日期单文件或第二家族 JIT，不计入项目分母。
 name: Native physical owner diagnostic
 on:
   workflow_dispatch:
@@ -22,8 +22,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: ${{ fromJSON((inputs.onefile || startsWith(github.event.head_commit.message, '[owners:onefile]')) && '["on_arm"]' || '["off_arm","on_arm"]') }}
+        arm: ${{ fromJSON((inputs.onefile || startsWith(github.event.head_commit.message, '[owners:mapping]') || startsWith(github.event.head_commit.message, '[owners:onefile]')) && '["on_arm"]' || '["off_arm","on_arm"]') }}
     env:
+      MAPPING: ${{ startsWith(github.event.head_commit.message, '[owners:mapping]') }}
       ONEFILE: ${{ inputs.onefile || startsWith(github.event.head_commit.message, '[owners:onefile]') }}
       LOCKED_SHA: '12a17f894d5b582d1f89dcb16bc2b49a3b005da7'
       RUSTUP_TOOLCHAIN: '1.99.1'
@@ -100,6 +101,14 @@ jobs:
             runtime=923fb703339e8ac33776e5423074d0b2f58027d7
           fi
           verify_tree "$tree" "$runtime"
+          extra=()
+          if [[ "$MAPPING" == true ]]; then
+            test "$arm" = on
+            test "$ONEFILE" = false
+            "$t/3.12.13/bin/python" -IBS "$ctrl/mapping_stage.py" | tee "$t/owners/mapping-stage.log"
+            verify_tree 33b84c5f32075f1478be7d27665df29b4cf3e47d ff6e0bd7a4d6350979025555c81a4c2a30f3d3be
+            extra=(--mapping)
+          fi
           out=$t/owners-target-$arm
           test ! -e "$out"
           if [[ "$arm" == on ]]; then
@@ -112,14 +121,14 @@ jobs:
           test -s "${dll[0]}"
           sha256sum "$out/debug/ryupy" "${dll[0]}" "$t"/3.*/bin/python Cargo.lock "$ctrl"/*.py "$ctrl"/owners/*.cs "$ctrl"/checks/* | tee "$t/owners/inputs.sha256"
           result=0
-          "$t/3.12.13/bin/python" -IBS "$ctrl/gate.py" \
+          "$t/3.12.13/bin/python" -IBS "$ctrl/gate.py" "${extra[@]}" \
             --cp39 "$t/3.9.25/bin/python" --evidence "$t/owners/$arm" --arm "$arm" \
             --cli "$out/debug/ryupy" --runtime "${dll[0]}" | tee "$t/owners/run.log" || result=1
           if [[ "$arm" == on ]]; then
             cp -a "$ctrl/checks" "$t/checks"
             dotnet build "$t/checks" -c Release -o "$t/check-out" -p:RuntimeReference="${dll[0]}"
             cmp "${dll[0]}" "$t/check-out/RyuPy.Runtime.dll"
-            dotnet "$t/check-out/OwnerCheck.dll" | tee "$t/owners/admission.log"
+            dotnet "$t/check-out/OwnerCheck.dll" "${extra[@]}" | tee "$t/owners/admission.log"
           fi
           if [[ "$ONEFILE" == true && "$result" == 0 ]]; then
             test "$arm" = on

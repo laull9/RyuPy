@@ -31,7 +31,12 @@ def main():
     p.add_argument("--cli", type=Path)
     p.add_argument("--runtime", type=Path)
     p.add_argument("--arm", choices=["on", "off", "cp"], required=True)
+    p.add_argument("--mapping", action="store_true")
     opts = p.parse_args()
+    if opts.mapping:
+        if opts.arm == "off":
+            p.error("mapping requires the dedicated candidate")
+        CASES["mapping"] = HERE, "1457df10e3345b403aae0bf0e8c2c1fbeab74b0f"
     if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode
             and sys.implementation.name == "cpython" and sys.version_info[:3] == (3, 12, 13)):
         p.error("requires CPython 3.12.13 -IBS")
@@ -73,6 +78,8 @@ def main():
                 if expected != c39 or entry.read_bytes() != payload:
                     raise ValueError("oracles differ or fixture changed")
                 print(opts.arm, label, blob, "CP", sha(expected), flush=True)
+                if label == "mapping" and sha(expected) != "5e8cfecc40421d58a39fb6397c4271b86a8654a53f5352c8b0d4c0c1c4710cbf":
+                    raise ValueError("unexpected mapping oracle")
                 if not native:
                     continue
                 mode = "CP parity"
