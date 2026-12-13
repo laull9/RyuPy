@@ -6,6 +6,7 @@ on:
     branches: [wip/real-project-aot-20261212]
     paths:
       - .github/workflows/native-exception-call.yml
+      - scripts/catch_receiver_pe.py
       - tests/aot/exception_call_gate.py
       - tests/e2e/phase3/exception_call_bindings.py
       - crates/ryupy-mir/src/call_builtins.rs
@@ -78,6 +79,14 @@ jobs:
         run: '"$CP" -IBS tests/aot/exception_call_gate.py --cli target/debug/ryupy --mode jit --evidence "$E/jit"'
       - name: Relocated NativeAOT OneFile, then an independent loader check
         run: '"$CP" -IBS tests/aot/exception_call_gate.py --cli target/debug/ryupy --mode onefile --evidence "$E/onefile"'
+      - name: 真实 JIT 双 catch 接收槽与三种离线损坏（不执行变异副本）
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/pe-reader"
+          sha256sum scripts/catch_receiver_pe.py crates/ryupy-driver/tests/catch_traceback.rs \
+            tests/validation/foreach_pe_audit/{Program.cs,PeAudit.csproj,audit.py} | tee "$E/receiver-inputs.txt"
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$d"
+          "$CP" -IBS scripts/catch_receiver_pe.py "$d/PeAudit.dll" | tee "$E/receiver.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
