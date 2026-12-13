@@ -1,0 +1,183 @@
+// 独立创建的、原生 module 布局的单根单继承链；不承诺一般元类或 loader 接管。
+// 不创设 PyInstance 替身。只复用真实的模块实例字典以及已有 module.__init__。
+#if NATIVE_MODULE_SUBCLASS
+using System;
+using System.Runtime.CompilerServices;
+namespace RyuPy.Runtime;
+
+public sealed partial class PyClass
+{
+    internal bool HasModuleLayout;
+    private bool _moduleReady;
+    private PyTuple? _moduleBases;
+    private PyTuple? _moduleMro;
+#if NATIVE_MODULE_CHAIN
+    internal PyTuple ModuleBases => _moduleBases ??= new PyTuple([(object?)BaseClass ?? PyModuleIdentity.Root]);
+    internal PyTuple ModuleMro => _moduleMro ??= BaseClass is null
+        ? new PyTuple([this, PyModuleIdentity.Root, PyBaseObject.Type])
+        : new PyTuple([this, .. BaseClass.ModuleMro.Items]);
+#else
+    internal PyTuple ModuleBases => _moduleBases ??= new PyTuple([PyModuleIdentity.Root]);
+    internal PyTuple ModuleMro => _moduleMro ??= new PyTuple([this, PyModuleIdentity.Root, PyBaseObject.Type]);
+#endif
+
+    internal void FinalizeModuleLayout()
+    {
+#if NATIVE_MODULE_CHAIN
+        BaseClass?.RequireModuleLayout();
+        if (HasMultipleInheritance || HasForeignHierarchy || BuiltinBase is not null
+#else
+        if (BaseClass is not null || HasMultipleInheritance || HasForeignHierarchy || BuiltinBase is not null
+#endif
+            || ExceptionFactory is not null || HasStringLayout || HasListLayout || HasDictLayout || HasEnumMetadata
+            || DataclassActive || !IsNativeRuntimeClass || PyProvider.Current is not null)
+            throw UnsupportedModuleLayout();
+        foreach (var field in Attributes) CheckModuleMember(field.Key, field.Value);
+        _moduleReady = true;
+    }
+
+    internal void RequireModuleLayout()
+    {
+#if NATIVE_MODULE_CHAIN
+        if (!HasModuleLayout || !_moduleReady || PyProvider.Current is not null
+#if NATIVE_TYPE_FACTORY
+            || IsPublishedType || PublishedMetaclass is not null
+#endif
+        ) throw UnsupportedModuleLayout();
+#else
+        if (!_moduleReady || PyProvider.Current is not null) throw UnsupportedModuleLayout();
+#endif
+    }
+
+    internal static void CheckModuleMember(string name, object? value)
+    {
+        // 未安装的特殊协议不能当作普通字段默默接受。类完成后增删也走同一校验。
+        bool protocol = name.StartsWith("__", StringComparison.Ordinal)
+            && name.EndsWith("__", StringComparison.Ordinal);
+#if NATIVE_MODULE_CHAIN
+        if (protocol && name is not ("__module__" or "__qualname__" or "__doc__" or "__annotations__"
+                or "__init__" or "__getattr__" or "__dir__" or "__path__")
+            || name is "__init__" or "__getattr__" or "__dir__" && value is not PyFunction
+            || value is PyProperty or PyCachedProperty or IPyForeignObject
+            || value is PyInstance instance && (protocol || ModuleGetter(instance, out _) is null))
+#else
+        if (protocol && name is not ("__module__" or "__qualname__" or "__doc__" or "__annotations__"
+                or "__init__" or "__getattr__")
+            || name is "__init__" or "__getattr__" && value is not PyFunction
+            || value is PyProperty or PyCachedProperty or PyInstance or IPyForeignObject)
+#endif
+            throw UnsupportedModuleLayout();
+    }
+#if NATIVE_MODULE_CHAIN
+    // 只接受普通已完成的非数据描述符。特殊方法从类型查找，不消费实例同名键。
+    // 不缓存 getter；描述符类、祖先、模块类都可在用户回调后重绑。
+    internal static PyFunction? ModuleGetter(PyInstance descriptor, out PyClass owner)
+    {
+        PyClass type = descriptor.Class;
+        if (descriptor.ForeignInstance is not null || type.HasForeignHierarchy || type.HasMultipleInheritance
+            || !type.IsCompletedOrdinaryLexicalBase || type.HasSlotLayout
+            || type.TryLookup("__set__", out _, out _) || type.TryLookup("__delete__", out _, out _)
+            || type.TryLookup("__set_name__", out _, out _)) throw UnsupportedModuleLayout();
+        if (!type.TryLookup("__get__", out owner, out object? getter)) return null;
+        return getter as PyFunction ?? throw UnsupportedModuleLayout();
+    }
+
+#endif
+    private static PyNotImplementedError UnsupportedModuleLayout() =>
+        new("module subclass requires a direct native base and supported plain attributes");
+}
+
+internal static partial class PyModuleConstructor
+{
+    private static readonly ConditionalWeakTable<PyModule, PyClass> Subtypes = new();
+    internal static object ActualType(PyModule module) => Subtypes.TryGetValue(module, out var type)
+        ? type : PyModuleIdentity.Root;
+
+    internal static PyModule CreateSubclass(PyClass type, object?[] args, string[] names, object?[] values)
+    {
+        type.RequireModuleLayout();
+        var module = PyModuleInstances.CreateRawModule();
+        var dict = (PyDict)module.GetAttr("__dict__")!;
+        Created.Add(module, dict);
+        Subtypes.Add(module, type);
+#if NATIVE_MODULE_CHAIN
+        if (type.TryLookup("__init__", out var initOwner, out var init))
+        {
+            object? result = PyObject.InvokeBound(init, initOwner, module, args, names, values);
+#else
+        if (type.Attributes.TryGetValue("__init__", out var init))
+        {
+            object? result = PyObject.InvokeBound(init, type, module, args, names, values);
+#endif
+            if (result is not (null or PyNone))
+                throw Error($"__init__() should return None, not '{PyRepr.TypeName(result)}'");
+        }
+        else new Initializer(module).Invoke(args, names, values);
+        return module;
+    }
+
+#if NATIVE_MODULE_CHAIN
+    // 仅处理此实验构造器登记的独立实例，不影响导入缓存或外来模块。
+    internal static bool IsReceiver(PyModule module, PyClass start) =>
+        Subtypes.TryGetValue(module, out var actual) && actual.IsSubclassOf(start);
+
+    internal static object? ReadSuper(PyModule module, PyClass start, string name)
+    {
+        start.RequireModuleLayout();
+        if (start.BaseClass is { } parent && parent.TryLookup(name, out var owner, out var raw))
+            return BindModule(raw, owner, module, (PyClass)ActualType(module));
+        return BaseMethod(module, name);
+    }
+
+    internal static void GuardMutation(PyModule module, string name)
+    {
+        if (Subtypes.TryGetValue(module, out var cls) && cls.TryLookup(name, out _, out var raw)
+            && raw is PyInstance instance) PyClass.ModuleGetter(instance, out _);
+    }
+
+    internal static object? BindModule(object? raw, PyClass owner, PyModule? module, PyClass actual)
+    {
+        if (raw is not PyInstance descriptor) return PyObject.Bind(raw, owner, module);
+        var getter = PyClass.ModuleGetter(descriptor, out var getterOwner);
+        if (getter is null) return descriptor;
+        return PyObject.InvokeBound(getter, getterOwner, descriptor,
+            [(object?)module ?? PyNone.Instance, actual], [], []);
+    }
+
+    private static object? ReadSubclass(PyModule module, PyDict dict, PyClass cls, string name)
+    {
+        cls.RequireModuleLayout();
+        // CP 在进入描述符与模块钩子前捕获类型钩子，回调中的重绑只影响下次访问。
+        bool hasHook = cls.TryLookup("__getattr__", out var methodOwner, out var method);
+        var found = cls.TryLookup(name, out var owner, out var raw);
+        // 若普通属性后来被重绑为数据描述符，不能让实例字典悄悄绕过它。
+        if (raw is PyInstance descriptor) PyClass.ModuleGetter(descriptor, out _);
+        if (dict.TryGet(name, out var value)) return value;
+        if (found)
+        {
+            try { return BindModule(raw, owner, module, cls); }
+            catch (PyAttributeError) { } // module_getattro 仅消费 AttributeError
+        }
+        else if (name == "__annotations__") { dict.Set(name, value = new PyDict()); return value; }
+        else if (name == "__doc__") return Doc;
+        else if (name == "__init__") return new Initializer(module);
+        else if (name is "__new__" or "__dir__" or "__repr__") throw Unsupported(name);
+        if (dict.TryGet("__getattr__", out var callback))
+        {
+            try { return PyOps.CallValue(callback, [name], [], []); }
+            catch (PyAttributeError) when (hasHook) { }
+        }
+        if (hasHook)
+            return PyObject.InvokeBound(method, methodOwner, module, [name], [], []);
+        throw new PyAttributeError(dict.TryGet("__name__", out var current)
+            ? $"module '{current}' has no attribute '{name}'" : $"module has no attribute '{name}'");
+    }
+
+#endif
+    internal static object BaseMethod(PyModule instance, string name) => name switch
+    {
+        "__init__" => new Initializer(instance),
+        _ => throw new PyAttributeError($"'super' object has no attribute '{name}'"),
+    };
+}
+#endif
