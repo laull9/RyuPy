@@ -1,0 +1,94 @@
+# 两套 CLI，各四个原件两种独立发布；同组测启动到退出，不修改默认产品。
+name: 独立复验字符串布尔比较
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-string-repeat.yml
+      - tests/perf/string_repeat/**
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      BASE: f56a4ada387ade9b157e286348b15ab05a2b51f2
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: trial
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: frozen
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/factor-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: cp
+        with:
+          python-version-file: frozen/tests/pinned-python.txt
+      - name: 同一原件、两棵源码树与独立 PE 检查器
+        env:
+          CP: ${{ steps.cp.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          d=$GITHUB_WORKSPACE/frozen/tests/perf/string_factorial
+          test "$(git -C trial rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C frozen rev-parse HEAD)" = "$BASE"
+          test "$(git -C frozen rev-parse 'HEAD^{tree}')" = d1a9f806fdc6dc2b6df9e299ed25038c1a28a614
+          echo "5b4d0fcca7fbe8771b32562f048bad4614ec8ccf6cdf0014bbaa4a76f27ff9ab  $d/../string_compare/overlay.py" | sha256sum -c -
+          echo "822b822ba88922aa194b2a4b5272f3e4b3aa7bffc7e96f337d03bf0849dca015  $d/../string_compare/pair.py" | sha256sum -c -
+          (cd "$d"; sha256sum -c - <<'EOF'
+          e10cd2013ae770f6bd94d46a10e551a5cc6fa04f4cc488ec9d3ab92180956c42  Inspect.cs
+          fd3853c11cd34284bbfe63a5c3e818ac5806783ed3cde65c94f7e263df54b4c4  Inspect.csproj
+          6c3097ffd29d2e1dd27449cf835ba4062c0c09215e393833be1d8598edc1bdfb  arms.py
+          efc2d9bf3afea2d07d82b02656ed9dc1179636cef85d48cd794f3f726659ee6b  run.py
+          72fb0d48ce2f6f493d65a3ba2b7da9ee36a6b5276dce9a44b47e5496e48eb777  ../records_pack/timing.py
+          EOF
+          )
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          test "$(dotnet --version)" = 10.0.403
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          "$CP" -IB -c 'import sys; assert sys.version_info[:3] == (3,12,13)'
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils
+          mkdir "$t/evidence" "$t/tool"
+          cp "$d"/Inspect.{cs,csproj} "$t/tool/"
+          (cd "$t/tool"; dotnet build Inspect.csproj -c Release --nologo -o "$t/inspector")
+          unset RYUPY_RUNTIME_DIR
+          mkdir "$t/pack"
+          cp frozen/runtime/RyuPy.OneFile/Pack.{cs,csproj} "$t/pack/"
+          (cd "$t/pack"; dotnet build Pack.csproj -c Release --nologo -o "$t/packer")
+          for arm in A D; do
+            git -C frozen worktree add --detach "$t/arm-$arm" "$BASE"
+            (cd "$t/arm-$arm"; "$CP" -IB "$GITHUB_WORKSPACE/trial/tests/perf/string_repeat/build.py" "$arm")
+          done
+      - name: 真实四程序按七臂各二十八组对照
+        env:
+          CP: ${{ steps.cp.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          unset RYUPY_RUNTIME_DIR
+          cd "$RUNNER_TEMP/arm-A"
+          "$CP" -IB tests/perf/records_profile/test_profile.py
+          "$CP" -IB "$GITHUB_WORKSPACE/trial/tests/perf/string_repeat/repeat.py"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: string-repeat-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: error
