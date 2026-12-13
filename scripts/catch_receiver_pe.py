@@ -34,7 +34,7 @@ def inspect(method, normal):
     check([r["Catch"] for r in clauses] == [RT + "PyValueError", RT + "PyUnsupportedOperation"]
           and all(r["Kind"] == "Catch" for r in clauses)
           and len({(r["TryOffset"], r["TryLength"]) for r in clauses}) == 1, "受保护区")
-    check(code.count(PUSH) == 1 and code.count(ENTER) == 1, "唯一签名")
+    check(code.count(PUSH) == 1, "唯一入帧")
     saved = code.index(PUSH) + 1
     store, depth = code[saved]
     check(store == "stloc" and method["Locals"][depth] == "Int64"
@@ -61,6 +61,13 @@ def inspect(method, normal):
     store, keep = code[target+6]
     check(store == "stloc" and keep != depth and method["Locals"][keep] == "Int64"
           and code[target+7:target+11] == [("ldloc", keep), POP, q, ENTER], "进入顺序")
+    # 自动清理 finally 另存 EnterHandler(None)，只接受它和双落点共享的 EnterHandler(Q)。
+    cleanup = [indices[r["TryOffset"]] for r in method["EH"]
+               if r["Kind"] == "Catch" and r["Catch"] == RT + "PyBaseException"]
+    none = ("call", RT + "PyOps::None[0;0;0]()->Object")
+    check(len(cleanup) == 1 and code[cleanup[0]] == none
+          and [i for i, op_ in enumerate(code) if op_ == ENTER] == [target+10, cleanup[0]+1],
+          "接收与清理入口")
     # 已知两条 leave 是接收前言的唯一普通边；不能靠线性调用顺序掩盖绕过。
     incoming, branches = set(), set()
     for pos, (name, arg) in enumerate(code):
