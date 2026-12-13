@@ -71,7 +71,8 @@ public static partial class PyOps
         IPyForeignObject foreign => foreign.IsInstanceOf(PyType.Get(expected)),
         PyInstance { ForeignInstance: { } foreignInstance } => foreignInstance.IsInstanceOf(PyType.Get(expected)),
         // 外部对象仍由真实外部类型判断；本地整数只接受真实数值载体，不按用户类名或转换槽猜测。
-        _ when expected == "int" => PyInt.IsInt(value),
+        // inspect 的真实整型枚举也是 int；不要用可伪造的 TypeName 反查注册表。
+        _ when expected == "int" => PyInt.IsInt(value) || value is PyInspectKind,
         _ when expected == "bool" => value is bool,
         PyBaseException exception => exception.PythonClass is not null
             ? exception.PythonClass.IsSubclassOfBuiltin(expected)

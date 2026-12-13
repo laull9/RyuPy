@@ -25,6 +25,34 @@ public sealed class PyIntegerRootTests
         Assert.Throws<PyNotImplementedError>(() => PyRuntimeBases.Validate(root));
     }
 
+    private sealed class Pretender(string name) : PyNativeObject
+    {
+        public override string TypeName => name;
+        public override object? GetAttr(string key) => throw new InvalidOperationException(key);
+    }
+
+    [Fact]
+    public void InspectKindsAreIntegersWithoutTrustingNativeNames()
+    {
+        var integer = PyType.Get("int");
+        var boolean = PyType.Get("bool");
+        Assert.Equal(true, PyOps.CallBuiltin("issubclass", [PyInspectKind.Type, integer], [], []));
+        Assert.Equal(false, PyOps.CallBuiltin("issubclass", [PyInspectKind.Type, boolean], [], []));
+        Assert.Equal(5, PyInspectKind.Values.Length);
+        foreach (var kind in PyInspectKind.Values)
+        {
+            Assert.Equal(true, Check(kind, integer));
+            Assert.Equal(false, Check(kind, boolean));
+            Assert.Equal(true, Check(kind, new PyTuple([integer, 0L])));
+        }
+        foreach (var name in new[] { "_ParameterKind", "int", "bool" })
+        {
+            var fake = new Pretender(name);
+            Assert.Equal(false, Check(fake, integer));
+            Assert.Equal(false, Check(fake, boolean));
+        }
+    }
+
     [Fact]
     public void BooleanIsAnIntegerButNotConversely()
     {
