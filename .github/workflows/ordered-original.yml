@@ -1,0 +1,112 @@
+# 原始 JIT 和隔离 HIR 来自两个独立固定提交，不重跑 OneFile，也不改变分母。
+name: Ordered original pyparsing diagnostics
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/ordered-original.yml
+      - tests/validation/ordered_original/**
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      UseSharedCompilation: 'false'
+      DEFAULT: c6f3390a9f1c892c0bca032a06eb42a40679c911
+      PROBE: 18290fd7d30780aa84a8c2e8e5dde16bcee63767
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 独立冻结默认候选及只读图诊断
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$DEFAULT" HEAD
+          git merge-base --is-ancestor "$PROBE" "$DEFAULT"
+          E="$RUNNER_TEMP/ordered-evidence"
+          W="$RUNNER_TEMP/ordered-contract"
+          D="$RUNNER_TEMP/ordered-default"
+          O="$GITHUB_WORKSPACE/tests/validation/ordered_original"
+          V="$GITHUB_WORKSPACE/tests/validation/ordered_sibling"
+          mkdir "$E"
+          printf 'E=%s\nW=%s\nD=%s\nO=%s\nV=%s\n' "$E" "$W" "$D" "$O" "$V" >> "$GITHUB_ENV"
+          echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/ordered-sdk" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/ordered-graph-target" >> "$GITHUB_ENV"
+          printf '%s\n' '{"sdk":{"version":"10.0.403","rollForward":"disable"}}' > "$RUNNER_TEMP/global.json"
+          git worktree add --detach "$D" "$DEFAULT"
+          git worktree add --detach "$W" "$PROBE"
+          {
+            git rev-parse HEAD
+            git -C "$D" rev-parse HEAD 'HEAD^{tree}'
+            git -C "$W" rev-parse HEAD 'HEAD^{tree}'
+            sha256sum "$O"/*.py "$O"/*.rs "$V"/*.py "$V"/*.rs "$W/Cargo.lock" "$D/Cargo.lock"
+          } | tee "$E/versions.txt"
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 原始默认 JIT 只跑 pyparsing，双 CPython 核真实导入顺序
+        run: |
+          set -euo pipefail
+          cd "$D"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/older"
+          { dotnet --version; rustc -Vv; cargo -V; } | tee "$E/tools.txt"
+          dotnet build runtime/RyuPy.Runtime/RyuPy.Runtime.csproj -c Release --artifacts-path "$RUNNER_TEMP/ordered-runtime"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/ordered-default-target"
+          cargo build --locked -p ryupy-e2e --bin projects
+          cd "$W"
+          "$RUNNER_TEMP/cp/bin/python" -IBS -u "$O/run.py" prepare | tee "$E/default.log"
+      - name: 只读来源与 HIR 逐边诊断，不编译成产品
+        run: |
+          set -euo pipefail
+          cd "$W"
+          python3 -IBS "$V/overlay.py" prepare | tee "$E/prepared.txt"
+          "$RUNNER_TEMP/cp/bin/python" -IBS -u "$O/run.py" graph | tee "$E/graph.log"
+      - name: 核查默认树、临时源码和 WIP 树
+        if: always()
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(git -C "$D" rev-parse HEAD)" = "$DEFAULT"
+          test -z "$(git -C "$D" status --porcelain --ignored)"
+          cd "$W"
+          if test -f "$E/prepared.txt"; then
+            python3 -IBS "$V/overlay.py" audit | tee "$E/audited.txt"
+            cmp "$E/prepared.txt" "$E/audited.txt"
+          else
+            test -z "$(git status --porcelain --ignored)"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ordered-original-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ordered-evidence
+          if-no-files-found: error
+          retention-days: 5
