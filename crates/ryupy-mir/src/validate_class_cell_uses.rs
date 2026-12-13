@@ -20,6 +20,14 @@ pub(crate) fn validate_cell_access(
     if let ClassCellEnvSource::GeneratorFrame { frame, .. } = capture.source
         && raw_reads.contains(&frame)
         && !allowed_frame_use(frame, value)
+        && !(cfg!(feature = "native-coroutines")
+            && function.body.regions.iter().any(|r| {
+                r.handler == position.0
+                    && matches!(value, Rvalue::Call {
+                callee: Callee::Runtime(RuntimeFn::GeneratorTracebackReceive), args
+            } if matches!(args.as_slice(), [Operand::Local(source),Operand::Local(error)]
+                    if *source == frame && *error != frame && r.exc_local == Some(*error)))
+            }))
     {
         errors.push("类 cell 生成器原始frame不得别名或逃逸".into());
     }
@@ -240,7 +248,9 @@ fn allowed_environment_use(capture: &ClassCellCapture, env: LocalId, value: &Rva
         Rvalue::InstanceZeroCall { callee, frame } => {
             matches!(frame.class, SuperClassSource::Lexical { environment, index }
                 if environment == env && index == capture.index)
-                && matches!(capture.source, ClassCellEnvSource::Parameter)
+                && (matches!(capture.source, ClassCellEnvSource::Parameter)
+                    || (cfg!(feature = "native-coroutines")
+                        && matches!(capture.source, ClassCellEnvSource::GeneratorFrame{ environment, .. } if environment==env)))
                 && !uses_local(callee, env)
                 && frame.first_parameter != Some(env)
         }

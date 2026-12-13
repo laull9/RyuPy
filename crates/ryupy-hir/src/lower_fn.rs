@@ -74,7 +74,21 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
     let is_coroutine = matches!(&source, FnSource::Def(def) if def.is_async);
     let contains_yield = match &source {
         FnSource::Def(def) => {
-            crate::generator_scan::analyze(file, &def.body, diagnostics, is_coroutine)
+            let lexical_resume = cfg!(feature = "native-coroutines")
+                && is_coroutine
+                && global_scope.instance_globals
+                && !global_scope.provider_namespace
+                && (!def.parameters.posonlyargs.is_empty() || !def.parameters.args.is_empty())
+                && analysis.infos.get(&func_id).is_some_and(|info| {
+                    info.class_cell.is_some() && info.free.len() == 1 && info.cells.is_empty()
+                });
+            crate::generator_scan::analyze(
+                file,
+                &def.body,
+                diagnostics,
+                is_coroutine,
+                lexical_resume,
+            )
         }
         FnSource::Comprehension(comp) => {
             let generator = comp.kind == crate::comprehension_ast::ComprehensionKind::Generator;

@@ -20,6 +20,14 @@ pub(crate) fn validate_profile(
     ordinary: bool,
 ) -> Vec<Diagnostic> {
     let mut check = Check {
+        // 不拓宽 catalog、预检 (ordinary=false)、provider 或直接全局准入。
+        native_coroutines: cfg!(feature = "native-coroutines")
+            && ordinary
+            && !capabilities.package_globals
+            && !capabilities.provider_namespace
+            && !capabilities.entry_namespace
+            && !capabilities.direct_globals,
+        async_receiver: None,
         ordinary_locals: ordinary
             && capabilities.relative_from_import
             && capabilities.ordinary_name_handlers
@@ -79,6 +87,8 @@ enum Handler {
 }
 
 struct Check {
+    native_coroutines: bool,
+    async_receiver: Option<crate::Name>,
     handler: Handler,
     ordinary_locals: bool,
     nonlocals: Vec<crate::Name>,
@@ -150,6 +160,23 @@ impl Check {
 impl<'a> Visitor<'a> for Check {
     fn visit_stmt(&mut self, statement: &'a ast::Stmt) {
         let previous_generator = self.generator;
+        let previous_receiver = match statement {
+            ast::Stmt::FunctionDef(def) => Some(std::mem::replace(
+                &mut self.async_receiver,
+                if self.native_coroutines && def.is_async {
+                    def.parameters
+                        .posonlyargs
+                        .iter()
+                        .chain(&def.parameters.args)
+                        .next()
+                        .map(|p| crate::Name::from(p.parameter.name.as_str()))
+                } else {
+                    None
+                },
+            )),
+            ast::Stmt::ClassDef(_) => Some(self.async_receiver.take()),
+            _ => None,
+        };
         let previous_nonlocals = match statement {
             ast::Stmt::FunctionDef(def) if self.ordinary_locals => Some(std::mem::replace(
                 &mut self.nonlocals,
@@ -170,6 +197,7 @@ impl<'a> Visitor<'a> for Check {
         match statement {
             ast::Stmt::FunctionDef(def)
                 if def.is_async
+                    && !self.native_coroutines
                     && (!self.provider_namespace || !cfg!(feature = "native-coroutines")) =>
             {
                 self.reject(statement.range(), "异步函数")
@@ -189,6 +217,10 @@ impl<'a> Visitor<'a> for Check {
                 self.reject(statement.range(), "注解与类型别名")
             }
             ast::Stmt::Delete(delete) if self.handler_delete(&delete.targets) => {}
+            ast::Stmt::Delete(delete)
+                if matches!(delete.targets.as_slice(), [ast::Expr::Name(name)]
+                    if self.async_receiver.as_ref().is_some_and(|r| r.as_str()==name.id.as_str())) =>
+                {}
             ast::Stmt::Delete(delete) => {
                 for target in &delete.targets {
                     if !matches!(target, ast::Expr::Name(name) if self.scope.owns_module_name(name.id.as_str()))
@@ -235,6 +267,9 @@ impl<'a> Visitor<'a> for Check {
         // 即使整个语句被拒绝，仍扫描所有子节点，统一报告隐藏的非法结构。
         walk_stmt(self, statement);
         self.generator = previous_generator;
+        if let Some(receiver) = previous_receiver {
+            self.async_receiver = receiver;
+        }
         if let Some(names) = previous_nonlocals {
             self.nonlocals = names;
         }

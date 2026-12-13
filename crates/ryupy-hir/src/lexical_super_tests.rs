@@ -102,3 +102,47 @@ fn lexical_super_default_mode_does_not_add_class_cells() {
             .all(|(_, function)| function.closure.class_cell.is_none())
     );
 }
+
+#[test]
+fn lexical_super_resume_does_not_promote_legacy_closures_or_generator_methods() {
+    let supported =
+        "class C:\n    async def f(self):\n        await self\n        return super()\n";
+    for (source, instance, allow) in [
+        (supported, true, cfg!(feature = "native-coroutines")),
+        (supported, false, false),
+        (
+            "class C:\n    def f(self):\n        yield super()\n",
+            true,
+            false,
+        ),
+        (
+            "class C:\n    async def f(self):\n        yield super()\n",
+            true,
+            false,
+        ),
+        (
+            "class C:\n    async def f():\n        return super()\n",
+            true,
+            false,
+        ),
+        (
+            "class C:\n    async def f(self):\n        def g():\n            return self\n        return super()\n",
+            true,
+            false,
+        ),
+    ] {
+        let mut db = ryupy_base::SourceDb::default();
+        let file = db.add("resume.py", source);
+        let (parsed, errors) = ryupy_syntax::parse(file, source);
+        assert!(errors.is_empty(), "{errors:?}");
+        let (_, errors) = lower_module(
+            &parsed,
+            &ModuleInfo {
+                instance_globals: instance,
+                ..Default::default()
+            },
+            source,
+        );
+        assert_eq!(errors.is_empty(), allow, "{source}: {errors:?}");
+    }
+}

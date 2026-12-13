@@ -400,7 +400,7 @@ impl ExprBuilder<'_> {
         if let Some(direct) = self.try_build_private_comp_append(base, &name, args, call_ty) {
             return direct;
         }
-        let obj_op = self.build_expr(base);
+        let obj_op = self.build_attribute_base(base);
         let obj_ty = self.ty_of(base);
         let obj = self.coerce(obj_op, &obj_ty, &MirType::Dynamic);
         // 接收者先快照，再生成独立标志/目标；实参回调不能重写这两个匿名局部。

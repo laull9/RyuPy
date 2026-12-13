@@ -122,7 +122,9 @@ fn checked_read_slots(
         }
     }
     // 实例普通函数的 handler 可能经异常、回边或 finally 越过重绑，不能复用“已赋值”。
-    if (function.is_generator || instance) && !function.is_coroutine {
+    if (function.is_generator || instance)
+        && (!function.is_coroutine || (cfg!(feature = "native-coroutines") && instance))
+    {
         // 只看本帧的语句 arena，不按名字扫描其它函数或闭包。
         for (_, stmt) in function.body.stmts.iter() {
             if let ryupy_hir::StmtKind::Delete(targets) = &stmt.kind {

@@ -25,7 +25,20 @@ impl ExprBuilder<'_> {
         let function = &self.hir.functions[self.current_hir_fn];
         self.hir.info.instance_globals
             && function.kind != ryupy_hir::FunctionKind::ModuleMain
-            && !function.is_generator
+            && (!function.is_generator
+                || (cfg!(feature = "native-coroutines")
+                    && function.is_coroutine
+                    && !self.hir.info.instance_capabilities.provider_namespace
+                    && function.closure.class_cell.is_some()
+                    && function.closure.free.len() == 1
+                    && function.closure.cells.is_empty()
+                    && function.params.first().is_some_and(|p| {
+                        matches!(
+                            p.kind,
+                            ryupy_hir::ParamKind::PositionalOnly
+                                | ryupy_hir::ParamKind::PositionalOrKeyword
+                        )
+                    })))
     }
 
     pub(crate) fn call_zero_with_frame(&mut self, callee: Operand) -> Operand {
@@ -70,5 +83,39 @@ impl ExprBuilder<'_> {
             },
         });
         Operand::Local(dest)
+    }
+}
+
+impl ExprBuilder<'_> {
+    // CPython 3.12/3.13 的 LOAD_SUPER_ATTR 先读 super 名字，再检查当前首参，
+    // 最后分派。裸 super() 与 alias() 不走此路：删除首参时它们是 RuntimeError。
+    pub(crate) fn build_attribute_base(&mut self, base: ryupy_hir::ExprId) -> Operand {
+        use ryupy_hir::ExprKind;
+        let f = &self.hir.functions[self.current_hir_fn];
+        if cfg!(feature = "native-coroutines")
+            && f.is_coroutine
+            && self.supports_zero_call_frame()
+            && let ExprKind::Call { callee, args } = &f.body.exprs[base].kind
+            && args.is_empty()
+            && let ExprKind::ModuleVar(id) = f.body.exprs[*callee].kind
+            && self.hir.vars[id].name.as_str() == "super"
+            && let Some(first) = f.params.first()
+            && self.checked_read_slots.contains(&first.local)
+        {
+            let callable = self.build_expr(*callee);
+            let target = self.coerce(callable, &self.ty_of(*callee), &MirType::Dynamic);
+            self.runtime_call(
+                crate::RuntimeFn::LoadChecked,
+                vec![
+                    Operand::Local(self.local_map[&first.local]),
+                    Operand::Const(crate::Constant::Str(
+                        f.body.locals[first.local].name.to_string(),
+                    )),
+                ],
+                MirType::Dynamic,
+            );
+            return self.call_zero_with_frame(target);
+        }
+        self.build_expr(base)
     }
 }

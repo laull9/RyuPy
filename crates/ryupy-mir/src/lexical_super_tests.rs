@@ -201,3 +201,82 @@ fn lexical_super_generator_alias_has_no_supported_frame() {
     );
     assert!(!pretty::dump(&program).contains("instance.zero_call"));
 }
+
+#[cfg(feature = "native-coroutines")]
+#[test]
+fn lexical_super_resume_uses_factory_origin_and_live_receiver() {
+    const ASYNC: &str = "class C:\n    async def f(receiver, other):\n        await other\n        receiver = other\n        return super()\n";
+    let mut good = compile(ASYNC, true);
+    passes::run_pipeline(&mut good, &passes::default_pipeline()).unwrap();
+    validate::validate(&good).unwrap();
+    assert!(pretty::dump(&good).contains("instance.zero_call"));
+
+    for mode in 0..6 {
+        let mut program = compile(ASYNC, true);
+        let factory = method(&mut program);
+        let [first, other, ..] = factory.params[..] else {
+            panic!("两个真实位置参数")
+        };
+        let slot = first.into_raw().into_u32() as usize + 4;
+        if mode == 0 {
+            let frame = factory.body.blocks[factory.body.entry]
+                .stmts
+                .iter_mut()
+                .find_map(|s| match s {
+                    Statement::Assign {
+                        value: Rvalue::MakeGenerator { frame, .. },
+                        ..
+                    } => Some(frame),
+                    _ => None,
+                })
+                .unwrap();
+            frame[slot] = Operand::Local(other);
+        } else {
+            let f = program
+                .functions
+                .iter_mut()
+                .find(|(_, f)| {
+                    matches!(
+                        f.module_state_source,
+                        Some(InstanceStateSource::GeneratorFrame { .. })
+                    )
+                })
+                .unwrap()
+                .1;
+            let hidden = f.params[0];
+            let (callee, frame) = zero(f);
+            assert_eq!(frame.first_parameter, Some(first));
+            match mode {
+                1 => frame.first_parameter = Some(other),
+                2 => frame.first_parameter = Some(hidden),
+                3 => frame.class = SuperClassSource::Missing,
+                4 => {
+                    let SuperClassSource::Lexical { environment, .. } = frame.class else {
+                        panic!("缺失类cell")
+                    };
+                    *callee = Operand::Local(environment);
+                }
+                _ => {
+                    let mut changed = false;
+                    for stmt in &mut f.body.blocks[f.body.entry].stmts {
+                        if let Statement::Assign {
+                            dest,
+                            value:
+                                Rvalue::Call {
+                                    callee: Callee::Runtime(RuntimeFn::ArrayGet),
+                                    args,
+                                },
+                        } = stmt
+                            && *dest == first
+                        {
+                            args[1] = Operand::Const(Constant::I64(slot as i64 + 1));
+                            changed = true;
+                        }
+                    }
+                    assert!(changed);
+                }
+            }
+        }
+        rejected(&program);
+    }
+}

@@ -1,0 +1,77 @@
+# 验证纯原生协程的定义类和首参，不证明任一第三方框架可运行。
+name: Native coroutine lexical super
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-coroutine-super.yml
+      - tests/aot/coroutine_super/**
+permissions:
+  contents: read
+jobs:
+  linux:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/coro-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact baseline, feature polarity and MIR mutation controls
+        run: |
+          set -euo pipefail
+          e="$RUNNER_TEMP/evidence"
+          mkdir "$e"
+          echo "E=$e" >> "$GITHUB_ENV"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          for ver in 3.12.13 3.13.3; do
+            uv venv --managed-python --python "$ver" "$RUNNER_TEMP/$ver"
+          done
+          {
+            git rev-parse HEAD 'HEAD^{tree}'
+            rustc -Vv
+            dotnet --version
+            sha256sum Cargo.lock tests/aot/coroutine_super/*
+            cargo test --locked -p ryupy-hir --lib lexical_super
+            cargo test --locked -p ryupy-hir -p ryupy-mir --lib --features native-coroutines lexical_super
+            cargo build --locked -p ryupy-cli --features native-coroutines
+            sha256sum target/debug/ryupy
+          } 2>&1 | tee "$e/build.log"
+          grep -q 'lexical_super_resume_uses_factory_origin_and_live_receiver .* ok' "$e/build.log"
+      - name: CPython 3.12/3.13 vs CIL and moved directory/OneFile
+        run: |
+          set -euo pipefail
+          bash tests/aot/coroutine_super/check.sh "$PWD/target/debug/ryupy" "$E" \
+            "$RUNNER_TEMP/3.12.13/bin/python" "$RUNNER_TEMP/3.13.3/bin/python"
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-coroutine-super-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+          retention-days: 10

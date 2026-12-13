@@ -77,12 +77,14 @@ pub(crate) fn analyze(
     body: &[ast::Stmt],
     diagnostics: &mut Vec<Diagnostic>,
     coroutine: bool,
+    lexical_resume: bool,
 ) -> bool {
     let mut scan = Scan::default();
     for stmt in body {
         scan.visit_stmt(stmt);
     }
-    finish(scan, file, diagnostics, coroutine)
+    // 仅支持已证实的原生协程方法；普通生成器、异步生成器和 legacy 仍保留诊断。
+    finish(scan, file, diagnostics, coroutine && !lexical_resume)
 }
 
 pub(crate) fn analyze_lambda(

@@ -316,8 +316,24 @@ fn lower_one(
         terminator: Terminator::Goto(dispatch),
     });
 
+    // 原始 Env 是工厂捕获的不可重绑引用；物理 catch 覆盖恢复入口，不能在
+    // 异常回写中使用可能尚未恢复的 Env 临时槽。下次恢复直接从工厂槽读取。
+    let retry_slots;
+    let saved = if cfg!(feature = "native-coroutines")
+        && !product
+        && closure_env_for_super(function, &body)
+    {
+        retry_slots = original
+            .iter()
+            .filter(|(id, _)| Some(*id) != function.env)
+            .cloned()
+            .collect::<Vec<_>>();
+        &retry_slots
+    } else {
+        &original
+    };
     let (block_map, catch_reads) =
-        exceptions.finish(&mut body, frame, &original, exception_globals, product);
+        exceptions.finish(&mut body, frame, saved, exception_globals, product);
 
     let physical_region = body
         .regions
@@ -445,4 +461,11 @@ fn lower_one(
         product,
     );
     layout
+}
+
+fn closure_env_for_super(function: &Function, body: &Body) -> bool {
+    function.env.is_some() && body.blocks.iter().flat_map(|(_,b)|&b.stmts).any(|s|{
+        matches!(s, Statement::Assign{value:Rvalue::InstanceZeroCall{frame,..},..} | Statement::Eval(Rvalue::InstanceZeroCall{frame,..})
+            if matches!(frame.class,crate::SuperClassSource::Lexical{environment,..} if Some(environment)==function.env))
+    })
 }
