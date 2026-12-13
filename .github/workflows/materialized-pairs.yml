@@ -1,0 +1,88 @@
+# 固定正式基线，D 仅在一次性工作树中校正协议并开启已有编译实验；N 单独计数。
+name: NativeAOT 已物化键的可逆聚合实验
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths: [.github/workflows/materialized-pairs.yml, 'tests/perf/materialized_pairs/**']
+permissions:
+  contents: read
+
+jobs:
+  phases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      BASE: 15877c4c9fd6b53ffc03464fb9a04b38f8aa1cb2
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: trial
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: frozen
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/phases-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: cp
+        with:
+          python-version-file: frozen/tests/pinned-python.txt
+      - name: 先核 CP、JIT、搬迁单文件和专用诊断，不通过则不计时
+        env:
+          CP: ${{ steps.cp.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          d=$GITHUB_WORKSPACE/trial/tests/perf/materialized_pairs
+          test "$(git -C trial rev-parse HEAD)" = "$GITHUB_SHA"
+          cd frozen
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = ae7c3dd04329648cdc0934fa4952309da3a86e89
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          test "$(dotnet --version)" = 10.0.403
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils
+          unset RYUPY_RUNTIME_DIR RYUPY_STATS RYUPY_RECORDS_GUARD_TRACE RYUPY_RECORDS_GUARD_TOKEN
+          mkdir "$t/evidence"
+          git worktree add --detach "$t/arm-A" "$BASE"
+          git worktree add --detach "$t/arm-D" "$BASE"
+          dotnet build tests/perf/records_runtime_audit/Audit.csproj -c Release -o "$t/audit"
+          cd "$t/arm-A"
+          "$CP" -IB "$d/trial.py" A
+          (cd "$t/tool"; dotnet build Inspect.csproj -c Release --nologo -o "$t/inspector")
+          (cd "$t/pack"; dotnet build Pack.csproj -c Release --nologo -o "$t/packer")
+          cd "$t/arm-D"
+          "$CP" -IB "$d/trial.py" D
+          PYTHON="$CP" dotnet test runtime/RyuPy.Runtime.Tests -c Release \
+            --filter 'FullyQualifiedName~PyRecordsIncrementGuardTests|FullyQualifiedName~PyDictStringPairProbe|FullyQualifiedName~PyDictMaterialized'
+          "$CP" -IB "$d/trial.py" N
+      - name: 不插桩的独立目录、同包内层和外壳交叉配对
+        env:
+          CP: ${{ steps.cp.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          unset RYUPY_RUNTIME_DIR RYUPY_STATS RYUPY_RECORDS_GUARD_TRACE RYUPY_RECORDS_GUARD_TOKEN
+          cd "$RUNNER_TEMP/arm-A"
+          "$CP" -IB "$GITHUB_WORKSPACE/trial/tests/perf/materialized_pairs/trial.py" run
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: materialized-pairs-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/evidence/*.json
+            ${{ runner.temp }}/protocol/*/evidence/*
+          retention-days: 7
+          if-no-files-found: error
