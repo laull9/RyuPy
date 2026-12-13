@@ -14,57 +14,126 @@ impl Plans {
             let (_, dst) = p.modules.iter().find(|(_, m)| m.name == site.target).unwrap();
             anyhow::ensure!(dst.file == src.file && dst.instance_capabilities == p.functions[dst.init].instance_capabilities);
             let stars = [&sites[1].source[..], &sites[0].source[..]];
-            let accepted = pair_path(&p.functions[dst.init], &site.target, &site.source, &site.keys,
-                if idx == 0 { &stars } else { &[] });
-            #[cfg(test)]
-            if !accepted {
+            let code = ryupy_mir::source_provenance::for_function(&p.globals, dst.init)
+                .ok_or_else(|| anyhow::anyhow!("pair code source missing at site {idx}"))?;
+            // 重读已批准、同文件的 issuer 后缀；只作比对，不由绑定表生成代码。
+            let suffix = if idx == 0 { Vec::new() } else {
+                src.parsed.module.body[1..].iter().map(pair_literal)
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| anyhow::anyhow!("pair unsupported literal at site {idx}"))?
+            };
+            if let Err(reason) = pair_path(&p.functions[dst.init], code, &site.target, &site.source,
+                &site.keys, if idx == 0 { &stars } else { &[] }, &suffix)
+            {
+                #[cfg(test)]
                 for (n, s) in sites.iter().enumerate() {
                     if let Some((_, module)) = p.modules.iter().find(|(_, m)| m.name == s.target) {
                         pair_ir(n, &p.functions[module.init], &s.keys);
                     }
                 }
+                anyhow::bail!("ordered fromlist flow mismatch at site {idx}: {reason}");
             }
-            anyhow::ensure!(accepted, "ordered fromlist flow mismatch at site {idx}");
         }
         Ok(())
     }
 }
 
-pub(crate) fn pair_path(f: &ryupy_mir::Function, target: &str, src: &str, names: &[String;2], stars: &[&str]) -> bool {
-    use ryupy_mir::{Statement as S, RuntimeFn as F, Rvalue as R, Callee, Constant as K, Operand as O};
-    let Some(state) = f.module_state else { return false };
-    if !f.body.regions.is_empty() || f.body.blocks.iter().count() != 1
+// 已批准的字面量进一步收窄：None 表示新空列表；整数须无损装入 i64。
+pub(crate) fn pair_literal(s: &ryupy_syntax::ast::Stmt) -> Option<(&str, Option<i64>)> {
+    use ryupy_syntax::ast::{Stmt, Expr, Number};
+    let Stmt::Assign(a) = s else { return None };
+    let [Expr::Name(name)] = a.targets.as_slice() else { return None };
+    let value = match &*a.value {
+        Expr::List(l) if l.elts.is_empty() => None,
+        Expr::NumberLiteral(n) => {
+            let Number::Int(i) = &n.value else { return None };
+            Some(i.as_i64()?)
+        }
+        _ => return None,
+    };
+    Some((name.id.as_str(), value))
+}
+
+pub(crate) fn pair_path(f: &ryupy_mir::Function, code: ryupy_mir::GlobalId, target: &str,
+    src: &str, names: &[String; 2], stars: &[&str], suffix: &[(&str, Option<i64>)])
+    -> Result<(), &'static str>
+{
+    use ryupy_mir::{Statement as S, RuntimeFn as F, Rvalue as R, Callee, Constant as K,
+        Operand as O, MirType as Ty, Terminator as T};
+    let state = f.module_state.ok_or("state")?;
+    if !f.body.regions.is_empty() || f.body.blocks.len() != 2 || f.params.as_slice() != [state]
         || !matches!(f.module_state_source, Some(ryupy_mir::InstanceStateSource::ModuleEntryParameter))
-    { return false; }
-    let Some((_, raw)) = src.rsplit_once('.') else { return false };
-    let mut it = f.body.blocks[f.body.entry].stmts.iter().filter(|s| !matches!(s,S::Line(_))).peekable();
-    while matches!(it.peek(), Some(S::Assign { value: R::Call {
-            callee:Callee::Runtime(F::ModuleExecutionSourceWithCode | F::TracePushWithOrigin), .. }, .. })) { it.next(); }
+    { return Err("entry"); }
+    let mut blocks = f.body.blocks.iter();
+    let (b0, entry) = blocks.next().ok_or("entry block")?;
+    let (b1, exit) = blocks.next().ok_or("exit block")?;
+    if f.body.entry != b0 || entry.terminator != T::Goto(b1) || exit.terminator != T::Return(None) {
+        return Err("control edges");
+    }
+    // 按实际槽分配顺序消耗一次；不允许错型、复用或覆盖先前的 depth/state/值。
+    let mut slots = f.body.locals.iter();
+    let mut fresh = |ty: Ty| slots.next().filter(|(_, d)| !d.is_cell && d.ty == ty)
+        .map(|(l, _)| l).ok_or("local type");
+    if fresh(Ty::Dynamic)? != state { return Err("state slot"); }
+    let mut it = entry.stmts.iter();
+    let Some(S::Assign { dest: origin, value: R::Call {
+        callee: Callee::Runtime(F::ModuleExecutionSourceWithCode), args } }) = it.next()
+        else { return Err("source op") };
+    if *origin != fresh(Ty::Dynamic)? || args.as_slice() != [O::Global(code), O::Local(state)] {
+        return Err("source operands");
+    }
+    let Some(S::Assign { dest: depth, value: R::Call {
+        callee: Callee::Runtime(F::TracePushWithOrigin), args } }) = it.next()
+        else { return Err("push op") };
+    if *depth != fresh(Ty::I64)? || !matches!(args.as_slice(),
+        [O::Const(K::Str(file)), O::Const(K::Str(name)), O::Local(from)]
+        if file == &f.source_file && name == "<module>" && from == origin)
+    { return Err("push operands"); }
+    if !matches!(exit.stmts.as_slice(), [S::Eval(R::Call {
+        callee: Callee::Runtime(F::TracePopTo), args })] if args.as_slice() == [O::Local(*depth)])
+    { return Err("pop"); }
+    let (_, raw) = src.rsplit_once('.').ok_or("source name")?;
+    if !matches!(it.next(), Some(S::Line(_))) { return Err("import line"); }
     let Some(S::Assign { dest: tmp, value: R::Call {
-        callee:Callee::Runtime(F::InstanceRelativeImport), args } }) = it.next() else { return false };
-    if *tmp == state || !matches!(args.as_slice(), [O::Local(st), O::Const(K::Str(name)), O::Const(K::I64(1)), O::Array(keys)]
+        callee:Callee::Runtime(F::InstanceRelativeImport), args } }) = it.next() else { return Err("import op") };
+    if *tmp != fresh(Ty::Dynamic)? || *tmp == state || !matches!(args.as_slice(), [O::Local(st), O::Const(K::Str(name)), O::Const(K::I64(1)), O::Array(keys)]
         if *st == state && name == raw && matches!(keys.as_slice(),
-            [O::Const(K::Str(a)), O::Const(K::Str(b))] if a == &names[0] && b == &names[1])) { return false; }
+            [O::Const(K::Str(a)), O::Const(K::Str(b))] if a == &names[0] && b == &names[1])) { return Err("import operands"); }
     for key in names {
         let Some(S::Assign { dest:v, value:R::Call {
-            callee:Callee::Runtime(F::InstanceRelativeImportAttr), args } }) = it.next() else { return false };
-        if *v == state || v == tmp || !matches!(args.as_slice(),
+            callee:Callee::Runtime(F::InstanceRelativeImportAttr), args } }) = it.next() else { return Err("attribute op") };
+        if *v != fresh(Ty::Dynamic)? || *v == state || v == tmp || !matches!(args.as_slice(),
             [O::Local(st), O::Local(t), O::Const(K::Str(k))] if *st == state && t == tmp && k == key)
-        { return false; }
-        let Some(S::Eval(R::Call { callee:Callee::Runtime(F::InstanceStoreName), args })) = it.next() else { return false };
+        { return Err("attribute operands"); }
+        let Some(S::Eval(R::Call { callee:Callee::Runtime(F::InstanceStoreName), args })) = it.next() else { return Err("store op") };
         if !matches!(args.as_slice(), [O::Local(st), O::Const(K::Str(k)), O::Local(item)]
-            if *st == state && k == key && item == v) { return false; }
+            if *st == state && k == key && item == v) { return Err("store operands"); }
     }
     for expected in stars {
+        if !matches!(it.next(), Some(S::Line(_))) { return Err("star line"); }
         let Some(S::Eval(R::Call { callee:Callee::Runtime(F::InstanceImportOrderedStar), args })) = it.next()
-            else { return false };
+            else { return Err("star op") };
         if !matches!(args.as_slice(), [O::Local(st), O::Const(K::Str(owner)), O::Const(K::Str(child))]
-            if *st == state && owner == target && child == *expected) { return false; }
+            if *st == state && owner == target && child == *expected) { return Err("star operands"); }
     }
-    // 后续字面量初始化不属于导入对，拒绝再出现相对来源或星号操作。
-    !it.any(|s| matches!(s, S::Assign { value:R::Call {callee:Callee::Runtime(
-        F::InstanceRelativeImport | F::InstanceRelativeImportAttr), ..}, .. } |
-        S::Eval(R::Call {callee:Callee::Runtime(F::InstanceImportOrderedStar), ..})))
+    for &(name, value) in suffix {
+        if !matches!(it.next(), Some(S::Line(_))) { return Err("literal line"); }
+        let Some(S::Assign { dest, value: rhs }) = it.next() else { return Err("literal assign") };
+        if *dest != fresh(Ty::Dynamic)? { return Err("literal slot"); }
+        match (value, rhs) {
+            (None, R::CallWithArgs { callee: F::MakeList, prefix, args })
+                if prefix.is_empty() && args.is_empty() => {}
+            (Some(integer), R::Box { from: Ty::I64, value: O::Const(K::I64(actual)) })
+                if integer == *actual => {}
+            _ => return Err("literal value"),
+        }
+        if !matches!(it.next(), Some(S::Eval(R::Call { callee: Callee::Runtime(F::InstanceStoreName), args }))
+            if matches!(args.as_slice(), [O::Local(st), O::Const(K::Str(k)), O::Local(item)]
+                if *st == state && k == name && item == dest))
+        { return Err("literal store"); }
+    }
+    if it.next().is_some() || slots.next().is_some() { return Err("trailing"); }
+    Ok(())
 }
 
 // 仅测试失败后读取两个实际初始化器。只列静态标签与编号，绝不格式化任意 MIR 载荷。
@@ -145,6 +214,8 @@ fn pair_ir(site: usize, f: &ryupy_mir::Function, keys: &[String; 2]) {
                     };
                     format!("{}({})", tag, items(args, keys, false))
                 }
+                R::CallWithArgs { callee: F::MakeList, prefix, args } =>
+                    format!("MakeList(prefix={},args={})", prefix.len(), args.len()),
                 R::Use(v) => format!("Use({})", arg(v, keys, false)),
                 R::Box { value, from } => format!("Box({},{})", ty(from), arg(value, keys, false)),
                 R::Unbox { value, to } => format!("Unbox({},{})", ty(to), arg(value, keys, false)),
