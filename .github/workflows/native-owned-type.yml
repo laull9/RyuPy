@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/native-owned-type.yml
       - tests/aot/owned_type/gate.py
+      - tests/aot/owned_type/moved.py
       - tests/aot/owned_type/factory_controls_loop.py
       - crates/ryupy-mir/src/owned_type_proof.rs
       - crates/ryupy-mir/src/source_provenance_tests.rs
@@ -101,6 +102,12 @@ jobs:
             --cp39 "$t/3.9.25/bin/python" --cli "$t/on/debug/ryupy" \
             --disabled "$t/off/debug/ryupy" --runtime "${dll[0]}" \
             --evidence "$t/meta/results" 2>&1 | tee "$t/meta/summary.log" || status=$?
+          if [ "$status" = 0 ]; then
+            "$t/3.12.13/bin/python" -IBS tests/aot/owned_type/moved.py \
+              --cli "$t/on/debug/ryupy" --disabled "$t/off/debug/ryupy" \
+              --runtime "${dll[0]}" --reference "$t/meta/results" \
+              --evidence "$t/meta/moved" 2>&1 | tee "$t/meta/moved.log" || status=$?
+          fi
           sha256sum -c "$t/meta/build.sha256"
           git diff --exit-code HEAD -- runtime crates tests
           exit "$status"
