@@ -821,6 +821,16 @@ ADR-0201修复精确tuple相等比较的共同前缀规则：`(a,) == (b,c)`仍�
 元素身份捷径、NaN身份、短路顺序与嵌套比较保留；派生tuple继续采用既有协议路径。
 同次CP/JIT与NativeAOT删除输入搬迁用例为`aot_exact_tuple_comparison`。
 
+### 4.24 受控的原生文本接口不统一托管标准流身份
+
+仅在 `native-text-abi` 特性构建且显式 `--native --experimental-native-text-abi` 时，
+`io.TextIOWrapper` 来自真 C 类型，派生类的直接基类具有该身份。托管标准流仍由
+`PyTextStreamIdentity` 表示；`type(sys.stdout) is io.TextIOWrapper` 和
+`sys.stdout.__class__ is io.TextIOWrapper` 都为假，非 CPython 等价，不能把托管对象
+假装成具有 C 实例布局的对象。参见 `tests/validation/typed_io_layout/limitations.py`。
+只有 `codecs.lookup("utf-8")` 的引导缓存被授权；其他拼写及冷查找显式拒绝。
+本门不认证任意编码器、流和代理，不改变默认路线。
+
 ## 5. 模块与入口
 
 - 顶层语句按顺序组成隐式 `main`，入口模块名为 `__main__`；模块顶层代码编译成独立的初始化函数，由运行时导入机制触发，**编译期不执行副作用**。

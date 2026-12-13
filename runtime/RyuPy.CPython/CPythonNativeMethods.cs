@@ -3,7 +3,12 @@ namespace RyuPy.CPython;
 
 public sealed partial class CPythonHost
 {
+#if RYUPY_NATIVE_TEXT_ABI
+    private readonly bool configuredNativeMethods = ReadNativeMethodsOption();
+    private bool nativeMethodsEnabled => HasTextRole || configuredNativeMethods;
+#else
     private readonly bool nativeMethodsEnabled = ReadNativeMethodsOption();
+#endif
     private static bool ReadNativeMethodsOption() => Environment.GetEnvironmentVariable("RYUPY_CPYTHON_NATIVE_METHODS") switch
     {
         null or "" or "0" => false,

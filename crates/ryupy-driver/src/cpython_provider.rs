@@ -22,6 +22,9 @@ pub(crate) mod discovery;
 #[path = "cpython_shim.rs"]
 mod shim;
 pub(crate) use deployment::{extend_project, publish};
+#[cfg(feature = "native-text-abi")]
+#[path = "native_symbol_plan.rs"]
+pub(crate) mod symbols;
 const VERSION: &str = "3.12.13";
 pub(crate) const CONFIG: &str = "ryupy-cpython.json";
 pub(crate) const REPORT: &str = "cpython-provider.json";

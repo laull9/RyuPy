@@ -113,6 +113,9 @@ public sealed partial class CPythonHost
         WriteCallCarrierReport(writer);
         WriteExecutionAudit(writer);
         importPolicy?.Write(writer);
+#if RYUPY_NATIVE_TEXT_ABI
+        WriteTextRole(writer);
+#endif
 #if RYUPY_TEST_LOCAL_REDUCTIONS
         if (localReductionCounts is { } counts)
         {

@@ -98,7 +98,7 @@ mod link_placeholders;
 mod loop_assignment_join;
 mod mir;
 mod native_modules;
-pub use native_modules::NativeModuleRequirements;
+pub use native_modules::{NativeInterfacePolicy, NativeModuleRequirements};
 mod module_execution;
 mod module_location;
 pub mod native_abi;

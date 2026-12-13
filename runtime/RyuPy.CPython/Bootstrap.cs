@@ -6,7 +6,7 @@ using RyuPy.Runtime;
 namespace RyuPy.CPython;
 
 /// <summary>编译入口使用的启动/关闭ABI。</summary>
-public static class Bootstrap
+public static partial class Bootstrap
 {
     private static CPythonHost? host;
     /// <summary>当前宿主，供显式生命周期验收与应用关闭作用域使用。</summary>
@@ -83,15 +83,23 @@ public static class Bootstrap
         try { current.Dispose(); }
         finally
         {
-            // 拒绝跨线程/租约内关闭时仍保留活宿主；Finalize完成后的报告失败也撤销provider。
-            if (current.IsClosed) { PyProvider.Remove(current); host = null; }
+            // 仅在 Close 完成后撤销当前宿主持有的组合点。
+            if (current.IsClosed)
+            {
+#if RYUPY_NATIVE_TEXT_ABI
+                if (current.HasTextRole) current.RemoveTextInterfaces();
+                else
+#endif
+                PyProvider.Remove(current);
+                host = null;
+            }
         }
     }
 }
 
 internal sealed record HostConfiguration(string Home, string Library, string Shim, string[] SearchPaths, string[] Modules, bool SynchronizeContainers, string[] NativeSearchPaths, string ExpectedVersion, string? EntryScript = null, bool NativeInspectProfile = false, CilImportPolicy? ImportPolicy = null)
 {
-    internal static HostConfiguration Read(string filename)
+    internal static HostConfiguration Read(string filename, bool textInterface = false)
     {
         filename = Path.GetFullPath(filename, PyApplicationLayout.DependencyRoot);
         using JsonDocument document = JsonDocument.Parse(File.ReadAllText(filename));
@@ -102,7 +110,11 @@ internal sealed record HostConfiguration(string Home, string Library, string Shi
             root.EnumerateObject().Count(p => p.NameEquals("schema")) != 1)
             throw new InvalidDataException("cil_import_policy: CPython 配置版本缺失、重复或无效");
         CilImportPolicy? policy = CilImportPolicy.Read(root);
-        if (schema != (policy is null ? 1 : 2))
+#if RYUPY_NATIVE_TEXT_ABI
+        if (textInterface) NativeInterfacePolicy.Validate(root);
+        else
+#endif
+        if (root.TryGetProperty("native_interface_policy", out _) || schema != (policy is null ? 1 : 2))
             throw new InvalidDataException("cil_import_policy: 仅 schema=2 必须且允许声明导入策略");
         string expectedVersion = root.GetProperty("python_version").GetString()!;
         string[] versionParts = (expectedVersion ?? "").Split('.');

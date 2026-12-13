@@ -30,3 +30,41 @@ cd /tmp/io-lab
 在上述本机命令中执行 `native.py` 前，另设 `export IO_FEED=/path/to/new-feed` 并执行 `/path/to/python/bin/python3.12 -IBS "$lab/locked.py" feed`，该目录必须不存在。工作流同时保留同树源、真实 CLI 与各 DLL 的摘要，先以产品 CLI 真正发布 standalone，再以其保留的 PE 做实验宿主的静态引用。产品 standalone 的编译本身不代表其默认入口已能运行该样例。实验宿主只验证两份程序，不替代默认 CLI、OneFile 或生产授权。
 
 原版入口 30 字节基线与额外 104 字节实例分开核验；长度只是输入漂移守卫，结果按本次 CP 字节判定。额外负例包括错误的真实 JIT/异程序 PE、预加载同名程序集、接口关闭、篡改审计副本中的库路径、未关闭状态、引用计数及覆盖错误。篡改的是单独的报告副本，不冒充真实泄漏。正式通过仍须保留同一提交的 Actions 结果，之前的本机试验不算通过。
+
+## 真 CLI 的独立实验开关
+
+此处不再用实验宿主。标准构建不公开开关。Linux x86-64 的 **特性构建** 仍须显式请求
+`--native --experimental-native-text-abi`。示例（全新目录；使用上面锁定的 PBS、ILC 和源码发行）：
+
+```sh
+export PATH="$IO_PBS/bin:$PATH" DOTNET_ROOT=/path/to/dotnet
+cargo build --locked -p ryupy-cli --features native-text-abi
+cli="$PWD/target/debug/ryupy"
+py="$IO_PBS/bin/python3.12"
+lab="$PWD/tests/validation/typed_io_layout"
+work="$(mktemp -d)"
+cc -O2 -Wall -Wextra -Werror -UNDEBUG -I"$IO_PBS/include/python3.12" -I"$IO_PBS/include" \
+   -Iruntime/RyuPy.CPython/native "$lab/check_typed.c" -L"$IO_PBS/lib" \
+   -Wl,-rpath,"$IO_PBS/lib" -lpython3.12 -o "$work/check_typed"
+"$work/check_typed" "$IO_PBS"
+"$py" -BS "$lab/product.py" "$cli" "$SDIST" "$work/jit"
+"$py" -BS "$lab/limitations.py" "$cli" "$work/known"
+for mode in standalone onefile; do
+   "$py" -BS "$lab/product_aot.py" "$cli" "$SDIST" "$work/$mode" "$mode"
+done
+```
+
+- 普通原生图完成后才附加类型化的两个接口。不按库名选择，不执行包委派；
+  `io`、`codecs` 等模块仍由托管标准库注册。独立入口只接受 schema 3，拒绝额外模块、
+  可变搜索路径、schema 2 静态导入门和 `--omit-compiled-sources`；不能互相借权。
+  受控输入按当前原生图不随包带应用/第三方 .py 或 .pyc，但仍保留三个启动编码源、
+  libpython 和私有 shim。没有验证源码反射，也不能宣称不含嵌入源码片段。
+- 固定发行并在用户入口前核验 C 模块、方法表、类型所属模块、别名、编码缓存及七个字段；
+  GIL 下只取真实对象新引用，不解锁任意编码查找。真实 C 布局和 CodecInfo 对象
+  可达的其他方法、描述符及回调并不受此门完整覆盖。这不是安全沙箱。
+- 独立反例：托管 `sys.stdout` 不具备 C 实例布局，类型与新授权的 `io.TextIOWrapper`
+  不同，不能伪造。后续须独立验证原生资源、缓冲、重定向、关闭、回调和异常顺序。
+  冷编码拒绝和类型不等均为已知不兼容。30 字节入口不使用额外 bytes 桥。
+- 目录和单文件分别发射，校验实际 ILC 路径、输入摘要与来源。先删输入和构建树，
+  再在中文空格路径分别运行普通和带审计版本；单文件还检查临时展开位置和清理。
+  跟踪不完整，运行帧为零不等于零解释器依赖，不能由此声称全包或默认通过。

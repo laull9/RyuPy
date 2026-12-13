@@ -72,6 +72,13 @@ pub(crate) fn build() {
         .arg(&artifacts)
         .arg(records_diagnostics)
         .arg(local_reduction)
+        .arg(
+            if std::env::var_os("CARGO_FEATURE_NATIVE_TEXT_ABI").is_some() {
+                "-p:RyuPyNativeTextAbi=true"
+            } else {
+                "-p:RyuPyNativeTextAbi=false"
+            },
+        )
         .env("MSBUILDDISABLENODEREUSE", "1")
         .env("DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER", "1")
         .output()

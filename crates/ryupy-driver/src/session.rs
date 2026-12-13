@@ -24,6 +24,9 @@ pub struct Session {
     pub omit_compiled_sources: bool,
     /// 显式冻结 CPython 执行域及基础发行；不从环境或系统解释器隐式选择。
     pub cpython_provider: Option<PathBuf>,
+    /// 与模块导入策略严格分离的原生符号宿主候选。
+    #[cfg(feature = "native-text-abi")]
+    pub experimental_native_text_abi: bool,
     /// 自动 provider 的完整审计报告使用紧凑 JSON；不改变配置、执行域或清单字段。
     pub compact_provider_report: bool,
     /// 仅请求裁剪本次自动 provider 的随包共享库副本；不写进程环境变量。

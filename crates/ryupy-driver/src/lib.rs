@@ -390,6 +390,13 @@ fn build_with_resources_inner(
     sess.default_source_state.report_output = previous_report;
     sess.default_source_state.aot_request = false;
     let (linked, sources, resource_plan) = compiled?;
+    // 先用完整的原生路径解析与签发普通类；接口计划绝不参与源码归属或改成模块委派。
+    #[cfg(feature = "native-text-abi")]
+    let linked = if sess.experimental_native_text_abi {
+        cpython_provider::symbols::bind(sess, opts, linked)?
+    } else {
+        linked
+    };
 
     let name = assembly_name(&opts.input);
     let emit_opts = ryupy_codegen_cil::EmitOptions {

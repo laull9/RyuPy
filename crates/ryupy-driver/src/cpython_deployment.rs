@@ -56,7 +56,23 @@ pub(super) fn stage(plan: &Plan, output: &Path, sess: &crate::Session) -> Result
         .get("collector")
         .is_some()
         .then(|| plan.root.join(relative_site));
+    #[cfg(feature = "native-text-abi")]
+    let bootstrap_only = sess.experimental_native_text_abi;
+    #[cfg(not(feature = "native-text-abi"))]
+    let bootstrap_only = false;
+    #[cfg(feature = "native-text-abi")]
+    if bootstrap_only {
+        for (name, digest) in super::symbols::BOOT_FILES {
+            let target = python.join(name);
+            std::fs::create_dir_all(target.parent().context("引导文件没有父目录")?)?;
+            copy_authorized(&plan.root.join(name), &target, &plan.root)?;
+            super::symbols::verify_boot(&target, digest)?;
+        }
+    }
     for directory in native::copy_directories()? {
+        if bootstrap_only {
+            break;
+        }
         if plan.root.join(directory).is_dir() {
             // 自动闭包只复制已选第三方文件；基础发行中的开发包不能旁路冻结计划。
             copy_tree(
@@ -184,6 +200,10 @@ pub(super) fn stage(plan: &Plan, output: &Path, sess: &crate::Session) -> Result
             "运行时归属表与构建请求不一致"
         );
     }
+    #[cfg(feature = "native-text-abi")]
+    if sess.experimental_native_text_abi {
+        super::symbols::configure(plan, &mut config)?;
+    }
     std::fs::write(output.join(CONFIG), serde_json::to_vec_pretty(&config)?)?;
     let delegated_entry = entry_script.is_some();
     let mut report = json!({
@@ -224,6 +244,11 @@ pub(super) fn stage(plan: &Plan, output: &Path, sess: &crate::Session) -> Result
             "schema": 1, "mode": "metadata_only", "physical_source_files": 0,
             "virtual_paths": virtual_paths, "source_reflection": "unverified",
         });
+    }
+    #[cfg(feature = "native-text-abi")]
+    if sess.experimental_native_text_abi {
+        report["stdlib_provider"] = json!("csharp_runtime");
+        report["native_interface_policy"] = config["native_interface_policy"].clone();
     }
     if let Some(evidence) = strip_report {
         report["libpython_strip_debug"] = evidence;

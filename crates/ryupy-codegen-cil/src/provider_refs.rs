@@ -13,6 +13,18 @@ impl ProviderRefs {
     ) -> Option<Self> {
         program.external_provider.as_ref().map(|_| {
             let mut refs = Self::build(res);
+            #[cfg(feature = "native-text-abi")]
+            if program.native_modules.interfaces
+                == Some(ryupy_mir::NativeInterfacePolicy::TextUtf8V1)
+            {
+                let parent = res[refs.start].parent.clone();
+                refs.start = res.push_method_reference(ExternalMethodReference::new(
+                    parent,
+                    "StartTextUtf8",
+                    msig! { static void (string, string[]) },
+                ));
+                return refs;
+            }
             if program.functions.iter().any(|(_, f)| {
                 f.module_state_source == Some(ryupy_mir::InstanceStateSource::StockThinLease)
             }) {

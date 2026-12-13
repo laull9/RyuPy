@@ -16,6 +16,13 @@ pub(super) fn build(
     python: &Path,
     version: &native::version::PythonVersion,
 ) -> Result<(PathBuf, Arc<BuildRoot>)> {
+    build_for(python, version, false)
+}
+pub(super) fn build_for(
+    python: &Path,
+    version: &native::version::PythonVersion,
+    symbols: bool,
+) -> Result<(PathBuf, Arc<BuildRoot>)> {
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_nanos();
@@ -126,6 +133,23 @@ pub(super) fn build(
             ),
         ] {
             std::fs::write(directory.join(name), source)?;
+        }
+        if symbols {
+            #[cfg(not(feature = "native-text-abi"))]
+            anyhow::bail!("当前构建不含内核符号实验");
+            #[cfg(feature = "native-text-abi")]
+            {
+                // 只对本次受控编译的私有 shim 增加导出，不搜索开发机源码或环境变量。
+                let body = include_str!("../../../runtime/RyuPy.CPython/native/ryupy_cpython.c");
+                std::fs::write(
+                    directory.join("ryupy_cpython.c"),
+                    format!("#define RP_TEXT_UTF8_V1 1\n{body}"),
+                )?;
+                std::fs::write(
+                    directory.join("text_utf8.h"),
+                    include_str!("../../../runtime/RyuPy.CPython/native/text_utf8.h"),
+                )?;
+            }
         }
         let mut command = if cfg!(windows) {
             // 直接启动PowerShell，路径不经过cmd.exe的shell元字符解释。

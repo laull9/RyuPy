@@ -1,4 +1,4 @@
-# 只跑实验宿主，不发布应用，不改产品的导入策略或运行时。
+# 隔离宿主和独立 CLI 实验；只读，不发布应用，不打开默认能力。
 name: 原生文本布局与冻结 UTF-8 接口
 on:
   workflow_dispatch:
@@ -117,6 +117,63 @@ jobs:
           test "$(wc -c < wrapped.expected)" -eq 104
           cmp wrapped.expected wrapped-utf8.aot.out
           echo '实例 104 B：候选 Runtime，仍有十次冻结编解码器调用。非默认产品与 OneFile 验收。' >> "$GITHUB_STEP_SUMMARY"
+      - name: 标准 SDK + 特性编译的真实 CLI，独立标准流身份负例
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/io-cold
+        run: |
+          set -euo pipefail
+          export PATH="$IO_PBS/bin:$PATH" TMPDIR="$RUNNER_TEMP"
+          unset PYTHONPATH PYTHONHOME VIRTUAL_ENV RYUPY_RUNTIME_DIR RYUPY_CPYTHON_NATIVE_METHODS
+          unset CustomBeforeMicrosoftCommonTargets RestoreFallbackFolders
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/io-cli-target"
+          cargo build --locked -p ryupy-cli --features native-text-abi
+          cli="$CARGO_TARGET_DIR/debug/ryupy"
+          sha256sum "$cli" | tee "$IO_E/cli-candidate.sha256"
+          mkdir "$IO_OUT/cli"
+          cc -O2 -Wall -Wextra -Werror -UNDEBUG -I"$IO_PBS/include/python3.12" -I"$IO_PBS/include" \
+            -Iruntime/RyuPy.CPython/native "$LAB/check_typed.c" -L"$IO_PBS/lib" \
+            -Wl,-rpath,"$IO_PBS/lib" -lpython3.12 -o "$IO_OUT/cli/check_typed"
+          "$IO_OUT/cli/check_typed" "$IO_PBS"
+          "$IO_PBS/bin/python3.12" -BS "$LAB/product.py" "$cli" "$SDIST" "$IO_OUT/cli/jit" \
+            2>&1 | tee "$IO_E/product-jit.log"
+          "$IO_PBS/bin/python3.12" -BS "$LAB/limitations.py" "$cli" "$IO_OUT/cli/known" \
+            2>&1 | tee "$IO_E/known.log"
+          echo '已知不兼容：托管标准流的 Python 可见类型与 C 布局不同，非 UTF-8 冷查找被拒。' >> "$GITHUB_STEP_SUMMARY"
+      - name: 同一 CLI 正式目录和单文件，分别重发射、搬迁和验收
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/io-cold
+        run: |
+          set -euo pipefail
+          export PATH="$IO_PBS/bin:$PATH" TMPDIR="$RUNNER_TEMP"
+          unset PYTHONPATH PYTHONHOME VIRTUAL_ENV RYUPY_RUNTIME_DIR RYUPY_CPYTHON_NATIVE_METHODS
+          unset CustomBeforeMicrosoftCommonTargets RestoreFallbackFolders
+          # 复用同树 CLI 内嵌 Runtime 已还原的 SQLite 包，ILC 来自核验过的官方六包。
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          for mode in standalone onefile;do
+            sha256sum -c "$IO_E/cli-candidate.sha256"
+            "$IO_PBS/bin/python3.12" -BS "$LAB/product_aot.py" "$RUNNER_TEMP/io-cli-target/debug/ryupy" \
+              "$SDIST" "$IO_OUT/cli/$mode" "$mode" 2>&1 | tee "$IO_E/product-$mode.log"
+          done
+          "$IO_PBS/bin/python3.12" -BS - "$LAB" <<'PY'
+          from pathlib import Path
+          import os, sys
+          sys.path.insert(0, sys.argv[1])
+          from locked import PACKS, ILC, verify
+          root = Path(os.environ["NUGET_PACKAGES"])
+          for pack, expected in PACKS.items():
+              verify(root / pack / ILC / f"{pack}.{ILC}.nupkg", expected)
+          PY
+          echo '显式特性 + 显式参数，30 B 原入口；非默认，不计标准流身份和额外字节桥。' >> "$GITHUB_STEP_SUMMARY"
+      - name: 归档 CLI 验收摘要，排除源码和可执行文件
+        if: always()
+        run: |
+          set -euo pipefail
+          test -d "$IO_OUT/cli" || exit 0
+          cd "$IO_OUT"
+          shopt -s nullglob
+          for file in cli/*/*.log cli/known/*.{json,out,err} cli/*/proof/*.{json,out,err,rsp,log}; do
+            if test -f "$file"; then cp --parents "$file" "$IO_E/"; fi
+          done
       - name: 只收集审计、输入摘要和输出，不保存二进制或源码
         if: always()
         run: |

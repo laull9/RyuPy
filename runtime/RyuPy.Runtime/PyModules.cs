@@ -167,6 +167,9 @@ public static partial class PyModules
     )
     {
         public bool NativeRegistration { get; } = nativeRegistration;
+#if RYUPY_NATIVE_TEXT_ABI
+        internal Dictionary<string, object?>? NativeStore { get; set; }
+#endif
         public ResourceLocation? ResourceLocation { get; } = resourceLocation;
         public bool MetadataEnabled { get; } = metadataEnabled;
         public PyCompiledModuleCode? InstanceCode { get; } = instanceCode;
@@ -229,6 +232,9 @@ public static partial class PyModules
             key => attributes.TryGetValue(key, out object? value) ? value
                 : throw new PyAttributeError($"module '{name}' has no attribute '{key}'"),
             (_, key, value) => { beforeSet?.Invoke(key, value); attributes[key] = value; });
+#if RYUPY_NATIVE_TEXT_ABI
+        if (name is "io" or "codecs") Registry[name].NativeStore = attributes;
+#endif
     }
 
     // 与普通Register共用生命周期；仅内部native模块可签发来源，不扩公开ABI。

@@ -41,6 +41,8 @@ fn main() -> ExitCode {
         }
     };
     let mut sess = Session {
+        #[cfg(feature = "native-text-abi")]
+        experimental_native_text_abi: cli.experimental_native_text_abi,
         onefile_compression: cli.compression(),
         detached_onefile: cli.onefile_symbols.is_some(),
         native_locales: cli.native_locales,

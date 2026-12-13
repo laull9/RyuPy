@@ -306,9 +306,15 @@ API int rp_gil(void) { return (int)PyGILState_Ensure(); }
 API void rp_gil_release(int state) { PyGILState_Release((PyGILState_STATE)state); }
 static int rp_reference_closed;
 static long long rp_post_finalize_decrefs;
+#ifdef RP_TEXT_UTF8_V1
+#include "text_utf8.h"
+#endif
 API int rp_stop(void) {
     PyEval_RestoreThread(initial_thread); initial_thread = NULL;
     rp_execution_audit_phase(2);
+#ifdef RP_TEXT_UTF8_V1
+    rp_text_clear();
+#endif
     native_import_hooks_clear();
     rp_namespace_stop();
     Py_CLEAR(native_method_type); Py_CLEAR(native_static_method_type); Py_CLEAR(managed_descriptor_type);

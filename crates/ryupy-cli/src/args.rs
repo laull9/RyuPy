@@ -97,6 +97,10 @@ pub(super) struct Cli {
         conflicts_with = "diagnostic_scalar_slp"
     )]
     pub(super) experimental_packed_slp: bool,
+    /// 实验：在原生执行域只解析真实文本布局和已缓存 UTF-8，不安装模块 provider。
+    #[cfg(feature = "native-text-abi")]
+    #[arg(long, global=true, requires="native", conflicts_with_all=["omit_compiled_sources","require_cil_import_plan","native_aot_package","experimental_package_globals","native_locales","instance_modules","trace_product_v1"])]
+    pub(super) experimental_native_text_abi: bool,
     /// 强制使用纯 RyuPy 执行域
     #[arg(long, global = true, conflicts_with = "cpython_provider")]
     pub(super) native: bool,

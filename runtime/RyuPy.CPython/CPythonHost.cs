@@ -74,9 +74,9 @@ public sealed partial class CPythonHost : IDisposable, IPyModuleProvider, IPyFor
         synchronizeContainers = configuration.SynchronizeContainers;
     }
 
-    internal static unsafe CPythonHost Start(string path, string[] argv)
+    internal static unsafe CPythonHost Start(string path, string[] argv, bool textInterface = false)
     {
-        HostConfiguration configuration = HostConfiguration.Read(path);
+        HostConfiguration configuration = HostConfiguration.Read(path, textInterface);
         if (Interlocked.Exchange(ref processStarted, 1) != 0) throw new InvalidOperationException("每进程只允许一次CPython初始化");
         var host = new CPythonHost(configuration); Instance = host;
         try
@@ -137,6 +137,9 @@ public sealed partial class CPythonHost : IDisposable, IPyModuleProvider, IPyFor
                 host.CaptureLocalReductions();
 #endif
             }
+#if RYUPY_NATIVE_TEXT_ABI
+            host.HasTextRole = textInterface;
+#endif
             host.InstallInspectBridge(configuration.NativeInspectProfile);
             host.InstallImports();
             if (OperatingSystem.IsWindows()) host.windowsModuleReport?.Capture("before_entry");
