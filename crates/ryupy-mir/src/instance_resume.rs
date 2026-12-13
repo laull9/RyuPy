@@ -70,11 +70,15 @@ impl Issuer {
             && f.core == FunctionCore::Ordinary
             && f.signature_global == Some(self.signature)
             && f.module_state == Some(self.state)
-            && f.dynamic_origin.is_some_and(|o| o.owner == self.owner && o.source_global.is_none())
+            && f.dynamic_origin
+                .is_some_and(|o| o.owner == self.owner && o.source_global.is_none())
             && f.env == self.env
             && f.param_meta.len() == self.arity
             && f.params.len() == self.arity + usize::from(self.env.is_some()) + 2
-            && f.params[..self.arity].iter().enumerate().all(|(i, id)| index(*id) == i)
+            && f.params[..self.arity]
+                .iter()
+                .enumerate()
+                .all(|(i, id)| index(*id) == i)
             && f.params.ends_with(&[self.state, self.owner])
             && index(self.state) >= self.arity + usize::from(self.env.is_some())
             && index(self.owner) == index(self.state) + 1
@@ -89,7 +93,10 @@ impl Issuer {
     }
 
     pub(super) fn bind(self, resume: FnId) -> FunctionCore {
-        FunctionCore::InstanceResume(Binding { issued: self, resume })
+        FunctionCore::InstanceResume(Binding {
+            issued: self,
+            resume,
+        })
     }
 }
 
@@ -147,7 +154,13 @@ pub(crate) fn validate(
     for (id, f) in functions.iter() {
         // 实例身份来自当前单元的真实来源表，不能依赖仍可能被一同擦除的工厂字段。
         let instance = owners.get(&id).is_some_and(|&source| {
-            matches!(globals[source].storage, GlobalStorage::CodeSource { legacy_entry: None, .. })
+            matches!(
+                globals[source].storage,
+                GlobalStorage::CodeSource {
+                    legacy_entry: None,
+                    ..
+                }
+            )
         });
         for (_, block) in f.body.blocks.iter() {
             for statement in &block.stmts {
@@ -155,12 +168,17 @@ pub(crate) fn validate(
                     continue;
                 };
                 let foreign = match value {
-                    Rvalue::MakeFunction { func, .. } | Rvalue::MakeStockThinFunction { func, .. } => {
-                        roles.contains_key(func)
-                    }
-                    Rvalue::Call { callee: Callee::Fn(id), .. } => roles.contains_key(id),
-                    Rvalue::MakeStateGenerator { resume, sum_resume, .. } => {
-                        roles.contains_key(resume) || sum_resume.is_some_and(|r| roles.contains_key(&r))
+                    Rvalue::MakeFunction { func, .. }
+                    | Rvalue::MakeStockThinFunction { func, .. } => roles.contains_key(func),
+                    Rvalue::Call {
+                        callee: Callee::Fn(id),
+                        ..
+                    } => roles.contains_key(id),
+                    Rvalue::MakeStateGenerator {
+                        resume, sum_resume, ..
+                    } => {
+                        roles.contains_key(resume)
+                            || sum_resume.is_some_and(|r| roles.contains_key(&r))
                     }
                     _ => false,
                 };
@@ -182,7 +200,10 @@ pub(crate) fn validate(
                     || owners.get(&id) != Some(&binding.issued.source)
                     || !valid_factory(f, target, binding)
                 {
-                    errors.push(format!("函数 `{}` 的实例工厂/恢复身份或发布协议不一致", f.name));
+                    errors.push(format!(
+                        "函数 `{}` 的实例工厂/恢复身份或发布协议不一致",
+                        f.name
+                    ));
                 }
             }
         }
@@ -193,8 +214,7 @@ pub(crate) fn validate(
 }
 
 fn valid_restore(t: &Function, f: &Function, src: Issuer) -> bool {
-    let Some(InstanceStateSource::GeneratorFrame { frame, slot }) = t.module_state_source
-    else {
+    let Some(InstanceStateSource::GeneratorFrame { frame, slot }) = t.module_state_source else {
         return false;
     };
     let Some((_, block)) = t.body.blocks.iter().find(|(id, _)| *id == t.body.entry) else {
@@ -265,10 +285,18 @@ fn valid_factory(f: &Function, target: &Function, binding: Binding) -> bool {
         // HIR 即使启用独立 async-generators 也不批准实例异步生成器。
         Protocol::AsyncGenerator | Protocol::Invalid => return false,
         Protocol::Coroutine => {
-            let [prefix @ .., Statement::Assign {
-                dest,
-                value: Rvalue::Call { callee: Callee::Runtime(op), args },
-            }] = block.stmts.as_slice() else {
+            let [
+                prefix @ ..,
+                Statement::Assign {
+                    dest,
+                    value:
+                        Rvalue::Call {
+                            callee: Callee::Runtime(op),
+                            args,
+                        },
+                },
+            ] = block.stmts.as_slice()
+            else {
                 return false;
             };
             let [Operand::Local(raw)] = args.as_slice() else {
@@ -280,10 +308,19 @@ fn valid_factory(f: &Function, target: &Function, binding: Binding) -> bool {
             (prefix, raw)
         }
     };
-    let [init @ .., Statement::Assign {
-        dest,
-        value: Rvalue::MakeGenerator { resume, frame: values, origin: saved },
-    }] = prefix else {
+    let [
+        init @ ..,
+        Statement::Assign {
+            dest,
+            value:
+                Rvalue::MakeGenerator {
+                    resume,
+                    frame: values,
+                    origin: saved,
+                },
+        },
+    ] = prefix
+    else {
         return false;
     };
     id == f.body.entry
@@ -321,8 +358,13 @@ fn header(
         }
         let Statement::Assign {
             dest,
-            value: Rvalue::Box { value: Operand::Const(c), from },
-        } = s else {
+            value:
+                Rvalue::Box {
+                    value: Operand::Const(c),
+                    from,
+                },
+        } = s
+        else {
             return false;
         };
         if index(*dest) < src.nlocals || *dest == raw || *dest == ret || !written.insert(*dest) {

@@ -232,7 +232,8 @@ pub(super) fn compile_linked_traced(
                     sources.len() > 1,
                 )
             };
-            if direct.is_some() || sess.experimental_stock_module_namespaces
+            if direct.is_some()
+                || sess.experimental_stock_module_namespaces
                 || (automatic && selected.contains(&index))
             {
                 Some(compile(sess)?)
@@ -360,11 +361,22 @@ pub(super) fn compile_linked_traced(
         if let Some(site) = direct {
             anyhow::ensure!(!automatic && !is_delegated_entry && index != entry_index);
             let record = module_factory::Record::new(
-                site, module, units.len(), plan.capabilities, &location, aot_locations,
-                resource_plan.as_ref().and_then(|p| p.module_location(index as u32)),
+                site,
+                module,
+                units.len(),
+                plan.capabilities,
+                &location,
+                aot_locations,
+                resource_plan
+                    .as_ref()
+                    .and_then(|p| p.module_location(index as u32)),
             )?;
-            record.check(&program.functions[program.entry], program.entry,
-                program.functions.iter(), |id| ryupy_mir::source_provenance::for_function(&program.globals, id))?;
+            record.check(
+                &program.functions[program.entry],
+                program.entry,
+                program.functions.iter(),
+                |id| ryupy_mir::source_provenance::for_function(&program.globals, id),
+            )?;
             registrations.push(record);
         }
         units.push((

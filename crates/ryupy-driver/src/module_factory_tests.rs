@@ -2,7 +2,10 @@
 use super::*;
 
 fn session() -> Session {
-    Session { instance_modules: vec!["orders".into()], ..Default::default() }
+    Session {
+        instance_modules: vec!["orders".into()],
+        ..Default::default()
+    }
 }
 
 fn source(body: &str) -> (crate::test_temp::Root, SourceModule) {
@@ -27,7 +30,16 @@ fn linked_before_mutation() {
         crate::compile_linked(&mut s, &root.join("main.py"), &[], false, None).unwrap();
     let (id, m) = linked.modules.iter().nth(1).unwrap();
     let init = m.init;
-    let proof = Record::new(site, &src, 1, m.instance_capabilities, &m.location, false, None).unwrap();
+    let proof = Record::new(
+        site,
+        &src,
+        1,
+        m.instance_capabilities,
+        &m.location,
+        false,
+        None,
+    )
+    .unwrap();
     proof.linked(&linked).unwrap();
     linked.modules[id].name.push('X');
     assert!(proof.linked(&linked).is_err());
@@ -50,12 +62,22 @@ fn linked_before_mutation() {
     proof.linked(&linked).unwrap();
     let body = &mut linked.functions[init];
     let state = body.module_state.unwrap();
-    let ctx = body.body.blocks.iter_mut().flat_map(|(_, b)| b.stmts.iter_mut())
+    let ctx = body
+        .body
+        .blocks
+        .iter_mut()
+        .flat_map(|(_, b)| b.stmts.iter_mut())
         .find_map(|s| match s {
-            Statement::Assign { value: Rvalue::MakeFunction { instance_context, .. }, .. } =>
-                Some(instance_context),
+            Statement::Assign {
+                value:
+                    Rvalue::MakeFunction {
+                        instance_context, ..
+                    },
+                ..
+            } => Some(instance_context),
             _ => None,
-        }).unwrap();
+        })
+        .unwrap();
     assert_ne!(*ctx, Some(Operand::Local(state)));
     *ctx = Some(Operand::Local(state));
     assert!(proof.linked(&linked).is_err());
@@ -77,7 +99,9 @@ fn borrowed_tree_and_foreign_settings() {
     let other = ModuleLocation::SourceAbsolute(second.resolved_source_path.display().to_string());
     assert!(Record::new(site, &second, 1, plan.capabilities, &other, false, None).is_err());
     assert!(Record::new(site, &src, 1, plan.capabilities, &other, false, None).is_err());
-    let (_, _, token) = crate::source_catalog::resolve(&root, "colorsys").unwrap().unwrap();
+    let (_, _, token) = crate::source_catalog::resolve(&root, "colorsys")
+        .unwrap()
+        .unwrap();
     src.catalog = Some(token);
     assert!(select(&s, &src).is_none());
     src.catalog = None;
@@ -131,7 +155,8 @@ fn explicit_resource_anchor() {
     std::fs::write(
         &resources,
         r#"{"schema_version":1,"modules":[{"module":"orders","files":[]}]}"#,
-    ).unwrap();
+    )
+    .unwrap();
     let (mut p, _, plan) =
         crate::compile_linked(&mut s, &root.join("main.py"), &[], true, Some(&resources)).unwrap();
     let plan = plan.unwrap();

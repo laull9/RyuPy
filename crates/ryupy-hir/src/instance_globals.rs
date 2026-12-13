@@ -21,11 +21,15 @@ pub(crate) fn validate_profile(
     direct: Option<crate::instance_factory::Site<'_>>,
 ) -> Vec<Diagnostic> {
     let mut check = Check {
-        direct: direct.filter(|_| ordinary && capabilities == ryupy_base::InstanceCapabilities {
-            aot_class_guards: capabilities.aot_class_guards,
-            ordinary_name_handlers: true,
-            relative_from_import: true,
-            ..Default::default()
+        direct: direct.filter(|_| {
+            ordinary
+                && capabilities
+                    == ryupy_base::InstanceCapabilities {
+                        aot_class_guards: capabilities.aot_class_guards,
+                        ordinary_name_handlers: true,
+                        relative_from_import: true,
+                        ..Default::default()
+                    }
         }),
         // 不拓宽 catalog、预检 (ordinary=false)、provider 或直接全局准入。
         native_coroutines: cfg!(feature = "native-coroutines")

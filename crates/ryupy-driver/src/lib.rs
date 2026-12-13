@@ -38,10 +38,10 @@ mod native_module_requirements;
 mod native_module_requirements_tests;
 use linked_compile::compile_linked_traced;
 mod distribution_metadata;
-#[cfg(feature = "native-instance-factory")]
-mod module_factory;
 mod instance_modules;
 mod module_environments;
+#[cfg(feature = "native-instance-factory")]
+mod module_factory;
 mod module_hints;
 mod ordinary_mi;
 pub use module_environments::{ModuleEnvironmentDecision, ModuleEnvironmentPolicy};

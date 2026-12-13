@@ -31,8 +31,8 @@ pub(crate) use context::{StmtLowerCtx, lower_default_expr};
 #[path = "lower_entry.rs"]
 mod entry;
 pub use entry::{
-    lower_legacy_source, lower_module, lower_module_with_native_exceptions, lower_module_with_stars,
-    lower_with_sites,
+    lower_legacy_source, lower_module, lower_module_with_native_exceptions,
+    lower_module_with_stars, lower_with_sites,
 };
 
 #[cfg(feature = "native-forward")]
@@ -52,7 +52,8 @@ pub fn lower_with_factory(
 ) -> (Module, Vec<Diagnostic>) {
     #[cfg(feature = "native-forward")]
     let needs_forward_sites = forward_sites.is_some();
-    if let Some(rejected) = entry::reject_instance_profile(direct, parsed, info, source, native_exceptions)
+    if let Some(rejected) =
+        entry::reject_instance_profile(direct, parsed, info, source, native_exceptions)
     {
         return rejected;
     }

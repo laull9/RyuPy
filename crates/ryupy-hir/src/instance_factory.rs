@@ -1,9 +1,9 @@
 //! 显式普通来源试验。只授予本树唯一的直接声明；名字不用于认领别的节点。
+use ryupy_syntax::ParsedModule;
 use ryupy_syntax::ast::{
     self,
     visitor::{self, Visitor},
 };
-use ryupy_syntax::ParsedModule;
 
 #[derive(Clone, Copy)]
 pub struct Site<'a>(pub(crate) &'a ast::StmtFunctionDef);
@@ -38,7 +38,11 @@ impl<'a> Site<'a> {
         {
             return None;
         }
-        let mut scan = Scan { site, reject: false, in_def: false };
+        let mut scan = Scan {
+            site,
+            reject: false,
+            in_def: false,
+        };
         scan.visit_body(body);
         (!scan.reject).then_some(Self(site))
     }
@@ -66,7 +70,9 @@ impl<'a> Visitor<'a> for Scan<'_> {
                     self.conflict(&f.name);
                 }
             }
-            ast::Stmt::ClassDef(_) | ast::Stmt::Match(_) | ast::Stmt::TypeAlias(_)
+            ast::Stmt::ClassDef(_)
+            | ast::Stmt::Match(_)
+            | ast::Stmt::TypeAlias(_)
             | ast::Stmt::Nonlocal(_) => self.reject = true,
             ast::Stmt::Global(g) => {
                 for name in &g.names {
@@ -86,8 +92,12 @@ impl<'a> Visitor<'a> for Scan<'_> {
             ast::Expr::Name(n) if n.ctx != ast::ExprContext::Load => {
                 self.reject |= n.id.as_str() == self.site.name.as_str();
             }
-            ast::Expr::Lambda(_) | ast::Expr::Generator(_) | ast::Expr::ListComp(_)
-            | ast::Expr::SetComp(_) | ast::Expr::DictComp(_) | ast::Expr::Yield(_)
+            ast::Expr::Lambda(_)
+            | ast::Expr::Generator(_)
+            | ast::Expr::ListComp(_)
+            | ast::Expr::SetComp(_)
+            | ast::Expr::DictComp(_)
+            | ast::Expr::Yield(_)
             | ast::Expr::YieldFrom(_) => self.reject = true,
             _ => {}
         }

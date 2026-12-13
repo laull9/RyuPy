@@ -1,8 +1,8 @@
 //! 只读冻结源码与注册表。既有 source_provenance 负责拆分时签发的工厂→恢复角色；
 //! 这里另证真实 init 对同一个工厂的构造、定义环境及发布，而非按函数名授权。
+use crate::Session;
 use crate::module_environments::ModuleEnvironmentPlan;
 use crate::modules::{SourceKind, SourceModule};
-use crate::Session;
 use anyhow::{Context, Result, ensure};
 use ryupy_base::InstanceCapabilities;
 use ryupy_hir::instance_factory::Site;
@@ -82,22 +82,48 @@ impl<'a> Record<'a> {
             aot_class_guards: aot,
             ..Default::default()
         };
-        ensure!(source.parsed.module.body.iter().any(|stmt|
-            matches!(stmt, ryupy_syntax::ast::Stmt::FunctionDef(f)
-                if std::ptr::eq(f, site.declaration()))), "协程声明不在所选 AST");
-        ensure!(anchored && caps == expected, "协程工厂的来源位置或实例能力改变");
-        Ok(Self { site, source, ordinal, caps, location: location.clone() })
+        ensure!(
+            source.parsed.module.body.iter().any(
+                |stmt| matches!(stmt, ryupy_syntax::ast::Stmt::FunctionDef(f)
+                if std::ptr::eq(f, site.declaration()))
+            ),
+            "协程声明不在所选 AST"
+        );
+        ensure!(
+            anchored && caps == expected,
+            "协程工厂的来源位置或实例能力改变"
+        );
+        Ok(Self {
+            site,
+            source,
+            ordinal,
+            caps,
+            location: location.clone(),
+        })
     }
 
     pub(super) fn linked(&self, p: &LinkedProgram) -> Result<()> {
-        let (id, m) = p.modules.iter().nth(self.ordinal).context("协程工厂注册丢失")?;
+        let (id, m) = p
+            .modules
+            .iter()
+            .nth(self.ordinal)
+            .context("协程工厂注册丢失")?;
         ensure!(
-            id != p.entry && !m.is_package && m.file_backed_by_global
+            id != p.entry
+                && !m.is_package
+                && m.file_backed_by_global
                 && m.execution == ModuleExecutionKind::InstanceGlobals
-                && m.instance_capabilities == self.caps && m.location == self.location
-                && m.name == self.source.name && m.package == self.source.package
-                && m.file == self.source.file && p.external_provider.is_none()
-                && p.modules.iter().filter(|(_, item)| item.name == m.name).count() == 1,
+                && m.instance_capabilities == self.caps
+                && m.location == self.location
+                && m.name == self.source.name
+                && m.package == self.source.package
+                && m.file == self.source.file
+                && p.external_provider.is_none()
+                && p.modules
+                    .iter()
+                    .filter(|(_, item)| item.name == m.name)
+                    .count()
+                    == 1,
             "协程工厂的注册身份改变"
         );
         self.check(&p.functions[m.init], m.init, p.functions.iter(), |f| {
@@ -115,19 +141,29 @@ impl<'a> Record<'a> {
         let decl = self.site.declaration();
         let name = decl.name.as_str();
         let line = self.source.text[..decl.range.start().to_usize()]
-            .bytes().filter(|b| *b == b'\n').count() + 1;
+            .bytes()
+            .filter(|b| *b == b'\n')
+            .count()
+            + 1;
         let code = origin(entry).context("模块入口无代码来源")?;
         let state = init.module_state.context("模块入口无实例")?;
         ensure!(
             init.module_state_source == Some(InstanceStateSource::ModuleEntryParameter)
-                && init.instance_capabilities == self.caps && init.source_file == self.source.file,
+                && init.instance_capabilities == self.caps
+                && init.source_file == self.source.file,
             "协程定义位置不是实例入口"
         );
-        let mut sites = init.body.blocks.iter()
+        let mut sites = init
+            .body
+            .blocks
+            .iter()
             .flat_map(|(_, block)| block.stmts.windows(5))
             .filter_map(|w| publication(w, state, name, &decl.parameters));
         let target = sites.next().context("协程定义缺少同实例构造及发布")?;
-        ensure!(sites.next().is_none() && origin(target) == Some(code), "协程定义来源不唯一");
+        ensure!(
+            sites.next().is_none() && origin(target) == Some(code),
+            "协程定义来源不唯一"
+        );
         let mut factory = None;
         let mut constructors = 0;
         for (id, f) in functions {
@@ -150,23 +186,43 @@ impl<'a> Record<'a> {
         let f = factory.context("协程工厂不存在")?;
         let definition = f.definition.as_ref().context("协程工厂缺少定义身份")?;
         ensure!(
-            constructors == 1 && f.env.is_none()
+            constructors == 1
+                && f.env.is_none()
                 && f.module_state_source == Some(InstanceStateSource::FunctionParameter)
-                && f.instance_capabilities == self.caps && f.source_file == self.source.file
-                && definition.lexical_qualname == name && definition.firstlineno as usize == line
-                && f.param_meta.iter().map(|p| p.name.as_str())
-                    .eq(decl.parameters.args.iter().map(|p| p.parameter.name.as_str())),
+                && f.instance_capabilities == self.caps
+                && f.source_file == self.source.file
+                && definition.lexical_qualname == name
+                && definition.firstlineno as usize == line
+                && f.param_meta.iter().map(|p| p.name.as_str()).eq(decl
+                    .parameters
+                    .args
+                    .iter()
+                    .map(|p| p.parameter.name.as_str())),
             "协程声明、参数或工厂身份改变"
         );
         // require_program / require_linked 另证该 MakeGenerator 的目标拥有编译器
         // 真实签发的角色，且状态、owner、来源、协议、参数和槽位一一匹配。
         let (_, body) = f.body.blocks.iter().next().context("协程工厂无主体")?;
-        ensure!(matches!(body.stmts.as_slice(), [
-            .., Statement::Assign { value: Rvalue::MakeGenerator { .. }, .. },
-            Statement::Assign { value: Rvalue::Call {
-                callee: Callee::Runtime(RuntimeFn::CoroutineCreate), ..
-            }, .. }
-        ]), "协程声明不是受证工厂");
+        ensure!(
+            matches!(
+                body.stmts.as_slice(),
+                [
+                    ..,
+                    Statement::Assign {
+                        value: Rvalue::MakeGenerator { .. },
+                        ..
+                    },
+                    Statement::Assign {
+                        value: Rvalue::Call {
+                            callee: Callee::Runtime(RuntimeFn::CoroutineCreate),
+                            ..
+                        },
+                        ..
+                    }
+                ]
+            ),
+            "协程声明不是受证工厂"
+        );
         Ok(())
     }
 }
@@ -182,28 +238,65 @@ fn publication(
     use Rvalue::Call;
     use Statement::{Assign, Eval};
     let [
-        Assign { dest: module, value: Call { callee: Runtime(RuntimeFn::InstanceDefinitionModule), args: a } },
-        Assign { dest: ctx, value: Call { callee: Runtime(RuntimeFn::InstanceCaptureDefinitionContext), args: b } },
-        Assign { dest: fun, value: Rvalue::MakeFunction { func, env, defaults, instance_context } },
-        Eval(Call { callee: Runtime(RuntimeFn::FunctionModule), args: install }),
-        Eval(Call { callee: Runtime(RuntimeFn::InstanceStoreName), args: publish }),
-    ] = w else {
+        Assign {
+            dest: module,
+            value:
+                Call {
+                    callee: Runtime(RuntimeFn::InstanceDefinitionModule),
+                    args: a,
+                },
+        },
+        Assign {
+            dest: ctx,
+            value:
+                Call {
+                    callee: Runtime(RuntimeFn::InstanceCaptureDefinitionContext),
+                    args: b,
+                },
+        },
+        Assign {
+            dest: fun,
+            value:
+                Rvalue::MakeFunction {
+                    func,
+                    env,
+                    defaults,
+                    instance_context,
+                },
+        },
+        Eval(Call {
+            callee: Runtime(RuntimeFn::FunctionModule),
+            args: install,
+        }),
+        Eval(Call {
+            callee: Runtime(RuntimeFn::InstanceStoreName),
+            args: publish,
+        }),
+    ] = w
+    else {
         return None;
     };
     let actual = [state, *module, *ctx, *fun];
-    let unique = actual.iter().enumerate().all(|(i, x)| !actual[..i].contains(x));
+    let unique = actual
+        .iter()
+        .enumerate()
+        .all(|(i, x)| !actual[..i].contains(x));
     let params = &params.args;
     let default_shape = defaults.len() == params.len()
-        && defaults.iter().zip(params).all(|(v, p)| {
-            p.default.is_none() == matches!(v, Operand::Const(Constant::Null))
-        });
-    (unique && env.is_empty() && default_shape
-        && a.as_slice() == [Local(state)] && b.as_slice() == [Local(state)]
+        && defaults
+            .iter()
+            .zip(params)
+            .all(|(v, p)| p.default.is_none() == matches!(v, Operand::Const(Constant::Null)));
+    (unique
+        && env.is_empty()
+        && default_shape
+        && a.as_slice() == [Local(state)]
+        && b.as_slice() == [Local(state)]
         && instance_context.as_ref() == Some(&Local(*ctx))
         && install.as_slice() == [Local(*fun), Local(*module)]
         && matches!(publish.as_slice(), [Local(s), Operand::Const(Constant::Str(n)), Local(v)]
             if *s == state && n == key && v == fun))
-        .then_some(*func)
+    .then_some(*func)
 }
 
 #[cfg(test)]
