@@ -1,0 +1,121 @@
+name: 私验 Typed NamedTuple 标准显示槽（非整包）
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/namedtuple-display.yml
+      - tests/validation/namedtuple_display/**
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      BASE: 448eb6e929ccde20bdc8ddbcbdfef43d1aa5dfc9
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 本次编译器、运行时和输入来源
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          E="$RUNNER_TEMP/named-display-evidence"
+          W="$RUNNER_TEMP/slots-copy"
+          git merge-base --is-ancestor "$BASE" HEAD
+          git worktree add --detach "$W" "$BASE"
+          test "$(git -C "$W" rev-parse HEAD)" = "$BASE"
+          echo "W=$W" >> "$GITHUB_ENV"
+          mkdir "$E" "$RUNNER_TEMP/display-tools"
+          echo "E=$E" >> "$GITHUB_ENV"
+          echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/named-display-sdk" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/named-display-target" >> "$GITHUB_ENV"
+          echo "O=$GITHUB_WORKSPACE/tests/validation/namedtuple_display" >> "$GITHUB_ENV"
+          {
+            git rev-parse HEAD 'HEAD^{tree}'
+            sha256sum tests/validation/{sibling_overlap,namedtuple_prefix,namedtuple_display}/*.py
+            sha256sum tests/validation/namedtuple_display/*.cs tests/validation/local_name_annotations/check.py
+            cd "$W"
+            git rev-parse HEAD 'HEAD^{tree}'
+            sha256sum Cargo.lock crates/ryupy-driver/runtime_bundle_build.rs
+          } | tee "$E/versions.txt"
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 基线和私验分别编译真实 CLI，仅从源码构建
+        run: |
+          set -euo pipefail
+          test "$(dotnet --version)" = 10.0.404
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/older"
+          { dotnet --version; rustc -Vv; cargo -V; } | tee "$E/tools.txt"
+          cd "$W"
+          TOOLS="$RUNNER_TEMP/display-tools"
+          for arm in stock trial; do
+            if [ "$arm" = trial ]; then
+              python3 -IBS "$O/overlay.py" apply | tee "$E/overlay.txt"
+            else
+              test -z "$(git status --porcelain)"
+            fi
+            cargo build --locked -p ryupy-cli --bin ryupy
+            mkdir "$TOOLS/$arm"
+            cp "$CARGO_TARGET_DIR/debug/ryupy" "$TOOLS/$arm/ryupy"
+            dll=("$CARGO_TARGET_DIR"/debug/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll)
+            test "${#dll[@]}" = 1
+            sha256sum "$TOOLS/$arm/ryupy" "${dll[0]}" | tee "$E/$arm.sha256"
+            sha256sum "${dll[0]}" | cut -d' ' -f1 > "$TOOLS/$arm.sha256"
+          done
+          test "$(cat "$TOOLS/stock.sha256")" != "$(cat "$TOOLS/trial.sha256")"
+      - name: 双 CP、两个真实 JIT 与搬迁单文件（保留 writer 差异）
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/cp/bin/python" -IBS -u "$O/check.py" \
+            --python "$RUNNER_TEMP/cp/bin/python" --older "$RUNNER_TEMP/older/bin/python" \
+            --evidence "$E/runs" --tools "$RUNNER_TEMP/display-tools" 2>&1 | tee "$E/output.log"
+      - name: 精确 CLR 绑定、输出与负控
+        if: always()
+        run: |
+          set -euo pipefail
+          cd "$W"
+          python3 -IBS "$O/overlay.py" verify
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release \
+            --artifacts-path "$RUNNER_TEMP/display-dotnet" --filter 'FullyQualifiedName~PyTypedDisplayTests' \
+            2>&1 | tee "$E/clr.log"
+          grep -E 'Passed! .*Failed: +0, Passed: +6, Skipped: +0, Total: +6,' "$E/clr.log"
+      - name: 核对全部输入和工作区
+        if: always()
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          cd "$W"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          python3 -IBS "$O/overlay.py" verify | cmp "$E/overlay.txt" -
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: namedtuple-display-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/named-display-evidence
+          if-no-files-found: error
+          retention-days: 5
