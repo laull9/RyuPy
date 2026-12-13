@@ -85,6 +85,13 @@ pub(crate) fn build() {
         })
         .arg(local_reduction)
         .arg(
+            if std::env::var_os("CARGO_FEATURE_NATIVE_UUID_VALUES").is_some() {
+                "-p:NativeUuidValues=true"
+            } else {
+                "-p:NativeUuidValues=false"
+            },
+        )
+        .arg(
             if std::env::var_os("CARGO_FEATURE_NATIVE_TEXT_ABI").is_some() {
                 "-p:RyuPyNativeTextAbi=true"
             } else {

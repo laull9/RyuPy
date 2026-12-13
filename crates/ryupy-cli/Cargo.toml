@@ -13,6 +13,8 @@ native-int-subclass = ["ryupy-driver/native-int-subclass"]
 native-dataclass-templates = ["ryupy-driver/native-dataclass-templates"]
 # 只组合固定 ABI 的独立实验入口，默认无参数、无导入权限。
 native-text-abi = ["ryupy-driver/native-text-abi"]
+# 仅 UUID 值协议实验；还需运行时显式开启，不涉及节点识别和名称生成。
+native-uuid-values = ["ryupy-driver/native-uuid-values"]
 # 仅为非空字面量元组的普通本地类链签发独立槽权限。
 native-declared-slots = ["ryupy-driver/native-declared-slots"]
 # 四个源码模块的普通菱形；不拓宽默认构造路径。

@@ -13,6 +13,8 @@ native-int-subclass = ["ryupy-mir/native-int-subclass", "ryupy-codegen-cil/nativ
 native-dataclass-templates = ["ryupy-mir/native-dataclass-templates"]
 # 只组合固定 ABI 的独立实验入口，默认无参数、无导入权限。
 native-text-abi = ["ryupy-codegen-cil/native-text-abi"]
+# 仅 UUID 值协议实验；还需运行时显式开启，不涉及节点识别和名称生成。
+native-uuid-values = []
 # 仅为非空字面量元组的普通本地类链签发独立槽权限。
 native-declared-slots = ["native-abc-views"]
 # 四个源码模块的普通菱形；不拓宽默认构造路径。

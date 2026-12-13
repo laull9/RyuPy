@@ -18,6 +18,7 @@
     <RootNamespace>RyuPy.Runtime</RootNamespace>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <!-- 专用测试构建必须显式开启；生产没有此类型、字段和调用。 -->
+    <DefineConstants Condition="'$(NativeUuidValues)' == 'true'">$(DefineConstants);NATIVE_UUID_VALUES</DefineConstants>
     <DefineConstants Condition="'$(ExperimentalTextCoordinates)' == 'true'">$(DefineConstants);EXPERIMENTAL_TEXT_COORDINATES</DefineConstants>
     <DefineConstants Condition="'$(RecordsGuardDiagnostics)' == 'true'">$(DefineConstants);RECORDS_GUARD_DIAGNOSTICS</DefineConstants>
     <DefineConstants Condition="'$(NativeFrozenForward)' == 'true'">$(DefineConstants);NATIVE_FROZEN_FORWARD</DefineConstants>

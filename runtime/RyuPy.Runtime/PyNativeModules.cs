@@ -38,6 +38,10 @@ public static class PyNativeModules
 
     private static void RegisterPrefix()
     {
+#if NATIVE_UUID_VALUES
+        if (Environment.GetEnvironmentVariable("RYUPY_TEST_UUID_VALUES") == "1")
+            PyUuid.Register();
+#endif
         // 直接复用同一受限内建字典；其它静态内建尚未支持动态重绑，不能假装写入生效。
         PyModules.RegisterNativeLazy("builtins", "", "", static () => { },
             static key => PyModuleBuiltins.Default.TryGet(key, out var value) ? value
