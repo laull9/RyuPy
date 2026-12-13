@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent
 OUT = Path(os.environ["RUNNER_TEMP"]) / "logs"
 sys.path.insert(0, str(HERE))
 from probe import source, fixture
+from provenance import prove
 
 harness = ROOT / "tests/validation/condition_lines/native.py"
 assert sha256(harness.read_bytes()).hexdigest() == "8dae40f6e8ebb875c02d044337a61d35dcb67bfef717b7c2a4206b450f05068f"
@@ -51,6 +52,7 @@ def main():
     assert full.endswith(body)
     sources = {"method": full[:-len(body)] + (HERE / "method.py").read_bytes(), "matrix": full,
                "bare": (HERE / "bare.py").read_bytes()}
+    sources.update({key: (HERE / (key + ".py")).read_bytes() for key in ("dispatch", "overrides")})
     expected = {}
     for tag, py in (("39", cp39), ("312", sys.executable)):
         report = invoke("original-" + tag, [py, "-IBS", HERE / "probe.py", archive, entry], ROOT)
@@ -69,12 +71,23 @@ def main():
                 expected[name] = result
                 (OUT / (name + "-source.sha256")).write_text(sha256(raw).hexdigest())
     assert expected["method"] == b"selected True 718 True\n"
+    assert expected["dispatch"] == b"True True\n" * 2
     if mode == "oracle":
         return
     failures = []
-    for arm in ("A", "B"):
+    hashes = set()
+    for arm, route in (("A", b"False False\n"), ("B0", b"True False\n"), ("B", b"True True\n")):
         cli = ROOT.parent / ("tb-" + arm) / "target/release/ryupy"
+        try:
+            hashes.add(prove(arm, cli, sources["dispatch"], route * 2, helpers))
+        except Exception:
+            failures.append(arm + "-dispatch")
+            traceback.print_exc()
+        if arm == "B0":
+            continue
         for name in (("unchanged", "method") if arm == "A" else ("unchanged", *sources)):
+            if name == "dispatch":
+                continue
             for phase in ("jit", "aot"):
                 label = f"{arm}-{name}-{phase}"
                 try:
@@ -94,6 +107,8 @@ def main():
                 except Exception:
                     failures.append(label)
                     traceback.print_exc()
+    if len(hashes) != 3:
+        failures.append("missing-or-identical-runtime")
     if failures:
         raise SystemExit(str(failures))
 

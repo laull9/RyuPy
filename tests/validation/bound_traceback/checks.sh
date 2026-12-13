@@ -14,7 +14,7 @@ root = Path(sys.argv[1])
 for name in ("all", "scope"):
     rows = ET.parse(root / (name + ".trx")).findall(".//{*}UnitTestResult")
     focus = [row for row in rows if "PyWithTracebackTests." in row.get("testName")]
-    assert len(focus) == (4 if name == "all" else 1) and all(row.get("outcome") == "Passed" for row in focus)
+    assert len(focus) == (6 if name == "all" else 1) and all(row.get("outcome") == "Passed" for row in focus)
     if name == "all":
         assert any("ProducedAssemblyHasOnlyApprovedV1BridgesAndNoCoreInitializers" in row.get("testName")
                    and row.get("outcome") == "Passed" for row in rows)

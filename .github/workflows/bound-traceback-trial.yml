@@ -65,6 +65,7 @@ jobs:
           git -C frozen worktree add --detach "$t/tb-B" "$BASE"
           if test "$LANE" = native; then
             git -C frozen worktree add --detach "$t/tb-A" "$BASE"
+            git -C frozen worktree add --detach "$t/tb-B0" "$BASE"
             sudo apt-get update
             sudo apt-get install -y clang zlib1g-dev patchelf binutils
           fi
@@ -75,6 +76,9 @@ jobs:
             uv venv --managed-python --python "$version" "$t/$version"
             test "$("$t/$version/bin/python" -V)" = "Python $version"
           done
+          if test "$LANE" = native; then
+            (cd "$t/tb-B0"; "$t/3.12.13/bin/python" -IBS "$d/overlay.py" prepare) | tee "$t/logs/B0.sha256.inputs"
+          fi
           "$t/3.12.13/bin/python" -IBS "$d/overlay.py" prepare | tee "$t/logs/changes.sha256"
       - name: 独立编译、验证和真实运行
         run: |
@@ -95,7 +99,7 @@ jobs:
               test "${url#https://files.pythonhosted.org/packages/}" != "$url"
               curl -fsS --retry 3 --max-time 90 --proto '=https' "$url" -o "$t/six.tar.gz"
               echo "1e61c37477a1626458e36f7b1d82aa5c9b094fa4802892072e49de9c60c4c926  $t/six.tar.gz" | sha256sum -c -
-              for arm in A B; do
+              for arm in A B0 B; do
                 cd "$t/tb-$arm"
                 cargo build --locked --release -p ryupy-cli
                 sha256sum target/release/ryupy target/release/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll | tee "$t/logs/$arm.sha256"
@@ -113,6 +117,7 @@ jobs:
           cd "$t/tb-B"
           "$t/3.12.13/bin/python" -IBS "$GITHUB_WORKSPACE/tests/validation/bound_traceback/overlay.py" audit
           if test "$LANE" = native; then
+            (cd "$t/tb-B0"; "$t/3.12.13/bin/python" -IBS "$GITHUB_WORKSPACE/tests/validation/bound_traceback/overlay.py" audit)
             test "$(git -C "$t/tb-A" rev-parse HEAD)" = "$BASE"
             test -z "$(git -C "$t/tb-A" status --porcelain)"
           fi
