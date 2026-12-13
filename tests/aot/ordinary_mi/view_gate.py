@@ -92,7 +92,7 @@ def receipts(path, stem, reference):
     result = compare(reference, events)
     require(not result["cp_modules_without_cil_statement"], result)
     for module in reference["cp_modules"]:
-        name = stem if module == "__main__" else module
+        name = stem if module == "__main__" else module.rsplit(".", 1)[-1]
         rows = [e for e in events if e["kind"] == "module" and e["module"] == module]
         require(len(rows) == 1 and Path(rows[0]["file"]).name == name + ".py", rows)
     return result
@@ -169,7 +169,8 @@ def off_control(cli, entry):
     return sha256(cli.read_bytes()).hexdigest()
 
 
-def case(mode, cli, archive, stem, destination=None, check_loader=False, disabled=None):
+def case(mode, cli, archive, stem, destination=None, check_loader=False, disabled=None, *,
+         stage=stage, oracle=oracle, audit_pe=audit_pe, receipts=receipts):
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)
         root = base / "input"

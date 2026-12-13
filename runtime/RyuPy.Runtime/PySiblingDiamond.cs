@@ -9,6 +9,10 @@ public static partial class PyOps
     /// <summary>建立同次模块执行内经静态选择的普通菱形成员；仍由既有终结协议计算 C3。</summary>
     public static object PrepareSiblingClass(string name, object?[] bases, string expected)
     {
+        if (expected.StartsWith("@slots:", StringComparison.Ordinal))
+            return PrepareDeclaredSlotClass(name, bases, expected[7..]);
+        if (expected.StartsWith("@linked:", StringComparison.Ordinal))
+            return PyModules.PrepareLinked(name, bases, expected[8..]);
         if (PyTraceback.CallerSource(1).Origin is not ModuleExecutionSource { Source.IsInstance: false } owner)
             throw SiblingError();
         var members = owner.NativeSiblingBases ??= new(StringComparer.Ordinal);

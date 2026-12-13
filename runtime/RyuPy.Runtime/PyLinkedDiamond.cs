@@ -1,0 +1,116 @@
+// 跨模块闭图的所有权只来自当前初始化的真实模块和编译器提供的源令牌。
+// 失败的模块会被原有导入生命周期移出缓存；旧别名和旧执行令牌不能签发新权限。
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+
+namespace RyuPy.Runtime;
+
+public static partial class PyModules
+{
+    private sealed record LinkedMember(PyClass Value, object?[] Bases, string Plan);
+
+    private sealed class LinkedExecution(ModuleExecutionSource owner, Registration registration)
+    {
+        internal readonly ModuleExecutionSource Owner = owner;
+        internal readonly Registration Registration = registration;
+        internal readonly Dictionary<string, LinkedMember> Classes = new(StringComparer.Ordinal);
+    }
+
+    private static class LinkedRegistry
+    {
+        internal static readonly ConditionalWeakTable<PyModule, LinkedExecution> Active = new();
+    }
+
+    private static PyNotImplementedError InvalidLinked() =>
+        new("linked diamond requires exact committed classes from current compiled module executions");
+
+    private static LinkedExecution CurrentLinked(string name, ModuleExecutionSource? owner)
+    {
+        if (PyProvider.Current is not null || !Cache.TryGetValue(name, out var module)
+            || module.Name != name || module.IsNativeRegistration || module.ForeignObject is not null
+            || !Registry.TryGetValue(name, out var registration)
+            || registration.InstanceCode is not null || registration.NativeRegistration
+            || module.State != (owner is null ? 2 : 1)) throw InvalidLinked();
+        if (owner is not null)
+        {
+            if (owner.Source is not { IsInstance: false } source || source.InitialName != name
+                || owner.Module is not string current || current != name
+                || source.LegacyGetter != registration.Get) throw InvalidLinked();
+            if (!LinkedRegistry.Active.TryGetValue(module, out var active))
+                LinkedRegistry.Active.Add(module, new LinkedExecution(owner, registration));
+            else if (!ReferenceEquals(active.Owner, owner)) throw InvalidLinked();
+        }
+        if (!LinkedRegistry.Active.TryGetValue(module, out var result)
+            || !ReferenceEquals(result.Registration, registration)) throw InvalidLinked();
+        return result;
+    }
+
+    internal static PyClass PrepareLinked(string name, object?[] bases, string plan)
+    {
+        if (PyTraceback.CallerSource(1).Origin is not ModuleExecutionSource owner)
+            throw InvalidLinked();
+        _ = ValidateLinked(owner, name, bases, plan);
+        PyClass cls;
+        if (bases.Length == 2)
+        {
+            cls = new PyClass(name);
+            cls.PrepareMultipleBases(bases);
+            PyClassNamespaceMetadata.Capture(cls);
+        }
+        else cls = (PyClass)PyOps.MakeClass(name, bases, null);
+        cls.StageNativeBase(owner, name, bases, linked: plan);
+        return cls;
+    }
+
+    private static PyClass RequireParent(string key, string destination, object? value, bool rootOnly)
+    {
+        string[] parts = key.Split('#');
+        if (parts.Length != 2 || parts[0] == destination) throw InvalidLinked();
+        var imported = CurrentLinked(parts[0], null);
+        if (!imported.Classes.TryGetValue(parts[1], out var item)
+            || !ReferenceEquals(item.Value, value)
+            || !ReferenceEquals(imported.Registration.Get(parts[1]), item.Value)
+            || !item.Value.IsCompletedOrdinaryLexicalBase || item.Value.HasForeignHierarchy
+            || item.Value.HasMultipleInheritance || PyAbc.IsAbc(item.Value)) throw InvalidLinked();
+        if (rootOnly)
+        {
+            if (item.Bases.Length != 0 || item.Value.BaseClass is not null) throw InvalidLinked();
+        }
+        else
+        {
+            // 叶类再次核对两条祖先边；即使根模块在两次 import 之间失败重试，也不能沿用旧权限。
+            var keys = item.Plan.Split(',');
+            if (keys.Length != 2 || item.Bases is not [var root]
+                || !ReferenceEquals(RequireParent(keys[1], parts[0], root, true), item.Value.BaseClass))
+                throw InvalidLinked();
+        }
+        PyLexicalClassFactory.ValidateFamily(item.Value);
+        item.Value.ValidateMiStructuralMetadata();
+        return item.Value;
+    }
+
+    private static LinkedExecution ValidateLinked(ModuleExecutionSource owner, string name, object?[] bases, string plan)
+    {
+        string[] keys = plan.Split(',');
+        if (bases.Length > 2 || keys.Length != bases.Length + 1 || owner.Source is not { } source
+            || keys[0] != source.InitialName + "#" + name) throw InvalidLinked();
+        var current = CurrentLinked(source.InitialName, owner);
+        if (current.Classes.ContainsKey(name)) throw InvalidLinked();
+        for (int i = 0; i < bases.Length; i++)
+            RequireParent(keys[i + 1], source.InitialName, bases[i], bases.Length == 1);
+        if (bases is [PyClass left, PyClass right] && (ReferenceEquals(left, right)
+            || left.BaseClass is not { BaseClass: null } root || !ReferenceEquals(root, right.BaseClass)))
+            throw InvalidLinked();
+        return current;
+    }
+
+    internal static void PublishLinked(ModuleExecutionSource owner, string name, object?[] bases,
+        string plan, PyClass cls)
+    {
+        var current = ValidateLinked(owner, name, bases, plan);
+        PyLexicalClassFactory.ValidateFamily(cls);
+        cls.ValidateMiStructuralMetadata();
+        if (!current.Classes.TryAdd(name, new LinkedMember(cls, bases, plan))) throw InvalidLinked();
+    }
+}

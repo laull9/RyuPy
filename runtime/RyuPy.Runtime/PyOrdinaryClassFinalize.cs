@@ -9,7 +9,7 @@ public sealed partial class PyClass
     {
         CompleteMultipleInheritance();
         // 仅授予本次已经验过真实基值的实验类图；旧普通与专用布局仍按原合同处理。
-        if (_publication is { View: true }) ApplyDeclaredSlotLayout();
+        if (_publication is { View: true } or { DeclaredSlots: true }) ApplyDeclaredSlotLayout();
         if (!IsLexicalFactoryFamily) { FinalizeOrdinaryConstructionCore(); return; }
         // 所有special早返之前验证新族，不能通过旧创建路径洗掉继承的能力身份。
         PyLexicalClassFactory.ValidateDefinition(this);
@@ -56,9 +56,12 @@ public sealed partial class PyClass
         // 真正写入None，后续删除/重绑按普通类属性与现有版本缓存处理。
         if (Attributes.ContainsKey("__eq__") && !Attributes.ContainsKey("__hash__"))
             SetAttr("__hash__", PyNone.Instance);
-        FinalizeSlotLayout();
+        // 旧普通类也可能声明只写描述符。只让这一族复用词法版本守卫，保证后置协议变更不会漏检。
+        bool setter = FinalizeSlotLayout();
+        if (setter && !IsLexicalFactoryFamily) PyLexicalClassFactory.ValidateDefinition(this);
         PyAbc.FinalizeAbstractMethods(this);
         _ordinaryFinalized = true;
+        if (setter && !IsLexicalFactoryFamily) EnableLexicalFactoryFamily();
         CompleteTypingIoDefinition();
         CompleteTypingGenericDefinition();
 

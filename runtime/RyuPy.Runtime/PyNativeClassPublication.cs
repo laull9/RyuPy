@@ -8,14 +8,14 @@ namespace RyuPy.Runtime;
 public sealed partial class PyClass
 {
     // 只在已选原生合同的类定义期间持有；没有额外的实例字段或方法调用热路径。
-    private sealed record Publication(ModuleExecutionSource Owner, string? BindingKey, object?[] Bases, bool View);
+    private sealed record Publication(ModuleExecutionSource Owner, string? BindingKey, object?[] Bases, bool View, string? Linked, bool DeclaredSlots);
     private Publication? _publication;
 
-    internal void StageNativeBase(ModuleExecutionSource owner, string? bindingKey, object?[] bases, bool view = false)
+    internal void StageNativeBase(ModuleExecutionSource owner, string? bindingKey, object?[] bases, bool view = false, string? linked = null, bool declaredSlots = false)
     {
         if (_publication is not null) throw InvalidPublication();
         // 只冻结引用；不得重求值基表达式，或让调用者后续修改 params 数组改变原始顺序。
-        _publication = new(owner, bindingKey, (object?[])bases.Clone(), view);
+        _publication = new(owner, bindingKey, (object?[])bases.Clone(), view, linked, declaredSlots);
         if (IsCompletedOrdinaryLexicalBase) CommitNativeBase();
     }
 
@@ -40,7 +40,21 @@ public sealed partial class PyClass
                 if (!ReferenceEquals(actual[i], plan.Bases[i])) throw InvalidPublication();
         }
 
-        if (plan.View)
+        if (plan.DeclaredSlots)
+        {
+            if (plan.Linked is not null || plan.View || plan.BindingKey is not { } slotKey
+                || !HasSlotLayout || HasInstanceDictionary || _nativeSlots is not { Length: > 0 })
+                throw InvalidPublication();
+            PyLexicalClassFactory.ValidateFamily(this);
+            var slots = plan.Owner.NativeSlotBases ??= new(StringComparer.Ordinal);
+            if (!slots.TryAdd(slotKey, this)) throw InvalidPublication();
+        }
+        else if (plan.Linked is { } linked)
+        {
+            if (plan.View || plan.BindingKey is not { } linkedName) throw InvalidPublication();
+            PyModules.PublishLinked(plan.Owner, linkedName, plan.Bases, linked, this);
+        }
+        else if (plan.View)
         {
             if (plan.BindingKey is not { } viewKey) throw InvalidPublication();
             var views = plan.Owner.NativeViewBases ??= new(StringComparer.Ordinal);

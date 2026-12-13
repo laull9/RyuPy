@@ -137,6 +137,31 @@ pub(super) fn compile_linked_traced(
         .map(|source| source.name.clone())
         .collect();
     let stars = legacy_star::plans(sess, &sources, &plans);
+    #[cfg(any(feature = "native-linked-diamond", feature = "native-declared-slots"))]
+    let mut linked_classes = if sess.cpython_provider.is_none()
+        && sess.cpython_provider_state.plan.is_none()
+        && !sess.experimental_stock_module_namespaces
+        && !sess.experimental_stock_thin_functions
+        && !sess.fixed_binding_build
+    {
+        // 不相干的 catalog/Instance 单元可存在，但不能成为普通用户类的证据。
+        // 只允许硬活动源码；每个成员在下方必须产生真实普通构造，不能由候选或 stub 补位。
+        ordinary_mi::linked_diamond::plan(sources.iter().zip(&plans).filter_map(
+            |(source, plan)| {
+                (source.hard
+                    && !source.candidate
+                    && source.catalog.is_none()
+                    && !plan.instance_globals()
+                    && matches!(
+                        source.kind,
+                        modules::SourceKind::ModuleFile | modules::SourceKind::Entry
+                    ))
+                .then_some(source)
+            },
+        ))
+    } else {
+        Default::default()
+    };
     let mut mapping = vec![None; sources.len()];
     if let Some(provider) = sess.cpython_provider_state.plan.as_mut() {
         provider.delegation.compiled_sources.clear();
@@ -222,6 +247,12 @@ pub(super) fn compile_linked_traced(
                 );
                 stop_if_errors(sess)?;
             }
+        }
+        #[cfg(any(feature = "native-linked-diamond", feature = "native-declared-slots"))]
+        if let Some(family) = linked_classes.remove(&module.name) {
+            anyhow::ensure!(trace_proof.is_none(), "普通类图不能借用 trace 构造");
+            ordinary_mi::linked_diamond::select(sess, module, &mut program, &family);
+            stop_if_errors(sess)?;
         }
         #[cfg(feature = "native-abc-views")]
         if !plan.instance_globals()
@@ -332,6 +363,8 @@ pub(super) fn compile_linked_traced(
             },
         ));
     }
+    #[cfg(any(feature = "native-linked-diamond", feature = "native-declared-slots"))]
+    anyhow::ensure!(linked_classes.is_empty(), "普通类图中存在未发射的源码");
     trace.mark("begin", "link", "-");
     let emitted_entry = if automatic {
         mapping[entry_index].context("入口不能延期")? as usize

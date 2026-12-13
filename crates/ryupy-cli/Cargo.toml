@@ -7,6 +7,10 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
+# 仅为非空字面量元组的普通本地类链签发独立槽权限。
+native-declared-slots = ["ryupy-driver/native-declared-slots"]
+# 四个源码模块的普通菱形；不拓宽默认构造路径。
+native-linked-diamond = ["ryupy-driver/native-linked-diamond"]
 # 显式实验的 Mapping / Set 视图构造，不改变默认 AOT 准入。
 native-abc-views = ["ryupy-driver/native-abc-views"]
 # ADR-0208 C3 显式原生协程候选；默认关闭。

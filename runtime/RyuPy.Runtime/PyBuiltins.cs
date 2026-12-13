@@ -35,8 +35,8 @@ public static partial class PyOps
         "ord" => WithKeywords(name, args, kwNames, () => UnicodeOrd(Single(name, args))),
         "chr" => WithKeywords(name, args, kwNames, () => UnicodeChr(Single(name, args))),
         "oct" or "hex" => PyPrefixedIntegerBuiltin.Invoke(name, args, kwNames),
-        "list" => BuiltinSequenceConstruct(args, kwNames, static items => new PyList(items)),
-        "tuple" => BuiltinSequenceConstruct(args, kwNames, static items => new PyTuple(items)),
+        "list" => BuiltinListOrTuple(args, kwNames, tuple: false),
+        "tuple" => BuiltinListOrTuple(args, kwNames, tuple: true),
         "set" => BuiltinSequenceConstruct(args, kwNames, static items => new PySet(items)),
         "frozenset" => BuiltinSequenceConstruct(
             args,
@@ -158,6 +158,35 @@ public static partial class PyOps
         return Len(args[0]);
     }
 
+    // CPython 的 list/tuple/sorted 先取一次迭代器，再向原源对象求长度提示。
+    // 只复用普通用户对象的消费协议；不能把它下沉到 ToSequence（set、max 等没有该副作用）。
+    private static bool NeedsSourceHint(object? source) =>
+        source is PyInstanceIterator
+        || source is PyInstance { ForeignInstance: null } instance && instance.GetType() == typeof(PyInstance);
+
+    private static PyList MaterializeWithSourceHint(object source)
+    {
+        var result = new PyList();
+        // 复用既有 iter / len / length_hint / next 的异常边界；合法提示仅预留至多 4096 槽。
+        ExtendList(result, source);
+        return result;
+    }
+
+    private static object BuiltinListOrTuple(object?[] args, string[] names, bool tuple)
+    {
+        string name = tuple ? "tuple" : "list";
+        RejectUnknownKeywords(name, names);
+        if (args.Length > 1)
+            throw new PyTypeError($"{name} expected at most 1 argument, got {args.Length}");
+        if (args.Length == 1 && NeedsSourceHint(args[0]))
+        {
+            PyList result = MaterializeWithSourceHint(args[0]!);
+            return tuple ? new PyTuple([.. result.Items]) : result;
+        }
+        object?[] items = args.Length == 0 ? [] : ToSequence(args[0]);
+        return tuple ? new PyTuple(items) : new PyList(items);
+    }
+
     private static object BuiltinSequenceConstruct(
         object?[] args,
         string[] names,
@@ -189,8 +218,10 @@ public static partial class PyOps
     )
     {
         RejectUnknownKeywords("sorted", names, "key", "reverse");
-        object?[] items = ToSequence(Single("sorted", args));
-        var list = new List<object?>(items);
+        object? source = Single("sorted", args);
+        var list = NeedsSourceHint(source)
+            ? MaterializeWithSourceHint(source!).Items
+            : new List<object?>(ToSequence(source));
         object? key = KeywordValue(names, values, "key");
         bool reverse = KeywordBool(names, values, "reverse");
         PySort.SortBy(

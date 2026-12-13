@@ -36,7 +36,7 @@ internal static class PyTypeCall
             if (bases.Items[0] is not PyClass { IsCompletedOrdinaryLexicalBase: true,
                 HasMultipleInheritance: false, HasForeignHierarchy: false, IsLexicalFactoryFamily: false } cls)
                 throw Unsupported();
-            PyLexicalClassFactory.ValidateFamily(cls);
+            PyLexicalClassFactory.ValidateFamily(cls, allowSetter: false);
             foreach (PyClass ancestor in cls.MroClasses())
                 if (ancestor.Attributes.ContainsKey("__new__") || ancestor.Attributes.ContainsKey("__init__")
                     || ancestor.Attributes.ContainsKey("__getattr__") || ancestor.Attributes.ContainsKey("__dict__"))

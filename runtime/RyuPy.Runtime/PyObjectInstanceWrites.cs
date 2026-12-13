@@ -46,7 +46,7 @@ public static partial class PyObject
         if (instance.Class.HasSlotLayout)
         {
             if (instance.Class.TryLookup(name, out _, out object? fixedRaw) && fixedRaw is PyInstanceSlotDescriptor fixedSlot) fixedSlot.Write(instance, value);
-            else instance.WriteSlotDictionaryField(name, value);
+            else if (!PySetterDescriptor.TryWrite(instance, fixedRaw, value)) instance.WriteSlotDictionaryField(name, value);
             return;
         }
         int slot = instance.Class.GetOrAddInstanceSlot(name);

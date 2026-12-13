@@ -80,6 +80,9 @@ internal static class PyAttributeDeletion
             : raw is PyBaseException descriptorException ? descriptorException.PythonClass : null;
         // 已知非数据native包装允许删自身遮蔽槽；tuple字段等真实数据descriptor不能误放行。
         if (raw is PyInstanceSlotDescriptor slot && owner.AllowsSlotDescriptor(name, slot)) return;
+        // 有 __set__ 即占据删除槽；缺失 __delete__ 不能退回删除同名字典项。
+        if (value is PyInstance && owner.IsLexicalFactoryFamily && owner.HasSlotLayout && PySetterDescriptor.Supports(raw))
+            throw Error(new PyAttributeError("__delete__"));
         if (raw is IPyNativeDataDescriptor || descriptorClass is not null
             && (descriptorClass.TryLookup("__delete__", out _, out _)
                 || descriptorClass.TryLookup("__set__", out _, out _)))

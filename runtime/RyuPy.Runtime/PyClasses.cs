@@ -150,7 +150,7 @@ public sealed partial class PyClass
         if (HasMultipleInheritance && name is "__bases__" or "__mro__")
             throw new PyNotImplementedError("MI structural mutation is not supported");
         PyAbc.GuardAbstractMutation(this, name);
-        GuardSlotClassMutation(name);
+        GuardSlotClassMutation(name, value);
         PyNamedTupleLayout.GuardMutation(this);
         PyEnum.GuardClassMutation(this, name);
         GuardConstructionSet(name, value);

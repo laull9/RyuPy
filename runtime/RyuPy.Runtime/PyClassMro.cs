@@ -35,7 +35,7 @@ public sealed partial class PyClass
                             throw new PyNotImplementedError($"base foreign-derived class '{parent.Name}' is not finalized");
                         continue;
                     }
-                    PyLexicalClassFactory.ValidateFamily(parent);
+                    PyLexicalClassFactory.ValidateFamily(parent, allowSetter: false);
                     parent.ValidateMiStructuralMetadata();
                     continue;
                 }

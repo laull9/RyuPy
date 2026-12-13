@@ -47,9 +47,9 @@ public sealed partial class PyClass
     internal bool OwnsNativeDescriptor(PyInstanceSlotDescriptor descriptor) =>
         _nativeSlotDescriptors.TryGetValue(descriptor.Name, out var known) && ReferenceEquals(known, descriptor);
 
-    private void FinalizeSlotLayout()
+    private bool FinalizeSlotLayout()
     {
-        if (_slotLayoutReady || !HasOrdinaryLexicalLayout) return;
+        if (_slotLayoutReady || !HasOrdinaryLexicalLayout) return false;
         bool own = Attributes.TryGetValue("__slots__", out object? declaration);
         if (own && !AllowsSlotsNamespace(declaration)) throw new PyNotImplementedError("nonempty user __slots__ is not supported");
         bool inherited = false, dictionary = false;
@@ -74,14 +74,16 @@ public sealed partial class PyClass
             }
         }
         // 仅此类及派生链复用既有真实字典布局，避免数组槽和 __dict__ 分裂；只命名最终自有项。
-        bool cached = false;
+        bool cached = false, setter = false;
         foreach (var pair in Attributes)
         {
+            if (PySetterDescriptor.Supports(pair.Value)) setter = true;
             if (pair.Value is not PyCachedProperty descriptor) continue;
             descriptor.SetName(pair.Key);
             cached = true;
         }
-        HasSlotLayout = own || inherited || cached || MaterializeTypeDictionary;
+        // 只写描述符的回调可以直接修改实例字典；空 slots 本身不因此获得字典。
+        HasSlotLayout = own || inherited || cached || setter || MaterializeTypeDictionary;
         if (HasSlotLayout)
         {
             if (Attributes.ContainsKey("__dict__")) throw new PyNotImplementedError("slot class __dict__ override is not supported");
@@ -95,10 +97,14 @@ public sealed partial class PyClass
             foreach (string name in _fixedSlotOwners.Keys) GetOrAddInstanceSlot(name);
         }
         _slotLayoutReady = true;
+        return setter;
     }
 
-    private void GuardSlotClassMutation(string name)
+    private void GuardSlotClassMutation(string name, object? replacement = null)
     {
+        // 已经创建的数组实例和未参与词法能力守卫的旧布局不接受后置 setter，防止赋值静默绕过回调。
+        if (_slotLayoutReady && (!HasSlotLayout || !IsLexicalFactoryFamily) && PySetterDescriptor.Supports(replacement))
+            throw new PyNotImplementedError("late setter descriptor requires a guarded instance layout");
         // 不支持的后置钩子绝不能变成表面改绑成功、实例仍走旧协议的静默错误。
         if (MaterializeTypeDictionary && UnsupportedDataclassHook(name))
             throw new PyNotImplementedError("dynamic type protocol mutation is not supported");

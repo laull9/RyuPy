@@ -142,7 +142,7 @@ public static class PyLexicalClassFactory
                             if (!PyForeignClassBridge.IsType(f)) throw Unsupported("non-ordinary base or metaclass protocol");
                             continue;
                         }
-                        if (value is PyClass c) { ValidateAncestors(c); continue; }
+                        if (value is PyClass c) { ValidateAncestors(c, allowSetter: false); continue; }
                         throw Unsupported("non-ordinary base");
                     }
                     else if (dict) PyClass.ValidateDictC3Base(value);
@@ -289,14 +289,14 @@ public static class PyLexicalClassFactory
         catch (PyBaseException error) { throw (PyBaseException)PyErrors.PrepareRaise(error); }
     }
 
-    internal static void ValidateFamily(PyClass cls)
+    internal static void ValidateFamily(PyClass cls, bool allowSetter = true)
     {
         try
         {
             if (cls.HasDictC3Layout) { cls.RequireDictReady(); cls.ValidateDictC3Family(); return; }
             // 只能消费这个已装饰的叶；用作基类仍必须走未放宽的 ValidateAncestors。
             if (cls.IsSealedLocalDataclass) { ValidateNamespace(cls.Attributes, cls); return; }
-            ValidateAncestors(cls);
+            ValidateAncestors(cls, allowSetter: allowSetter);
             if (cls.HasMultipleInheritance) cls.ValidateMiStructuralMetadata();
         }
         catch (PyBaseException error) { throw (PyBaseException)PyErrors.PrepareRaise(error); }
@@ -313,7 +313,7 @@ public static class PyLexicalClassFactory
         catch (PyBaseException error) { throw (PyBaseException)PyErrors.PrepareRaise(error); }
     }
 
-    private static void ValidateAncestors(PyClass? parent, bool frozenSlotMetadata = false)
+    private static void ValidateAncestors(PyClass? parent, bool frozenSlotMetadata = false, bool allowSetter = true)
     {
         var seen = new HashSet<PyClass>(ReferenceEqualityComparer.Instance);
         if (parent is null) return;
@@ -321,11 +321,11 @@ public static class PyLexicalClassFactory
         {
             if (!seen.Add(current) || !current.IsCompletedOrdinaryLexicalBase)
                 throw Unsupported("unfinished or special-layout ancestor");
-            ValidateNamespace(current.Attributes, current, frozenSlotMetadata);
+            ValidateNamespace(current.Attributes, current, frozenSlotMetadata, allowSetter: allowSetter);
         }
     }
 
-    private static void ValidateNamespace(Dictionary<string, object?> attributes, PyClass? cls = null, bool frozenSlotMetadata = false, bool allowCached = true)
+    private static void ValidateNamespace(Dictionary<string, object?> attributes, PyClass? cls = null, bool frozenSlotMetadata = false, bool allowCached = true, bool allowSetter = true)
     {
         foreach (var pair in attributes)
         {
@@ -339,6 +339,11 @@ public static class PyLexicalClassFactory
                 throw Unsupported($"class protocol {pair.Key}");
             if (pair.Value is PyProperty or PyStaticMethod or PyClassMethod) continue;
             if (allowCached && !frozenSlotMetadata && pair.Value is PyCachedProperty) continue;
+            // 只有普通声明或已冻结为真实字典/固定槽的类族能执行 setter。不得让旧数组实例后置切换布局。
+            if (allowSetter && allowCached && !frozenSlotMetadata
+                && (cls is null || cls.HasOrdinaryLexicalLayout && !cls.HasForeignHierarchy
+                    && (!cls.IsCompletedOrdinaryLexicalBase || cls.HasSlotLayout))
+                && PySetterDescriptor.Supports(pair.Value)) continue;
             if (pair.Value is IPyNativeDescriptor || HasDescriptorProtocol(pair.Value))
                 throw Unsupported("custom descriptor");
         }

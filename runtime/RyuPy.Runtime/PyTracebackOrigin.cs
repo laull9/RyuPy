@@ -17,6 +17,8 @@ internal sealed class ModuleExecutionSource
     internal System.Collections.Generic.Dictionary<string, PyClass>? NativeSiblingBases;
     // 仅限本次已提交的视图族，兄弟菱形和序列权限均不互通。
     internal System.Collections.Generic.Dictionary<string, PyClass>? NativeViewBases;
+    // 本地普通声明槽：不能与专用 ABC、动态类或跨模块类的权限混用。
+    internal System.Collections.Generic.Dictionary<string, PyClass>? NativeSlotBases;
     // 旧ABI的原值语义保持，不将字符串重新解释为代码或注册名。
     internal ModuleExecutionSource(object? module) => Module = EntryModule = module ?? PyNone.Instance;
     internal ModuleExecutionSource(object module, CompiledCodeSource source, object? globals, object entry)

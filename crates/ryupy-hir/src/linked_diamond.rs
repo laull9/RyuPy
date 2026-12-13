@@ -1,0 +1,154 @@
+//! 跨模块普通菱形：仅模块直属普通声明和在此前唯一绑定的 from 导入。
+//! 输出只描述静态出处，不能凭模块名或类名在运行时签发权限。
+use crate::hir::Name;
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryupy_syntax::ast;
+
+pub fn linked_ordinary_candidates(
+    package: &str,
+    body: &[ast::Stmt],
+) -> Vec<(String, Vec<(String, String)>)> {
+    if has_open_bindings(body) {
+        return vec![];
+    }
+    let excluded = unstable_bindings(package, body);
+    let mut aliases = FxHashMap::default();
+    let mut result = Vec::new();
+    for stmt in body {
+        if matches!(stmt, ast::Stmt::ImportFrom(_)) {
+            for request in crate::imports::collect_imports(std::slice::from_ref(stmt), package) {
+                if let Some(original) = request.name
+                    && !excluded.contains(&Name::from(request.bind.as_str()))
+                {
+                    aliases.insert(request.bind, (request.module, original));
+                }
+            }
+            continue;
+        }
+        let ast::Stmt::ClassDef(c) = stmt else {
+            continue;
+        };
+        if excluded.contains(&Name::from(c.name.as_str()))
+            || !c.decorator_list.is_empty()
+            || c.type_params.is_some()
+            || c.arguments
+                .as_ref()
+                .is_some_and(|a| !a.keywords.is_empty() || a.args.len() > 2)
+        {
+            continue;
+        }
+        let args = c.arguments.as_ref().map_or(&[][..], |a| a.args.as_ref());
+        let Some(parents) = args
+            .iter()
+            .map(|base| {
+                let ast::Expr::Name(id) = base else {
+                    return None;
+                };
+                aliases.get(id.id.as_str()).cloned()
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        result.push((c.name.to_string(), parents));
+    }
+    result
+}
+
+fn unstable_bindings(package: &str, body: &[ast::Stmt]) -> FxHashSet<Name> {
+    let (mut excluded, _) = crate::exception_imports::binding_writes(body);
+    let mut declared = FxHashSet::default();
+    for stmt in crate::module_definitions::definitions(body) {
+        let name = match stmt {
+            ast::Stmt::ClassDef(c) => c.name.as_str(),
+            ast::Stmt::FunctionDef(f) => f.name.as_str(),
+            _ => continue,
+        };
+        if !declared.insert(name) {
+            excluded.insert(Name::from(name));
+        }
+    }
+    let mut imports = FxHashSet::default();
+    for request in crate::imports::collect_imports(body, package) {
+        if declared.contains(request.bind.as_str()) || !imports.insert(request.bind.clone()) {
+            excluded.insert(Name::from(request.bind.as_str()));
+        }
+    }
+    excluded
+}
+
+// 模块星号导入不出现在 collect_imports 的命名请求中；别名证明不能忽略此写入路径。
+fn has_open_bindings(body: &[ast::Stmt]) -> bool {
+    use ryupy_syntax::ast::visitor::{Visitor, walk_stmt};
+    struct Open(bool);
+    impl<'a> Visitor<'a> for Open {
+        fn visit_stmt(&mut self, stmt: &'a ast::Stmt) {
+            match stmt {
+                ast::Stmt::ImportFrom(i) if i.names.iter().any(|n| n.name.as_str() == "*") => {
+                    self.0 = true
+                }
+                ast::Stmt::FunctionDef(_) | ast::Stmt::ClassDef(_) => {}
+                _ => walk_stmt(self, stmt),
+            }
+        }
+    }
+    let mut open = Open(false);
+    for stmt in body {
+        open.visit_stmt(stmt);
+    }
+    open.0
+}
+
+// 与跨模块菱形共用稳定性证明，权限分开；仅限声明非空字面量元组的普通根和直接本地子链。
+// 不改变无槽后代、空槽、描述符、专用布局、动态 type 与装饰型类的旧 lowering。
+pub fn declared_slot_candidates(
+    package: &str,
+    body: &[ast::Stmt],
+) -> Vec<(String, Option<String>)> {
+    if has_open_bindings(body) {
+        return Vec::new();
+    }
+    let excluded = unstable_bindings(package, body);
+    let mut accepted = FxHashSet::default();
+    let mut result = Vec::new();
+    for stmt in body {
+        let ast::Stmt::ClassDef(c) = stmt else {
+            continue;
+        };
+        if excluded.contains(&Name::from(c.name.as_str()))
+            || !c.decorator_list.is_empty()
+            || c.type_params.is_some()
+            || c.arguments.as_ref().is_some_and(|a| !a.keywords.is_empty())
+        {
+            continue;
+        }
+        let parent = match c.arguments.as_ref().map_or(&[][..], |a| a.args.as_ref()) {
+            [] => None,
+            [ast::Expr::Name(id)] if accepted.contains(id.id.as_str()) => Some(id.id.to_string()),
+            _ => continue,
+        };
+        let mut slots = false;
+        if !c.body.iter().all(|s| match s {
+            ast::Stmt::Expr(expr) => matches!(&*expr.value, ast::Expr::StringLiteral(_)),
+            ast::Stmt::Pass(_) => true,
+            ast::Stmt::Assign(a) if !slots
+                && matches!(a.targets.as_slice(), [ast::Expr::Name(n)] if n.id.as_str()=="__slots__")
+                && matches!(&*a.value, ast::Expr::Tuple(t) if !t.elts.is_empty()
+                    && t.elts.iter().all(|e|matches!(e, ast::Expr::StringLiteral(_)))) => {
+                slots = true;
+                true
+            },
+            ast::Stmt::FunctionDef(f) => f.decorator_list.is_empty()
+                && f.type_params.is_none() && !f.is_async
+                && !matches!(f.name.as_str(), "__slots__" | "__new__" | "__init_subclass__"
+                | "__class_getitem__" | "__mro_entries__" | "__prepare__" | "__set_name__"
+                | "__getattribute__" | "__setattr__" | "__delattr__"),
+            _ => false,
+        }) || !slots {
+            continue;
+        }
+        accepted.insert(c.name.as_str());
+        result.push((c.name.to_string(), parent));
+    }
+    result
+}

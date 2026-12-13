@@ -101,6 +101,8 @@ mod sequence_target;
 
 mod abc_bases;
 mod ordinary_mi;
+mod linked_diamond;
+pub use linked_diamond::{linked_ordinary_candidates, declared_slot_candidates};
 mod sibling_diamond;
 pub use ordinary_mi::{aot_abc_candidates, native_view_candidates};
 pub use sibling_diamond::aot_sibling_candidates;
