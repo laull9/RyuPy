@@ -39,13 +39,59 @@ public partial class PyTraceStateArtifactTests
         }
     }
 
-    private record OrderedCall(int Receiver, int Operand, int Method, int Delegate, int Literal);
+    private record OrderedCall(int Receiver, int Operand, int Method, int Delegate, int Literal, EntryOffsets Entry);
     private static void Need(bool ok, string reason)
     {
         if (!ok) throw new InvalidDataException(reason);
     }
 
-    private static List<OrderedCall> AuditOrdered(byte[] image, string scenario)
+    private record EntryOffsets(int ParameterKind, int FrameworkToken);
+
+    // types.rs 的 Dynamic 形参是 class [System.Runtime]System.Object；
+    // 与外部 helper 的 object（0x1c）不同。按生成类真实 extends 锁同一个 TypeRef。
+    private static EntryOffsets AuditEntry(PEReader pe, byte[] image, MetadataReader r,
+        MethodDefinitionHandle handle, Signatures names, TextWriter? evidence)
+    {
+        var method = r.GetMethodDefinition(handle);
+        var owner = method.GetDeclaringType();
+        var parent = r.GetTypeDefinition(owner);
+        byte[] signature = r.GetBlobBytes(method.Signature);
+        string description = $"0x{MetadataTokens.GetToken(handle):X8} {Resolve(r, handle, names)} " +
+            $"attributes={method.Attributes} sig={Convert.ToHexString(signature)}";
+        evidence?.WriteLine(description);
+        Need((method.Attributes & MethodAttributes.Static) != 0 && method.GetGenericParameters().Count == 0
+            && Resolve(r, owner, names) == "RyuPy.Generated.Module"
+            && parent.BaseType.Kind == HandleKind.TypeReference, $"模块委托定义: {description}");
+        var objectHandle = (TypeReferenceHandle)parent.BaseType;
+        var objectRef = r.GetTypeReference(objectHandle);
+        Need(r.GetString(objectRef.Namespace) == "System" && r.GetString(objectRef.Name) == "Object"
+            && objectRef.ResolutionScope.Kind == HandleKind.AssemblyReference, "模块基类必须直连 System.Object");
+        var framework = r.GetAssemblyReference((AssemblyReferenceHandle)objectRef.ResolutionScope);
+        byte[] token = r.GetBlobBytes(framework.PublicKeyOrToken);
+        string identity = $"{r.GetString(framework.Name)} {framework.Version} {Convert.ToHexString(token)}";
+        evidence?.WriteLine($"  extends=0x{MetadataTokens.GetToken(objectHandle):X8} System.Object scope={identity}");
+        Need(r.GetString(framework.Name) == "System.Runtime" && framework.Version == new Version(10, 0, 0, 0)
+            && framework.Flags == 0 && r.GetString(framework.Culture).Length == 0
+            && token.SequenceEqual(new byte[] { 0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a }),
+            $"框架身份: {identity}");
+
+        var expected = new BlobBuilder();
+        expected.WriteBytes(new byte[] { 0, 1, 1, 0x12 }); // static, 1, void, class
+        expected.WriteCompressedInteger((MetadataTokens.GetRowNumber(objectHandle) << 2) | 1);
+        Need(signature.SequenceEqual(expected.ToArray()), $"模块委托参数: {description}");
+
+        int Data(BlobHandle blob, byte[] value)
+        {
+            int start = pe.PEHeaders.MetadataStartOffset + r.GetHeapMetadataOffset(HeapIndex.Blob)
+                + MetadataTokens.GetHeapOffset(blob);
+            Need(value.Length < 128 && image[start] == value.Length
+                && image.AsSpan(start + 1, value.Length).SequenceEqual(value), "短 Blob 定位");
+            return start + 1;
+        }
+        return new EntryOffsets(Data(method.Signature, signature) + 3, Data(framework.PublicKeyOrToken, token));
+    }
+
+    private static List<OrderedCall> AuditOrdered(byte[] image, string scenario, TextWriter? evidence = null)
     {
         using var stream = new MemoryStream(image, writable: false);
         using var pe = new PEReader(stream);
@@ -70,9 +116,10 @@ public partial class PyTraceStateArtifactTests
             Need(r.GetString(assembly.Name) == "RyuPy.Runtime" && assembly.Version == new Version(1, 0, 0, 0)
                 && r.GetBlobBytes(assembly.PublicKeyOrToken).Length == 0 && r.GetString(assembly.Culture).Length == 0, "外部程序集不匹配");
             target = MetadataTokens.GetToken(refs[0]);
+            evidence?.WriteLine($"helper=0x{target:X8} {Resolve(r, refs[0], names)} sig={Convert.ToHexString(r.GetBlobBytes(member.Signature))}");
         }
 
-        var registered = new Dictionary<int, (string Module, int Position)>();
+        var registered = new Dictionary<int, (string Module, int Position, EntryOffsets Entry)>();
         var observed = new List<(int Owner, int Receiver, int Operand, int Method, int Literal, string Member)>();
         foreach (var handle in r.MethodDefinitions)
         {
@@ -107,17 +154,20 @@ public partial class PyTraceStateArtifactTests
                         "受测位置不是已删除的真实源码");
                     int pos = ops[i - 2].Offset + 2;
                     int token = BitConverter.ToInt32(il, pos);
-                    Need((token >> 24) == 6 && registered.TryAdd(token, (Literal(i - 9), code + pos)), "注册方法复用");
+                    string module = Literal(i - 9);
+                    evidence?.WriteLine($"register {module} -> 0x{token:X8}");
+                    Need((token >> 24) == 6 && (token & 0xffffff) is > 0
+                        && (token & 0xffffff) <= r.MethodDefinitions.Count, "注册方法必须是有效 MethodDef");
+                    var entry = AuditEntry(pe, image, r, (MethodDefinitionHandle)MetadataTokens.EntityHandle(token), names, evidence);
+                    Need(registered.TryAdd(token, (module, code + pos, entry)), "注册方法复用");
                 }
                 Need(!resolved.Contains("::ImportStar[", StringComparison.Ordinal), "意外的 Legacy 调用");
                 if (!resolved.Contains("::" + OrderedName, StringComparison.Ordinal)) continue;
                 Need(!control && resolved == OrderedTarget && op.Op == "call" && i >= 2
                     && BitConverter.ToInt32(il, op.Offset + 1) == target, "非直接真实调用");
                 Need(ops[i - 2].Op == "ldarg.0" && ops[i - 1].Op == "ldstr", "实参不是规范接收者或成员");
-                Need((method.Attributes & MethodAttributes.Static) != 0
-                    && r.GetBlobBytes(method.Signature).SequenceEqual(new byte[] { 0, 1, 1, 0x1c })
-                    && Resolve(r, method.GetDeclaringType(), names) == "RyuPy.Generated.Module",
-                    "调用方法必须是模块初始化委托");
+                // 扫描完整程序集后按实际注册的 MethodDef token 关联；绝不凭方法名称推断。
+                evidence?.WriteLine($"call 0x{MetadataTokens.GetToken(handle):X8} IL_{op.Offset:X4} arg0 {Literal(i - 1)}");
                 Need(!ops.Any(o => o.Op.StartsWith("starg", StringComparison.Ordinal)
                     || o.Op.StartsWith("ldarga", StringComparison.Ordinal)
                     || o.Op == "switch"
@@ -138,29 +188,36 @@ public partial class PyTraceStateArtifactTests
         Need(observed.All(o => registered.ContainsKey(o.Owner)) && observed
             .Select(o => registered[o.Owner].Module + ":" + o.Member).SequenceEqual(want), "实际调用者、成员或次序");
         return observed.Select(o => new OrderedCall(o.Receiver, o.Operand, o.Method,
-            registered[o.Owner].Position, o.Literal)).ToList();
+            registered[o.Owner].Position, o.Literal, registered[o.Owner].Entry)).ToList();
     }
 
     [Fact]
     public void OrderedGeneratedImagesAndMutations()
     {
         var root = Environment.GetEnvironmentVariable("ORDERED_PE_OUTPUT") ?? throw new InvalidOperationException("缺少试验 PE");
+        string folder = Path.Combine(Path.GetDirectoryName(root)!, "ordered-evidence");
+        using var evidence = new StreamWriter(Path.Combine(folder, "metadata.log")) { AutoFlush = true };
         foreach (string scenario in new[] { "ordinary", "positive", "repeat", "absent", "hook" })
         {
             byte[] image = File.ReadAllBytes(Path.Combine(root, scenario + ".dll"));
-            var edges = AuditOrdered(image, scenario);
+            evidence.WriteLine($"{scenario} sha256={Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image))}");
+            var edges = AuditOrdered(image, scenario, evidence);
             if (scenario != "positive") continue;
-            void Reject(int offset, byte[] bytes)
+            void Reject(int offset, byte[] bytes, string expected)
             {
                 var copy = (byte[])image.Clone();
                 bytes.CopyTo(copy, offset);
                 Assert.False(copy.SequenceEqual(image));
-                Assert.Throws<InvalidDataException>(() => AuditOrdered(copy, scenario));
+                var error = Assert.Throws<InvalidDataException>(() => AuditOrdered(copy, scenario));
+                Assert.StartsWith(expected, error.Message, StringComparison.Ordinal);
+                evidence.WriteLine($"reject 0x{offset:X} {error.Message}");
             }
-            Reject(edges[0].Receiver, [0x14]); // ldnull 替换 ldarg.0
-            Reject(edges[0].Operand, BitConverter.GetBytes(edges[1].Literal));
-            Reject(edges[1].Method - 1, [0x6f]); // callvirt 不允许
-            Reject(edges[0].Delegate, image.AsSpan(edges[1].Delegate, 4).ToArray());
+            Reject(edges[0].Receiver, [0x14], "实参不是规范接收者或成员"); // ldnull 替换 ldarg.0
+            Reject(edges[0].Operand, BitConverter.GetBytes(edges[1].Literal), "实际调用者、成员或次序");
+            Reject(edges[1].Method - 1, [0x6f], "非直接真实调用"); // callvirt 不允许
+            Reject(edges[0].Delegate, image.AsSpan(edges[1].Delegate, 4).ToArray(), "注册方法复用");
+            Reject(edges[0].Entry.ParameterKind, [0x11], "模块委托参数"); // 同名 TypeRef 的 valuetype
+            Reject(edges[0].Entry.FrameworkToken, [0xb1], "框架身份"); // 同名错误公钥
             AuditOrdered(image, scenario);
         }
     }

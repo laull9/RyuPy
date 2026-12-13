@@ -64,7 +64,7 @@ HASHES = {
         '25afb9d49842b2082240a6b01c8bdfcd5ed20c001ac32511a365c9362e8debcc'),
     'runtime/RyuPy.Runtime.Tests/PyOrderedPeTests.cs': (
         None,
-        '9aedf5bd9772eff77e63635e580b45c57d2dafb26d80455baca9832111c97b42'),
+        '3f6172e645c4336db66dc2344d66a719fd8e8b82ff1aad54e8fbb92279c0d782'),
 }
 
 

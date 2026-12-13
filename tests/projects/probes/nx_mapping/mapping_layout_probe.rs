@@ -34,7 +34,7 @@ fn check_slots(before: &[Statement], value: &Operand, expected: &[&str]) -> bool
             Some(Operand::Const(Constant::Str(s))) if s.as_str() == *name))
 }
 
-fn witness(module: &ModuleDef, body: &[Statement]) -> bool {
+fn witness(linked: &ryupy_mir::LinkedProgram, module: &ModuleDef, body: &[Statement]) -> bool {
     let export = |name: &str| -> Option<GlobalId> {
         let mut values = module.exports.iter().filter(|item| item.name == name);
         let first = values.next()?;
@@ -59,9 +59,12 @@ fn witness(module: &ModuleDef, body: &[Statement]) -> bool {
             source_value(&body[..i], base) != Some(&Operand::Global(basis)) { return false; }
         let mut state = 0;
         let mut declared = false;
+        // build_class：先延迟发布原类到私有静态槽，再写模块变量。
+        // module_bindings::exports 优先后者；后续子类只能从该公开槽读取。
+        let mut guard = None;
         for (j, later) in body.iter().enumerate().skip(i + 1) {
             match later {
-                Statement::Assign {dest: next, ..} if next == dest && state < 3 => return false,
+                Statement::Assign {dest: next, ..} if next == dest && state < 4 => return false,
                 Statement::Eval(Rvalue::Call { callee: Callee::Runtime(op), args })
                     if args.first() == Some(&Operand::Local(*dest)) => {
                     match op {
@@ -74,19 +77,38 @@ fn witness(module: &ModuleDef, body: &[Statement]) -> bool {
                             }
                         }
                         RuntimeFn::FinalizeOrdinaryClass if state == 0 && args.len() == 1 => state = 1,
-                        RuntimeFn::InstanceClassCellGuard if state == 1 && args.len() == 1 => state = 2,
+                        RuntimeFn::InstanceClassCellGuard if state == 1 && args.len() == 1 => {
+                            guard = Some(j);
+                            state = 2;
+                        }
                         _ => return false,
                     }
                 }
                 Statement::SetGlobal { dest: g, value } if *g == global || value == &Operand::Local(*dest) => {
-                    if state != 2 || *g != global || value != &Operand::Local(*dest) { return false; }
-                    state = 3;
-                    last = j + 1;
+                    if value != &Operand::Local(*dest) { return false; }
+                    match state {
+                        2 if guard == Some(j - 1) => {
+                            let Some((_, slot)) = linked.globals.iter().find(|(id, _)| id == g) else { return false };
+                            if !matches!(slot.storage, ryupy_mir::GlobalStorage::LegacyStatic)
+                                || slot.ty != ryupy_mir::MirType::Dynamic
+                                || linked.modules.iter().any(|(_, m)| m.exports.iter().any(|e| e.value == *g))
+                            { return false; }
+                            if body.iter().filter(|s| matches!(
+                                s, Statement::SetGlobal { dest: other, .. } if other == g
+                            )).count() != 1 { return false; }
+                            state = 3;
+                        }
+                        3 if guard == Some(j - 2) && *g == global => {
+                            state = 4;
+                            last = j + 1;
+                        }
+                        _ => return false,
+                    }
                 }
                 _ => {}
             }
         }
-        if state != 3 || declared != slots.is_some() { return false; }
+        if state != 4 || declared != slots.is_some() { return false; }
         published.push(global);
     }
     published.len() == SITES.len()
@@ -116,15 +138,33 @@ fn frozen_mapping_shape_product_mir() {
         Statement::Assign { value: Rvalue::Call { callee: Callee::Runtime(RuntimeFn::PrepareOrdinaryMiClass), .. }, .. })));
     let (_, b) = candidates.next().unwrap();
     assert!(candidates.next().is_none());
-    assert!(witness(module, &b.stmts), "{:#?}", b.stmts);
+    assert!(witness(&linked, module, &b.stmts), "{:#?}", b.stmts);
     let mut wrong = b.stmts.clone();
     let first = wrong.iter().position(|s| matches!(s,Statement::Eval(Rvalue::Call {
         callee: Callee::Runtime(RuntimeFn::FinalizeOrdinaryClass), .. }))).unwrap();
     wrong.remove(first);
-    assert!(!witness(module, &wrong));
+    assert!(!witness(&linked, module, &wrong));
     let mut wrong = b.stmts.clone();
     wrong.insert(first, b.stmts[first].clone());
-    assert!(!witness(module, &wrong));
+    assert!(!witness(&linked, module, &wrong));
+    let mut wrong = b.stmts.clone();
+    // 不允许只写公开槽、漏写公开槽、颠倒、重用私有槽或误写另一个导出。
+    let private = first + 2;
+    let public = private + 1;
+    for index in [private, public] {
+        let mut missing = b.stmts.clone();
+        missing.remove(index);
+        assert!(!witness(&linked, module, &missing));
+    }
+    wrong.swap(private, public);
+    assert!(!witness(&linked, module, &wrong));
+    let mut wrong = b.stmts.clone();
+    wrong.insert(private, b.stmts[private].clone());
+    assert!(!witness(&linked, module, &wrong));
+    let mut wrong = b.stmts.clone();
+    let Statement::SetGlobal { dest, .. } = &mut wrong[private] else { panic!() };
+    *dest = module.exports.iter().find(|e| e.name == "Mapping").unwrap().value;
+    assert!(!witness(&linked, module, &wrong));
     let mut wrong = b.stmts.clone();
     let mut bases_seen = 0;
     for s in &mut wrong {
@@ -137,7 +177,7 @@ fn frozen_mapping_shape_product_mir() {
         }
     }
     assert_eq!(bases_seen, 11);
-    assert!(!witness(module, &wrong));
+    assert!(!witness(&linked, module, &wrong));
     ryupy_mir::source_provenance::require_linked(&linked).unwrap();
     ryupy_codegen_cil::emit_source_assembly(&linked, &ryupy_codegen_cil::EmitOptions {
         assembly_name: "MappingRealFile".into(), entry_source_path: None,
