@@ -35,6 +35,16 @@ test "$rc" -eq 1
 test ! -s "$e/legacy.out"
 grep -F '[E0100]' "$e/legacy.err"
 grep -F '生成器内零参 super' "$e/legacy.err"
+# 真实 JIT 入口没有类方法合同，显式按实例选择也不能让模块级协程静默通过。
+phase entry-rejection
+printf 'async def task():\n    pass\n' > "$tmp/unrelated.py"
+rc=0
+"$cli" --native "$tmp/unrelated.py" --mode jit --instance-module __main__ -o "$tmp/entry" \
+    > "$e/entry.out" 2> "$e/entry.err" || rc=$?
+test "$rc" -eq 1
+test ! -s "$e/entry.out"
+grep -F '[E0100]' "$e/entry.err"
+grep -F '异步函数' "$e/entry.err"
 phase build-jit
 "$cli" --native main.py --mode jit --instance-module subject -o "$tmp/jit" > "$e/jit.log" 2>&1
 "$tmp/jit/main" > "$e/jit.out" 2> "$e/jit.err"

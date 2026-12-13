@@ -159,11 +159,15 @@ impl Check {
 
 impl<'a> Visitor<'a> for Check {
     fn visit_stmt(&mut self, statement: &'a ast::Stmt) {
+        // 在进入 def 前检查直接词法父作用域。模块函数和方法内的嵌套
+        // 协程没有本候选证明的接收者合同，不能借同文件的类获得资格。
+        let coroutine_method = self.native_coroutines
+            && matches!(self.scope, crate::module_deletions::DeleteScope::Class);
         let previous_generator = self.generator;
         let previous_receiver = match statement {
             ast::Stmt::FunctionDef(def) => Some(std::mem::replace(
                 &mut self.async_receiver,
-                if self.native_coroutines && def.is_async {
+                if coroutine_method && def.is_async {
                     def.parameters
                         .posonlyargs
                         .iter()
@@ -197,7 +201,7 @@ impl<'a> Visitor<'a> for Check {
         match statement {
             ast::Stmt::FunctionDef(def)
                 if def.is_async
-                    && !self.native_coroutines
+                    && !coroutine_method
                     && (!self.provider_namespace || !cfg!(feature = "native-coroutines")) =>
             {
                 self.reject(statement.range(), "异步函数")

@@ -118,13 +118,7 @@ pub(crate) fn plan_validated(
                     && !session.fixed_binding_build
                     && validated.is_some_and(|v| v.selects(index)),
                 direct_globals: package_globals || (session.instance_direct_globals && ordinary),
-                ordinary_name_handlers: package_globals
-                    || ordinary
-                    || (cfg!(feature = "native-coroutines")
-                        && !aot
-                        && !session.fixed_binding_build
-                        && session.cpython_provider.is_none()
-                        && source.kind == SourceKind::Entry),
+                ordinary_name_handlers: package_globals || ordinary,
                 relative_from_import: package_globals || ordinary,
             },
             execution: ModuleExecutionKind::InstanceGlobals,

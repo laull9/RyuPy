@@ -146,3 +146,47 @@ fn lexical_super_resume_does_not_promote_legacy_closures_or_generator_methods() 
         assert_eq!(errors.is_empty(), allow, "{source}: {errors:?}");
     }
 }
+
+#[test]
+fn lexical_super_resume_never_promotes_sibling_or_nested_coroutines() {
+    for source in [
+        "class C:\n    async def m(self):\n        return super()\nasync def sibling(x):\n    await x\n",
+        "class C:\n    async def m(self):\n        async def nested(x):\n            await x\n        return super()\n",
+        "class C:\n    async def m(self):\n        return super()\nif False:\n    async def f():\n        pass\n",
+    ] {
+        let mut db = ryupy_base::SourceDb::default();
+        let file = db.add("scope.py", source);
+        let (parsed, errors) = ryupy_syntax::parse(file, source);
+        assert!(errors.is_empty(), "{errors:?}");
+        let (_, errors) = lower_module(
+            &parsed,
+            &ModuleInfo {
+                instance_globals: true,
+                instance_capabilities: ryupy_base::InstanceCapabilities {
+                    ordinary_name_handlers: true,
+                    relative_from_import: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            source,
+        );
+        let denied = errors
+            .iter()
+            .filter(|e| e.code == Some("E0100") && e.message.contains("异步函数"));
+        assert_eq!(
+            denied.count(),
+            if cfg!(feature = "native-coroutines") {
+                1
+            } else {
+                2
+            },
+            "{source}: {errors:?}"
+        );
+        assert!(
+            validate_instance_aot(&parsed)
+                .iter()
+                .any(|e| e.code == Some("E0100") && e.message.contains("异步函数"))
+        );
+    }
+}

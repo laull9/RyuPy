@@ -56,12 +56,15 @@ jobs:
             rustc -Vv
             dotnet --version
             sha256sum Cargo.lock tests/aot/coroutine_super/*
-            cargo test --locked -p ryupy-hir --lib lexical_super
-            cargo test --locked -p ryupy-hir -p ryupy-mir --lib --features native-coroutines lexical_super
+            cargo test --locked -p ryupy-hir -p ryupy-mir --lib
+            cargo test --locked -p ryupy-hir -p ryupy-mir --lib --features native-coroutines
+            cargo test --locked -p ryupy-driver --lib --features native-coroutines relative_instance_capability_keeps_deployment_roles
             cargo build --locked -p ryupy-cli --features native-coroutines
             sha256sum target/debug/ryupy
           } 2>&1 | tee "$e/build.log"
           grep -q 'lexical_super_resume_uses_factory_origin_and_live_receiver .* ok' "$e/build.log"
+          grep -q 'relative_instance_capability_keeps_deployment_roles .* ok' "$e/build.log"
+          grep -q 'lexical_super_resume_never_promotes_sibling_or_nested_coroutines .* ok' "$e/build.log"
       - name: CPython 3.12/3.13 vs CIL and moved directory/OneFile
         run: |
           set -euo pipefail

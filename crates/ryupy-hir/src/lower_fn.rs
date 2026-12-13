@@ -103,7 +103,11 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
         diagnostics.push(
             Diagnostic::error(
                 Span::new(file, functions[func_id].range),
-                "异步生成器尚未接入原生协程候选",
+                if global_scope.provider_namespace {
+                    "provider 异步函数含 yield：异步生成器尚未接入原生协程候选"
+                } else {
+                    "异步生成器尚未接入原生协程候选"
+                },
             )
             .with_code("E0100")
             .with_deferred_failure(ryupy_base::diagnostic::DeferredFailure::SupportBoundary),
