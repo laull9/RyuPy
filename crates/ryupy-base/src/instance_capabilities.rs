@@ -30,6 +30,13 @@ pub enum StableStarRole {
     OrderedLeaf(usize),
 }
 
+/// 用户选择的是来源序列与键；命名语句相对于同来源星号的位置只能由源码给出。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublicationSite {
+    BeforeIssuerStar,
+    AfterIssuerStar,
+}
+
 // 第一个发布协议只取一个私有非元数据键。名称本身永远不授予任何读取权限。
 pub fn ordered_private_member(key: &str) -> bool {
     key.starts_with('_')

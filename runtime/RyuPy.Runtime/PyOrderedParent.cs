@@ -7,7 +7,7 @@ public static partial class PyModuleInstances
 {
     // 代码身份由 BindOrderedStarPlan 的相同登记给出。生成后不持有用户值或实例。
     private sealed record PublishedEdge(PyCompiledModuleCode Owner, PyCompiledModuleCode Source,
-        PyCompiledModuleCode Reader, string Key);
+        PyCompiledModuleCode Reader, string Key, bool NamedFirst);
 
     private static ConditionalWeakTable<PyCompiledModuleCode, PublishedEdge>? publishedEdges;
     private static class Reads
@@ -15,6 +15,7 @@ public static partial class PyModuleInstances
         internal static readonly ConditionalWeakTable<PyCompiledModuleCode, OrderedCursor> Pending = new();
         internal static readonly ConditionalWeakTable<PyModuleExecutionContext, OrderedCursor> Active = new();
         internal static readonly ConditionalWeakTable<PyModuleInstanceState, PublishedEdge> Completed = new();
+        internal static readonly ConditionalWeakTable<PyDict, PublishedEdge> Issued = new();
     }
 
     private static bool PrivateMember(string key) =>
@@ -26,20 +27,34 @@ public static partial class PyModuleInstances
             or "__annotate__" or "__import__" or "__initializing__");
 
     /// <summary>已有序列的唯一命名发布；只允许已完成的倒数第二个来源。</summary>
-    public static void BindOrderedParentRead(string owner, string key)
+    public static void BindOrderedParentRead(string owner, string key) => BindPublication(owner, key, false);
+
+    /// <summary>只登记源码次序；不加载来源，不触发用户代码，不发布任何键。</summary>
+    public static void BindNamedBeforeStar(string owner, string key) => BindPublication(owner, key, true);
+
+    private static void BindPublication(string owner, string key, bool namedFirst)
     {
         var code = PyModules.StarCode(owner, owner, package: true);
         if (PyProvider.Current is not null || orderedPlans is null || !orderedPlans.TryGetValue(code, out var plan)
             || !PrivateMember(key) || PyModules.TryCached(owner, out _)
             || PyModules.HasOrderedChild(owner + "." + key))
             throw RefuseStar("unsupported publication or child discovery");
-        var edge = new PublishedEdge(code, plan[^2], plan[^1], key);
+        var edge = new PublishedEdge(code, plan[^2], plan[^1], key, namedFirst);
+        if (namedFirst && (PyModules.TryCached(edge.Source.Name, out _) || HasNamedCollision(edge)))
+            throw RefuseStar("unsupported named source or child discovery");
         publishedEdges ??= new();
         if (publishedEdges.TryGetValue(code, out _) || publishedEdges.TryGetValue(edge.Reader, out _))
             throw RefuseStar("duplicate parent read");
         publishedEdges.Add(code, edge);
         publishedEdges.Add(edge.Reader, edge);
     }
+
+    private static bool HasNamedCollision(PublishedEdge e) =>
+        PyModules.HasNamedCandidate(e.Owner.Name) || PyModules.HasNamedCandidate(e.Source.Name)
+        || PyModules.HasNamedCandidate(e.Reader.Name)
+        || PyModules.HasNamedCandidate(e.Owner.Name + "." + e.Key)
+        || PyModules.HasNamedCandidate(e.Source.Name + "." + e.Key)
+        || PyModules.HasOrderedChild(e.Source.Name + "." + e.Key);
 
     private static void CheckReadContext(PyModuleExecutionContext context, string owner)
     {
@@ -49,7 +64,7 @@ public static partial class PyModuleInstances
         ImportGuard(context);
     }
 
-    /// <summary>已完成的直接来源 → 父包。没有属性调用、预填槽或任意子导入。</summary>
+    /// <summary>在真实命名语句处加载或复查已完成来源，只发布这一个私有键。</summary>
     public static void PublishOrderedName(object context, string source, string key)
     {
         var execution = Context(context);
@@ -58,11 +73,29 @@ public static partial class PyModuleInstances
         try
         {
             if (c.Edge is not { } e || c.Loading || c.Failed || c.Published is not null
-                || c.Thread != Environment.CurrentManagedThreadId || c.Next != c.Sources.Length - 1
+                || c.Thread != Environment.CurrentManagedThreadId || c.Next != c.Sources.Length - (e.NamedFirst ? 2 : 1)
                 || key != e.Key || source != e.Source.Name || !ReferenceEquals(c.Owner, e.Owner))
                 throw RefuseStar("wrong publication site");
             var parent = StarGlobals(e.Owner, execution.State);
             CheckReadContext(execution, e.Owner.Name);
+            if (e.NamedFirst)
+            {
+                if (parent.TryGet(key, out _) || PyModules.HasOrderedChild(e.Owner.Name + "." + key)
+                    || HasNamedCollision(e))
+                    throw RefuseStar("unsupported named target");
+                bool warm = PyModules.TryCached(source, out _);
+                if (warm && (!Reads.Issued.TryGetValue(StarGlobals(e.Source, null), out var proof)
+                    || !ReferenceEquals(proof, e)))
+                    throw RefuseStar("unproven cached issuer");
+                c.Loading = true;
+                var loaded = LoadStarSource(context, e.Owner.Name, source, stableOverlap: true, ordered: c);
+                c.Loading = false;
+                CheckReadContext(execution, e.Owner.Name);
+                if (HasNamedCollision(e))
+                    throw RefuseStar("source child discovery not authorized");
+                if (!warm) Reads.Issued.Add(loaded.Source, e);
+                c.Issuer = new WeakReference<PyDict>(loaded.Source);
+            }
             var src = StarGlobals(e.Source, null);
             if (c.Issuer is null || !c.Issuer.TryGetTarget(out var issued) || !ReferenceEquals(issued, src)
                 || PyModules.HasOrderedChild(e.Owner.Name + "." + key)
@@ -77,11 +110,18 @@ public static partial class PyModuleInstances
     // 只在实读时取活值。代际凭据不延长被替换值的寿命，不以名称或字典结构版本推断相同。
     private static object PublishedValue(OrderedCursor c, PublishedEdge e)
     {
-        var parent = StarGlobals(e.Owner, c.Context.State);
-        var source = StarGlobals(e.Source, null);
         if (c.Failed || !c.Loading || c.Thread != Environment.CurrentManagedThreadId
             || c.Next != c.Sources.Length - 1 || !ReferenceEquals(c.Edge, e)
-            || !ActiveImports.Ordered.TryGetValue(c.Context, out var active) || !ReferenceEquals(c, active)
+            || !ActiveImports.Ordered.TryGetValue(c.Context, out var active) || !ReferenceEquals(c, active))
+            throw RefuseStar("wrong publication phase");
+        return VerifyPublication(c, e);
+    }
+
+    private static object VerifyPublication(OrderedCursor c, PublishedEdge e)
+    {
+        var parent = StarGlobals(e.Owner, c.Context.State);
+        var source = StarGlobals(e.Source, null);
+        if ((e.NamedFirst && HasNamedCollision(e))
             || c.Issuer is null || !c.Issuer.TryGetTarget(out var issued) || !ReferenceEquals(source, issued)
             || c.Published is null || !c.Published.TryGetTarget(out var token)
             || !source.TryGet(e.Key, out var current) || !ReferenceEquals(current, token)
@@ -152,6 +192,10 @@ public static partial class PyModuleInstances
 
 public static partial class PyModules
 {
+    // CandidateCode 可先于 ConfigureOptionalSources 注册，不能仅查已激活根。
+    internal static bool HasNamedCandidate(string name) =>
+        CandidateCode.ContainsKey(name) || CandidateErrors.ContainsKey(name) || CandidateLocations.ContainsKey(name);
+
     internal static bool HasOrderedChild(string name) =>
         Registry.ContainsKey(name) || Cache.ContainsKey(name) || CandidateRoots.Contains(name)
         || ActiveUnavailable.ContainsKey(name);

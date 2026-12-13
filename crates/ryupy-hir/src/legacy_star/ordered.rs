@@ -1,6 +1,6 @@
 //! 有序首切：逐点证明直系星号，绝不从导出列表生成绑定或重新排序语句。
 use super::{Leaves, ParsedModule, StarExports, allowed, ast};
-use ryupy_base::StableStarRole;
+use ryupy_base::{PublicationSite, StableStarRole};
 use ryupy_syntax::ast::visitor::{Visitor, walk_expr, walk_stmt};
 use std::collections::BTreeSet;
 
@@ -144,6 +144,18 @@ pub fn ordered_with_publication(
     peers: &[(&str, &ParsedModule)],
     member: Option<&str>,
 ) -> Option<Leaves> {
+    // 老入口不携带发布顺序证明，不能用于命名先行的边。
+    let (leaves, site) = prove_ordered_sites(package, owner, peers, member)?;
+    (site != Some(PublicationSite::BeforeIssuerStar)).then_some(leaves)
+}
+
+/// 只允许倒数第二个直系来源的一次命名发布，紧邻同来源星号。
+pub fn prove_ordered_sites(
+    package: &ParsedModule,
+    owner: &str,
+    peers: &[(&str, &ParsedModule)],
+    member: Option<&str>,
+) -> Option<(Leaves, Option<PublicationSite>)> {
     if peers.len() < 2 || owner.is_empty() || owner.contains(['.', ',']) {
         return None;
     }
@@ -190,13 +202,29 @@ pub fn ordered_with_publication(
         }
     }
     let mut leaves = Leaves::new();
-    let mut sites = sites.iter();
+    let mut sites = sites.iter().peekable();
+    let mut publication = None;
     for (i, &(source, leaf)) in peers.iter().enumerate() {
         let issuer = i == peers.len() - 2;
         let reader = i == peers.len() - 1;
-        if reader && let Some(key) = member {
+        if issuer
+            && let Some(key) = member
+            && require_named(sites.peek()?, Some(source.rsplit_once('.')?.1), key).is_some()
+        {
+            // 此次先证明没有父包预写的命名先行；旧发布顺序仍允许原有字面量前缀。
+            if !seen.is_empty() {
+                return None;
+            }
+            sites.next()?;
+            publication = Some(PublicationSite::BeforeIssuerStar);
+        }
+        if reader
+            && publication.is_none()
+            && let Some(key) = member
+        {
             let published = peers[i - 1].0.rsplit_once('.')?.1;
             require_named(sites.next()?, Some(published), key)?;
+            publication = Some(PublicationSite::AfterIssuerStar);
         }
         let site = sites.next()?;
         let ast::Stmt::ImportFrom(from) = site else {
@@ -229,7 +257,7 @@ pub fn ordered_with_publication(
             },
         );
     }
-    Some(leaves)
+    (sites.next().is_none()).then_some((leaves, publication))
 }
 
 #[cfg(test)]

@@ -83,6 +83,12 @@ jobs:
           for v in 3.9.25 3.12.13; do
             "$RUNNER_TEMP/cp-$v/bin/python" -IBS tests/validation/instance_star/publication.py target/debug/ryupy
           done
+      - name: 命名先行、同来源暖星号和同键拒绝，仅原生 JIT
+        run: |
+          set -euo pipefail
+          for v in 3.9.25 3.12.13; do
+            "$RUNNER_TEMP/cp-$v/bin/python" -IBS tests/validation/instance_star/named_first.py target/debug/ryupy
+          done
       - name: 原始发行包逐站点诊断、真实冷暖状态和独立反例（不授予编译许可）
         run: |
           set -euo pipefail

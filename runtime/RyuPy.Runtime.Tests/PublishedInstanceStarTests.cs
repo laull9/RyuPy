@@ -143,6 +143,139 @@ public class PublishedInstanceStarTests
     }
 
     [Fact]
+    public void NamedFirstLoadsOnlyAtTheSiteAndRetriesWithoutReattaching()
+    {
+        int parents = 0, sources = 0, readers = 0;
+        object a = new Token(), b = new Token();
+        PyModule? old = null;
+        string p = Install((name, c) =>
+        {
+            parents++;
+            var parent = PyModules.Import(name);
+            old ??= parent;
+            Assert.Throws<PyAttributeError>(() => parent.GetAttr(Key));
+            Assert.Throws<PyAttributeError>(() => parent.GetAttr("issuer"));
+            PyModuleInstances.PublishOrderedName(c, name + ".issuer", Key);
+            Assert.Same(parents == 1 ? a : b, parent.GetAttr(Key));
+            Assert.Throws<PyAttributeError>(() => parent.GetAttr("item"));
+            PyModuleInstances.ImportOrderedInstanceStar(c, name, name + ".issuer");
+            Assert.Same(a, parent.GetAttr("item"));
+            End(name, c);
+            if (parents == 1) throw new PyValueError("owner");
+        }, (name, c) =>
+        {
+            sources++;
+            var parent = PyModules.Import(name);
+            Assert.Same(old, parent);
+            Assert.Throws<PyAttributeError>(() => parent.GetAttr(Key));
+            Assert.Throws<PyAttributeError>(() => parent.GetAttr("issuer"));
+            PyModuleInstances.StoreName(c, Key, a);
+            PyModuleInstances.StoreName(c, "item", a);
+        }, (name, c) =>
+        {
+            readers++;
+            Assert.Same(a, PyModules.Import(name).GetAttr("item"));
+            PyModuleInstances.ReadOrderedParent(c, name, Key);
+            PyModuleInstances.StoreName(c, "seen", PyModuleInstances.LoadName(c, Key));
+        });
+        PyModuleInstances.BindNamedBeforeStar(p, Key);
+        Assert.Equal(0, sources);
+        Assert.False(PyModules.TryCached(p + ".issuer", out _));
+        Assert.Throws<PyValueError>(() => PyModules.Import(p));
+        Assert.False(PyModules.TryCached(p, out _));
+        Assert.True(PyModules.TryCached(p + ".issuer", out var issuer));
+        issuer.SetAttr(Key, b);
+        var newer = PyModules.Import(p);
+        Assert.NotSame(old, newer);
+        Assert.Same(a, old!.GetAttr(Key));
+        Assert.Same(b, newer.GetAttr(Key));
+        Assert.Same(a, newer.GetAttr("seen"));
+        Assert.Throws<PyAttributeError>(() => newer.GetAttr("issuer"));
+        Assert.Throws<PyAttributeError>(() => newer.GetAttr("reader"));
+        Assert.Equal((2, 1, 1), (parents, sources, readers));
+    }
+
+    [Theory]
+    [InlineData("star-first")]
+    [InlineData("already-bound")]
+    [InlineData("missing")]
+    [InlineData("hook")]
+    [InlineData("parent")]
+    [InlineData("issuer")]
+    [InlineData("both")]
+    [InlineData("source-child")]
+    [InlineData("source-error")]
+    public void NamedFirstNeverGuessesOrUsesAReplacement(string mode)
+    {
+        int sources = 0;
+        object a = new Token(), b = new Token();
+        PyModule? old = null;
+        string p = Install((name, c) =>
+        {
+            old = PyModules.Import(name);
+            if (mode == "star-first")
+                PyModuleInstances.ImportOrderedInstanceStar(c, name, name + ".issuer");
+            if (mode == "already-bound") old.SetAttr(Key, a);
+            if (mode == "source-child") Code(name, name + ".issuer." + Key, _ => throw new InvalidOperationException());
+            PyModuleInstances.PublishOrderedName(c, name + ".issuer", Key);
+            if (mode is "parent" or "both") old.SetAttr(Key, b);
+            if (mode is "issuer" or "both") PyModules.Import(name + ".issuer").SetAttr(Key, b);
+            PyModuleInstances.ImportOrderedInstanceStar(c, name, name + ".issuer");
+            End(name, c);
+        }, (_, c) =>
+        {
+            sources++;
+            if (mode == "source-error") throw new PyValueError("source body");
+            if (mode == "hook") PyModuleInstances.StoreName(c, "__getattr__", a);
+            if (mode != "missing") PyModuleInstances.StoreName(c, Key, a);
+            PyModuleInstances.StoreName(c, "item", a);
+        }, (_, _) => throw new InvalidOperationException());
+        PyModuleInstances.BindNamedBeforeStar(p, Key);
+        if (mode == "source-error")
+            Assert.Contains("source body", Assert.Throws<PyValueError>(() => PyModules.Import(p)).Message);
+        else Assert.Throws<PyNotImplementedError>(() => PyModules.Import(p));
+        Assert.Equal(mode is "star-first" or "already-bound" or "source-child" ? 0 : 1, sources);
+        Assert.False(PyModules.TryCached(p, out _));
+        Assert.False(PyModules.TryCached(p + ".reader", out _));
+        Assert.Equal(sources == 1 && mode != "source-error", PyModules.TryCached(p + ".issuer", out _));
+        Assert.Throws<PyAttributeError>(() => old!.GetAttr("item"));
+    }
+
+    [Theory]
+    [InlineData(".issuer", false)]
+    [InlineData("." + Key, false)]
+    [InlineData(".issuer." + Key, false)]
+    [InlineData(".issuer", true)]
+    [InlineData("." + Key, true)]
+    [InlineData(".issuer." + Key, true)]
+    public void NamedFirstRejectsInactiveAliasesBeforeAnyBody(string suffix, bool afterBind)
+    {
+        int calls = 0;
+        string p = Install((_, _) => calls++, (_, _) => calls++, (_, _) => calls++);
+        if (afterBind) PyModuleInstances.BindNamedBeforeStar(p, Key);
+        string pending = p + suffix;
+        string file = System.IO.Path.GetFullPath(pending + ".py");
+        PyModules.RegisterCandidateInstance(pending, pending[..pending.LastIndexOf('.')], file, 1,
+            file, false, _ => calls++);
+        try
+        {
+            if (afterBind) Assert.Throws<PyNotImplementedError>(() => PyModules.Import(p));
+            else Assert.Throws<PyNotImplementedError>(() => PyModuleInstances.BindNamedBeforeStar(p, Key));
+            Assert.Equal(0, calls);
+            Assert.False(PyModules.TryCached(p, out _));
+            Assert.False(PyModules.TryCached(p + ".issuer", out _));
+            Assert.False(PyModules.TryCached(pending, out _));
+        }
+        finally
+        {
+            // 全域候选清单由其它独立测试配置；只移除此用例的唯一未激活项。
+            var table = (System.Collections.IDictionary)typeof(PyModules).GetField("CandidateCode",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
+            table.Remove(pending);
+        }
+    }
+
+    [Fact]
     public void MetadataAndRegisteredChildAreNotPublicationKeys()
     {
         string p = Install((_, _) => { }, (_, _) => { }, (_, _) => { });

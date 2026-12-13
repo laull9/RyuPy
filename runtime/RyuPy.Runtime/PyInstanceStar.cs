@@ -15,6 +15,14 @@ public static partial class PyModuleInstances
 
     private static void ImportStarCore(object context, string owner, string source, bool stableOverlap, OrderedCursor? ordered = null)
     {
+        var (dst, loaded, src) = LoadStarSource(context, owner, source, stableOverlap, ordered);
+        TransferStar(dst, loaded, src, stableOverlap);
+    }
+
+    // 命名先行与原星号使用相同的实际导入、父挂接和缓存检查，冷加载不提前转移公开键。
+    private static (PyDict Parent, PyModule Module, PyDict Source) LoadStarSource(
+        object context, string owner, string source, bool stableOverlap, OrderedCursor? ordered)
+    {
         var execution = Context(context);
         if (PyProvider.Current is not null || !ReferenceEquals(execution.Builtins, PyModuleBuiltins.Default)
             || !source.StartsWith(owner + ".", StringComparison.Ordinal)
@@ -46,6 +54,11 @@ public static partial class PyModuleInstances
         var src = StarGlobals(srcCode, null);
         if (ReferenceEquals(dst, src) || src.TryGet("__all__", out _))
             throw RefuseStar("expected distinct implicit namespaces");
+        return (dst, loaded, src);
+    }
+
+    private static void TransferStar(PyDict dst, PyModule loaded, PyDict src, bool stableOverlap)
+    {
         // 先验证全部冲突，绝不依赖托管析构时序。仅快照名，执行阶段每个值均现取现写。
         var names = new List<string>();
         foreach (object? item in src.Keys)

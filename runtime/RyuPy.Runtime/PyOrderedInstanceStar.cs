@@ -59,6 +59,8 @@ public static partial class PyModuleInstances
         _ = StarGlobals(code, context.State);
         var cursor = new OrderedCursor(code, sources, context,
             publishedEdges is not null && publishedEdges.TryGetValue(code, out var edge) ? edge : null);
+        if (cursor.Edge is { NamedFirst: true } first && HasNamedCollision(first))
+            throw RefuseStar("named source has inactive competitor");
         ActiveImports.Ordered.Add(context, cursor);
         try
         {
@@ -84,9 +86,17 @@ public static partial class PyModuleInstances
             cursor.Loading = true;
             if (cursor.Edge is { } edge && cursor.Next == cursor.Sources.Length - 1)
                 RunReaderSite(cursor, edge);
+            else if (cursor.Edge is { NamedFirst: true } first && cursor.Next == cursor.Sources.Length - 2)
+            {
+                // 先核对缓存代际和私有绑定，再调用正常导入。缺失不能触发第二次冷加载。
+                _ = VerifyPublication(cursor, first);
+                var loaded = LoadStarSource(context, owner, source, stableOverlap: true, ordered: cursor);
+                _ = VerifyPublication(cursor, first);
+                TransferStar(loaded.Parent, loaded.Module, loaded.Source, stableOverlap: true);
+            }
             else
                 ImportStarCore(context, owner, source, stableOverlap: true, ordered: cursor);
-            if (cursor.Edge is { } e && cursor.Next == cursor.Sources.Length - 2)
+            if (cursor.Edge is { NamedFirst: false } e && cursor.Next == cursor.Sources.Length - 2)
                 cursor.Issuer = new WeakReference<PyDict>(StarGlobals(e.Source, null));
             cursor.Next++;
             cursor.Loading = false;

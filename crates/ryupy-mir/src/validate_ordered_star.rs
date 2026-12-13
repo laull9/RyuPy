@@ -50,6 +50,13 @@ pub(super) fn validate(program: &LinkedProgram) -> bool {
         }
     }
     let proof = program.ordered_parent_read.as_deref();
+    // 此首切只签发硬来源闭图。候选名和延迟配置都不应在登记后补入同名别名。
+    let named_first =
+        proof.is_some_and(|e| e.site == ryupy_base::PublicationSite::BeforeIssuerStar);
+    if named_first && (!program.candidate_modules.is_empty() || program.optional_sources.is_some())
+    {
+        return false;
+    }
     let mut writes = 0;
     let mut reads = 0;
     let mut calls = 0;
@@ -138,6 +145,11 @@ pub(super) fn validate(program: &LinkedProgram) -> bool {
             || !is(edge.owner, dst)
             || !is(edge.reader, reader)
             || !is(edge.issuer, leaves[count - 2].1)
+            || (edge.site == ryupy_base::PublicationSite::BeforeIssuerStar
+                && program
+                    .modules
+                    .iter()
+                    .any(|(_, m)| m.name == format!("{}.{}", leaves[count - 2].1.name, edge.key)))
             || !ryupy_base::ordered_private_member(&edge.key)
             || program
                 .modules
@@ -179,7 +191,14 @@ pub(super) fn validate(program: &LinkedProgram) -> bool {
                     ..
                 })
             ) {
-                if published || next != count - 1 {
+                let Some(edge) = proof else {
+                    return false;
+                };
+                let expected = match edge.site {
+                    ryupy_base::PublicationSite::BeforeIssuerStar => count - 2,
+                    ryupy_base::PublicationSite::AfterIssuerStar => count - 1,
+                };
+                if published || next != expected {
                     return false;
                 }
                 published = true;
@@ -190,6 +209,29 @@ pub(super) fn validate(program: &LinkedProgram) -> bool {
                 args,
             }) = stmt
             else {
+                // source_provenance 另行验证唯一来源和压帧参数。除这对入口指令及行号，
+                // 从进入父包至最后一个星号，不接受额外预写、调度或回调。
+                if named_first && next < count && !matches!(stmt, Statement::Line(_)) {
+                    let frame = block == init.body.entry
+                        && next == 0
+                        && !published
+                        && matches!(
+                            stmt,
+                            Statement::Assign {
+                                value: Rvalue::Call {
+                                    callee: Callee::Runtime(
+                                        RuntimeFn::ModuleExecutionSourceWithCode
+                                            | RuntimeFn::TracePushWithOrigin
+                                    ),
+                                    ..
+                                },
+                                ..
+                            }
+                        );
+                    if !frame {
+                        return false;
+                    }
+                }
                 continue;
             };
             let (ordinal, src) = leaves[next];

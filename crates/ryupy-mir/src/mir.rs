@@ -47,6 +47,7 @@ pub struct OrderedParentRead {
     pub issuer: ModuleId,
     pub reader: ModuleId,
     pub key: String,
+    pub site: ryupy_base::PublicationSite,
 }
 
 /// 合并后的程序：所有可达模块 + 入口模块。

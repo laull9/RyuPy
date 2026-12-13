@@ -2,7 +2,7 @@
 mod instance;
 mod ordered;
 pub use instance::{instance_edge, stable_instance_edge};
-pub use ordered::{ordered_instance_edges, ordered_with_publication};
+pub use ordered::{ordered_instance_edges, ordered_with_publication, prove_ordered_sites};
 mod overlap;
 mod self_read;
 

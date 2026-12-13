@@ -485,6 +485,12 @@ fn ordered_star_link_proves_every_site_in_cfg_order() {
 
 #[test]
 fn published_star_link_rejects_joint_operand_drift_and_missing_authority() {
+    check_publication_sites(ryupy_base::PublicationSite::AfterIssuerStar);
+    check_publication_sites(ryupy_base::PublicationSite::BeforeIssuerStar);
+}
+
+fn check_publication_sites(site: ryupy_base::PublicationSite) {
+    use ryupy_base::PublicationSite::{AfterIssuerStar, BeforeIssuerStar};
     use ryupy_mir::validate::validate_linked_exports;
     use ryupy_mir::{Callee, Constant, Operand, RuntimeFn, Rvalue, Statement, Terminator};
     let tree = Tree::new();
@@ -492,7 +498,14 @@ fn published_star_link_rejects_joint_operand_drift_and_missing_authority() {
     tree.write("main.py", "import atlas\nprint(atlas.out)\n");
     tree.write(
         "atlas/__init__.py",
-        "from .seed import *\nfrom .seed import _token\nfrom .viewer import *\n",
+        match site {
+            AfterIssuerStar => {
+                "from .seed import *\nfrom .seed import _token\nfrom .viewer import *\n"
+            }
+            BeforeIssuerStar => {
+                "from .seed import _token\nfrom .seed import *\nfrom .viewer import *\n"
+            }
+        },
     );
     tree.write("atlas/seed.py", "_token=[]\n");
     tree.write("atlas/viewer.py", "from . import _token\nout=_token\n");
@@ -510,6 +523,7 @@ fn published_star_link_rejects_joint_operand_drift_and_missing_authority() {
     validate_linked_exports(&p).unwrap();
     let edge = p.ordered_parent_read.as_ref().unwrap();
     assert_eq!(edge.key, "_token");
+    assert_eq!(edge.site, site);
     let owner = p.modules[edge.owner].init;
     let reader = p.modules[edge.reader].init;
     let issuer = p.modules[edge.issuer].init;
@@ -580,6 +594,36 @@ fn published_star_link_rejects_joint_operand_drift_and_missing_authority() {
         p.functions[owner].body.blocks[w] = pub_block.clone();
         p.functions[reader].body.blocks[r] = read_block.clone();
     }
+    if site == BeforeIssuerStar {
+        let state = p.functions[owner].module_state.unwrap();
+        let mut refused = Vec::new();
+        for key in ["_token", "seed"] {
+            let put = Statement::Eval(Rvalue::Call {
+                callee: Callee::Runtime(RuntimeFn::InstanceStoreName),
+                args: vec![
+                    Operand::Local(state),
+                    Operand::Const(Constant::Str(key.into())),
+                    Operand::Const(Constant::I64(123)),
+                ],
+            });
+            p.functions[owner].body.blocks[w].stmts.insert(wi, put);
+            refused.push(validate_linked_exports(&p).is_err());
+            p.functions[owner].body.blocks[w].stmts.remove(wi);
+        }
+        for alias in ["atlas._token", "atlas.seed._token"] {
+            p.candidate_modules.push(alias.to_owned());
+            refused.push(validate_linked_exports(&p).is_err());
+            p.candidate_modules.pop();
+        }
+        p.optional_sources = Some("{}".into());
+        refused.push(validate_linked_exports(&p).is_err());
+        p.optional_sources = None;
+        assert_eq!(refused, [true; 5], "post-link named effects");
+        p.candidate_modules.push("atlas.seed".to_owned());
+        assert!(validate_linked_exports(&p).is_err());
+        p.candidate_modules.pop();
+        validate_linked_exports(&p).unwrap();
+    }
     let moved = p.functions[reader].body.blocks[r].stmts.remove(ri);
     let other = p.functions[issuer].body.entry;
     p.functions[issuer].body.blocks[other].stmts.push(moved);
@@ -590,6 +634,13 @@ fn published_star_link_rejects_joint_operand_drift_and_missing_authority() {
     let proof = p.ordered_parent_read.take().unwrap();
     assert!(validate_linked_exports(&p).is_err());
     p.ordered_parent_read = Some(proof);
+    p.ordered_parent_read.as_mut().unwrap().site = match site {
+        BeforeIssuerStar => AfterIssuerStar,
+        AfterIssuerStar => BeforeIssuerStar,
+    };
+    assert!(validate_linked_exports(&p).is_err());
+    p.ordered_parent_read.as_mut().unwrap().site = site;
+    validate_linked_exports(&p).unwrap();
     let edge = p.ordered_parent_read.as_mut().unwrap();
     edge.reader = edge.issuer;
     assert!(validate_linked_exports(&p).is_err());

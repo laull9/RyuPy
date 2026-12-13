@@ -147,8 +147,11 @@ pub(crate) fn for_program(
                 let instances: MethodType = BaseType::class(instances).into();
                 refs.import_ordered_star = Some(res.push_method_reference(method_ref! { static void @instances::ImportOrderedInstanceStar(object, string, string) }));
                 refs.bind_ordered_star = Some(res.push_method_reference(method_ref! { static void @instances::BindOrderedStarPlan(string, string) }));
-                if program.ordered_parent_read.is_some() {
-                    refs.bind_parent_read = Some(res.push_method_reference(method_ref! { static void @instances::BindOrderedParentRead(string, string) }));
+                if let Some(edge) = &program.ordered_parent_read {
+                    refs.bind_parent_read = Some(match edge.site {
+                        ryupy_base::PublicationSite::BeforeIssuerStar => res.push_method_reference(method_ref! { static void @instances::BindNamedBeforeStar(string, string) }),
+                        ryupy_base::PublicationSite::AfterIssuerStar => res.push_method_reference(method_ref! { static void @instances::BindOrderedParentRead(string, string) }),
+                    });
                     refs.publish_name = Some(res.push_method_reference(method_ref! { static void @instances::PublishOrderedName(object, string, string) }));
                     refs.read_parent = Some(res.push_method_reference(method_ref! { static void @instances::ReadOrderedParent(object, string, string) }));
                 }

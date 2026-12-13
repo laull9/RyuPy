@@ -147,16 +147,27 @@ fn ordered(sess: &Session, sources: &[SourceModule], aot: bool, names: &[String]
         }
         peers.push((name, &source.parsed));
     }
-    let leaves =
-        ryupy_hir::legacy_star::ordered_with_publication(&package.parsed, owner, &peers, member)?;
+    let (leaves, site) =
+        ryupy_hir::legacy_star::prove_ordered_sites(&package.parsed, owner, &peers, member)?;
+    let issuer = peers[peers.len() - 2].0;
+    if let (Some(key), Some(ryupy_base::PublicationSite::BeforeIssuerStar)) = (member, site)
+        && sources.iter().any(|s| s.name == format!("{issuer}.{key}"))
+    {
+        return None;
+    }
     Some(Plans {
         instance_edge: true,
-        publication: member.map(|key| Publication {
-            owner: owner.clone(),
-            issuer: peers[peers.len() - 2].0.to_owned(),
-            reader: peers[peers.len() - 1].0.to_owned(),
-            key: key.to_owned(),
-        }),
+        publication: match (member, site) {
+            (Some(key), Some(site)) => Some(Publication {
+                owner: owner.clone(),
+                issuer: issuer.to_owned(),
+                reader: peers[peers.len() - 1].0.to_owned(),
+                key: key.to_owned(),
+                site,
+            }),
+            (None, None) => None,
+            _ => return None,
+        },
         users: [owner.clone()].into(),
         leaves,
         denied: Leaves::new(),
@@ -173,6 +184,7 @@ pub(super) struct Publication {
     issuer: String,
     reader: String,
     key: String,
+    site: ryupy_base::PublicationSite,
 }
 
 impl Publication {
@@ -193,6 +205,7 @@ impl Publication {
             issuer: id(&self.issuer)?,
             reader: id(&self.reader)?,
             key: self.key.clone(),
+            site: self.site,
         })
     }
 }
