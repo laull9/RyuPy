@@ -9,6 +9,11 @@ public class PyTracebackDepthTests
     [Fact]
     public void CheckDepthPreservesFrameAndMatchesPushFailure()
     {
+        PySystem.Initialize("depth.py", []);
+        var getLimit = Assert.IsType<PyFunction>(PyModules.Import("sys").GetAttr("getrecursionlimit"));
+        long limit = Assert.IsType<long>(getLimit.Invoke([], [], []));
+        Assert.Throws<PyTypeError>(() => getLimit.Invoke([1L], [], []));
+        Assert.Throws<PyTypeError>(() => getLimit.Invoke([], ["depth"], [1L]));
         long saved = PyTraceback.CaptureDepth();
         try
         {
@@ -33,11 +38,15 @@ public class PyTracebackDepthTests
                 }
             }
             long full = PyTraceback.CaptureDepth();
+            Assert.Equal(limit, full);
+            Assert.Equal(limit, getLimit.Invoke([], [], []));
             var checkedError = Assert.Throws<PyRecursionError>(PyTraceback.CheckDepth);
             Assert.Equal(pushError.PyMessage, checkedError.PyMessage);
             Assert.Equal(full, PyTraceback.CaptureDepth());
             Assert.Empty(checkedError.Frames);
         }
         finally { PyTraceback.PopTo(saved + 1); }
+        Assert.Equal(saved, PyTraceback.CaptureDepth());
+        Assert.Equal(limit, getLimit.Invoke([], [], []));
     }
 }

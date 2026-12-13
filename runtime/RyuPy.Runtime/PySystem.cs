@@ -59,6 +59,9 @@ public static partial class PySystem
         if (_sys is null)
         {
             bool freshSystem = !PyModules.TryCached("sys", out _);
+            // 只登记在本机 sys 的属性表，不写入已有缓存对象或 provider 的 sys。
+            attributes["getrecursionlimit"] = PyNativeFunctions.Create("getrecursionlimit", [], [], 0,
+                static _ => PyTraceback.NativeRecursionLimit);
             PyModules.RegisterNative("sys", attributes, (name, _) =>
             {
                 if (name is "meta_path" or "path_hooks" or "path_importer_cache") HasExplicitFinderConfiguration = true;

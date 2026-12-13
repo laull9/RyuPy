@@ -5,6 +5,10 @@ on:
     branches: [wip/real-project-aot-20261212]
     paths:
       - .github/workflows/frozen-projects-jit.yml
+      - runtime/RyuPy.Runtime/PySystem.cs
+      - runtime/RyuPy.Runtime/PyTraceback.cs
+      - runtime/RyuPy.Runtime.Tests/PyTracebackDepthTests.cs
+      - tests/validation/recursion_limit/**
       - runtime/RyuPy.Runtime/PyTee.cs
       - runtime/RyuPy.Runtime/PyItertools.cs
       - runtime/RyuPy.Runtime/PyCopy.cs
@@ -339,3 +343,10 @@ jobs:
             cmp "$root/$name.cp.out" "$root/$name.native.out"
             cmp "$root/$name.cp.err" "$root/$name.native.err"
           done
+      - name: 原生 sys 递归上限与 Markdown 原版 CLI 诊断（不计默认矩阵）
+        run: |
+          set -euo pipefail
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/limit39"
+          export PYTHON="$RUNNER_TEMP/cp/bin/python"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyTracebackDepthTests|FullyQualifiedName~PySystemTests|FullyQualifiedName~PyFunctionOriginTests|FullyQualifiedName~PyNativeTracebackTests|FullyQualifiedName~PyCompiledStartupAbiTests'
+          "$PYTHON" -IBS tests/validation/recursion_limit/gate.py target/debug/ryupy "$RUNNER_TEMP/limit39/bin/python"

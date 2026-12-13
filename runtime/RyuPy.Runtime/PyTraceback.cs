@@ -73,6 +73,9 @@ public static partial class PyTraceback
     /// </remarks>
     private static readonly int RecursionLimit = ReadRecursionLimit();
 
+    // 原生 sys 只读同一个守卫；不重新解析环境，也不查询可用 CLR 栈空间。
+    internal static long NativeRecursionLimit => RecursionLimit;
+
     private static int ReadRecursionLimit()
     {
         string? raw = Environment.GetEnvironmentVariable("RYUPY_RECURSION_LIMIT");
