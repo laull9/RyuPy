@@ -1,5 +1,5 @@
 # 仅在独立的临时归档内编译，不变更产品，不代表实际 Web 应用原生通过。
-name: Trusted function kinds (isolated JIT)
+name: Trusted function kinds (isolated JIT + OneFile)
 on:
   workflow_dispatch:
   push:
@@ -17,7 +17,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
        startsWith(github.event.head_commit.message, '[probe:native-kinds] '))
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 70
     env:
       RUSTUP_TOOLCHAIN: '1.99.1'
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -41,12 +41,14 @@ jobs:
         with:
           version: '0.13.4'
           enable-cache: false
-      - name: 双版本行为、元数据、编译器双臂、真实 PE 与 JIT 搬迁
+      - name: 双版本行为、元数据、编译器双臂、真实 PE、JIT 与 OneFile 搬迁
         run: |
           set -euo pipefail
           e="$RUNNER_TEMP/evidence"
           mkdir "$e"
           echo prepare > "$e/stage"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
           dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
           test "$(dotnet --version)" = 10.0.404
           { git rev-parse HEAD 'HEAD^{tree}'; rustc -Vv; cargo -V; dotnet --version; } | tee "$e/tools"

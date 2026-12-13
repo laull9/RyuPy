@@ -68,6 +68,30 @@ PROJ
 dotnet build "$tmp/review/review.csproj" -c Release -p:UseSharedCompilation=false | tee "$e/reader.log"
 reader="$tmp/review/bin/Release/net10.0/review.dll"
 sha256sum "$reader" "$check/ReadKinds.cs" > "$e/reader.sha256"
+verify_pe() {
+    local pe=$1 x=$2 arm=$3
+    phase "pe-${4:-$arm}"
+    sha256sum "$pe" > "$x/pe.sha256"
+    # 固定原始的 49154059536 解析失败。不得吞掉编译失败、发布断言或不同的解析错误。
+    if KINDS_PE="$pe" KINDS_ARM="$arm" cargo test --locked -p ryupy-codegen-cil \
+        --test inspect_actual_pe -- --nocapture 2>&1 | tee "$x/pe.log"; then
+        test "$arm" = on
+        grep -F 'test result: ok. 1 passed; 0 failed;' "$x/pe.log"
+    else
+        status=("${PIPESTATUS[@]}")
+        test "${status[*]}" = "101 0"
+        grep -F 'panicked at crates/ryupy-codegen-cil/tests/inspect_actual_pe.rs:8:65:' "$x/pe.log"
+        grep -F 'test result: FAILED. 0 passed; 1 failed;' "$x/pe.log"
+        test "$(grep -cF 'Resolve(IndexOutOfRange { kind: "handler",' "$x/pe.log")" = 1
+        echo '旧读器未完成，独立逐字节边界检查尚未通过。'
+    fi
+    phase "reader-${4:-$arm}"
+    sha256sum -c "$x/pe.sha256"
+    dotnet "$reader" "$pe" "$arm" "$x/pe.log" > "$x/official.json" 2> >(tee "$x/official.err" >&2)
+    sha256sum -c "$x/pe.sha256"
+    sha256sum -c "$e/reader.sha256"
+    sha256sum -c "$e/$arm/toolchain.sha256"
+}
 for arm in off on; do
     phase "cli-$arm"
     x="$e/$arm"
@@ -112,32 +136,44 @@ for arm in off on; do
         fi
         sha256sum -c "$e/inputs.sha256"
     )
-    phase "pe-$arm"
-    pe="$tmp/$arm/internal/main.dll"
-    sha256sum "$pe" > "$x/pe.sha256"
-    # 固定原始的 49154059536 解析失败。不得吞掉编译失败、发布断言或不同的解析错误。
-    if KINDS_PE="$pe" KINDS_ARM="$arm" cargo test --locked -p ryupy-codegen-cil \
-        --test inspect_actual_pe -- --nocapture 2>&1 | tee "$x/pe.log"; then
-        test "$arm" = on
-        grep -F 'test result: ok. 1 passed; 0 failed;' "$x/pe.log"
-    else
-        status=("${PIPESTATUS[@]}")
-        test "${status[*]}" = "101 0"
-        grep -F 'panicked at crates/ryupy-codegen-cil/tests/inspect_actual_pe.rs:8:65:' "$x/pe.log"
-        grep -F 'test result: FAILED. 0 passed; 1 failed;' "$x/pe.log"
-        test "$(grep -cF 'Resolve(IndexOutOfRange { kind: "handler",' "$x/pe.log")" = 1
-        echo '旧读器未完成，独立逐字节边界检查尚未通过。'
-    fi
-    phase "reader-$arm"
-    sha256sum -c "$x/pe.sha256"
-    dotnet "$reader" "$pe" "$arm" "$x/pe.log" > "$x/official.json" 2> >(tee "$x/official.err" >&2)
-    sha256sum -c "$x/pe.sha256"
-    sha256sum -c "$e/reader.sha256"
-    sha256sum -c "$x/toolchain.sha256"
+    verify_pe "$tmp/$arm/internal/main.dll" "$x" "$arm"
 done
+
+# 同一 on CLI，先建单件。若此步失败仍在清理后执行原 JIT 检查，最后必须两路均通过。
+mkdir "$e/onefile"
+set +e
+(
+    set -euo pipefail
+    phase onefile-build
+    x="$e/onefile"
+    cd "$tmp/src"
+    sha256sum -c "$e/inputs.sha256"
+    sha256sum -c "$e/on/toolchain.sha256"
+    printf '%s\n' '{"schema_version":1,"modules":[{"module":"subject","files":[]},{"module":"keeper","files":[]},{"module":"pause","files":[]}]}' > "$x/resources.json"
+    "$cli" --native build main.py --instance-module subject --resources "$x/resources.json" \
+        --onefile -o "$tmp/release" > "$x/build.out" 2> "$x/build.err"
+    sha256sum -c "$e/inputs.sha256"
+    cd "$tmp/candidate"
+    inputs=("$tmp/release/main.build"/attempt-*/main.dll)
+    test "${#inputs[@]}" = 1
+    verify_pe "${inputs[0]}" "$x" on onefile
+    phase onefile-qualify
+    "$cp312" -IBS "$check/onefile.py" qualify "$tmp" "$e"
+)
+built=$?
+set -e
+cp "$e/stage" "$e/onefile/build-stage"
+echo "$built" > "$e/onefile/build-status"
 phase move
 cd "$tmp"
 mv src retired
-rm -rf -- "$tmp/retired" "$tmp/candidate"
+rm -rf -- "$tmp/retired" "$tmp/candidate" "$tmp/review" "$tmp/release" "$tmp/build.jsonl"
+phase jit
 "$cp312" -IBS "$check/run.py" "$tmp" "$e"
+phase onefile-ready
+test "$built" = 0
+for mode in clean observe; do
+    phase "onefile-$mode"
+    "$cp312" -IBS "$check/onefile.py" "$mode" "$tmp" "$e"
+done
 phase complete
