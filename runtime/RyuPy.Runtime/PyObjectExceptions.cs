@@ -3,6 +3,15 @@ namespace RyuPy.Runtime;
 
 public static partial class PyObject
 {
+    // 仅当首次读取整数根的祖先元数据时创建元组，保留每个根自身的引用身份。
+    private static class IntegerRoots
+    {
+        internal static readonly PyTuple IntBases = new([PyBaseObject.Type]);
+        internal static readonly PyTuple BoolBases = new([PyType.Get("int")]);
+        internal static readonly PyTuple IntMro = new([PyType.Get("int"), PyBaseObject.Type]);
+        internal static readonly PyTuple BoolMro = new([PyType.Get("bool"), PyType.Get("int"), PyBaseObject.Type]);
+    }
+
     private static object? GetTypeAttr(PyType type, string name) =>
         ReferenceEquals(type, PyBaseObject.Type) ? PyBaseObject.TypeAttribute(name)
         : ReferenceEquals(type, PyType.Get("dict")) && PyDictDescriptors.IsAttribute(name) ? PyDictDescriptors.Unbound(name)
@@ -37,7 +46,13 @@ public static partial class PyObject
             "__module__" when PyOptParseExceptions.IsType(type.Name) => "optparse",
             "__module__" when PyTyping.IsMetadataType(type.Name) => "typing",
             "__module__" when type.Name == "complex" => "builtins",
-            "__module__" when type.Name is "ellipsis" or "NoneType" => "builtins",
+            "__module__" when type.Name is "ellipsis" or "NoneType" or "int" or "bool" => "builtins",
+            "__base__" when type.Name == "int" => PyBaseObject.Type,
+            "__base__" when type.Name == "bool" => PyType.Get("int"),
+            "__bases__" when type.Name == "int" => IntegerRoots.IntBases,
+            "__bases__" when type.Name == "bool" => IntegerRoots.BoolBases,
+            "__mro__" when type.Name == "int" => IntegerRoots.IntMro,
+            "__mro__" when type.Name == "bool" => IntegerRoots.BoolMro,
             _ => throw new PyAttributeError($"type object '{type.Name}' has no attribute '{name}'"),
         };
 

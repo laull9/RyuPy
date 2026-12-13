@@ -70,6 +70,9 @@ public static partial class PyOps
     {
         IPyForeignObject foreign => foreign.IsInstanceOf(PyType.Get(expected)),
         PyInstance { ForeignInstance: { } foreignInstance } => foreignInstance.IsInstanceOf(PyType.Get(expected)),
+        // 外部对象仍由真实外部类型判断；本地整数只接受真实数值载体，不按用户类名或转换槽猜测。
+        _ when expected == "int" => PyInt.IsInt(value),
+        _ when expected == "bool" => value is bool,
         PyBaseException exception => exception.PythonClass is not null
             ? exception.PythonClass.IsSubclassOfBuiltin(expected)
             : PyExceptionHierarchy.IsSubclass(exception.PyTypeName, expected),
@@ -92,8 +95,7 @@ public static partial class PyOps
         PyStringInstance => expected is "str" or "object",
         PyInstance instance => expected == "object"
             || string.Equals(instance.Class.Name, expected, StringComparison.Ordinal),
-        _ => string.Equals(PyRepr.TypeName(value), expected, StringComparison.Ordinal)
-            || (expected == "int" && PyRepr.TypeName(value) == "bool"),
+        _ => string.Equals(PyRepr.TypeName(value), expected, StringComparison.Ordinal),
     };
 
     private static object BuiltinIsSubclass(object?[] args, string[] names)

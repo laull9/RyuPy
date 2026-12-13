@@ -105,5 +105,6 @@ if __name__ == "__main__":
                             ("thread_local", 40),
                             ("os_pathsep", 4),
                             ("typing_context_manager_rebind", 6),
+                            ("m3_7_integer_roots", 13),
                             ("m3_7_none_constructor", 9)):
             check(cli, Path(temp) / case, case, lines)

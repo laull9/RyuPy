@@ -5,6 +5,9 @@ on:
     branches: [wip/real-project-aot-20261212]
     paths:
       - .github/workflows/frozen-projects-jit.yml
+      - tests/e2e/phase3/m3_7_integer_roots.py
+      - runtime/RyuPy.Runtime/PyBuiltinTypes.cs
+      - runtime/RyuPy.Runtime/PyObjectExceptions.cs
       - crates/ryupy-e2e/src/bin/projects.rs
       - tests/project_gate_contract.py
       - tests/test_project_gate.py
@@ -97,6 +100,18 @@ jobs:
           root=$(mktemp -d "$RUNNER_TEMP/context-manager.XXXXXX")
           "$p" -IBS "$fixture" > "$root/cp.out" 2> "$root/cp.err"
           test "$(wc -l < "$root/cp.out")" -eq 6
+          test ! -s "$root/cp.err"
+          target/debug/ryupy --native run "$fixture" > "$root/native.out" 2> "$root/native.err"
+          cmp "$root/cp.out" "$root/native.out"
+          cmp "$root/cp.err" "$root/native.err"
+      - name: 整数根祖先与同名类身份
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          fixture=tests/e2e/phase3/m3_7_integer_roots.py
+          root=$(mktemp -d "$RUNNER_TEMP/integer-roots.XXXXXX")
+          "$p" -IBS "$fixture" > "$root/cp.out" 2> "$root/cp.err"
+          test "$(wc -l < "$root/cp.out")" -eq 13
           test ! -s "$root/cp.err"
           target/debug/ryupy --native run "$fixture" > "$root/native.out" 2> "$root/native.err"
           cmp "$root/cp.out" "$root/native.out"

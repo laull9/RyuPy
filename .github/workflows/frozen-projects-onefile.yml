@@ -6,6 +6,9 @@ on:
     branches: [wip/real-project-aot-20261212]
     paths:
       - .github/workflows/frozen-projects-onefile.yml
+      - tests/e2e/phase3/m3_7_integer_roots.py
+      - runtime/RyuPy.Runtime/PyBuiltinTypes.cs
+      - runtime/RyuPy.Runtime/PyObjectExceptions.cs
       - tests/run_projects_onefile.py
       - tests/test_projects_onefile.py
       - tests/aot/default_source_aot/large_graph.py
