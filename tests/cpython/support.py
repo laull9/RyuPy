@@ -273,6 +273,16 @@ def audit_elf_paths(dist):
     for path in dist.rglob('*.so*'):
         if not path.is_file():
             continue
+        # *.so* 也匹配编译器生成的 *.source-plan.json。仅识别产品根或规范
+        # internal 下的已知计划格式；损坏的计划或同前缀的库仍必须报错。
+        if path.parent in (dist, dist / 'internal') and path.name.endswith('.source-plan.json'):
+            plan = json.loads(path.read_text(encoding='utf-8'))
+            if not (isinstance(plan, dict) and plan.get('schema_version') == 1
+                    and plan.get('policy') in ('catalog-only', 'explicit-only', 'ordinary-dynamic-module-pilot')
+                    and isinstance(plan.get('modules'), dict)
+                    and '__main__' in plan['modules']):
+                raise ValueError(f'无法识别源码计划：{path}')
+            continue
         result = subprocess.run([readelf, '-d', str(path)], capture_output=True, check=True, timeout=60)
         for line in result.stdout.decode(errors='strict').splitlines():
             if not any(tag in line for tag in ('(NEEDED)', '(RUNPATH)', '(RPATH)')):
