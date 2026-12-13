@@ -49,7 +49,7 @@ jobs:
             uv venv --managed-python --python "$version" "$RUNNER_TEMP/$version"
             test "$("$RUNNER_TEMP/$version/bin/python" -EBS -c 'import platform as p; print(p.python_implementation(),p.python_version())')" = "CPython $version"
           done
-          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyFreshDictGet|FullyQualifiedName~PyOrdinaryHashSlot|FullyQualifiedName~PyDictItemMethod|FullyQualifiedName~PyKeyDispatch'
+          PYTHON="$RUNNER_TEMP/3.12.13/bin/python" dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyFreshDictGet|FullyQualifiedName~PyOrdinaryHashSlot|FullyQualifiedName~PyDictItemMethod|FullyQualifiedName~PyKeyDispatch'
           cargo build --locked --release -p ryupy-cli
       - name: 原生 JIT 与删除输入后搬迁的单文件
         run: |
