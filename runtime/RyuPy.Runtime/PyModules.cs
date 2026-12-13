@@ -373,6 +373,19 @@ public static partial class PyModules
             // 仅导入调用参与同名抑制，既有外层发布的setter错误仍原样传播。
             if (imported is not null)
             {
+                // 同域源码循环：缓存先登记，父属性只由外层成功初始化发布。
+                // 仅检查实际对象与绑定，不读取可重绑的公开名称或重跑 getter。
+                if (imported.State == 1 && PyProvider.Current is null
+                    && name.Length != 0 && !name.Contains('.')
+                    && module.Name == moduleName && imported.Name == submodule
+                    && module.Metadata is not null && imported.Metadata is not null
+                    && Cache.TryGetValue(moduleName, out var owner) && ReferenceEquals(owner, module)
+                    && Cache.TryGetValue(submodule, out var child) && ReferenceEquals(child, imported)
+                    && ResourceLocations.TryGetValue(module, out var parentSource)
+                    && parentSource is { IsPackage: true, Kind: 0 or 1 or 2 }
+                    && ResourceLocations.TryGetValue(imported, out var childSource)
+                    && childSource.Kind == parentSource.Kind)
+                    return imported;
                 module.SetAttr(name, imported);
                 return imported;
             }
