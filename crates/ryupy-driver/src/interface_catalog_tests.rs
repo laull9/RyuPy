@@ -199,6 +199,7 @@ fn interface_catalog_uses_selected_staged_files_and_stub_never_grants_execution(
     let mut session = crate::Session {
         cpython_provider_state: crate::cpython_provider::CPythonProviderState {
             plan: Some(plan.clone()),
+            ..Default::default()
         },
         ..Default::default()
     };

@@ -18,6 +18,8 @@ pub struct Session {
     pub experimental_stock_thin_functions: bool,
     /// 显式全图InstanceGlobals与provider真实模块字典；不选择薄函数core。
     pub experimental_stock_module_namespaces: bool,
+    /// 只给权威模块字典增加静态导入门，不更换执行器，不声称覆盖动态执行。
+    pub require_cil_import_plan: bool,
     /// 显式冻结 CPython 执行域及基础发行；不从环境或系统解释器隐式选择。
     pub cpython_provider: Option<PathBuf>,
     /// 自动 provider 的完整审计报告使用紧凑 JSON；不改变配置、执行域或清单字段。

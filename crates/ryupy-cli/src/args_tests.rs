@@ -419,3 +419,41 @@ fn explicit_native_package_is_distinct_and_requires_one_reachable_name() {
         ]));
     }
 }
+
+#[test]
+fn static_import_gate_requires_automatic_stock_build_or_run() {
+    let gate = "--require-cil-import-plan";
+    let stock = "--experimental-stock-module-namespaces";
+    let provider = "--cpython-provider";
+    for args in [
+        vec!["ryupy", gate, stock, "main.py"],
+        vec![
+            "ryupy", stock, provider, "auto", "build", "entry.py", gate, "--aot",
+        ],
+        vec!["ryupy", gate, stock, provider, "auto", "run", "entry.py"],
+    ] {
+        let mut cli = Cli::try_parse_from(args).unwrap();
+        cli.take_command().unwrap();
+        assert!(cli.require_cil_import_plan);
+    }
+    for args in [
+        vec!["ryupy", gate, "main.py"],
+        vec!["ryupy", gate, stock, "build", "entry.py"],
+        vec!["ryupy", gate, stock, provider, "manual.json", "main.py"],
+        vec!["ryupy", gate, stock, provider, "auto", "probe", "entry.py"],
+        vec!["ryupy", gate, stock, "main.py", "--cpython-entry"],
+        vec!["ryupy", gate, stock, "main.py", "--cpython-module", "pkg"],
+        vec![
+            "ryupy",
+            gate,
+            stock,
+            "main.py",
+            "--cpython-dynamic-module",
+            "plugin",
+        ],
+    ] {
+        if let Ok(mut cli) = Cli::try_parse_from(args) {
+            assert!(cli.take_command().is_err());
+        }
+    }
+}

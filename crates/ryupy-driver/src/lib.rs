@@ -66,6 +66,7 @@ use ryupy_base::FileId;
 
 mod optional_sources;
 pub use optional_sources::DefaultSourceState;
+mod cil_import_plan;
 mod interface_catalog;
 mod session;
 mod source_catalog;

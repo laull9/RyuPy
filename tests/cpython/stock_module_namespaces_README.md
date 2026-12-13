@@ -57,3 +57,27 @@ Name/tuple/属性目标重绑、as局部删除、getter异常越过同级、嵌�
 `asyncio.Task` 与 Future；另外加 `--mode onefile` 验收单文件发布。
 搬迁、取消、定义点状态和精确反射的边界见
 [ADR-0245](../../docs/adr/0245-stock-cil-coroutine-task-bridge.md)。
+
+## 可选静态导入门（待三形态验收）
+
+`--require-cil-import-plan` 只给 `--experimental-stock-module-namespaces` 和自动
+provider 增加准入检查，不是新的运行模式，不改变默认构建。旧 `build/run` 子命令需
+显式加 `--cpython-provider auto`。从实际解析的入口和 `-I` 源码出发，静态导入目标
+必须在同次 CIL 链接中，或同时具备目标发行的标准库库存、同版本隔离解释器的
+`sys.builtin_module_names` 和 `BuiltinImporter` 身份。基础发行仍随包，禁止委派入口、
+本地包或安装包；不收集 wheel，未证明的扩展、可选导入、命名空间包和星号导入保守拒绝。
+源码需按普通包布局显式供给；这不是 wheel 自动转 CIL。
+
+`cpython-provider.json` 的 `dependency_collection.cil_import_plan` 只记录链接和静态导入，
+不是函数执行证据。拒绝直接可见的动态入口及部分字面属性；未证明别名、计算属性、反射、
+原生扩展间接求值、启动/关闭胶水或回调。`runtime_complete` 固定为 false，
+该门不能单独作为全 CIL 晋升条件，也不是安全沙箱。
+
+`--case cil_import_plan --mode all` 和 `--case cil_import_plan --mode onefile` 分别运行
+JIT/目录 AOT 与单文件 AOT；同一份外部包源码以 CPython 即时结果为准，移除源树、虚拟环境
+和构建目录后再启动，并检查三份源码身份及内建 `sys`。
+
+首切的 `source_modules` 与 `builtin_imports` 是两组互斥的完整模块名；父包不为任意子模块
+授权。它们目前只出现在诊断报告，**没有**约束现有运行时的顶层族匹配。后续需从链接证明
+单独序列化带版本的精确归属表到运行配置，由宿主注册、导入、finder 和反向调用共用，
+缺项、重复、冲突拒绝；不得从诊断报告、路径或运行时可变模块名反推权限。

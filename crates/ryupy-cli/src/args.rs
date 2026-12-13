@@ -75,6 +75,9 @@ pub(super) struct Cli {
     /// 实验：本次源码图使用provider权威模块字典，正文仍编译为CIL
     #[arg(long, global = true, conflicts_with_all = ["native", "experimental_stock_thin_functions", "instance_modules", "instance_direct_globals", "cpython_entry", "cpython_modules"])]
     pub(super) experimental_stock_module_namespaces: bool,
+    /// 静态导入门：权威模块字典下仅接受已编译源码和冻结解释器的内建模块；不证明动态执行
+    #[arg(long, global = true, conflicts_with_all = ["native", "cpython_entry", "cpython_modules", "cpython_dynamic_modules"])]
+    pub(super) require_cil_import_plan: bool,
     /// 诊断：保SLP守卫/物化，以标量运算作为packed SIMD的公平控制组
     #[arg(
         long,
@@ -194,6 +197,20 @@ impl Cli {
         }
         let command = self.resolve_command()?;
         let argv: Vec<_> = argv.into_iter().collect();
+        if self.require_cil_import_plan {
+            anyhow::ensure!(
+                self.experimental_stock_module_namespaces
+                    && self.cpython_provider.as_deref() == Some(std::path::Path::new("auto"))
+                    && matches!(
+                        &command,
+                        Command::Build {
+                            native_binding: None,
+                            ..
+                        } | Command::Run { .. }
+                    ),
+                "--require-cil-import-plan 仅支持 --experimental-stock-module-namespaces、自动 provider 和无绑定 build/run"
+            );
+        }
         if self.strip_libpython_debug {
             let mut flags = 0;
             let mut providers = 0;

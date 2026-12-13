@@ -141,3 +141,127 @@ fn profile_rejects_mixed_authority_and_unproven_source_before_hir() {
     }
     assert!(!Session::default().experimental_stock_module_namespaces);
 }
+
+fn guarded(root: &Path) -> Session {
+    let mut sess = session(root);
+    sess.cpython_provider = Some("auto".into());
+    sess.require_cil_import_plan = true;
+    let state = &mut sess.cpython_provider_state;
+    let plan = state.plan.as_mut().unwrap();
+    plan.modules = vec!["json".into(), "sys".into()];
+    plan.stdlib = plan.modules.iter().cloned().collect();
+    state.builtins = Some(crate::cil_import_plan::BuiltinInventory {
+        version: [3, 12, 13],
+        names: ["sys".to_owned()].into_iter().collect(),
+    });
+    sess
+}
+
+#[test]
+fn static_import_plan_links_external_package_and_exact_builtin_in_both_layouts() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/cases/stock_module_namespaces/cil_import_plan");
+    for aot in [false, true] {
+        let mut sess = guarded(&root);
+        let (linked, _, _) = compile_linked_locations(
+            &mut sess,
+            &root.join("entry.py"),
+            &[root.join("external")],
+            false,
+            None,
+            aot,
+        )
+        .unwrap_or_else(|error| panic!("{error}: {}", sess.render_diagnostics(false)));
+        assert_eq!(linked.modules.iter().count(), 3);
+        let audit = &sess
+            .cpython_provider_state
+            .plan
+            .as_ref()
+            .unwrap()
+            .dependency_report["cil_import_plan"];
+        assert_eq!(
+            audit["source_modules"],
+            serde_json::json!(["__main__", "ledger", "ledger.rollup"])
+        );
+        assert_eq!(audit["builtin_imports"], serde_json::json!(["sys"]));
+        assert_eq!(audit["runtime_complete"], false);
+    }
+}
+
+#[test]
+fn static_import_plan_rejects_unproven_nested_and_optional_edges_without_reporting_success() {
+    let root = tree();
+    for (source, target) in [
+        ("import json\n", "json"),
+        ("import sys.unverified\n", "sys.unverified"),
+        ("from json import *\n", "*"),
+        ("def later():\n    import absent\n", "absent"),
+        (
+            "try:\n    import missing\nexcept ImportError:\n    pass\n",
+            "missing",
+        ),
+        ("load = __import__\n", "__import__"),
+        ("eval('1')\n", "eval"),
+        ("import json as alias\n", "json"),
+        ("from builtins import __import__ as load\n", "__import__"),
+        ("getattr(builtins, '__import__')('json')\n", "__import__"),
+        ("importlib.import_module('pkg')\n", "import_module"),
+        ("import absent.namespace\n", "absent.namespace"),
+    ] {
+        std::fs::write(root.join("harbor/state.py"), source).unwrap();
+        let mut sess = guarded(&root);
+        assert!(compile_linked(&mut sess, &root.join("entry.py"), &[], false, None).is_err());
+        let message = sess.render_diagnostics(false);
+        assert!(
+            message.contains(&format!("harbor.state → {target}")),
+            "{message}"
+        );
+        assert!(sess.module_environment_report.is_empty());
+    }
+}
+
+#[test]
+fn static_import_plan_rechecks_frozen_plan_and_rejects_forged_report() {
+    let root = tree();
+    for mode in 0..9 {
+        let mut sess = guarded(&root);
+        let state = &mut sess.cpython_provider_state;
+        let p = state.plan.as_mut().unwrap();
+        p.dependency_report = serde_json::json!({"builtin_imports": ["sys", "json"]});
+        match mode {
+            0 => sess.cpython_entry = true,
+            1 => sess.cpython_modules.push("harbor".into()),
+            2 => sess.cpython_dynamic_modules.push("plugin".into()),
+            3 => p.delegation.local_modules.push("harbor".into()),
+            4 => p.delegation.dynamic_modules.push("plugin".into()),
+            5 => {
+                p.packages.insert("plugin".into());
+            }
+            6 => p.modules.push("plugin".into()),
+            7 => state.builtins = None,
+            8 => state.builtins.as_mut().unwrap().version[2] += 1,
+            _ => unreachable!(),
+        }
+        let error = compile_linked(&mut sess, &root.join("entry.py"), &[], false, None)
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("静态导入门"), "{error}");
+        assert!(sess.module_environment_report.is_empty());
+    }
+}
+
+#[test]
+fn static_import_plan_rejects_source_shadowing_exact_builtin_and_absent_namespace() {
+    let root = tree();
+    std::fs::create_dir(root.join("split")).unwrap();
+    std::fs::write(root.join("split/child.py"), "value = 1\n").unwrap();
+    std::fs::write(root.join("sys.py"), "value = 1\n").unwrap();
+    for name in ["sys", "split.child"] {
+        std::fs::write(root.join("entry.py"), format!("import {name}\n")).unwrap();
+        let mut sess = guarded(&root);
+        assert!(compile_linked(&mut sess, &root.join("entry.py"), &[], false, None).is_err());
+        assert!(sess.render_diagnostics(false).contains(name));
+        assert!(sess.module_environment_report.is_empty());
+    }
+    assert!(!Session::default().require_cil_import_plan);
+}

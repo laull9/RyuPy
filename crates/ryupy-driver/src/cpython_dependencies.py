@@ -210,6 +210,21 @@ def source_imports(tree):
 def main(request):
     if sys.version_info < (3, 9):
         fail(f'依赖收集要求 CPython 3.9+，当前为 {sys.version}')
+    if request.get('require_cil_import_plan'):
+        # 同一固定发行、-I -S；只读内建注册表及其原生加载器身份。拒绝用扩展名、
+        # 标准库清单或第三方发行名推断内建。严格图来自 driver 实际解析的源码。
+        from importlib.machinery import BuiltinImporter
+        if sys.implementation.name != 'cpython' or not sys.flags.isolated or not sys.flags.no_site:
+            fail('静态导入门要求隔离的 CPython 内建注册表')
+        names = []
+        for name in sys.builtin_module_names:
+            spec = BuiltinImporter.find_spec(name)
+            if (spec is not None and spec.name == name and spec.origin == 'built-in'
+                    and spec.loader is BuiltinImporter):
+                names.append(name)
+        return {'modules': [], 'payloads': [],
+                'builtins': {'version': list(sys.version_info[:3]), 'names': sorted(names)},
+                'report': {'collector': 'isolated_builtin_inventory', 'distributions': []}}
     environment = Path(request['environment']).resolve()
     py_dir = f'lib/python{sys.version_info.major}.{sys.version_info.minor}/site-packages'
     site = environment / ('Lib/site-packages' if sys.platform == 'win32' else py_dir)

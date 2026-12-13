@@ -21,6 +21,7 @@ pub(super) struct Closure {
     pub modules: Vec<String>,
     pub payloads: Vec<Payload>,
     pub report: serde_json::Value,
+    pub builtins: Option<crate::cil_import_plan::BuiltinInventory>,
 }
 #[allow(dead_code)]
 pub(super) fn collect(
@@ -42,6 +43,7 @@ pub(super) fn collect(
             delegated_modules: &[],
             dynamic_modules: &[],
             exclude_site_hook: None,
+            require_cil_import_plan: false,
         },
         provided,
         stdlib,
@@ -69,6 +71,7 @@ pub(super) struct SourceInput<'a> {
     pub delegated_modules: &'a [String],
     pub dynamic_modules: &'a [String],
     pub exclude_site_hook: Option<&'a str>,
+    pub require_cil_import_plan: bool,
 }
 
 pub(super) fn collect_for_version(
@@ -150,6 +153,7 @@ fn collect_internal(req: CollectRequest<'_>) -> Result<Closure> {
         .transpose()?;
     let request = serde_json::json!({
         "cache_root": cache_root,
+        "require_cil_import_plan": req.source.require_cil_import_plan,
         "environment": req.environment, "entry": req.source.entry.canonicalize()?,
         "requirements": req.requirements, "dynamic_modules": req.dynamic_modules,
         "stdlib": req.stdlib, "provided_modules": req.provided,

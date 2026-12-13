@@ -30,6 +30,7 @@ pub(crate) const REPORT: &str = "cpython-provider.json";
 #[derive(Default)]
 pub struct CPythonProviderState {
     pub(crate) plan: Option<Plan>,
+    pub(crate) builtins: Option<crate::cil_import_plan::BuiltinInventory>,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -115,6 +116,8 @@ pub(crate) fn prepare_input(
             || sess.cpython_provider.as_deref() == Some(Path::new("auto")),
         "--exclude-site-hook 仅适用于自动 CPython provider"
     );
+    sess.cpython_provider_state = CPythonProviderState::default();
+    crate::cil_import_plan::validate_request(sess)?;
     let exclude_site_hook = sess.exclude_site_hook.clone();
     ensure!(
         !sess.compact_provider_report
@@ -131,8 +134,8 @@ pub(crate) fn prepare_input(
         delegated_modules: &delegated_modules,
         dynamic_modules: &dynamic_modules,
         exclude_site_hook: exclude_site_hook.as_deref(),
+        require_cil_import_plan: sess.require_cil_import_plan,
     };
-    sess.cpython_provider_state.plan = None;
     let Some(path) = &sess.cpython_provider else {
         ensure!(
             sess.cpython_modules.is_empty()
@@ -326,6 +329,7 @@ fn prepare_auto(sess: &mut Session, source_input: dependencies::SourceInput<'_>)
             "模块同时声明为RyuPy源码与CPython完整依赖族：{included}"
         );
     }
+    sess.cpython_provider_state.builtins = closure.builtins;
     let source = Source {
         project: discovered.source_project,
         build_id: discovered.source_build_id,

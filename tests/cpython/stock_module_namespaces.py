@@ -14,7 +14,7 @@ from support import (
 )
 
 CASES = ('eager', 'annotations', 'harbor_pair', 'frost_pair', 'generators', 'courier_hooks', 'marsh_hooks', 'sunrise_context', 'quartz_context', 'inlet_handlers', 'quarry_handlers', 'synchronized_maps', 'deferred_callbacks')
-FEATURE_CASES = ('asyncio_tasks',)
+FEATURE_CASES = ('asyncio_tasks', 'cil_import_plan')
 
 
 def audit_sources(report_path, count, version):
@@ -76,11 +76,24 @@ def main():
                     inputs, output = work / 'private input', work / 'build output'
                     shutil.copytree(fixture, inputs, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
                     run(label + '-venv', ['uv', 'venv', '--python', args.python, inputs / '.venv'], work)
-                    oracle = run(label + '-cpython', [args.python, '-B', inputs / 'entry.py'], work)
+                    oracle_env = env.copy()
+                    strict = case == 'cil_import_plan'
+                    if strict:
+                        # 将构建时 venv 锁到本次 oracle 的同一基础解释器，拒绝 uv 静默换版。
+                        identity = ('import sys,sysconfig; print(sys.implementation.name, '
+                                    'sys.version_info[:3], sys.base_prefix, sysconfig.get_config_var("SOABI"))')
+                        base = run(label + '-identity', [args.python, '-IB', '-c', identity], work)
+                        executable = inputs / '.venv' / ('Scripts/python.exe' if rid().startswith('win-') else 'bin/python')
+                        selected = run(label + '-selected', [executable, '-IB', '-c', identity], work)
+                        assert base.stdout == selected.stdout and base.stdout.startswith(b'cpython '), label
+                        oracle_env['PYTHONPATH'] = str(inputs / 'external')
+                    oracle = run(label + '-cpython', [args.python, '-B', inputs / 'entry.py'], work, oracle_env)
                     command = [args.cli, '--cpython-provider', 'auto', '--experimental-stock-module-namespaces',
                                'build', inputs / 'entry.py', '-o', output]
                     if mode == 'standalone': command.append('--aot')
                     if mode == 'onefile': command.append('--onefile')
+                    if strict:
+                        command.extend(['--require-cil-import-plan', '-I', inputs / 'external'])
                     built = run(label + '-build', command, work, timeout=600)
                     if mode == 'onefile':
                         executable = generated_entry(built.stderr)
@@ -95,6 +108,14 @@ def main():
                     payload = provider_data(output, 'entry', mode)
                     source_record = audit_sources(payload / 'cpython-provider.json',
                                                   len(list(fixture.rglob('*.py'))), version)
+                    if strict:
+                        data = json.loads((payload / 'cpython-provider.json').read_text())
+                        plan = data['dependency_collection']['cil_import_plan']
+                        assert plan['coverage'] == 'static_imports_only' and not plan['runtime_complete']
+                        assert plan['dynamic_execution'] == 'unverified'
+                        assert plan['builtin_imports'] == ['sys']
+                        assert sorted(plan['source_modules']) == ['__main__', 'ledger', 'ledger.rollup']
+                        assert not data['package_inventory'] and not data['dynamic_modules']
                     # OneFile 删除私有目录前审计载荷；运行时只允许从本臂独占的解包根加载。
                     if mode == 'onefile': audit_native_paths(payload)
                     moved = work / '已搬迁 产品'

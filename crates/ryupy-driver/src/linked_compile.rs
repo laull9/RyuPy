@@ -43,6 +43,7 @@ pub(super) fn compile_linked_traced(
         distribution_payload,
         aot_locations,
     )?;
+    let checked_imports = cil_import_plan::check(sess, &sources)?;
     stock_module_namespaces::validate(sess, &sources)?;
     stock_thin::validate(sess, &sources)?;
     crate::source_probe::write(sess, entry, &roots, &sources)?;
@@ -391,6 +392,9 @@ pub(super) fn compile_linked_traced(
             provider.dependency_report = serde_json::json!({});
         }
         provider.dependency_report["module_namespaces"] = audit;
+    }
+    if let Some(checked) = checked_imports {
+        checked.finish(sess, &sources, &linked)?;
     }
     trace.mark("end", "export-check", "-");
     Ok((linked, summaries, resource_plan))
