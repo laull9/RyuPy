@@ -41,6 +41,12 @@ public static class PyDataclasses
             [PyNone.Instance, true, true, true, false, false, false, true, false, false, false], 0,
             args =>
             {
+                if (args is [PyNone or null, true, false, false, false, false, false, false, true, false, false]
+                    && PyDataclassTemplate.TryGetConstructor(out var root))
+                    return PyNativeFunctions.Create("dataclass decorator", ["cls"], [null], 1,
+                        bound => bound[0] is PyClass { Template: not null } target && ReferenceEquals(target.BaseClass, root)
+                            ? PyOps.ApplyDataclassCore(target, false, new(true, false, false, true, false))
+                            : throw new PyNotImplementedError("in-place dataclass requires this template's direct child"));
                 bool slots = args[9] is true;
                 if (slots)
                 {

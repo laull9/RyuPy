@@ -123,6 +123,7 @@ public static partial class PyObject
             => PyOps.PrepareMethod(obj, name),
         // 方法和包装的真实底层身份优先于函数普通字典中可伪装的同名属性。
         PyBoundMethod method when name == "__func__" => method.Target,
+        PyBoundMethod method when name == "__self__" && PyAbc.IsRegistration(method.Target) => method.Self,
         PyStaticMethod method when name == "__func__" => method.Value,
         PyClassMethod method when name == "__func__" => method.Value,
         PyBoundMethod method => PyTypingIo.BoundMetadata(method, name),
@@ -526,6 +527,8 @@ public static partial class PyObject
         if (cls.HasDictC3Layout && cls.TryResolveDictC3(name, out var resolved)) return resolved.Bind(cls, classAccess: true);
         if (!cls.TryLookup(name, out PyClass owner, out object? raw))
         {
+            // ABCMeta 的方法仅在实际类对象查找失败后参与，不进入 Mapping.__dict__ 或实例。
+            if (name == "register" && PyAbc.TryRegistration(cls, out object? registration)) return registration;
             if (cls.TryRootConstructionAttribute(name, null, out object? rootMethod)) return rootMethod;
             throw new PyAttributeError(
                 $"type object '{(cls.IsTypingGenericRoot ? "typing.Generic" : cls.Name)}' has no attribute '{name}'"

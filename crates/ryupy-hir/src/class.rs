@@ -123,7 +123,30 @@ pub fn parse_class_def(
     } else {
         None
     };
-    let parsed_base = if ordinary_mi {
+    let template = if cfg!(feature = "native-dataclass-templates")
+        && !globals.instance_globals
+        && !globals.foreign_class_construction
+        && !globals.provider_namespace
+        && !ordinary_mi
+    {
+        template_plan(class_def, classes, globals, is_dataclass)
+    } else {
+        None
+    };
+    let parsed_base = if let Some((_, Some(expr))) = &template {
+        // 只由真实类绑定取一次值；禁把原 ClassId 当成装饰后可见的基类。
+        Some(ClassBase::Expr(lower_class_expr(
+            None,
+            file,
+            globals,
+            module_vars,
+            nested_funcs,
+            nested_defaults,
+            main_body,
+            diags,
+            expr,
+        )))
+    } else if ordinary_mi {
         None
     } else if globals.instance_globals {
         if is_dataclass {
@@ -395,6 +418,7 @@ pub fn parse_class_def(
         base,
         ordinary_mi_bases,
         deferred_runtime_base,
+        dataclass_template: template.map(|plan| plan.0),
         fields,
         declared_fields,
         enum_members,
@@ -408,6 +432,71 @@ pub fn parse_class_def(
         decorators,
         decorated_binding,
     })
+}
+
+// 只识别模板的精确转换选项；动态注解、回调是否仍然有效由本次实际类创建验证。
+fn template_plan<'a>(
+    class: &'a ast::StmtClassDef,
+    classes: &la_arena::Arena<Class>,
+    globals: &GlobalScope,
+    dataclass: bool,
+) -> Option<(String, Option<&'a ast::Expr>)> {
+    if dataclass && class.arguments.is_none() && !crate::class_body::has_annotations(&class.body) {
+        let [deco] = class.decorator_list.as_slice() else {
+            return None;
+        };
+        let ast::Expr::Call(call) = &deco.expression else {
+            return None;
+        };
+        let options = [
+            ("init", false),
+            ("eq", false),
+            ("slots", true),
+            ("kw_only", true),
+            ("match_args", false),
+        ];
+        if call.arguments.args.is_empty() && call.arguments.keywords.len() == options.len()
+            && options.iter().all(|(name, flag)| call.arguments.keywords.iter().any(|kw|
+                kw.arg.as_ref().is_some_and(|arg| arg.as_str() == *name)
+                    && matches!(&kw.value, ast::Expr::BooleanLiteral(b) if b.value == *flag)))
+            && ["__new__", "__init_subclass__"].iter().all(|name| class.body.iter().any(|item|
+                matches!(item, ast::Stmt::FunctionDef(f) if f.name.as_str() == *name && f.decorator_list.is_empty() && !f.is_async)))
+        {
+            return Some((String::new(), None));
+        }
+    }
+    if dataclass || !class.decorator_list.is_empty() {
+        return None;
+    }
+    let args = class.arguments.as_ref()?;
+    let [base @ ast::Expr::Name(name)] = args.args.as_ref() else {
+        return None;
+    };
+    let crate::scope::Resolution::Class(id) = globals.names.get(&Name::from(name.id.as_str()))?
+    else {
+        return None;
+    };
+    let parent = &classes[*id];
+    if parent.dataclass_template.as_deref() != Some("") || parent.decorated_binding.is_none() {
+        return None;
+    }
+    let mut plan = name.id.as_str().to_owned();
+    match args.keywords.as_ref() {
+        [] => {}
+        [kw] => {
+            let key = kw.arg.as_ref()?.as_str();
+            if key == "metaclass" {
+                return None;
+            }
+            let ast::Expr::BooleanLiteral(flag) = &kw.value else {
+                return None;
+            };
+            plan.push_str(if flag.value { ":1:" } else { ":0:" });
+            plan.push_str(key);
+        }
+        _ => return None,
+    }
+    Some((plan, Some(base)))
 }
 
 /// 在模块作用域降级类体里的表达式。

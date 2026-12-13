@@ -24,7 +24,8 @@ public sealed partial class PyClass
         {
             if (!seen.Add(current)) throw new PyNotImplementedError("cyclic class layouts are not supported");
             special |= current.HasStringLayout || current.HasListLayout || current.HasDictLayout || current.BuiltinBase is not null || current.ExceptionFactory is not null
-                || current.HasEnumMetadata || current.DataclassActive || current.IsNativeRuntimeClass;
+                || current.HasEnumMetadata || current.IsNativeRuntimeClass
+                || current.DataclassActive && (Template is null || current.Template is null);
         }
         bool hasNew = TryLookup("__new__", out PyClass newOwner, out object? newMethod);
         bool hasInit = TryLookup("__init__", out PyClass initOwner, out object? initMethod);

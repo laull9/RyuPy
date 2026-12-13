@@ -103,6 +103,7 @@ impl<'a> Visitor<'a> for Registry<'_> {
                         base: None,
                         ordinary_mi_bases: None,
                         deferred_runtime_base: false,
+                        dataclass_template: None,
                         fields: Vec::new(),
                         declared_fields: Vec::new(),
                         enum_members: None,

@@ -4,7 +4,7 @@ using System;
 
 namespace RyuPy.Runtime;
 
-internal readonly record struct PyDataclassSlots(bool Init, bool Eq, bool MatchArgs, bool KeywordOnly)
+internal readonly record struct PyDataclassSlots(bool Init, bool Eq, bool MatchArgs, bool KeywordOnly, bool ReplaceType = true)
 {
     internal static void Validate(PyClass cls)
     {
@@ -32,7 +32,7 @@ internal readonly record struct PyDataclassSlots(bool Init, bool Eq, bool MatchA
     }
 
     // 手工构造的 __annotations__ 不一定来自合法字段声明，不接受任意字符串作槽名。
-    private static bool IsFieldName(string name)
+    internal static bool IsFieldName(string name)
     {
         if (char.IsAsciiDigit(name[0])) return false;
         foreach (char c in name) if (c != '_' && !char.IsAsciiLetterOrDigit(c)) return false;
@@ -41,15 +41,17 @@ internal readonly record struct PyDataclassSlots(bool Init, bool Eq, bool MatchA
 
     internal static PyClass Replace(PyClass original, string[] fields)
     {
-        var result = new PyClass(original.Name);
+        var result = new PyClass(original.Name) { BaseClass = original.BaseClass, Template = original.Template?.Replacement() };
         foreach (var pair in original.Attributes) result.Attributes.Add(pair.Key, pair.Value);
         result.ConfigureNativeSlots(fields);
         PyOps.FinalizeOrdinaryClass(result);
+        if (result.Template is not null) PyModuleInstances.ClassCellGuard(result);
         result.DataclassFields = fields;
         result.DataclassFrozen = original.DataclassFrozen;
         result.DataclassActive = true;
         result.DataclassSlotsReplacement = true;
         result.ConstructionLayoutChanged();
+        result.Template?.Publish(result);
         return result;
     }
 }

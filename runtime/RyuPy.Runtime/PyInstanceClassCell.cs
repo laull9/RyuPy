@@ -7,6 +7,7 @@ public static partial class PyModuleInstances
     public static void ClassCellGuard(object value)
     {
         var cls = GuardCellDescriptors(value);
+        if (cls.Template is { } template) { template.Finish(cls); return; }
         if (cls.BaseClass is { } parent && parent.TryLookup("__init_subclass__", out _, out _))
             throw UnsupportedSubclassHook();
     }

@@ -6,6 +6,8 @@ public static partial class PyObject
     /// <summary>删除属性。</summary>
     internal static void DeleteObjectAttribute(object? obj, string name, bool fromObject)
     {
+        if (!fromObject && obj is PyInstance { Class.Template: not null } receiver
+            && PyDataclassTemplate.InvokeMutation(receiver, "__delattr__", name, null)) return;
         PyAttributeDeletion.Guard(obj, name, fromObject);
         switch (obj)
         {

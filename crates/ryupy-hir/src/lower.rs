@@ -176,6 +176,7 @@ pub fn lower_legacy_source(
                     base: None,
                     ordinary_mi_bases: None,
                     deferred_runtime_base: false,
+                    dataclass_template: None,
                     fields: Vec::new(),
                     has_annotations: false,
                     declared_fields: Vec::new(),
@@ -328,6 +329,13 @@ pub fn lower_legacy_source(
                 .infos
                 .values()
                 .any(|info| info.class_cell == Some(cls_id));
+            if parsed_cls.has_class_cell && parsed_cls.dataclass_template.is_some() {
+                diagnostics.push(crate::class::unsupported_class_statement(
+                    parsed.file,
+                    cls_def.range(),
+                    "带 __class__ cell 的插槽模板",
+                ));
+            }
             classes[cls_id] = parsed_cls;
         }
     }

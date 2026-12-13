@@ -178,7 +178,7 @@ def case(mode, cli, archive, stem, destination=None, check_loader=False, disable
         stage(root, archive)
         entry = root / (stem + ".py")
         expected, reference = oracle(entry)
-        evidence = dict(archive_sha256=sha256(archive.read_bytes()).hexdigest(), source_sha256=CORE_SHA,
+        evidence = dict(archive_sha256=sha256(archive.read_bytes()).hexdigest(), source_sha256=reference.get("source_sha256", CORE_SHA),
                         entry_sha256=sha256(entry.read_bytes()).hexdigest(), mode=mode)
         managed = loader = events = None
         if disabled:

@@ -39,15 +39,21 @@ public static partial class PyAbc
     internal static bool NeedsMetaclass(PyClass cls) => cls.AbcAbstractNames is not null
         && ContextOwner.IsValueCreated && cls.IsSubclassOf(ContextRoot.BaseClass!);
 
-    // Check declarations, not the instance or bound descriptors. ABC positive/negative
-    // results persist across class mutation; ABC registration/invalidation is not exposed.
-    private sealed record Check(bool Result);
+    // 类改绑不主动刷新 ABC 检查；新虚拟注册只使旧的否定结果失效。
+    private sealed record Check(bool Result, long Token);
+    private static Check CheckContext(PyClass cls) => new(cls.IsSubclassOf(ContextRoot)
+        || PyContextLib.HookTargetsRoot && HasClassMember(cls, "__enter__") && HasClassMember(cls, "__exit__"),
+        RegistrationToken);
     private static readonly ConditionalWeakTable<PyClass, Check> ContextChecks = new();
     internal static bool ContextSubclass(object? child)
     {
         if (child is PyClass cls)
-            return ContextChecks.GetValue(cls, static c => new Check(c.IsSubclassOf(ContextRoot)
-                || PyContextLib.HookTargetsRoot && HasClassMember(c, "__enter__") && HasClassMember(c, "__exit__"))).Result;
+        {
+            var cached = ContextChecks.GetValue(cls, CheckContext);
+            if (cached.Result || cached.Token == RegistrationToken) return cached.Result;
+            ContextChecks.Remove(cls);
+            return ContextChecks.GetValue(cls, CheckContext).Result;
+        }
         if (ReferenceEquals(child, PyExitStack.Type)) return true;
         if (child is PyNativeType) throw new PyNotImplementedError("native context class protocol is not verified");
         if (child is PyType t)

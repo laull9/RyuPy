@@ -24,6 +24,8 @@ public static partial class PyObject
         PyDictLayout.GuardInstanceMutation(instance, name);
         PyEnum.GuardMemberMutation(instance, name);
         instance.Class.CheckDataclassWrite(name, deleting: false);
+        if (instance.Class.HasSlotLayout && instance.Class.Template is not null
+            && PyDataclassTemplate.InvokeMutation(instance, "__setattr__", name, value)) return;
         InitializeDataclassField(instance, name, value);
     }
 

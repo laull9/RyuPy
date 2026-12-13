@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace RyuPy.Runtime;
 
-/// <summary>collections.abc canonical类族的有限协议检查；结构判断不执行用户iter/len，不开放动态注册。</summary>
+/// <summary>collections.abc canonical类族的有限协议检查；结构判断不执行用户iter/len，仅真实 Mapping 根接受已验证的虚拟注册。</summary>
 public static partial class PyAbc
 {
     private static readonly Lazy<Dictionary<string, object?>> Attributes = new(Build);
@@ -35,7 +35,9 @@ public static partial class PyAbc
     }
     internal static PyClass RootType(string name) { _ = Attributes.Value; return Roots[name]; }
     internal static bool Accepts(PyClass root, object? value) =>
-        PyObject.IsInstance(value, root) || Accepts(root.Name, value);
+        PyObject.IsInstance(value, root)
+        || value is PyInstance { ForeignInstance: null } item && VirtualMapping(item.Class, root)
+        || Accepts(root.Name, value);
     /// <summary>有限 issubclass 检查；使用声明的类成员而非实例操作。</summary>
     internal static bool IsSubclass(object? child, PyClass parent)
     {
@@ -47,7 +49,7 @@ public static partial class PyAbc
         if (ReferenceEquals(child, PyType.Get("odict_iterator"))) return Inherits("Iterator", parent.Name);
         if (ReferenceEquals(child, PyOrderedDict.Type)) return Known(parent.Name, "dict");
         if (ReferenceEquals(child, PyMappingProxy.Type)) return ReadOnlyMapping(parent.Name);
-        if (child is PyClass canonical && canonical.IsSubclassOf(parent)) return true;
+        if (child is PyClass canonical && (canonical.IsSubclassOf(parent) || VirtualMapping(canonical, parent))) return true;
         if (child is PyClass { NamedTupleLayout: not null }) return Known(parent.Name, "tuple");
         if (child is PyClass { HasListLayout: true } listClass)
             return Known(parent.Name, "list") || Structural(parent.Name, member => HasClassMember(listClass, member));

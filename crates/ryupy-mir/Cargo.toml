@@ -7,6 +7,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
+# 仅实验：保留空字段插槽模板的真实装饰器与子类回调。
+native-dataclass-templates = ["ryupy-hir/native-dataclass-templates"]
 # 显式实验的 Mapping / Set 视图构造，不改变默认 AOT 准入。
 native-abc-views = []
 # 显式协程候选及其真实HIR→MIR协议保护门，默认关闭。

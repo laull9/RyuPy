@@ -15,6 +15,7 @@ internal sealed class ModuleExecutionSource
     internal System.Collections.Generic.HashSet<PyClass>? NativeSequenceBases;
     // 仅当编译器为普通菱形选用独立冷入口时才分配；与 ABC 权限互不相通。
     internal System.Collections.Generic.Dictionary<string, PyClass>? NativeSiblingBases;
+    internal System.Collections.Generic.Dictionary<string, PyClass>? NativeDataclassTemplates;
     // 仅限本次已提交的视图族，兄弟菱形和序列权限均不互通。
     internal System.Collections.Generic.Dictionary<string, PyClass>? NativeViewBases;
     // 本地普通声明槽：不能与专用 ABC、动态类或跨模块类的权限混用。

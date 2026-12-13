@@ -73,10 +73,15 @@ public static partial class PyOps
         if (cls.HasStringLayout) throw new PyNotImplementedError("dataclass on str subclass is not supported");
         if (cls.HasListLayout) throw new PyNotImplementedError("dataclass on list subclass is not supported");
         if (cls.HasDictLayout) throw new PyNotImplementedError("dataclass on dict subclass is not supported");
-        if (cls.DataclassActive) throw new PyNotImplementedError("reapplying dataclass is not supported yet");
-        if (cls.BaseClass is not null || cls.BuiltinBase is not null)
-            throw new PyNotImplementedError("runtime dataclass inheritance is not supported yet");
-        if (slots.HasValue) PyDataclassSlots.Validate(cls);
+        if (cls.Template is { } template) template.Validate(cls, frozen, slots);
+        else
+        {
+            if (cls.DataclassActive) throw new PyNotImplementedError("reapplying dataclass is not supported yet");
+            if (cls.BaseClass is not null || cls.BuiltinBase is not null)
+                throw new PyNotImplementedError("runtime dataclass inheritance is not supported yet");
+            if (slots is { ReplaceType: false }) throw new PyNotImplementedError("in-place keyword-only dataclass requires a template");
+            if (slots.HasValue) PyDataclassSlots.Validate(cls);
+        }
         bool keywordOnly = slots?.KeywordOnly == true;
         string? localName = cls.TakeLocalDataclassOrigin(frozen);
         string[] fields = cls.DataclassFields ?? [];
@@ -179,7 +184,7 @@ public static partial class PyOps
         }
         string[] reprFields = Array.ConvertAll(Array.FindAll(declarations, field => field.Repr), field => field.Name!);
         string[] compareFields = Array.ConvertAll(Array.FindAll(declarations, field => field.Compare), field => field.Name!);
-        if (!cls.Attributes.ContainsKey("__repr__"))
+        if (slots is not { ReplaceType: false } && !cls.Attributes.ContainsKey("__repr__"))
             cls.SetAttr("__repr__", DataclassMethod(cls.Name + ".__repr__", ["self"], bound =>
                 DataclassRepr(DataclassInstance(bound[0]), reprFields)));
         if (slots?.Eq != false && !cls.Attributes.ContainsKey("__eq__"))
@@ -216,7 +221,7 @@ public static partial class PyOps
         cls.DataclassActive = true;
         cls.ConstructionLayoutChanged();
         if (localName is not null) cls.SealLocalDataclass(localName);
-        return slots.HasValue ? PyDataclassSlots.Replace(cls, fields) : cls;
+        return slots is { ReplaceType: true } ? PyDataclassSlots.Replace(cls, fields) : cls;
     }
 
     /// <summary>读取当前类命名空间原始属性，不进行描述符绑定或继承查找。</summary>

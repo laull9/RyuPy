@@ -9,6 +9,8 @@ public static partial class PyOps
     /// <summary>建立同次模块执行内经静态选择的普通菱形成员；仍由既有终结协议计算 C3。</summary>
     public static object PrepareSiblingClass(string name, object?[] bases, string expected)
     {
+        if (expected.StartsWith("@template:", StringComparison.Ordinal))
+            return PyDataclassTemplate.Prepare(name, bases, expected[10..]);
         if (expected.StartsWith("@slots:", StringComparison.Ordinal))
             return PrepareDeclaredSlotClass(name, bases, expected[7..]);
         if (expected.StartsWith("@linked:", StringComparison.Ordinal))

@@ -29,9 +29,15 @@ internal static class PyTypeCall
         if (bases.GetType() != typeof(PyTuple) || bases.Length > 1) throw Unsupported();
         // 不向动态类型提供未验证的元类、特殊布局、描述符或类创建回调。
         PyClass? parent = null;
+        PyDataclassTemplate? template = null;
         if (bases.Items is [null or PyNone or bool or int or long or string or double])
             throw new PyTypeError("metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases");
-        if (bases.Length == 1 && !ReferenceEquals(bases.Items[0], PyBaseObject.Type))
+        if (bases.Items is [PyClass { Template: { } witness } root])
+        {
+            template = witness.DynamicChild(root, attributes, keywords);
+            parent = root;
+        }
+        else if (bases.Length == 1 && !ReferenceEquals(bases.Items[0], PyBaseObject.Type))
         {
             if (bases.Items[0] is not PyClass { IsCompletedOrdinaryLexicalBase: true,
                 HasMultipleInheritance: false, HasForeignHierarchy: false, IsLexicalFactoryFamily: false } cls)
@@ -44,7 +50,7 @@ internal static class PyTypeCall
             parent = cls;
         }
         if (name.Contains('\0')) throw new PyValueError("type name must not contain null characters");
-        var result = new PyClass(name) { BaseClass = parent, MaterializeTypeDictionary = true };
+        var result = new PyClass(name) { BaseClass = parent, MaterializeTypeDictionary = template is null, Template = template };
         // 只读最内层真实执行环境，不能借外层模块、函数可改 __module__ 或文件路径。
         if (!attributes.Contains("__module__"))
         {
@@ -61,6 +67,7 @@ internal static class PyTypeCall
         }
         // 先按普通类协议完成元数据和字典布局，根 __init_subclass__ 不接收关键字。
         PyOps.FinalizeOrdinaryClass(result);
+        if (template is not null) PyModuleInstances.ClassCellGuard(result);
         if (keywords.Length != 0)
             throw new PyTypeError($"{PyObject.GetAttr(result, "__qualname__")}.__init_subclass__() takes no keyword arguments");
         return result;

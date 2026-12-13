@@ -4,7 +4,7 @@ namespace RyuPy.Runtime;
 
 public sealed partial class PyClass
 {
-    internal bool InheritsSlotDataclass => DataclassActive && !DataclassSlotsReplacement
+    internal bool InheritsSlotDataclass => DataclassActive && !DataclassSlotsReplacement && Template is null
         && BaseClass is { DataclassSlotsReplacement: true };
 
     private static bool UnsupportedDataclassHook(string name) => name is

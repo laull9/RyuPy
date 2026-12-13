@@ -46,7 +46,8 @@ impl FunctionBuilder<'_> {
         let ordinary_mi = mi_bases.is_some();
         let deferred_runtime_base = cls.deferred_runtime_base;
         // 冷发布合同不代表实际布局：动态单基由独立运行时入口保留旧单继承能力。
-        let deferred_publication = ordinary_mi || deferred_runtime_base;
+        let template = cls.dataclass_template.clone();
+        let deferred_publication = ordinary_mi || deferred_runtime_base || template.is_some();
         let is_exception = cls.is_exception;
         let items = cls.body.clone();
         let mir_cls = self.class_map[&cls_id];
@@ -123,7 +124,16 @@ impl FunctionBuilder<'_> {
         };
         let dest = self.alloc_temp(MirType::Dynamic);
         let single_base = bases.len() == 1;
-        let (constructor, args) = if ordinary_mi {
+        let (constructor, args) = if let Some(plan) = template {
+            (
+                RuntimeFn::PrepareSiblingClass,
+                vec![
+                    Operand::Const(Constant::Str(name)),
+                    Operand::Array(bases),
+                    Operand::Const(Constant::Str(format!("@template:{plan}"))),
+                ],
+            )
+        } else if ordinary_mi {
             (
                 RuntimeFn::PrepareOrdinaryMiClass,
                 vec![Operand::Const(Constant::Str(name)), Operand::Array(bases)],
