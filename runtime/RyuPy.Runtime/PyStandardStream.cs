@@ -42,6 +42,74 @@ public sealed class PyStandardStream : PyNativeObject, IPyIterator
 
     private void CheckOpen() { if (_closed) throw new PyValueError("I/O operation on closed file."); }
 
+    // TextIOWrapper 先取真实字符串载荷，再检查流。不能调用子类的 __str__ 或 encode。
+    private long WriteItem(object? item)
+    {
+        if (!PyStringLayout.TryGet(item, out string text))
+        {
+            // 保留外部字符串原有的标量读取及错误传播；不做隐式转换。
+            if (item is IPyForeignObject or PyInstance { ForeignInstance: not null })
+                text = PyCast.ToStr(item);
+            else
+                throw new PyTypeError($"write() argument must be str, not {(PyIO.IsNone(item) ? "None" : PyRepr.TypeName(item))}");
+        }
+        CheckOpen();
+        if (_writer is null) throw new PyUnsupportedOperation("not writable");
+        long count = StrictLength(item!, text);
+        Write(text);
+        return count;
+    }
+
+    // 在换行转换或交给宿主之前检查整个写入项，避免替换、半写和相邻独立代理项合并。
+    private static long StrictLength(object item, string text)
+    {
+        int offset = text.AsSpan().IndexOfAnyInRange((char)0xd800, (char)0xdfff);
+        if (offset < 0) return text.Length;
+        int count = offset;
+        for (; offset < text.Length; count++)
+        {
+            int width = PyText.CodePointWidth(text, offset);
+            if (width == 1 && char.IsSurrogate(text[offset]))
+            {
+                int end = offset + 1;
+                while (end < text.Length && char.IsSurrogate(text[end]) && PyText.CodePointWidth(text, end) == 1)
+                    end++;
+                throw new InvalidText(item, count, count + (end - offset), text[offset]);
+            }
+            offset += width;
+        }
+        return count;
+    }
+
+    private sealed class InvalidText(object item, int start, int end, char invalid)
+        : PyUnicodeEncodeError("UnicodeEncodeError", "",
+            ["utf-8", item, (long)start, (long)end, "surrogates not allowed"])
+    {
+        public override string PyMessage => end == start + 1
+            ? FormattableString.Invariant($"'utf-8' codec can't encode character '\\u{(int)invalid:x4}' in position {start}: surrogates not allowed")
+            : FormattableString.Invariant($"'utf-8' codec can't encode characters in position {start}-{end - 1}: surrogates not allowed");
+    }
+
+    private PyFunction BindWriter(string name)
+    {
+        bool one = name == "write";
+        var signature = PySignature.Create(name, [one ? "text" : "lines"], ["posonly"], ["0"]);
+        return new PyFunction(name, signature, (_, args, names, _) =>
+        {
+            if (names.Length != 0)
+                throw new PyTypeError(one ? "TextIOWrapper.write() takes no keyword arguments"
+                    : "_IOBase.writelines() takes no keyword arguments");
+            if (args.Length != 1)
+                throw new PyTypeError($"TextIOWrapper.{name}() takes exactly one argument ({args.Length} given)");
+            if (one) return WriteItem(args[0]);
+            // 先检查关闭，是否可写则逐项检查。空序列不会触发只读流的写入。
+            CheckOpen();
+            var iterator = PyIter.Create(args[0]!);
+            while (iterator.MoveNext()) WriteItem(iterator.Current());
+            return PyNone.Instance;
+        }, [null], false);
+    }
+
     private string Read(long size, bool line)
     {
         CheckOpen();
@@ -76,8 +144,7 @@ public sealed class PyStandardStream : PyNativeObject, IPyIterator
         "__class__" => PyTextStreamIdentity.Type,
         "name" => _name, "mode" => _reader is null ? "w" : "r", "encoding" => "utf-8",
         "errors" => "strict", "closed" => _closed,
-        "write" => PyNativeFunctions.Create("write", ["text"], [null], 1, args =>
-        { string text = PyCast.ToStr(args[0]); Write(text); return PyText.Length(text); }),
+        "write" or "writelines" => BindWriter(name),
         "read" or "readline" => PyNativeFunctions.Create(name, ["size"], [-1L], 0,
             args => PyIO.Guard(() => Read(PyCast.ToInt64(args[0]), name == "readline"))),
         "flush" => PyNativeFunctions.Create(name, [], [], 0, _ => { Flush(); return PyNone.Instance; }),
