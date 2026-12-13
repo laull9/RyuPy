@@ -23,7 +23,7 @@ public static partial class PyTyping
             ["is_typeddict"] = PyNativeFunctions.Create("is_typeddict", ["tp"], [null], 1,
                 args => PyTypedDict.IsTypedDict(args[0])),
         };
-        foreach (string name in new[] { "Any", "NoReturn", "Optional", "Union", "ClassVar", "Literal", "Type", "List", "Dict", "Tuple", "Set", "FrozenSet", "Callable", "Iterable", "Iterator", "Sequence", "Mapping", "MutableMapping", "Collection", "Container" })
+        foreach (string name in new[] { "Any", "NoReturn", "Optional", "Union", "ClassVar", "Literal", "Type", "List", "Dict", "Tuple", "Set", "FrozenSet", "Callable", "Iterable", "Iterator", "Sequence", "Mapping", "MutableMapping", "Collection", "Container", "ContextManager" })
         {
             var form = new PyTypingForm(name); Forms[name] = form; result[name] = form;
         }
@@ -64,6 +64,7 @@ public static partial class PyTyping
     internal static object Origin(string name) => name switch
     {
         "Union" => Forms["Union"], "Literal" => Forms["Literal"], "Optional" or "Any" => PyNone.Instance,
+        "ContextManager" => PyAbc.ContextRoot,
         "Type" => PyType.Get("type"), "List" => PyType.Get("list"), "Dict" => PyType.Get("dict"), "Tuple" => PyType.Get("tuple"),
         "Set" => PyType.Get("set"), "FrozenSet" => PyType.Get("frozenset"),
         // Callable的ABC身份在collections.abc注册后解析，而非另造同名对象。
@@ -165,7 +166,7 @@ public sealed class PyTypingForm(string name) : PyNativeObject, IPyNativeCallabl
     public string Name { get; } = name;
     // 只有这些根继承同一个 _SpecialGenericAlias 订阅入口；Tuple/Callable 各有覆盖。
     internal bool IsOrdinaryGeneric { get; } = name is "Type" or "List" or "Dict" or "Set" or "FrozenSet"
-        or "Iterable" or "Iterator" or "Sequence" or "Mapping" or "MutableMapping" or "Collection" or "Container";
+        or "Iterable" or "Iterator" or "Sequence" or "Mapping" or "MutableMapping" or "Collection" or "Container" or "ContextManager";
     /// <inheritdoc />
     public override string TypeName => Name switch
     {
@@ -178,6 +179,7 @@ public sealed class PyTypingForm(string name) : PyNativeObject, IPyNativeCallabl
     {
         "__class__" => PyObject.TypeOf(this),
         "__name__" or "__qualname__" => Name, "__module__" => "typing",
+        "__origin__" when Name == "ContextManager" => PyAbc.ContextRoot,
         "__origin__" when Name == "Type" => PyType.Get("type"),
         "__getitem__" => PyNativeFunctions.Create("__getitem__", ["parameters"], [null], 1, args => PyTyping.Subscribe(this, args[0])),
         "__mro_entries__" when Name == "ClassVar" => PyNativeFunctions.Create(name, ["bases"], [null], 1,
@@ -200,6 +202,7 @@ public sealed class PyTypingForm(string name) : PyNativeObject, IPyNativeCallabl
         throw new PyNotImplementedError("typing root attribute deletion is not supported");
     /// <inheritdoc />
     public object? Invoke(object?[] args, string[] names, object?[] values) =>
+        Name == "ContextManager" ? PyAbc.ContextRoot.Invoke(args, names, values) :
         throw (Name == "NoReturn" ? PyTypingNoReturn.CannotInstantiate() : Name == "ClassVar" ? PyTypingClassVar.Error(new PyTypeError("Cannot instantiate typing.ClassVar"))
             : Name == "Type" ? PyTypingClassVar.Error(new PyTypeError("Type Type cannot be instantiated; use type() instead"))
             : new PyTypeError($"Type {Name} cannot be instantiated"));

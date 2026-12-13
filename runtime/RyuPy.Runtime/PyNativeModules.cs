@@ -131,8 +131,7 @@ public static class PyNativeModules
     private static void RegisterSuffix()
     {
         PyModules.RegisterNative("operator", PyOperator.CreateAttributes());
-        PyModules.RegisterNative("contextlib", PyContextLib.CreateAttributes());
-        PyModules.RegisterNative("typing", PyTyping.CreateAttributes());
+        PyContextLib.RegisterWithTyping();
         PyModules.RegisterNative("__future__", PyFuture.CreateAttributes());
         PyModules.RegisterNative("logging", PyLogging.CreateAttributes());
         PyModules.RegisterNative("getopt", PyGetopt.CreateAttributes(), (key, _) =>

@@ -10,9 +10,39 @@ public static class PyContextLib
     /// <summary>创建生成器上下文装饰器。</summary>
     public static Dictionary<string, object?> CreateAttributes() => new()
     {
+        ["AbstractContextManager"] = PyAbc.ContextRoot,
         ["ExitStack"] = PyExitStack.Type,
         ["contextmanager"] = PyNativeFunctions.Create("contextmanager", ["func"], [null], 1, a => Decorate(a[0])),
     };
+    // The native root and its hook are singletons. Keep the actual definition
+    // namespace alive even if the import registry/cache is later shadowed.
+    private static readonly Lazy<Dictionary<string, object?>> Definition = new(CreateAttributes);
+    internal static bool HookTargetsRoot =>
+        ReferenceEquals(Definition.Value["AbstractContextManager"], PyAbc.ContextRoot);
+
+    internal static void RegisterWithTyping()
+    {
+        // typing captures the origin at import, not on subscription. Its current
+        // native implementation has a fixed origin: reject a different early
+        // binding rather than silently constructing a fictitious alias.
+        bool typingImported = false;
+        PyModules.RegisterNative("contextlib", Definition.Value, (key, value) =>
+        {
+            if (key != "AbstractContextManager" || ReferenceEquals(value, PyAbc.ContextRoot)) return;
+            if (!typingImported)
+                throw new PyNotImplementedError("context root rebinding before importing typing is not supported");
+            // A descendant would itself inherit the hook and participate in
+            // ABCMeta's recursive subclass checks. Do not approximate that case.
+            if (value is not PyClass cls || cls.IsSubclassOf(PyAbc.ContextRoot))
+                throw new PyNotImplementedError("context root rebinding requires an unrelated ordinary class");
+        });
+        var typing = PyTyping.CreateAttributes();
+        PyModules.RegisterNativeLazy("typing", "", "", () => { typingImported = true; },
+            key => typing.TryGetValue(key, out var value) ? value
+                : throw new PyAttributeError($"module 'typing' has no attribute '{key}'"),
+            (_, key, value) => typing[key] = value);
+    }
+
     private static object? Decorate(object? function)
     {
         var helper = Forward("helper", (args, names, values) => new PyGeneratorContext(function, args, names, values));

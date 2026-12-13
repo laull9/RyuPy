@@ -81,8 +81,14 @@ public static partial class PyAbc
         cls.AbcAbstractNames = names.Order(StringComparer.Ordinal).ToArray();
         cls.Attributes["__abstractmethods__"] = new PyFrozenSet(cls.AbcAbstractNames.Cast<object?>().ToArray());
     }
-    internal static void RequireConcrete(PyClass cls)
+    internal static void RequireConcrete(PyClass cls, int supplied = 0)
     {
+        if (cls.AbcAbstractNames is ["__exit__"] && PyAbc.NeedsMetaclass(cls))
+        {
+            if (supplied != 0 && !cls.TryLookup("__init__", out _, out _) && !cls.TryLookup("__new__", out _, out _))
+                throw new PyTypeError($"{cls.Name}() takes no arguments");
+            throw new PyTypeError($"Can't instantiate abstract class {cls.Name} without an implementation for abstract method '__exit__'");
+        }
         if (cls.AbcAbstractNames is { Length: > 0 } names)
             throw new PyTypeError($"Can't instantiate abstract class {cls.Name} with abstract methods {string.Join(", ", names)}");
     }

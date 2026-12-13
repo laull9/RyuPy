@@ -71,6 +71,7 @@ public static partial class PyObject
         PyClass cls when cls.ForeignClass is not null =>
             PyForeignClassBridge.IsPlainType(cls.ForeignClass.ForeignType)
                 ? PyType.Get("type") : cls.ForeignClass.ForeignType,
+        PyClass cls when PyAbc.NeedsMetaclass(cls) => throw new PyNotImplementedError("ABCMeta reflection is not supported"),
         PyClass => PyType.Get("type"),
         PyBaseException exception when exception.PythonClass is not null => exception.PythonClass,
         PyBoundMethod => PyType.Get("method"),

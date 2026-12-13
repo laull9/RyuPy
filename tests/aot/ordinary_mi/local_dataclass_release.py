@@ -103,5 +103,6 @@ if __name__ == "__main__":
                             ("m3_12_module_constructor", 28),
                             ("type_creation_owner", 8),
                             ("thread_local", 40),
-                            ("os_pathsep", 4)):
+                            ("os_pathsep", 4),
+                            ("typing_context_manager_rebind", 6)):
             check(cli, Path(temp) / case, case, lines)

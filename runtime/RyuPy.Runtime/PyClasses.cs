@@ -369,7 +369,7 @@ public sealed partial class PyClass
     {
         RequireLexicalFactoryReady();
         if (HasForeignHierarchy) return ForeignInvoke(args, kwNames, kwValues);
-        PyAbc.RequireConcrete(this);
+        PyAbc.RequireConcrete(this, args.Length + kwNames.Length);
         if (IsTypingGenericRoot) return PyTypingGeneric.Construct(args, kwNames);
         RequireTypingIoReady();
         RequireTypingGenericReady();

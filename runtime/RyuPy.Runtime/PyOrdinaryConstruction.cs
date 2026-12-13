@@ -118,7 +118,7 @@ public sealed partial class PyClass
 
     internal object? AllocateFromObject(int extra, int keywords, object?[]? fullArgs = null, string[]? kwNames = null, object?[]? kwValues = null)
     {
-        PyAbc.RequireConcrete(this);
+        PyAbc.RequireConcrete(this, extra + keywords);
         if (HasForeignHierarchy)
         {
             object?[] extraArgs = fullArgs is { Length: > 1 } ? fullArgs[1..] : [];

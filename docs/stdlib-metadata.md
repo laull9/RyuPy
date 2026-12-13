@@ -134,6 +134,10 @@ M3.6 增加 MIR `DeadValues` pass，在生成器降级与控制流简化之后�
 `m3_6_numeric_accumulator.py`、MIR 正反结构测试和 driver 快照覆盖动态类型转换、两向溢出、
 用户 radd / iadd、属性副作用、零轮身份、循环内观察拒绝与异常区回退。
 
+## typing.ContextManager（原生有限范围）
+
+保留 `ContextManager[T]` 的原始 `contextlib.AbstractContextManager` 来源及直接订阅缓存。有限结构检查只读取类的成员声明，已缓存的正负结果不因普通改绑而变化。改绑后的新检查仍读取最初定义模块的字典，不从同名导入缓存重新取值；不支持在导入 `typing` 之前改绑到不同对象，也不支持替换为其子类。尚不支持任意 `ABCMeta`、虚拟注册、完整 cache invalidation 或任意外来类型协议。不是完整的 `typing` 或完整 Click 支持。
+
 ## typing IO 三类（有限已验范围）
 
 | API/观察 | 本轮支持 | 边界 |

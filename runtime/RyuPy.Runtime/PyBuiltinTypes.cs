@@ -10,10 +10,13 @@ public static partial class PyOps
         PyTuple tuple => MatchesTuple(value, tuple),
         IPyForeignObject foreign when foreign.IsInstanceOf(PyType.Get("tuple")) => MatchesForeignTuple(value, foreign),
         IPyForeignObject foreign => foreign.IsInstanceOf(PyType.Get("type")) ? foreign.Accepts(value) : throw new PyTypeError("isinstance() arg 2 must be a type, a tuple of types, or a union"),
+        PyTypingForm { Name: "ContextManager" } => PyAbc.ContextInstance(value),
+        PyClass root when PyAbc.IsContextRoot(root) => PyAbc.ContextInstance(value),
+        PyTypingAlias { Name: PyAbc.ContextAlias } => throw new PyTypeError("isinstance() argument 2 cannot be a parameterized generic"),
         PyTypingForm { Name: "Type" } => MatchesType(value, PyType.Get("type")),
         PyTypingForm { Name: "NoReturn" } => PyTypingNoReturn.RejectCheck(subclass: false),
         PyTypingForm { Name: "ClassVar" } => PyTypingClassVar.RejectRootCheck(subclass: false),
-        PyTypingAlias { Name: "ClassVar" or "IO" or "Type" } => PyTypingGeneric.RejectRuntimeAlias(),
+        PyTypingAlias { Name: "ClassVar" or "IO" or "Type" or "ContextManager" } => PyTypingGeneric.RejectRuntimeAlias(),
         PyTypingGenericAlias => PyTypingGeneric.RejectRuntimeAlias(),
         PyTypedDictType => PyTypedDictType.RejectRuntimeCheck(),
         // 到这里第二参数已经是合法的真实根类型；tuple短路仍由调用方逐项执行。
@@ -135,6 +138,9 @@ public static partial class PyOps
 
     private static bool IsSubclassOfCore(object? child, object? parent) => (child, parent) switch
     {
+        (_, PyTypingForm { Name: "ContextManager" }) => PyAbc.TypingContextSubclass(child),
+        (_, PyClass root) when PyAbc.IsContextRoot(root) => PyAbc.ContextSubclass(child),
+        (_, PyTypingAlias { Name: PyAbc.ContextAlias }) => throw new PyTypeError("issubclass() argument 2 cannot be a parameterized generic"),
         (PyTypingAlias, PyTypingForm { Name: "Type" }) => PyTypingGeneric.RejectRuntimeAlias(),
         (PyType or PyClass or PyNativeType or PyTypedDictType, PyTypingForm { Name: "Type" }) =>
             IsSubclassOfCore(child, PyType.Get("type")),
@@ -142,7 +148,7 @@ public static partial class PyOps
             throw PyTypingGeneric.Error(new PyTypeError("issubclass() arg 1 must be a class")),
         (_, PyTypingForm { Name: "NoReturn" }) => PyTypingNoReturn.RejectCheck(subclass: true),
         (_, PyTypingForm { Name: "ClassVar" }) => PyTypingClassVar.RejectRootCheck(subclass: true),
-        (_, PyTypingAlias { Name: "ClassVar" or "IO" or "Type" }) => PyTypingGeneric.RejectRuntimeAlias(),
+        (_, PyTypingAlias { Name: "ClassVar" or "IO" or "Type" or "ContextManager" }) => PyTypingGeneric.RejectRuntimeAlias(),
         (_, PyTypingGenericAlias) => PyTypingGeneric.RejectRuntimeAlias(),
         (PyClass { IsTypingIoFamily: true }, PyClass { IsTypingGenericRoot: true }) =>
             throw PyTypingGeneric.Unsupported("typing IO Generic ancestry is not supported yet"),
