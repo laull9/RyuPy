@@ -43,12 +43,17 @@ public static partial class PyHash
     /// <summary>计算 Python 哈希值。</summary>
     /// <param name="value">任意值。</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static long Of(object? value)
+    public static long Of(object? value) => HashCore(value, key: false);
+
+    // 精确 long、string 与根 tuple 的证据只取一次，其它键保留原 canonical 逻辑。
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static long HashCore(object? value, bool key)
     {
         // 精确内建值不可能提供 foreign 协议；把大分派留给冷路。tuple 内每项仍递归求值。
         if (value is long integer) return IntegerValueHash(integer);
         if (value is string text) return StringHash(text);
         if (value?.GetType() == typeof(PyTuple)) return TupleHash((PyTuple)value);
+        if (key && !PyKeyComparer.IsNativeKey(value)) return Of(PyForeignScalarKey.Canonical(value));
         return GeneralHash(value);
     }
 
@@ -114,13 +119,19 @@ public static partial class PyHash
     /// <param name="a">左操作数。</param>
     /// <param name="b">右操作数。</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool Equal(object? a, object? b)
+    public static bool Equal(object? a, object? b) => EqualCore(a, b, key: false);
+
+    // 字典身份快判仍由外层处理。tuple 成员继续走普通 Equal，不把 foreign 键规则递归传播。
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool EqualCore(object? a, object? b, bool key)
     {
         // 双方都精确匹配才能跳过外部对象、元数据与用户协议；混合比较仍按原序分派。
         if (a is long x && b is long y) return x == y;
         if (a is string left && b is string right) return PyUnicodePoints.Equal(left, right);
         if (a?.GetType() == typeof(PyTuple) && b?.GetType() == typeof(PyTuple))
             return ReferenceEquals(a, b) || ExactTupleEqual(((PyTuple)a).Items, ((PyTuple)b).Items);
+        if (key && !(PyKeyComparer.IsNativeKey(a) && PyKeyComparer.IsNativeKey(b)))
+            return PyForeignScalarKey.Equal(a, b);
         return GeneralEqual(a, b);
     }
 
@@ -477,13 +488,12 @@ public sealed partial class PyKeyComparer : IEqualityComparer<object>
     /// <param name="x">左值。</param>
     /// <param name="y">右值。</param>
     bool IEqualityComparer<object>.Equals(object? x, object? y) =>
-        ReferenceEquals(x, y) || (IsNativeKey(x) && IsNativeKey(y)
-            ? PyHash.Equal(x, y) : PyForeignScalarKey.Equal(x, y));
+        ReferenceEquals(x, y) || PyHash.EqualCore(x, y, key: true);
 
     // 精确CLR键直接采用本域hash/eq，避免进入foreign事实识别分派；NativeAOT整体对照验证此快路。
     // tuple只承认证据明确的原生根布局，用户派生类型仍沿完整协议与foreign事实检查。
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static bool IsNativeKey(object? key) =>
+    internal static bool IsNativeKey(object? key) =>
         key is long or string or int or bool or double or System.Numerics.BigInteger or PyNone
         || key?.GetType() == typeof(PyTuple);
 
@@ -491,7 +501,7 @@ public sealed partial class PyKeyComparer : IEqualityComparer<object>
     /// <param name="obj">键。</param>
     public int GetHashCode(object obj)
     {
-        long hash = PyHash.Of(IsNativeKey(obj) ? obj : PyForeignScalarKey.Canonical(obj));
+        long hash = PyHash.HashCore(obj, key: true);
         return unchecked((int)(hash ^ (hash >> 32)));
     }
 }
