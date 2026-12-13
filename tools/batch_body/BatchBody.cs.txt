@@ -1,0 +1,97 @@
+// 仅离线临时探针。给 Parse.Body 现有排他账按当帧定义切分，不增加计时、堆采样或帧引用。
+#if !BATCH_BODY_DIAG || !EXPERIMENTAL_TEXT_COORDINATES
+#error 只能在显式离线 BATCH_BODY_DIAG + EXPERIMENTAL_TEXT_COORDINATES 下编译
+#endif
+using System;
+using System.Text.Json;
+
+namespace RyuPy.Runtime;
+
+internal static partial class BatchProbe
+{
+    private struct Bill { internal long Bytes; internal int In, Out; }
+    private const int Capacity = 4096;
+    // 标识只在进程内有效；相同模块名/限定名/文件/首行也不合并。仅保留已有不可变文本。
+    private static readonly (string Module, string File, string Name, long Line)[] Definitions = new (string,string,string,long)[Capacity];
+    private static readonly int[] Frames = new int[512];
+    private static readonly Bill[] Bills = new Bill[Max * Capacity];
+    private static int defined;
+
+    internal static int Define(CompiledCodeSource? code, string? name, long first)
+    {
+        if (!Detail || Target is null || invalid is not null || !CheckThread()) return 0;
+        // 增加的私有 ID 仅允许在请求之外的冷登记生成；热登记不能当作正文分配。
+        if (active) { Fail("definition-inside-request"); return 0; }
+        if (code is null || code.IsInstance || name is null || first < 1) return 0;
+        if (defined == Capacity - 1) { Fail("definition-overflow"); return 0; }
+        Definitions[++defined] = (code.InitialName, code.File, name, first);
+        return defined;
+    }
+
+    private static bool ParseActive => Detail && stage == (int)Phase.Parse;
+    private static ref Bill FrameBill => ref Bills[request * Capacity + Frames[top]];
+
+    internal static void FramePush(object? origin, string file)
+    {
+        if (!Busy || !Detail) return;
+        Enter(Op.Body); // Tick 仍结算原栈顶；只有成功压栈才覆写 ID。
+        if (!Busy) return;
+        Frames[top] = PyFunctionDefinition.FrameId(origin, file);
+        if (ParseActive) FrameBill.In++;
+    }
+
+    private static void DumpBody(Utf8JsonWriter w)
+    {
+        if (!Detail) return;
+        w.WriteNumber("parse_body_version", 1);
+        w.WriteStartArray("definitions");
+        for (int i = 1; i <= defined; i++)
+        {
+            var d = Definitions[i];
+            w.WriteStartArray();
+            w.WriteNumberValue(i);
+            w.WriteStringValue(d.Module);
+            w.WriteStringValue(d.File);
+            w.WriteStringValue(d.Name);
+            w.WriteNumberValue(d.Line);
+            w.WriteEndArray();
+        }
+        w.WriteEndArray();
+        w.WriteStartArray("parse_body");
+        for (int r = 0; r < request; r++)
+        {
+            w.WriteStartArray();
+            for (int i = 0; i <= defined; i++)
+            {
+                ref var b = ref Bills[r * Capacity + i];
+                if (i > 0 && b.In == 0 && b.Out == 0 && b.Bytes == 0) continue;
+                w.WriteStartArray();
+                w.WriteNumberValue(i); // 0 单列 unknown：无源、模块、未登记、合成、非 Legacy 等。
+                w.WriteNumberValue(b.In);
+                w.WriteNumberValue(b.Out);
+                w.WriteNumberValue(b.Bytes);
+                w.WriteEndArray();
+            }
+            w.WriteEndArray();
+        }
+        w.WriteEndArray();
+    }
+}
+
+internal static partial class PyFunctionDefinition
+{
+    // 仅用于固定 Legacy 编译产物的定义归因，不是运行时授权。遇到实例、宿主闭包等保守记未知。
+    internal static int FrameId(object? origin, string file)
+    {
+        PySignature? signature = origin switch
+        {
+            PySignature s => s,
+            PyFunction f when f.Body.Target is null => f.Signature,
+            _ => null,
+        };
+        if (signature is null || !Definitions.TryGetValue(signature, out var d) ||
+            d.Source is not { IsInstance: false } code || d.DiagnosticId <= 0 ||
+            !string.Equals(code.File, file, StringComparison.Ordinal)) return 0;
+        return d.DiagnosticId;
+    }
+}

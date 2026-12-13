@@ -1,0 +1,217 @@
+// 只供隔离临时 Runtime 使用。固定帧边界切段，内层操作按相邻事件差额计一次。
+#if !EXPERIMENTAL_TEXT_COORDINATES
+#error 诊断只允许已验证的 B 路径
+#endif
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+
+namespace RyuPy.Runtime;
+
+internal static partial class BatchProbe
+{
+    internal enum Op { Body, Value, Flatten, Bind, Method, Attribute, ObjectAttr, Index, Iter, Next, Pattern, Engine }
+    private enum Phase { Envelope, Build, Parse, Sort, Format }
+    private struct Cell
+    {
+        internal long Ticks, Bytes;
+        internal int In, Out, Fault;
+    }
+    private static readonly string? Target = Environment.GetEnvironmentVariable("RYUPY_BATCH_TRACE");
+    private static readonly bool Detail = Environment.GetEnvironmentVariable("RYUPY_BATCH_OPS") == "1";
+    private static readonly int Thread = Environment.CurrentManagedThreadId;
+    private const int Columns = 12, Width = 5 * Columns, Max = 73;
+    private static readonly Cell[] Cells = new Cell[Max * Width];
+    private static readonly long[] Total = new long[Max], Allocated = new long[Max];
+    private static readonly int[] Origin = new int[Max];
+    private static readonly int[] Counts = new int[Max * 5];
+    private static readonly int[] Stack = new int[512];
+    private static int top, request, stage, expected;
+    private static bool active, report, done;
+    private static long last, memory;
+    private static string? invalid;
+    private static CompiledCodeSource? unit;
+    private static int current;
+    private static bool Busy => active && invalid is null;
+
+    static BatchProbe()
+    {
+        if (Target is not null) AppDomain.CurrentDomain.ProcessExit += (_, _) => Dump();
+    }
+
+    private static void Fail(string message) => invalid ??= message;
+
+    private static bool CheckThread()
+    {
+        if (Environment.CurrentManagedThreadId == Thread) return true;
+        Fail("other-thread");
+        return false;
+    }
+
+    private static void Tick()
+    {
+        long now = Stopwatch.GetTimestamp(), mem = GC.GetAllocatedBytesForCurrentThread();
+        ref var c = ref Cells[current];
+        c.Ticks += now - last;
+        c.Bytes += mem - memory;
+        if (ParseActive && Stack[top] == (int)Op.Body) FrameBill.Bytes += mem - memory;
+        last = now;
+        memory = mem;
+    }
+
+    private static int Slot => request * Width + stage * Columns + Stack[top];
+
+    // 整个请求只认真实入口模块帧，不能用路径或可写 Python 元数据替代来源。
+    internal static void Line(int depth, int line)
+    {
+        if (Target is null || depth > 2 || invalid is not null) return;
+        if (depth == 1 && !active && line == 28)
+        {
+            var outer = PyTraceback.CallerSource(1);
+            if (outer.Origin is not ModuleExecutionSource || outer.Code?.InitialName != "__main__")
+            { Fail("module"); return; }
+            unit ??= outer.Code;
+            if (!CheckThread() || !ReferenceEquals(unit, outer.Code) || request >= Max)
+            { Fail("owner/overrun"); return; }
+            active = true;
+            expected = stage = top = 0;
+            report = done = false;
+            current = Slot;
+            Origin[request] = Thread;
+            Allocated[request] = memory = GC.GetAllocatedBytesForCurrentThread();
+            Total[request] = last = Stopwatch.GetTimestamp();
+            return;
+        }
+        if (!Busy || !CheckThread()) return;
+        if (depth == 1 && line == 25)
+        {
+            if (top != 0 || !done || report || stage != 0 || expected != 13)
+            { Fail($"request-end:{top}/{done}/{stage}/{expected}"); return; }
+            Tick();
+            Allocated[request] = memory - Allocated[request];
+            Total[request] = last - Total[request];
+            active = false;
+            request++;
+            return;
+        }
+        if (depth != 2) return;
+        if (!report)
+        {
+            if (done || line != 8) { Fail($"root-first:{line}"); return; }
+            var caller = PyTraceback.CallerSource(1);
+            var signature = caller.Origin is PyFunction f ? f.Signature : caller.Origin as PySignature;
+            if (!ReferenceEquals(unit, caller.Code) || signature is null ||
+                PyFunctionDefinition.ProbeLocation(signature) != ("report", 7L))
+            { Fail("unverified-root"); return; }
+            report = true;
+            Counts[5 * request]++;
+            Switch(Phase.Build);
+            return;
+        }
+        if (line == 11 && expected % 3 == 0 && expected < 12)
+            Switch(Phase.Build);
+        if (line is not (15 or 16 or 19 or 20)) return;
+        int wanted = expected == 12 ? 20 : (expected % 3) switch { 0 => 15, 1 => 16, _ => 19 };
+        if (expected > 12 || line != wanted) { Fail($"marker:{line}/{wanted}"); return; }
+        expected++;
+        Counts[request * 5 + (line switch { 15 => 1, 16 => 2, 19 => 3, _ => 4 })]++;
+        if (line == 15) Switch(Phase.Parse);
+        if (line == 16) Switch(Phase.Sort);
+        if (line == 20) Switch(Phase.Format);
+    }
+
+    private static void Switch(Phase phase)
+    {
+        Tick();
+        stage = (int)phase;
+        current = Slot;
+    }
+
+    // Python 子帧挂起父操作。捕获异常的 PopTo 可能一次退出多帧。
+    internal static void Pop(int oldDepth, int newDepth)
+    {
+        if (!Busy) return;
+        if (Detail)
+            for (int i = oldDepth; i > newDepth; i--) Leave(Op.Body, false);
+        if (newDepth != 1 || !report) return;
+        if (expected != 13) { Fail("partial report"); return; }
+        Switch(Phase.Envelope);
+        report = false;
+        done = true;
+    }
+
+    internal static void Enter(Op op)
+    {
+        if (!Busy || !Detail || !CheckThread()) return;
+        if (top == Stack.Length - 1) { Fail("overflow"); return; }
+        Tick();
+        Stack[++top] = (int)op;
+        current = Slot;
+        Cells[current].In++;
+    }
+
+    internal static void Leave(Op op, bool fault)
+    {
+        if (!Busy || !Detail || !CheckThread()) return;
+        if (top < 1 || Stack[top] != (int)op) { Fail("unbalanced:" + op); return; }
+        Tick();
+        if (ParseActive && op == Op.Body) FrameBill.Out++;
+        Cells[current].Out++;
+        if (fault) Cells[current].Fault++;
+        top--;
+        current = Slot;
+    }
+
+    private static void Dump()
+    {
+        if (Target is null) return;
+        if (active || top != 0) Fail("open request");
+        if (request is not (17 or 25 or 73)) Fail("incomplete");
+        try
+        {
+            using var stream = new FileStream(Target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            using var w = new Utf8JsonWriter(stream);
+            w.WriteStartObject();
+            w.WriteString("error", invalid);
+            w.WriteString("nonce", Environment.GetEnvironmentVariable("RYUPY_BATCH_NONCE"));
+            w.WriteNumber("pid", Environment.ProcessId);
+            w.WriteBoolean("ops", Detail);
+            w.WriteBoolean("coordinates", true);
+            w.WriteNumber("frequency", Stopwatch.Frequency);
+            DumpBody(w);
+            w.WriteStartArray("rows");
+            for (int r = 0; r < request; r++)
+            {
+                w.WriteStartObject();
+                w.WriteNumber("ordinal", r);
+                w.WriteNumber("tid", Origin[r]);
+                w.WriteNumber("ticks", Total[r]);
+                w.WriteNumber("bytes", Allocated[r]);
+                w.WriteStartArray("markers");
+                for (int m = 0; m < 5; m++) w.WriteNumberValue(Counts[r * 5 + m]);
+                w.WriteEndArray();
+                w.WriteStartArray("cells");
+                for (int i = 0; i < Width; i++)
+                {
+                    var c = Cells[r * Width + i];
+                    if (c.Ticks == 0 && c.Bytes == 0 && c.In == 0 && c.Out == 0) continue;
+                    w.WriteStartArray();
+                    w.WriteStringValue(((Phase)(i / Columns)).ToString());
+                    w.WriteStringValue(((Op)(i % Columns)).ToString());
+                    w.WriteNumberValue(c.Ticks);
+                    w.WriteNumberValue(c.Bytes);
+                    w.WriteNumberValue(c.In);
+                    w.WriteNumberValue(c.Out);
+                    w.WriteNumberValue(c.Fault);
+                    w.WriteEndArray();
+                }
+                w.WriteEndArray();
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            w.WriteEndObject();
+        }
+        catch (Exception) { /* 旁路失败由测试端按无完整文件拒绝。 */ }
+    }
+}
