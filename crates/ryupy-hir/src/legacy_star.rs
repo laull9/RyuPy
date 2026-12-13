@@ -1,4 +1,5 @@
 //! 只为原生 Legacy 普通源码叶子规划星号导入；真实值与模块初始化一律留到语句执行时。
+mod overlap;
 mod self_read;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,6 +17,7 @@ use ryupy_syntax::ast::{
 
 #[derive(Debug, Clone)]
 pub struct StarExports {
+    direct: overlap::Imports,
     pub(crate) facade: bool,
     pub(crate) explicit: bool,
     pub(crate) names: Vec<String>,
@@ -172,6 +174,11 @@ pub fn plan(parsed: &ParsedModule) -> Option<StarExports> {
         names
     };
     names.iter().all(|n| allowed(n)).then_some(StarExports {
+        direct: if explicit {
+            Default::default()
+        } else {
+            overlap::direct(&parsed.module.body, None)
+        },
         facade: false,
         explicit,
         names,
@@ -251,6 +258,7 @@ pub fn facade(
             .iter()
             .all(|n| names.contains(n) && allowed(n))
             .then_some(StarExports {
+                direct: Default::default(),
                 facade: true,
                 explicit: true,
                 names: exports,
@@ -268,6 +276,7 @@ pub fn facade(
         .iter()
         .all(|n| allowed(n) || reducer(n))
         .then(|| StarExports {
+            direct: Default::default(),
             facade: true,
             explicit: false,
             names: names.into_iter().collect(),
@@ -311,9 +320,14 @@ pub(crate) fn register(
             && plan.facade
             && !plan.explicit
             && source.rsplit_once('.').is_some_and(|(p, _)| p == package);
-        if plan.names.iter().any(|name| {
-            fixed.contains(name)
-                || imports.iter().any(|r| {
+        if plan.names.iter().any(|name| fixed.contains(name)) {
+            continue;
+        }
+        let conflicts: BTreeSet<_> = plan
+            .names
+            .iter()
+            .filter(|&name| {
+                imports.iter().any(|r| {
                     &r.bind == name
                         && !(plan.facade
                             && (r.module == source
@@ -326,8 +340,19 @@ pub(crate) fn register(
                                 .contains_key(&Name::from(name.as_str()))
                             && r.name.as_ref() == Some(name))
                 })
-        }) {
-            continue;
+            })
+            .map(String::as_str)
+            .collect();
+        if !conflicts.is_empty() {
+            if !globals.dataclass_markers.is_empty()
+                || !overlap::accepted(parsed, info, range, leaves, &plan.direct, &conflicts)
+            {
+                continue;
+            }
+            // 整条边准入后才撤销静态身份；执行时仍对真实叶子逐项写入。
+            for name in conflicts {
+                globals.exception_imports.remove(&Name::from(name));
+            }
         }
         for n in &plan.names {
             let name = Name::from(n.as_str());

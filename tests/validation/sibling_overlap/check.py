@@ -149,9 +149,81 @@ REJECT = {
     'alias': ('import re as re', 'import re', '.leaf'),
     'absolute': ('import re', 'import re', 'p.leaf'),
     'layout': ('import re', 'import re', '.leaf'),
+    'decorator': ('import re', 'import re', '.leaf'),
+    'conditional': ('import re', "import re\nif True: __all__ = ['re']", '.leaf'),
+    'exec': ('import re', 'import re', '.leaf'),
     'explicit': ('import re', "import re\n__all__=['re']", '.leaf'),
     'other': ('from .util import shared', 'from .alt import shared', '.leaf'),
 }
+
+
+# 两项已知平台差异必须单独观察，不能把拒绝替换导入钩子或缺少 reload 计作 CP 一致。
+HOOK = {
+    'entry.py': """import p.alt as alt
+import p.leaf as leaf
+import p.subject as subject
+import builtins
+import importlib
+import re
+
+calls = []
+old = builtins.__import__
+
+
+def replacement(name, current=None, local=None, fromlist=(), level=0):
+    if name == 'leaf' and level == 1 and fromlist == ('*',):
+        calls.append(name)
+        return alt
+    return old(name, current, local, fromlist, level)
+
+
+try:
+    builtins.__import__ = replacement
+except NotImplementedError as error:
+    print('hook-refused', str(error))
+else:
+    try:
+        import p.another as another
+    finally:
+        builtins.__import__ = old
+    print('hook', calls, another.re is alt.re, another.re is not leaf.re)
+
+leaf.re = re
+try:
+    reload_module = importlib.reload
+except AttributeError:
+    print('no-reload', subject.re is alt)
+else:
+    print('reload', reload_module(subject) is subject, subject.re is re)
+""",
+    'p/__init__.py': """
+""",
+    'p/alt.py': """re = ['hook']
+""",
+    'p/leaf.py': """import re
+import p.alt as _alt
+re = _alt
+""",
+    'p/subject.py': """import re
+from .leaf import *
+""",
+    'p/another.py': """import re
+from .leaf import *
+""",
+}
+
+
+def hooks(opts, root):
+    (root / 'p').mkdir()
+    for name, code in HOOK.items():
+        (root / name).write_text(code)
+    entry = root / 'entry.py'
+    for exe, version in [(opts.python, '3.12.13'), (opts.older, '3.9.25')]:
+        same(invoke([exe, '-BES', entry], root, opts.evidence, 'hooks-' + version,
+                    env={'LC_ALL': 'C.UTF-8'}), b"hook ['leaf'] True True\nreload True True\n")
+    if opts.ryupy:
+        same(invoke([opts.ryupy, '--native', 'run', entry], root, opts.evidence, 'hooks-native'),
+             b'hook-refused rebinding the builtins module is not supported\nno-reload True\n')
 
 
 def original(opts, temp):
@@ -181,6 +253,8 @@ def original(opts, temp):
 def rejected(proc, line):
     rows = proc.stderr.decode().splitlines()
     text = '[E0100] Error: 暂不支持 ' + chr(96) + 'from ... import *' + chr(96)
+    if line == 3:
+        text = '[E0100] Error: 内建名称 `exec` 尚未实现'
     sites = [rows[n+1] for n, s in enumerate(rows[:-1]) if s == text]
     check(proc.returncode != 0 and not proc.stdout and
           any('/p/subject.py:' + str(line) + ':' in site for site in sites), sites)
@@ -199,7 +273,7 @@ def exercise(opts, root, tag, files, line=None):
     ev = opts.evidence
     (ev / (tag + '-source.json')).write_text(json.dumps(original_files, sort_keys=True))
     entry = source / 'entry.py'
-    if tag == 'stock':
+    if tag == 'native':
         for exe, version in [(opts.python, '3.12.13'), (opts.older, '3.9.25')]:
             same(invoke([exe, '-BES', entry], root, ev, 'cp-' + version,
                         env={'LC_ALL': 'C.UTF-8'}), EXPECTED)
@@ -212,8 +286,6 @@ def exercise(opts, root, tag, files, line=None):
         rejected(jit, line)
     else:
         same(jit, EXPECTED)
-        check((ev / 'stock-source.json').read_bytes() == (ev / (tag + '-source.json')).read_bytes(),
-              '不同输入')
     dest = root / 'package'
     build = invoke([*native, 'build', entry, '--onefile', '-o', dest], root, ev, tag + '-build')
     check(inputs() == original_files, '构建修改输入')
@@ -255,27 +327,27 @@ def main():
     parser = argparse.ArgumentParser()
     for arg in ('python', 'older', 'evidence', 'sources', 'ryupy', 'archive'):
         parser.add_argument('--' + arg, required=arg not in ('ryupy', 'archive'), type=Path)
-    parser.add_argument('--trial', action='store_true')
     opts = parser.parse_args()
     check(__debug__ and all(v.is_absolute() for v in vars(opts).values() if isinstance(v, Path)), '绝对路径且禁 -O')
-    if not opts.trial:
-        opts.evidence.mkdir()
-        opts.sources.mkdir()
-        original(opts, opts.sources)
-        with tempfile.TemporaryDirectory() as root:
-            line = FILES['p/subject.py'].splitlines().index('from .leaf import *') + 1
-            exercise(opts, Path(root), 'stock', FILES, line)
-        return
+    opts.evidence.mkdir()
+    opts.sources.mkdir()
+    original(opts, opts.sources)
+    with tempfile.TemporaryDirectory() as root:
+        exercise(opts, Path(root), 'native', FILES)
     for tag, (prior, source, target) in REJECT.items():
         body = prior + '\nfrom ' + target + ' import *\n'
         if tag == 'layout':
             body += 'class Bad(re.Base): pass\n'
+        if tag == 'decorator':
+            body += '@re.wrap\ndef f(): pass\n'
+        if tag == 'exec':
+            body += "exec('re = None')\n"
         files = {'entry.py': 'import p.subject\n', 'p/__init__.py': '', 'p/util.py': 'shared=1\n',
                  'p/alt.py': 'shared=2\n', 'p/leaf.py': source + '\n', 'p/subject.py': body}
         with tempfile.TemporaryDirectory() as root:
-            exercise(opts, Path(root), tag, files, 2)
+            exercise(opts, Path(root), tag, files, 3 if tag == 'exec' else 2)
     with tempfile.TemporaryDirectory() as root:
-        exercise(opts, Path(root), 'candidate', FILES)
+        hooks(opts, Path(root))
 
 
 if __name__ == '__main__':

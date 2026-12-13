@@ -1,4 +1,3 @@
-# 仅临时工作树实验；不改变仓库默认编译入口。
 name: 同包隐式叶子与重复导入槽对照
 on:
   push:
@@ -6,11 +5,16 @@ on:
     paths:
       - .github/workflows/sibling-overlap.yml
       - tests/validation/sibling_overlap/**
+      - tests/validation/local_name_annotations/check.py
+      - crates/ryupy-hir/src/legacy_star.rs
+      - crates/ryupy-hir/src/legacy_star/**
+      - crates/ryupy-driver/src/legacy_star.rs
+      - runtime/RyuPy.Runtime/PyLegacyImportStar.cs
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  isolated:
+  native:
     if: github.ref == 'refs/heads/wip/real-project-aot-20261212'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -40,11 +44,10 @@ jobs:
           echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/overlap-sdk" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/overlap-target" >> "$GITHUB_ENV"
           echo "O=$GITHUB_WORKSPACE/tests/validation/sibling_overlap" >> "$GITHUB_ENV"
-          echo "W=$RUNNER_TEMP/overlap-trial" >> "$GITHUB_ENV"
           echo "SIBLING_SOURCES=$RUNNER_TEMP/sibling-source/pyparsing-3.1.2/pyparsing-3.1.2/pyparsing" >> "$GITHUB_ENV"
-          git worktree add --detach "$RUNNER_TEMP/overlap-trial" "$GITHUB_SHA"
           {
             git rev-parse HEAD 'HEAD^{tree}'
+            sha256sum crates/ryupy-hir/src/{legacy_star.rs,legacy_star/overlap*.rs}
             sha256sum Cargo.lock tests/validation/sibling_overlap/* tests/validation/local_name_annotations/check.py
           } | tee "$E/versions.txt"
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
@@ -58,51 +61,40 @@ jobs:
         with:
           version: '0.13.4'
           enable-cache: false
-      - name: 未修改的发行源和普通 CLI 对照
+      - name: 上游 CP 对照、普通 CLI JIT 和搬迁 OneFile 正反例
         run: |
           set -euo pipefail
           test "$(dotnet --version)" = 10.0.404
           uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
           uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/older"
           { dotnet --version; rustc -Vv; cargo -V; } | tee "$E/tools.txt"
-          cd "$W"
           cargo build --locked -p ryupy-cli --bin ryupy
           sha256sum "$CARGO_TARGET_DIR/debug/ryupy" | tee "$E/default.sha256"
           "$RUNNER_TEMP/cp/bin/python" -IBS -u "$O/check.py" \
             --python "$RUNNER_TEMP/cp/bin/python" --older "$RUNNER_TEMP/older/bin/python" \
             --sources "$RUNNER_TEMP/sibling-source" --evidence "$E/runs" \
             --ryupy "$CARGO_TARGET_DIR/debug/ryupy" 2>&1 | tee "$E/default.log"
-          python3 -IBS "$O/overlay.py" apply | tee "$E/applied.txt"
       - name: 完整 HIR 和真实两条边的作用域预留
         run: |
           set -euo pipefail
-          cd "$W"
           cargo test --locked -p ryupy-hir --lib -- --format pretty 2>&1 | tee "$E/hir.log"
-          test "$(grep -Ec '^test legacy_star::overlap::tests::[a-z_]+ \.\.\. ok$' "$E/hir.log")" = 4
-          grep -Fx 'test legacy_star::overlap::tests::full_sibling_sources_only_at_registration ... ok' "$E/hir.log"
+          test "$(grep -Ec '^test legacy_star::overlap::tests::[a-z_]+ \.\.\. ok$' "$E/hir.log")" = 6
+          RYUPY_TEST_SIBLING_SOURCES="$SIBLING_SOURCES" cargo test --locked -p ryupy-hir --lib \
+            legacy_star::overlap::tests::two_edges_reuse_the_live_slots -- --exact --nocapture 2>&1 | tee "$E/source.log"
+          grep -F 'sibling-registration: core exceptions actions 13 14' "$E/source.log"
           cargo test --locked -p ryupy-driver --lib legacy_star:: -- --format pretty 2>&1 | tee "$E/driver.log"
           grep -Fx 'test legacy_star::tests::ordinary_package_chain_required_for_both_ends ... ok' "$E/driver.log"
-      - name: 实验 CLI JIT 和 OneFile，拒绝负例，移除源再搬迁两轮
+      - name: HIR Clippy 与本次 Rust 源码格式
         run: |
           set -euo pipefail
-          cd "$W"
-          cargo build --locked -p ryupy-cli --bin ryupy
-          sha256sum "$CARGO_TARGET_DIR/debug/ryupy" | tee "$E/trial.sha256"
-          test "$(cut -d' ' -f1 "$E/default.sha256")" != "$(cut -d' ' -f1 "$E/trial.sha256")"
-          "$RUNNER_TEMP/cp/bin/python" -IBS -u "$O/check.py" --trial \
-            --python "$RUNNER_TEMP/cp/bin/python" --older "$RUNNER_TEMP/older/bin/python" \
-            --sources "$RUNNER_TEMP/sibling-source" --evidence "$E/runs" \
-            --ryupy "$CARGO_TARGET_DIR/debug/ryupy" 2>&1 | tee "$E/trial.log"
           cargo clippy --locked -p ryupy-hir --lib --tests -- -D warnings
+          rustfmt --edition 2024 --check crates/ryupy-hir/src/legacy_star.rs 2>&1 | tee "$E/fmt.log"
       - name: 核对全部输入和工作区
         if: always()
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -z "$(git status --porcelain)"
-          cd "$W"
-          python3 -IBS "$O/overlay.py" audit | tee "$E/audited.txt"
-          cmp "$E/applied.txt" "$E/audited.txt"
           if [ -f "$E/runs/original-3.12.13.stdout" ]; then
             "$RUNNER_TEMP/cp/bin/python" -IBS "$O/original.py" "$RUNNER_TEMP/sibling-source/_dist/pyparsing-3.1.2.tar.gz" > "$E/after.txt"
             cmp "$E/runs/original-3.12.13.stdout" "$E/after.txt"

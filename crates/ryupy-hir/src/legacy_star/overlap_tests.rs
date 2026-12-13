@@ -49,7 +49,9 @@ fn only_overwritten_imports_lose_static_identity() {
     }));
     assert!(handlers.iter().any(|h| {
         h.semantics == HandlerSemantics::SourceStatic
-            && h.types.as_deref().is_some_and(|t| t == ["json.JSONDecodeError"])
+            && h.types
+                .as_deref()
+                .is_some_and(|t| t == ["json.JSONDecodeError"])
     }));
     let body = &module.functions[module.main].body;
     let mut bindings = Vec::new();
@@ -154,12 +156,68 @@ fn one_bad_overlap_keeps_the_original_protected_identity() {
     assert_eq!(module.protected_exports, ["re"]);
 }
 
-// 隔离验证器先校验整个上游归档，再交真实三份源码。只验预留与去认证，不叫整包执行。
 #[test]
-fn full_sibling_sources_only_at_registration() {
-    let root = std::path::PathBuf::from(std::env::var_os("SIBLING_SOURCES").unwrap());
-    let load = |name: &str| parse(&std::fs::read_to_string(root.join(name)).unwrap());
-    let parsed = load("core.py");
+fn dynamic_execution_cannot_assume_a_published_name() {
+    let input = "import re\nfrom .leaf import *\nexec('re = None')\n";
+    let (_, d) = lower(input, "import re", &owner());
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].code, Some("E0100"));
+    assert_eq!(d[0].message, "内建名称 `exec` 尚未实现");
+    // 兄弟源码新增另一条未认证的边时，不能复用先前的覆盖权限。
+    let changed = "import re\nfrom .leaf import *\nfrom .unseen import *";
+    let (_, d) = lower(changed, "import re", &owner());
+    assert!(d.iter().any(|e| {
+        e.message.contains("import *")
+            && usize::from(e.primary.span.range.start()) == changed.find('*').unwrap()
+    }));
+    assert!(plan(&parse("import re\nif True: __all__ = ['re']")).is_none());
+}
+
+#[test]
+fn another_star_protocol_cannot_inherit_the_first_exemption() {
+    let mut leaves = Leaves::new();
+    leaves.insert("p.leaf".into(), plan(&parse("import re")).unwrap());
+    let source = "import re\nfrom .leaf import *\nfrom .other import *\n";
+    for extra in [
+        plan(&parse("__all__ = ['token']")).unwrap(),
+        crate::legacy_star::facade(
+            &parse("from .child import token"),
+            "p.other",
+            &leaves,
+            &Default::default(),
+        )
+        .unwrap(),
+    ] {
+        leaves.insert("p.other".into(), extra);
+        let (_, d) = lower_module_with_stars(&parse(source), &owner(), source, &["re"], &leaves);
+        assert!(d.iter().any(|e| {
+            e.message.contains("import *")
+                && usize::from(e.primary.span.range.start()) == source.find('*').unwrap()
+        }));
+    }
+}
+
+// 普通单测用内联输入，不联网。CI 先核原归档字节，再要求相同登记检查在完整源码上通过。
+#[test]
+fn two_edges_reuse_the_live_slots() {
+    let initial = "import re\nimport sys\nimport typing\nfrom .util import replaced_by_pep8\n";
+    let core = format!("{initial}from .exceptions import *\nfrom .actions import *\n");
+    registration(&core, initial, "from .util import replaced_by_pep8", [4, 1]);
+    if let Some(root) = std::env::var_os("RYUPY_TEST_SIBLING_SOURCES") {
+        let root = std::path::PathBuf::from(root);
+        let load = |name: &str| std::fs::read_to_string(root.join(name)).unwrap();
+        registration(
+            &load("core.py"),
+            &load("exceptions.py"),
+            &load("actions.py"),
+            [13, 14],
+        );
+        println!("sibling-registration: core exceptions actions 13 14");
+    }
+}
+
+fn registration(core: &str, first: &str, last: &str, counts: [usize; 2]) {
+    let parsed = parse(core);
     let info = ModuleInfo {
         package: "pyparsing".into(),
         name: "pyparsing.core".into(),
@@ -167,8 +225,9 @@ fn full_sibling_sources_only_at_registration() {
         ..owner()
     };
     let mut leaves = Leaves::new();
-    for (key, count) in [("exceptions", 13), ("actions", 14)] {
-        let selected = plan(&load(&format!("{key}.py"))).unwrap();
+    let sources = [("exceptions", first), ("actions", last)];
+    for ((key, text), count) in sources.into_iter().zip(counts) {
+        let selected = plan(&parse(text)).unwrap();
         assert!(!selected.explicit && !selected.facade);
         assert_eq!(selected.names.len(), count);
         leaves.insert(format!("pyparsing.{key}"), selected);
