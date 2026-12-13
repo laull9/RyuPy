@@ -73,18 +73,35 @@ public static partial class PyModuleInstances
                 : null;
         var state = new PyModuleInstanceState(code, foreign?.Globals, foreign?.Module);
         var metadata = new PyModuleMetadata(code.Name, code.File, code.IsPackage, code);
-        state.Set("__name__", code.Name); state.Set("__package__", code.Package);
-        state.Set("__file__", code.File); state.Set("__doc__", PyNone.Instance);
-        // 外来 profile 在 Execute 捕获环境之前提供 canonical builtins，避免顶层与新 F 分属两份字典。
-        object builtins = PyModuleBuiltins.Default;
-        if (foreign is not null && PyProvider.Current is IPyCompiledBuiltinsProvider builtinProvider
-            && builtinProvider.TryGetCompiledBuiltins(out var supplied))
-            builtins = supplied?.ViewObject ?? throw new PyRuntimeError("compiled builtins has no dictionary identity");
-        state.Set("__builtins__", builtins);
-        foreach (string name in new[] { "__spec__", "__loader__", "__cached__", "__path__" })
+        if (foreign is null && code.Name != "__main__")
         {
-            object? value = metadata.Initial(name);
-            if (value is not PyUnbound) state.Set(name, value);
+            // 原生源码导入：先建模块基础键，再填规格/位置；正文前补入 builtins。
+            // 不重排既有字典，也不改变入口及外来命名空间的写入顺序。
+            state.Set("__name__", code.Name);
+            state.Set("__doc__", PyNone.Instance);
+            state.Set("__package__", code.Package);
+            state.Set("__loader__", metadata.Initial("__loader__"));
+            state.Set("__spec__", metadata.Initial("__spec__"));
+            if (code.IsPackage) state.Set("__path__", metadata.Initial("__path__"));
+            state.Set("__file__", code.File);
+            state.Set("__cached__", metadata.Initial("__cached__"));
+            state.Set("__builtins__", PyModuleBuiltins.Default);
+        }
+        else
+        {
+            state.Set("__name__", code.Name); state.Set("__package__", code.Package);
+            state.Set("__file__", code.File); state.Set("__doc__", PyNone.Instance);
+            // 外来 profile 在 Execute 捕获环境之前提供 canonical builtins，避免顶层与新 F 分属两份字典。
+            object builtins = PyModuleBuiltins.Default;
+            if (foreign is not null && PyProvider.Current is IPyCompiledBuiltinsProvider builtinProvider
+                && builtinProvider.TryGetCompiledBuiltins(out var supplied))
+                builtins = supplied?.ViewObject ?? throw new PyRuntimeError("compiled builtins has no dictionary identity");
+            state.Set("__builtins__", builtins);
+            foreach (string name in new[] { "__spec__", "__loader__", "__cached__", "__path__" })
+            {
+                object? value = metadata.Initial(name);
+                if (value is not PyUnbound) state.Set(name, value);
+            }
         }
         // 复用原getter/setter，legacy属性热路不增加CWT查询或实例state字段。
         var module = new PyModule(code.Name, code.Package, code.File, () => Execute(state),
