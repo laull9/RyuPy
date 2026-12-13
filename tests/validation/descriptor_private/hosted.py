@@ -68,11 +68,12 @@ def check(source, digest, cli, commands, env, case, lane, output_hash):
         if result["failure"] or not result["raw_streams_complete"]:
             raise ValueError((arm, result))
         if lane == "A" and source.name == "descriptor.py":
-            if (result["exit"] != 1 or actual[0] or b'descriptor.py", line 20,' not in actual[1]
-                    or not actual[1].startswith(b"Traceback (most recent call last):")
-                    or actual[1].rstrip().splitlines()[-1] != b"AttributeError: type object 'TextIOWrapper' has no attribute 'write'"):
-                raise ValueError((arm, result, actual[1][-500:]))
-            print(lane, arm, "descriptor missing at line 20 (required negative)", flush=True)
+            # b714 emits no traceback here (artifact 16658600285). Require the entire
+            # stderr, not a suffix or a claimed source frame; the input is pinned above.
+            missing = b"AttributeError: type object 'TextIOWrapper' has no attribute 'write'\n"
+            if result["exit"] != 1 or actual != (b"", missing):
+                raise ValueError((arm, result, actual[0][:100], actual[1][-500:]))
+            print(lane, arm, "descriptor missing (unframed negative)", sha256(actual[1]).hexdigest(), flush=True)
             continue
         expected = cp
         if source.name == "reference.py":
