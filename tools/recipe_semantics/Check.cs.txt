@@ -1,0 +1,195 @@
+// 只作 JIT 外部语义检查，业务入口不引用此程序集；不记录时间或分配。
+using System.Reflection.Emit;
+using System.Collections.Generic;
+using System;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using RyuPy.Runtime;
+using static RyuPy.Runtime.PyPic;
+
+internal static class Check
+{
+    static PyDeque Q(long size)=>(PyDeque)Activator.CreateInstance(typeof(PyDeque),BindingFlags.NonPublic|BindingFlags.Instance,null,[new PyTuple([]),size],null)!;
+    static void Must(bool ok,[CallerArgumentExpression("ok")]string expr=""){if(!ok)throw new Exception(expr);}
+
+    // 只验静态 IL 调用边而非宣称业务动态覆盖。按指令解码，不在 token 内搜字节。
+    static int Edges(MethodInfo method, MethodInfo? expected)
+    {
+        var codes = new Dictionary<ushort, OpCode>();
+        foreach (var f in typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static))
+            if (f.GetValue(null) is OpCode op) codes[unchecked((ushort)op.Value)] = op;
+        var il = method.GetMethodBody()!.GetILAsByteArray()!;
+        int count = 0;
+        for (int p = 0; p < il.Length;)
+        {
+            ushort n = il[p++];
+            if (n == 0xfe) n = (ushort)(0xfe00 | il[p++]);
+            var code = codes[n];
+            if (code == OpCodes.Call && method.Module.ResolveMethod(BitConverter.ToInt32(il, p)) == expected)
+                count++;
+            p += code.OperandType switch
+            {
+                OperandType.InlineNone => 0,
+                OperandType.ShortInlineI or OperandType.ShortInlineVar or OperandType.ShortInlineBrTarget => 1,
+                OperandType.InlineVar => 2,
+                OperandType.InlineI8 or OperandType.InlineR => 8,
+                OperandType.InlineSwitch => 4 + 4 * BitConverter.ToInt32(il, p),
+                _ => 4
+            };
+            Must(p <= il.Length);
+        }
+        return count;
+    }
+
+    // 先从公开工厂独立验证，不依赖候选里私有配方是否存在。
+    static void PublicIdentity(PyNativeObject owner, bool text, string[] operations)
+    {
+        foreach (string op in operations)
+        {
+            string key = new string(op.ToCharArray());
+            var x = (PyFunction)owner.GetAttr(key)!;
+            var y = (PyFunction)owner.GetAttr(op)!;
+            Must(ReferenceEquals(key, x.Name) && ReferenceEquals(key, x.Signature.Name));
+            Must(!ReferenceEquals(x, y) && !ReferenceEquals(x.Body, y.Body));
+            Must(!ReferenceEquals(x.Signature, y.Signature) && !ReferenceEquals(x.Defaults, y.Defaults));
+            Must(!ReferenceEquals(x.Signature.Names, y.Signature.Names));
+            Must(!ReferenceEquals(x.Signature.Kinds, y.Signature.Kinds));
+            Must(!ReferenceEquals(x.Signature.HasDefault, y.Signature.HasDefault));
+            Must(x.Env is null && !x.UsesSuper && y.Env is null && !y.UsesSuper);
+            string[] names = text ? ["string", "pos", "endpos"] : ["value"];
+            object?[] expected = text ? [null, 0L, (long)int.MaxValue] : [null];
+            var kind = text ? PyParamKind.PositionalOrKeyword : PyParamKind.PositionalOnly;
+            var dx = PyObject.GetAttr(x, "__defaults__");
+            var dy = PyObject.GetAttr(y, "__defaults__");
+            Must(ReferenceEquals(dx, PyObject.GetAttr(x, "__defaults__")));
+            if (text)
+            {
+                Must(dx is PyTuple && dy is PyTuple && !ReferenceEquals(dx, dy));
+                for (int i = 1; i < names.Length; i++)
+                {
+                    Must(!ReferenceEquals(x.Defaults[i], y.Defaults[i]));
+                    Must(ReferenceEquals(((PyTuple)dx!).Items[i-1], x.Defaults[i]));
+                    Must(ReferenceEquals(((PyTuple)dy!).Items[i-1], y.Defaults[i]));
+                }
+            }
+            else Must(ReferenceEquals(dx, PyNone.Instance) && ReferenceEquals(dy, PyNone.Instance));
+            PyObject.SetAttr(x, "__defaults__", new PyTuple([3L]));
+            PyObject.SetAttr(x, "__name__", "private");
+            Must(ReferenceEquals(dy, PyObject.GetAttr(y, "__defaults__")));
+            for (int i=0; i<names.Length; i++)
+            {
+                x.Signature.Names[i] = "changed";
+                x.Signature.Kinds[i] = PyParamKind.VarKeyword;
+                x.Signature.HasDefault[i] = i == 0;
+                x.Defaults[i] = new object();
+            }
+            foreach (var fn in new[] { y, (PyFunction)owner.GetAttr(op)! })
+            {
+                Must(fn.Name == op && fn.Signature.Name == op && fn.Signature.RequiredCount == 1);
+                Must(fn.Defaults.Length == names.Length && fn.Signature.Names.Length == names.Length);
+                for (int i=0; i<names.Length; i++)
+                {
+                    Must(fn.Signature.Names[i] == names[i] && fn.Signature.Kinds[i] == kind);
+                    Must(fn.Signature.HasDefault[i] == (i != 0) && Equals(expected[i], fn.Defaults[i]));
+                }
+            }
+        }
+    }
+
+    static void VerifyPrivateShape(object owner, string nested, string field, string[] operations)
+    {
+        var recipes=typeof(PyPic).Assembly.GetType("RyuPy.Runtime.NativeRecipes");
+        if(recipes is null)return;
+        var type=nested=="Ends"?typeof(PyDeque):recipes;
+        var family=type.GetNestedType(nested, BindingFlags.NonPublic)!.GetField(field, BindingFlags.NonPublic|BindingFlags.Static)!.GetValue(null)!;
+        var defs=(object?[])family.GetType().GetField("_defaults",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(family)!;
+        var methods=(System.Collections.Generic.Dictionary<string,PySignature>)family.GetType().GetField("_methods",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(family)!;
+        Must(methods.Count==operations.Length);
+        foreach(string op in operations)
+        {
+            var real=(PyFunction)GetAttr(6,owner,op)!;
+            var recipe=methods[op];
+            Must(!ReferenceEquals(recipe,real.Signature)&&!ReferenceEquals(defs,real.Defaults));
+            Must(!ReferenceEquals(recipe.Names,real.Signature.Names)&&!ReferenceEquals(recipe.Kinds,real.Signature.Kinds));
+            Must(!ReferenceEquals(recipe.HasDefault,real.Signature.HasDefault));
+            Must(recipe.SimplePositional&&real.Signature.SimplePositional);
+            Must(recipe.Name==real.Signature.Name&&recipe.RequiredCount==real.Signature.RequiredCount);
+            Must(recipe.Names.Length==real.Signature.Names.Length&&defs.Length==real.Defaults.Length);
+            for(int i=0;i<defs.Length;i++)
+            {
+                Must(Equals(defs[i],real.Defaults[i]));
+                if (defs[i] is not null) Must(!ReferenceEquals(defs[i], real.Defaults[i]));
+                Must(recipe.Names[i]==real.Signature.Names[i]&&recipe.Kinds[i]==real.Signature.Kinds[i]&&recipe.HasDefault[i]==real.Signature.HasDefault[i]);
+                real.Signature.Names[i]="changed";
+                real.Defaults[i]=new object();
+                Must(!Equals(defs[i],real.Defaults[i])&&recipe.Names[i]!="changed");
+            }
+        }
+    }
+
+    static void Reject(Action call)
+    {
+        try { call(); throw new Exception("未拒绝"); }
+        catch (PyTypeError) { Console.WriteLine("TypeError"); }
+    }
+
+    // 对齐两个 CP 版本的共同可见结果；原生包装独有的可写默认值另验。
+    static void Behavior()
+    {
+        var p = PyRegex.Compile("a");
+        var q = Q(2);
+        var f = (PyFunction)GetAttr(71, p, "match")!;
+        var g = (PyFunction)GetAttr(72, q, "append")!;
+        var other = PyRegex.Compile("b");
+        var q2 = Q(1);
+        Console.WriteLine($"{ReferenceEquals(f, GetAttr(71, p, "match"))} {ReferenceEquals(g, GetAttr(72, q, "append"))}");
+        Console.WriteLine($"{CallCapturedMethod1(71, true, f, "match", "a") is PyRegexMatch} {CallMethod1(71, other, "match", "a") is PyRegexMatch}");
+        Console.WriteLine($"{CallMethod2(71, p, "match", "xa", 1L) is PyRegexMatch} {CallMethod3(71, p, "match", "xa", 1L, 1L) is PyRegexMatch}");
+        Console.WriteLine($"{CallMethod1(71, p, "match", PyOps.StarArg(new PyTuple(["xa", 1L]))) is PyRegexMatch} {PyOps.CallMethod(p, "match", ["xa"], ["pos"], [1L]) is PyRegexMatch}");
+        CallCapturedMethod1(72, true, g, "append", "kept");
+        CallMethod1(72, q2, "append", "other");
+        CallMethod1(72, q, "appendleft", "left");
+        Console.WriteLine($"{CallMethod0(72, q, "popleft")} {CallMethod0(72, q, "pop")} {CallMethod0(72, q2, "pop")}");
+        Reject(() => CallMethod0(71, p, "match"));
+        Reject(() => PyOps.CallMethod(q, "append", [], ["value"], [1L]));
+        Reject(() => CallMethod2(72, q, "append", "x", "y"));
+        Must(q.Count == 0);
+        PyObject.SetAttr(f, "__defaults__", new PyTuple([1L, 21L]));
+        Must(CallCapturedMethod1(71, true, f, "match", "xa") is PyRegexMatch);
+        Must(ReferenceEquals(CallMethod1(71, p, "match", "xa"), PyNone.Instance));
+        var token = new object();
+        PyObject.SetAttr(g, "__defaults__", new PyTuple([token]));
+        Must(ReferenceEquals(PyOps.CallValue(g, [], [], []), PyNone.Instance));
+        Reject(() => CallMethod0(72, q, "append"));
+        Must(ReferenceEquals(CallMethod0(72, q, "pop"), token));
+    }
+
+    static void Main(string[] args)
+    {
+        string arm = args[0];
+        var asm = typeof(PyPic).Assembly;
+        Must(asm.Location == args[1]);
+        foreach (string name in new[] { "BatchProbe", "Allocation", "Sites" })
+            Must(asm.GetType("RyuPy.Runtime." + name) is null);
+        var recipes = asm.GetType("RyuPy.Runtime.NativeRecipes");
+        Must((recipes is null) == (arm == "A"));
+        var callee = recipes?.GetMethod("TryCall", BindingFlags.NonPublic | BindingFlags.Static);
+        Must((callee is null) == (arm == "A"));
+        int[] edges = new int[4];
+        for (int i = 0; i <= 3; i++)
+        {
+            edges[i] = Edges(typeof(PyPic).GetMethod("CallMethod" + i)!, callee);
+            Must(edges[i] == (arm == "B" && i > 0 ? 1 : 0));
+        }
+        System.IO.File.WriteAllText(args[2], "[" + string.Join(",", edges) + "]");
+        var p = PyRegex.Compile("a");
+        var q = Q(1);
+        string[] text = ["match","search","fullmatch","findall","finditer"];
+        string[] ends = ["append","appendleft"];
+        PublicIdentity(p, true, text);
+        PublicIdentity(q, false, ends);
+        VerifyPrivateShape(p, "Pattern", "Text", text);
+        VerifyPrivateShape(q, "Ends", "Insertion", ends);
+        Behavior();
+    }
+}
