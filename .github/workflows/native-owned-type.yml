@@ -1,12 +1,18 @@
-name: Native owned metaclass (static module, JIT only)
+name: Native owned metaclass (static module, JIT + one-source AOT)
 on:
   workflow_dispatch:
+    inputs:
+      diagnostic_aot:
+        description: Also build separate CIL-instrumented AOT diagnostics
+        type: boolean
+        default: false
   push:
     branches: [wip/real-project-aot-20261212]
     paths:
       - .github/workflows/native-owned-type.yml
       - tests/aot/owned_type/gate.py
       - tests/aot/owned_type/moved.py
+      - tests/aot/owned_type/publish.py
       - tests/aot/owned_type/factory_controls_loop.py
       - crates/ryupy-mir/src/owned_type_proof.rs
       - crates/ryupy-mir/src/source_provenance_tests.rs
@@ -111,6 +117,54 @@ jobs:
           sha256sum -c "$t/meta/build.sha256"
           git diff --exit-code HEAD -- runtime crates tests
           exit "$status"
+      - name: Independent NativeAOT releases for factory_entry only (unprobed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          unset RYUPY_RUNTIME_DIR PYTHONHOME PYTHONPATH VIRTUAL_ENV
+          export TMPDIR="$t"
+          mkdir "$t/owned-aot"
+          sha256sum -c "$t/meta/build.sha256"
+          CilEntryProbe=false cargo build --locked -p ryupy-cli --features native-type-factory --target-dir "$t/plain"
+          mapfile -t plain < <(find "$t/plain/debug/build" -type f -path "*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll")
+          test "${#plain[@]}" = 1
+          test -s "${plain[0]}"
+          sha256sum "$t/plain/debug/ryupy" "${plain[0]}" | tee "$t/owned-aot/plain.sha256"
+          cp "$t/meta/build.sha256" "$t/meta/inputs.txt" "$t/owned-aot/"
+          status=0
+          "$t/3.12.13/bin/python" -IBS tests/aot/owned_type/publish.py \
+            --cli "$t/plain/debug/ryupy" --runtime "${plain[0]}" --disabled "$t/off/debug/ryupy" \
+            --reference "$t/meta/results" --moved "$t/meta/moved" --evidence "$t/owned-aot/plain" \
+            2>&1 | tee "$t/owned-aot/plain.log" || status=$?
+          sha256sum -c "$t/owned-aot/plain.sha256"
+          sha256sum -c "$t/meta/build.sha256"
+          git diff --exit-code HEAD -- runtime crates tests
+          exit "$status"
+      - name: Optional CIL diagnostic (separate Runtime, not production binaries)
+        if: github.event_name == 'workflow_dispatch' && inputs.diagnostic_aot
+        shell: bash
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          unset RYUPY_RUNTIME_DIR PYTHONHOME PYTHONPATH VIRTUAL_ENV
+          export TMPDIR="$t"
+          sha256sum -c "$t/meta/build.sha256"
+          mapfile -t probe < <(find "$t/on/debug/build" -type f -path "*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll")
+          test "${#probe[@]}" = 1
+          "$t/3.12.13/bin/python" -IBS tests/aot/owned_type/publish.py --probe \
+            --cli "$t/on/debug/ryupy" --runtime "${probe[0]}" --disabled "$t/off/debug/ryupy" \
+            --reference "$t/meta/results" --moved "$t/meta/moved" --evidence "$t/owned-aot/probe" \
+            2>&1 | tee "$t/owned-aot/probe.log"
+          sha256sum -c "$t/meta/build.sha256"
+          git diff --exit-code HEAD -- runtime crates tests
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-owned-type-independent-aot-${{ github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 5
+          path: ${{ runner.temp }}/owned-aot
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
