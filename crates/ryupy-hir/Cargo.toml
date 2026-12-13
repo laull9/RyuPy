@@ -16,6 +16,7 @@ native-forward = []
 native-dataclass-templates = []
 # 编译期显式准入，HIR 不读取进程环境。
 native-async-generators = ["native-coroutines"]
+native-instance-factory = ["native-coroutines"]
 native-coroutines = []
 
 [dependencies]

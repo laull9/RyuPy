@@ -32,12 +32,16 @@ pub(crate) use context::{StmtLowerCtx, lower_default_expr};
 mod entry;
 pub use entry::{
     lower_legacy_source, lower_module, lower_module_with_native_exceptions, lower_module_with_stars,
+    lower_with_sites,
 };
 
 #[cfg(feature = "native-forward")]
 pub use entry::ForwardSites;
 
-pub fn lower_with_sites(
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn lower_with_factory(
+    direct: Option<crate::instance_factory::Site<'_>>,
     #[cfg(feature = "native-forward")] forward_sites: Option<ForwardSites>,
     parsed: &ParsedModule,
     info: &ModuleInfo,
@@ -48,7 +52,7 @@ pub fn lower_with_sites(
 ) -> (Module, Vec<Diagnostic>) {
     #[cfg(feature = "native-forward")]
     let needs_forward_sites = forward_sites.is_some();
-    if let Some(rejected) = entry::reject_instance_profile(parsed, info, source, native_exceptions)
+    if let Some(rejected) = entry::reject_instance_profile(direct, parsed, info, source, native_exceptions)
     {
         return rejected;
     }

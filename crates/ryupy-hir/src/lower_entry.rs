@@ -1,5 +1,27 @@
 //! 不启用包键守卫的 HIR 入口。
-use super::{Diagnostic, Module, ModuleInfo, ParsedModule, lower_with_sites};
+use super::{Diagnostic, Module, ModuleInfo, ParsedModule};
+
+pub fn lower_with_sites(
+    #[cfg(feature = "native-forward")] forward_sites: Option<ForwardSites>,
+    parsed: &ParsedModule,
+    info: &ModuleInfo,
+    source: &str,
+    native_exceptions: &[&str],
+    leaves: &crate::legacy_star::Leaves,
+    package_key_guards: bool,
+) -> (Module, Vec<Diagnostic>) {
+    super::lower_with_factory(
+        None,
+        #[cfg(feature = "native-forward")]
+        forward_sites,
+        parsed,
+        info,
+        source,
+        native_exceptions,
+        leaves,
+        package_key_guards,
+    )
+}
 
 /// 降级整个模块。即使有错误也返回一个结构完整的 `Module`。
 ///
@@ -67,6 +89,7 @@ pub struct ForwardSites {
 
 // 保留实例模块预检的早退路径；不要先改写类体或运行普通模块的名字分析。
 pub(super) fn reject_instance_profile(
+    direct: Option<crate::instance_factory::Site<'_>>,
     parsed: &ParsedModule,
     info: &ModuleInfo,
     source: &str,
@@ -83,6 +106,7 @@ pub(super) fn reject_instance_profile(
                 parsed.file,
                 info.instance_capabilities,
                 !info.foreign_class_construction && !info.introspection_profile,
+                direct,
             )
         };
         if !diagnostics.is_empty() {

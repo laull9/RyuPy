@@ -157,6 +157,8 @@ mod instance_aot;
 mod instance_aot_lambda;
 #[cfg(test)]
 mod instance_aot_tests;
+#[doc(hidden)]
+pub mod instance_factory;
 mod instance_globals;
 mod provider_namespace;
 pub use provider_namespace::{provider_namespace_capabilities, validate_provider_namespace_aot};
@@ -164,7 +166,7 @@ mod stock_entry;
 mod stock_thin;
 pub use instance_aot::{
     validate_instance_aot, validate_instance_aot_direct_globals,
-    validate_instance_aot_inspect_profile,
+    validate_instance_aot_inspect_profile, validate_instance_factory_aot,
 };
 pub use stock_entry::{stock_entry_capabilities, stock_entry_supported};
 mod ordinary_dynamic;

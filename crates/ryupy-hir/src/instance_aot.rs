@@ -13,7 +13,7 @@ pub fn validate_instance_aot_direct_globals(
     parsed: &ParsedModule,
     direct_globals: bool,
 ) -> Vec<Diagnostic> {
-    validate_profile(parsed, direct_globals, false)
+    validate_profile(parsed, direct_globals, false, None)
 }
 
 /// 显式inspect provider只放开急切注解语法；driver随后必须验证真实Dynamic ABI与context无逃逸。
@@ -21,12 +21,22 @@ pub fn validate_instance_aot_inspect_profile(
     parsed: &ParsedModule,
     direct_globals: bool,
 ) -> Vec<Diagnostic> {
-    validate_profile(parsed, direct_globals, true)
+    validate_profile(parsed, direct_globals, true, None)
 }
+
+#[doc(hidden)]
+pub fn validate_instance_factory_aot(
+    parsed: &ParsedModule,
+    site: crate::instance_factory::Site<'_>,
+) -> Vec<Diagnostic> {
+    validate_profile(parsed, false, false, Some(site))
+}
+
 fn validate_profile(
     parsed: &ParsedModule,
     direct_globals: bool,
     introspection_profile: bool,
+    direct: Option<crate::instance_factory::Site<'_>>,
 ) -> Vec<Diagnostic> {
     let mut errors = crate::instance_globals::validate_profile(
         &parsed.module.body,
@@ -42,6 +52,7 @@ fn validate_profile(
             relative_from_import: true,
         },
         !introspection_profile,
+        direct,
     );
     let mut scan = Scan {
         introspection_profile,

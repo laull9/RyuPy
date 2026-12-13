@@ -10,7 +10,7 @@ pub(crate) fn validate(
     capabilities: ryupy_base::InstanceCapabilities,
 ) -> Vec<Diagnostic> {
     // catalog/自动选择、入口及旁路查询沿用旧资格，不因下游局部语义而扩大选图。
-    validate_profile(body, file, capabilities, false)
+    validate_profile(body, file, capabilities, false, None)
 }
 
 pub(crate) fn validate_profile(
@@ -18,8 +18,15 @@ pub(crate) fn validate_profile(
     file: FileId,
     capabilities: ryupy_base::InstanceCapabilities,
     ordinary: bool,
+    direct: Option<crate::instance_factory::Site<'_>>,
 ) -> Vec<Diagnostic> {
     let mut check = Check {
+        direct: direct.filter(|_| ordinary && capabilities == ryupy_base::InstanceCapabilities {
+            aot_class_guards: capabilities.aot_class_guards,
+            ordinary_name_handlers: true,
+            relative_from_import: true,
+            ..Default::default()
+        }),
         // 不拓宽 catalog、预检 (ordinary=false)、provider 或直接全局准入。
         native_coroutines: cfg!(feature = "native-coroutines")
             && ordinary
@@ -86,7 +93,8 @@ enum Handler {
     Other,
 }
 
-struct Check {
+struct Check<'s> {
+    direct: Option<crate::instance_factory::Site<'s>>,
     native_coroutines: bool,
     async_receiver: Option<crate::Name>,
     handler: Handler,
@@ -101,7 +109,7 @@ struct Check {
     provider_namespace: bool,
 }
 
-impl Check {
+impl Check<'_> {
     fn reject(&mut self, range: TextRange, feature: &str) {
         self.requirements
             .push((range, Requirement::Unsupported(feature.to_owned())));
@@ -157,7 +165,7 @@ impl Check {
     }
 }
 
-impl<'a> Visitor<'a> for Check {
+impl<'a> Visitor<'a> for Check<'_> {
     fn visit_stmt(&mut self, statement: &'a ast::Stmt) {
         // 在进入 def 前检查直接词法父作用域。模块函数和方法内的嵌套
         // 协程没有本候选证明的接收者合同，不能借同文件的类获得资格。
@@ -202,6 +210,7 @@ impl<'a> Visitor<'a> for Check {
             ast::Stmt::FunctionDef(def)
                 if def.is_async
                     && !coroutine_method
+                    && !self.direct.is_some_and(|site| std::ptr::eq(site.0, def))
                     && (!self.provider_namespace || !cfg!(feature = "native-coroutines")) =>
             {
                 self.reject(statement.range(), "异步函数")

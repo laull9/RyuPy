@@ -1,5 +1,5 @@
-# Temporary projection only; never authorizes a shipped compiler or application.
-name: Direct native module coroutine factory (validation only)
+# 独立实例协程语义的真实编译器；不代表整个框架兼容。
+name: Native instance coroutine factory
 on:
   workflow_dispatch:
   push:
@@ -7,6 +7,9 @@ on:
     paths:
       - .github/workflows/instance-factory.yml
       - .github/validation/instance_factory/**
+      - .github/validation/instance_coroutine/**
+      - crates/ryupy-hir/src/instance_factory.rs
+      - crates/ryupy-driver/src/module_factory*.rs
 permissions:
   contents: read
 jobs:
@@ -41,7 +44,7 @@ jobs:
         with:
           version: '0.13.4'
           enable-cache: false
-      - name: Isolated source overlay, controls, CLI and production layouts
+      - name: 实际编译器三臂、诊断对照与两种 AOT 搬迁
         run: |
           set -euo pipefail
           e="$RUNNER_TEMP/evidence"
@@ -59,6 +62,20 @@ jobs:
           bash .github/validation/instance_factory/gate.sh \
             "$RUNNER_TEMP/3.12.13/bin/python" "$RUNNER_TEMP/3.9.25/bin/python"
           git diff --exit-code
+      - name: 只读排版建议（不阻塞语义验收）
+        if: always()
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          e="$RUNNER_TEMP/evidence"
+          mkdir -p "$e"
+          rustup component add rustfmt --toolchain 1.99.1
+          {
+            rustfmt --version
+            rustfmt --edition 2024 --config skip_children=true --check \
+              crates/ryupy-driver/src/{lib,linked_compile,instance_modules,module_factory,module_factory_tests}.rs \
+              crates/ryupy-hir/src/{lib,instance_factory,instance_globals,instance_aot,lower,lower_entry}.rs
+          } 2>&1 | tee "$e/rustfmt.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

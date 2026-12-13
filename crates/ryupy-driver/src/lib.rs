@@ -38,6 +38,8 @@ mod native_module_requirements;
 mod native_module_requirements_tests;
 use linked_compile::compile_linked_traced;
 mod distribution_metadata;
+#[cfg(feature = "native-instance-factory")]
+mod module_factory;
 mod instance_modules;
 mod module_environments;
 mod module_hints;
@@ -141,10 +143,11 @@ fn compile_module(
     sess: &mut Session,
     module: &modules::SourceModule,
     native_exceptions: &[&str],
-    (plan, leaves, package_key_guards): (
+    (plan, leaves, package_key_guards, direct): (
         &module_environments::ModuleEnvironmentPlan,
         &ryupy_hir::legacy_star::Leaves,
         bool,
+        Option<ryupy_hir::instance_factory::Site<'_>>,
     ),
     trace: &stage_trace::StageTrace,
     trace_request: trace_product::Request,
@@ -169,7 +172,8 @@ fn compile_module(
         .map(|bank| bank.sites(module, &info))
         .transpose()?
         .flatten();
-    let (hir, diags) = ryupy_hir::lower::lower_with_sites(
+    let (hir, diags) = ryupy_hir::lower::lower_with_factory(
+        direct,
         #[cfg(feature = "native-forward")]
         sites,
         &module.parsed,

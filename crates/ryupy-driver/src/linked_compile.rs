@@ -164,6 +164,8 @@ pub(super) fn compile_linked_traced(
     } else {
         Default::default()
     };
+    #[cfg(feature = "native-instance-factory")]
+    let mut registrations = Vec::new();
     let mut mapping = vec![None; sources.len()];
     if let Some(provider) = sess.cpython_provider_state.plan.as_mut() {
         provider.delegation.compiled_sources.clear();
@@ -179,6 +181,14 @@ pub(super) fn compile_linked_traced(
                 .as_ref()
                 .is_some_and(|p| p.delegation.entry_script.is_some());
         // 真正已选Instance的编译失败必须硬停，不能借soft候选吞掉AOT证明失败。
+        #[cfg(feature = "native-instance-factory")]
+        let direct = if automatic || is_delegated_entry || index == entry_index {
+            None
+        } else {
+            module_factory::admit(sess, module, &plan)
+        };
+        #[cfg(not(feature = "native-instance-factory"))]
+        let direct = None;
         let compiled = if is_delegated_entry {
             let (stub_parsed, _) = ryupy_syntax::parse(module.parsed.file, "");
             let stub = modules::SourceModule {
@@ -200,7 +210,7 @@ pub(super) fn compile_linked_traced(
                 sess,
                 &stub,
                 &native_exceptions,
-                (&plan, &Default::default(), false),
+                (&plan, &Default::default(), false, None),
                 trace,
                 trace_request,
                 sources.len() > 1,
@@ -215,13 +225,15 @@ pub(super) fn compile_linked_traced(
                         &plan,
                         stars.for_module(&module.name),
                         stars.package_key_guards(module),
+                        direct,
                     ),
                     trace,
                     trace_request,
                     sources.len() > 1,
                 )
             };
-            if sess.experimental_stock_module_namespaces || (automatic && selected.contains(&index))
+            if direct.is_some() || sess.experimental_stock_module_namespaces
+                || (automatic && selected.contains(&index))
             {
                 Some(compile(sess)?)
             } else {
@@ -344,6 +356,17 @@ pub(super) fn compile_linked_traced(
         if let Some(validated) = &validated_aot {
             validated.validate_location(sess, index, module, &location)?;
         }
+        #[cfg(feature = "native-instance-factory")]
+        if let Some(site) = direct {
+            anyhow::ensure!(!automatic && !is_delegated_entry && index != entry_index);
+            let record = module_factory::Record::new(
+                site, module, units.len(), plan.capabilities, &location, aot_locations,
+                resource_plan.as_ref().and_then(|p| p.module_location(index as u32)),
+            )?;
+            record.check(&program.functions[program.entry], program.entry,
+                program.functions.iter(), |id| ryupy_mir::source_provenance::for_function(&program.globals, id))?;
+            registrations.push(record);
+        }
         units.push((
             program,
             ryupy_mir::UnitMeta {
@@ -402,6 +425,10 @@ pub(super) fn compile_linked_traced(
     trace.mark("end", "link", "-");
     trace.mark("begin", "export-check", "-");
     check_linked_exports(sess, &linked, entry_file)?;
+    #[cfg(feature = "native-instance-factory")]
+    for record in &registrations {
+        record.linked(&linked)?;
+    }
     if sess.native_aot_package {
         let proof = validated_aot.as_ref().context("缺少显式包来源证明")?;
         anyhow::ensure!(

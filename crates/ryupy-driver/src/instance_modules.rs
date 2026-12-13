@@ -263,7 +263,13 @@ pub(crate) fn validate_indices(
             validated.required.push(index);
         }
         if selected.contains(&index) {
-            let validation = if sess.experimental_stock_module_namespaces {
+            #[cfg(feature = "native-instance-factory")]
+            let direct = crate::module_factory::select(sess, source);
+            #[cfg(not(feature = "native-instance-factory"))]
+            let direct = None;
+            let validation = if let Some(site) = direct {
+                ryupy_hir::validate_instance_factory_aot(&source.parsed, site)
+            } else if sess.experimental_stock_module_namespaces {
                 ryupy_hir::validate_provider_namespace_aot(&source.parsed)
             } else if inspect_profile(sess) {
                 ryupy_hir::validate_instance_aot_inspect_profile(
