@@ -121,7 +121,7 @@ def linked_files(data):
     return {name: sha256(path) for name, path in paths.items()}
 
 
-def prepare(cli, name, mode, work, logs, luhn):
+def prepare(cli, name, mode, work, logs, luhn, *, trim=False, inspect=None):
     # 同一个 mode 仅构建一次，搬迁后撤掉输入。CP 在另一份全新副本上运行。
     logs.mkdir()
     with tempfile.TemporaryDirectory(dir=work) as build:
@@ -137,6 +137,9 @@ def prepare(cli, name, mode, work, logs, luhn):
                 'venv 和预言机不一致')
         cmd = [cli, '--cpython-provider', 'auto', '--experimental-stock-module-namespaces',
                'build', entry, '-o', output, '--require-cil-import-plan', '--omit-compiled-sources']
+        if trim:
+            require(mode in ('standalone', 'onefile'), '只裁剪显式 NativeAOT')
+            cmd.append('--strip-libpython-debug')
         if mode != 'jit':
             cmd.append('--onefile' if mode == 'onefile' else '--aot')
         if name != 'controls':
@@ -156,6 +159,8 @@ def prepare(cli, name, mode, work, logs, luhn):
         image_header(inner, 'linux-x64')
         image_header(binary, 'linux-x64')
         expected = {'entry': sha256(inner), **{k: sha256(data/meta[k]) for k in ('shim', 'library')}}
+        if inspect is not None:
+            inspect(data, inner, binary)
         shipped = work / '搬迁 空格'
         shutil.copytree(binary.parent, shipped, symlinks=True)
         public = shipped / binary.name
@@ -291,7 +296,7 @@ def validate(record, name, arm, ordinary=False):
     return dict(glue=glue, internal_imports=other, reductions=observed, bridge=record['bridge_calls'])
 
 
-def observe(binary, name, mode, arm, work, logs, proof, expected):
+def observe(binary, name, mode, arm, work, logs, proof, expected, *, ordinary=False):
     report = logs / (arm + '.json')
     require(not report.exists(), '旧审计报告')
     with tempfile.TemporaryDirectory(dir=work) as tmp:
@@ -320,7 +325,7 @@ def observe(binary, name, mode, arm, work, logs, proof, expected):
     record = read(report)
     require(Path(record['python_library']) == files['library']
             and Path(record['shim_library']) == files['shim'], '报告和运行期映射不一致')
-    return dict(images=images, **validate(record, name, arm, ordinary=mode == 'jit'))
+    return dict(images=images, **validate(record, name, arm, ordinary=ordinary or mode == 'jit'))
 
 
 def paired(commands, work, expected):
