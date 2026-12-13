@@ -1,0 +1,127 @@
+# 仅在独立临时工作树上做绑定 traceback 方法实验，不更新项目基线或交付产物。
+name: Native traceback selection isolated trial
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/bound-traceback-trial.yml
+      - tests/validation/bound_traceback/**
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [checks, native, trace]
+    env:
+      BASE: 4de71a4cb1f1e8764dab6eef3f33d412f40fe7c9
+      TREE: 04e1a5c770b75ee52dd2bed9e805745871494d92
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LANE: ${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: frozen
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/tb-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 核验提交与隔离工作树，未通过前禁止修改
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          d="$GITHUB_WORKSPACE/tests/validation/bound_traceback"
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C frozen rev-parse HEAD)" = "$BASE"
+          test "$(git -C frozen rev-parse HEAD^{tree})" = "$TREE"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          mkdir "$t/logs"
+          sha256sum "$d"/* | tee "$t/logs/trial.sha256"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          git -C frozen worktree add --detach "$t/tb-B" "$BASE"
+          if test "$LANE" = native; then
+            git -C frozen worktree add --detach "$t/tb-A" "$BASE"
+            sudo apt-get update
+            sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          fi
+          cd "$t/tb-B"
+          test "$(dotnet --version)" = 10.0.403
+          rustc --version | grep '^rustc 1\.99\.1 '
+          for version in 3.12.13 3.9.25; do
+            uv venv --managed-python --python "$version" "$t/$version"
+            test "$("$t/$version/bin/python" -V)" = "Python $version"
+          done
+          "$t/3.12.13/bin/python" -IBS "$d/overlay.py" prepare | tee "$t/logs/changes.sha256"
+      - name: 独立编译、验证和真实运行
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          d="$GITHUB_WORKSPACE/tests/validation/bound_traceback"
+          py="$t/3.12.13/bin/python"
+          cd "$t/tb-B"
+          case "$LANE" in
+            checks) bash "$d/checks.sh" ;;
+            trace)
+              echo "b6b47db192fa29e847a786685a8d986805246a2f556e75b54ebee21f29a15db4  tests/validation/raise_trial/trace.py" | sha256sum -c -
+              "$py" -IBS tests/validation/raise_trial/trace.py
+              ;;
+            native)
+              lock=tests/projects/lock.tsv
+              url=$(awk -F '\t' '$1=="six" && $2=="1.16.0" && $4=="1e61c37477a1626458e36f7b1d82aa5c9b094fa4802892072e49de9c60c4c926" {print $5}' "$lock")
+              test "${url#https://files.pythonhosted.org/packages/}" != "$url"
+              curl -fsS --retry 3 --max-time 90 --proto '=https' "$url" -o "$t/six.tar.gz"
+              echo "1e61c37477a1626458e36f7b1d82aa5c9b094fa4802892072e49de9c60c4c926  $t/six.tar.gz" | sha256sum -c -
+              for arm in A B; do
+                cd "$t/tb-$arm"
+                cargo build --locked --release -p ryupy-cli
+                sha256sum target/release/ryupy target/release/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll | tee "$t/logs/$arm.sha256"
+              done
+              test -z "$(git -C "$t/tb-A" diff --name-only HEAD)"
+              "$py" -IBS "$d/native.py" "$t/3.9.25/bin/python" "$t/six.tar.gz" compare
+              ;;
+            *) exit 1 ;;
+          esac
+      - name: 复查候选和冻结源
+        if: always()
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          cd "$t/tb-B"
+          "$t/3.12.13/bin/python" -IBS "$GITHUB_WORKSPACE/tests/validation/bound_traceback/overlay.py" audit
+          if test "$LANE" = native; then
+            test "$(git -C "$t/tb-A" rev-parse HEAD)" = "$BASE"
+            test -z "$(git -C "$t/tb-A" status --porcelain)"
+          fi
+          sha256sum -c "$t/logs/trial.sha256"
+          test -z "$(git -C "$GITHUB_WORKSPACE/frozen" status --porcelain)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tb-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/logs
+          retention-days: 5
+          if-no-files-found: error
