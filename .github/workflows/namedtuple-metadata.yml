@@ -1,0 +1,158 @@
+# 仅本实验路径触发；不修改默认产品、旧拒绝门或项目分母。
+name: 私验具名元组只读元数据（不计整包）
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/namedtuple-metadata.yml
+      - tests/validation/namedtuple_metadata/**
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      LOCK: tests/validation/typed_io_layout/locked.py
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: 同一个真实提交，独立临时副本
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          mkdir "$RUNNER_TEMP/evidence" "$RUNNER_TEMP/tools"
+          git worktree add --detach "$RUNNER_TEMP/trial" "$GITHUB_SHA"
+          {
+            echo "O=$GITHUB_WORKSPACE/tests/validation/namedtuple_metadata"
+            echo "W=$RUNNER_TEMP/trial"
+            echo "E=$RUNNER_TEMP/evidence"
+            echo "TOOLS=$RUNNER_TEMP/tools"
+            echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk"
+            echo "NUGET_PACKAGES=$RUNNER_TEMP/nuget"
+            echo "IO_FEED=$RUNNER_TEMP/ilc"
+            echo "CP=$RUNNER_TEMP/current/bin/python"
+            echo "OLDER=$RUNNER_TEMP/older/bin/python"
+          } >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 锁定工具链和输入
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          test "$(gcc -dumpfullversion)" = 13.3.0
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          cd "$W"
+          test "$(dotnet --version)" = 10.0.404
+          echo "DOTNET_ROOT=$DOTNET_INSTALL_DIR" >> "$GITHUB_ENV"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/current"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/older"
+          {
+            git rev-parse HEAD HEAD^{tree}
+            rustc -Vv
+            dotnet --info
+            sha256sum "$CP" "$OLDER" Cargo.lock "$LOCK" "$O"/* tests/projects/lock.tsv \
+              tests/validation/{namedtuple_display,namedtuple_prefix,sibling_overlap,local_name_annotations}/*.py
+            DOTNET_ROOT="$DOTNET_INSTALL_DIR" "$CP" -IBS "$LOCK" feed
+          } | tee "$E/inputs.txt"
+      - name: 先验 stock 原 105 成功、115 精确旧拒绝，再隔离构建
+        run: |
+          set -euo pipefail
+          unset PYTHONHOME PYTHONPATH VIRTUAL_ENV RYUPY_RUNTIME_DIR RYUPY_TEST_CIL_ENTRIES
+          export TMPDIR="$RUNNER_TEMP"
+          cd "$W"
+          for arm in stock trial probe; do
+            export CARGO_TARGET_DIR="$RUNNER_TEMP/target-$arm" CilEntryProbe=false
+            if [ "$arm" = trial ]; then
+              "$CP" -IBS "$O/overlay.py" apply | tee "$E/overlay.txt"
+              "$CP" -IBS "$O/overlay.py" verify > "$E/post.txt"
+            elif [ "$arm" = probe ]; then
+              export CilEntryProbe=true
+            else
+              test -z "$(git status --porcelain)"
+            fi
+            cargo build --locked -p ryupy-cli --bin ryupy
+            mkdir "$TOOLS/$arm"
+            cp "$CARGO_TARGET_DIR/debug/ryupy" "$TOOLS/$arm/ryupy"
+            dll=("$CARGO_TARGET_DIR"/debug/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll)
+            test "${#dll[@]}" = 1
+            sha256sum "$TOOLS/$arm/ryupy" "${dll[0]}" | tee "$E/$arm.sha256"
+            sha256sum "${dll[0]}" | cut -d' ' -f1 > "$TOOLS/$arm.sha256"
+            if [ "$arm" = stock ]; then
+              "$CP" -IBS -u "$O/check.py" --arm stock --tools "$TOOLS" \
+                --python "$CP" --older "$OLDER" --evidence "$E/old" 2>&1 | tee "$E/stock.log"
+            fi
+          done
+          test "$(sort -u "$TOOLS"/*.sha256 | wc -l)" = 3
+      - name: 独立 getter 身份、显示槽和拒绝
+        run: |
+          set -euo pipefail
+          cd "$W"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --artifacts-path "$RUNNER_TEMP/tests" \
+            --filter 'FullyQualifiedName~PyTypedDisplayTests|FullyQualifiedName~PyTypedMetadataTests|FullyQualifiedName~PyTypingNamedTuple' \
+            --logger 'console;verbosity=normal' 2>&1 | tee "$E/tests.log"
+          grep -F 'PyTypedMetadataTests.ColdPublicationAndClassReadsKeepTheDescriptorAndLiveGetter' "$E/tests.log"
+          grep -F 'PyTypedMetadataTests.CannotSmuggleDescriptorsOrUpgradeReservedMembers' "$E/tests.log"
+          grep -F 'PyTypedDisplayTests.NonFunctionAndUnrelatedDundersStillSealAFailedNamespace' "$E/tests.log"
+      - name: 两种 JIT、入口归属、真实无探针 OneFile 搬迁
+        run: |
+          set -euo pipefail
+          export TMPDIR="$RUNNER_TEMP" RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          unset CustomBeforeMicrosoftCommonTargets RestoreFallbackFolders
+          unset PYTHONHOME PYTHONPATH VIRTUAL_ENV RYUPY_RUNTIME_DIR RYUPY_TEST_CIL_ENTRIES
+          for arm in stock trial probe; do sha256sum -c "$E/$arm.sha256"; done
+          cd "$W"
+          "$CP" -IBS -u "$O/check.py" --arm candidate --tools "$TOOLS" \
+            --python "$CP" --older "$OLDER" --evidence "$E/trial" 2>&1 | tee "$E/candidate.log"
+          "$CP" -IBS - "$(dirname "$LOCK")" <<'PY'
+          from pathlib import Path
+          import os, sys
+          sys.path.insert(0, sys.argv[1])
+          from locked import PACKS, ILC, verify
+          for pack, expected in PACKS.items():
+              verify(Path(os.environ["NUGET_PACKAGES"]) / pack / ILC / f"{pack}.{ILC}.nupkg", expected)
+          PY
+          echo '仅 pyparsing 前缀和独立见证，不计整包，不提升默认能力。' >> "$GITHUB_STEP_SUMMARY"
+      - name: 变更只允许出现在受控副本
+        if: always()
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          cd "$W"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if test -f "$E/post.txt"; then
+            "$CP" -IBS "$O/overlay.py" verify | cmp "$E/post.txt" -
+          else
+            test -z "$(git status --porcelain)"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: metadata-prefix-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 5
+          if-no-files-found: warn
