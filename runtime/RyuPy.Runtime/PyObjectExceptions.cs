@@ -107,6 +107,7 @@ public static partial class PyObject
             _ when exception is PyCodecFile.BadInput or PyCodecFile.BadOutput => PyCodecFile.Field(exception, name),
 #endif
             _ when exception is PySyntaxError syntax => syntax.Field(name),
+            _ when exception is PyTextEncoder.Failure encoding => encoding.Field(name),
             _ when exception is PyGetoptError getopt => getopt.Field(name),
             _ when exception is PyOptParseError error => error.Field(name),
             _ when exception is PyURLError error => error.Attribute(name),

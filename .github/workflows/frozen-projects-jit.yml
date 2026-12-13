@@ -65,6 +65,9 @@ on:
       - runtime/RyuPy.Runtime.Tests/PyCodecFileTests.cs
       - tests/fixtures/codecs_bom/utf8_file.py
       - tests/validation/native_codec_file/**
+      - runtime/RyuPy.Runtime/PyTextEncoder.cs
+      - runtime/RyuPy.Runtime.Tests/PyTextEncodeTests.cs
+      - tests/fixtures/str_encode/protocol.py
 permissions:
   contents: read
 
@@ -355,6 +358,42 @@ jobs:
           export PYTHON="$RUNNER_TEMP/cp/bin/python"
           dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyTracebackDepthTests|FullyQualifiedName~PySystemTests|FullyQualifiedName~PyFunctionOriginTests|FullyQualifiedName~PyNativeTracebackTests|FullyQualifiedName~PyCompiledStartupAbiTests'
           "$PYTHON" -IBS tests/validation/recursion_limit/gate.py target/debug/ryupy "$RUNNER_TEMP/limit39/bin/python"
+      - name: 原生 str.encode 两种 CPython 对照与清源搬迁
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          # 与文件门独立，使用既有两版 CP 和同一默认 CLI，不扩充固定 20 项分母。
+          export PYTHON="$RUNNER_TEMP/cp/bin/python"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyTextEncodeTests'
+          test -x target/debug/ryupy
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          root=$(mktemp -d "$RUNNER_TEMP/str-encode.XXXXXXXX")
+          trap 'rm -rf -- "$root"' EXIT
+          mkdir "$root/cp" "$root/limit39" "$root/source" "$root/运行 空目录"
+          cp tests/fixtures/str_encode/protocol.py "$root/source/protocol.py"
+          sha256sum "$root/source/protocol.py" target/debug/ryupy
+          for p in cp limit39; do
+            bin="$RUNNER_TEMP/$p/bin/python"
+            expect=3.12.13
+            if [ "$p" = limit39 ]; then expect=3.9.25; fi
+            "$bin" -IBS -c 'import sys; assert sys.implementation.name == "cpython" and sys.version.split()[0] == sys.argv[1]' "$expect"
+            (cd "$root/$p"; "$bin" -IBS "$root/source/protocol.py") >"$root/$p.out" 2>"$root/$p.err"
+            test ! -s "$root/$p.err"
+            test "$(wc -l <"$root/$p.out")" -eq 143
+            grep -Fx 'encoding.protocol.complete' "$root/$p.out"
+          done
+          cmp "$root/cp.out" "$root/limit39.out"
+          cmp "$root/cp.err" "$root/limit39.err"
+          unset RYUPY_RUNTIME_DIR
+          target/debug/ryupy --native build "$root/source/protocol.py" -o "$root/product"
+          test -z "$(find "$root/product" \( -name cpython-provider.json -o -name 'libpython*' -o -name RyuPy.CPython.dll \) -print -quit)"
+          sha256sum "$root/product/internal/"{protocol,RyuPy.Runtime}.dll
+          rm "$root/source/protocol.py"
+          mv "$root/product" "$root/移动 产物"
+          (cd "$root/运行 空目录"; PATH= PYTHONHOME=/missing PYTHONPATH=/absent "$root/移动 产物/protocol") >"$root/native.out" 2>"$root/native.err" || { tail -n 14 "$root/native.out" "$root/native.err"; exit 1; }
+          test ! -s "$root/native.err"
+          sha256sum "$root/"*.out
+          diff -u "$root/cp.out" "$root/native.out"
       - name: 显式 UTF-8 文件编解码与原版 Markdown 文件输出
         if: ${{ !cancelled() }}
         run: |

@@ -9,6 +9,7 @@ internal static class PyStringMethods
         or "partition" or "rpartition" or "expandtabs" or "translate";
     internal static object? Invoke(object receiver, string name, object?[] args, string[] names, object?[] values, bool bound)
     {
+        if (name == "encode") return PyOps.EncodeText(receiver, args, names, values);
         if (name == "translate") return PyTextTranslate.Invoke(receiver, args, names);
         if (name == "split") return PyTextSplit.Invoke(receiver, args, names, values);
         if (PyTextPredicates.Has(name)) return PyTextPredicates.Invoke(PyStringLayout.RequireRaw(receiver), args, names, name);

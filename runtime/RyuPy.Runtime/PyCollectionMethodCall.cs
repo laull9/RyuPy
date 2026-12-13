@@ -72,6 +72,7 @@ public static partial class PyOps
             ValidatePreparedArity(obj!, name, args.Length);
             return PreparedLength(obj!, name, args, kwNames, kwValues);
         }
+        if (obj is string encoded && name == "encode") return EncodeText(encoded, args, kwNames, kwValues);
         if (obj is string translateText && name == "translate") return PyTextTranslate.Invoke(translateText, args, kwNames);
         if (obj is string titleText && name == "title") return PyTextProviderMethods.Title(titleText, args, kwNames, kwValues);
         if (obj is string splitText && name == "split") return PyTextSplit.Invoke(splitText, args, kwNames, kwValues);

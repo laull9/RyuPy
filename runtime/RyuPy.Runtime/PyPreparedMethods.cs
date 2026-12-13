@@ -50,6 +50,7 @@ public sealed class PyBuiltinMethod
         if (_name == "from_bytes" && PyOps.IsByteIntegerOwner(_receiver)) return _call(_receiver, _name, args, names, values);
         // 由真实 provider 描述符绑定参数，保留 CPython 的错误消息与关键字协议。
         if (_receiver is string titleText && _name == "title") return PyTextProviderMethods.Title(titleText, args, names, values);
+        if (_receiver is string && _name == "encode") return PyOps.EncodeText(_receiver, args, names, values);
         if (_receiver is string && _name == "translate") return PyTextTranslate.Invoke(_receiver, args, names);
         if (_receiver is string splitText && _name == "split") return PyTextSplit.Invoke(splitText, args, names, values);
         if (_receiver is string predicateText && PyTextPredicates.Has(_name)) return PyTextPredicates.Invoke(predicateText, args, names, _name);
@@ -188,7 +189,7 @@ public static partial class PyOps
             (string, "title") => (0, int.MaxValue),
             (string, "upper" or "lower") => (0, 0),
             (string, _) when PyTextPredicates.Has(name) => (0, 0),
-            (string, "encode" or "strip" or "lstrip" or "rstrip" or "splitlines") => (0, 1),
+            (string, "strip" or "lstrip" or "rstrip" or "splitlines") => (0, 1),
             (string, "split") => (0, 2),
             (string, "join") => (1, 1),
             (string, "startswith" or "endswith") => (1, 3),

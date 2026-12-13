@@ -236,6 +236,16 @@ def verify_arms(dirs, moved, cwd, child, cases, info, refs):
         version = capture([exe, "--version"], b"", child, cwd)
         print("--version", streams(version), flush=True)
         assert version == info
+        if arm == "A":
+            # 默认关时，另用一个从未创建的目标；不把 B 的哨兵反例当作 A 的证据。
+            target = cwd / "未创建.html"
+            before_names = {p.name for p in cwd.iterdir()}
+            assert not target.exists()
+            off = capture([exe, *FLAGS, "--file=" + target.name], WITNESS[3], child, cwd)
+            assert off[0] == 1 and not off[1]
+            assert b"AttributeError: module 'codecs' has no attribute 'open'" in off[2]
+            assert not target.exists() and {p.name for p in cwd.iterdir()} == before_names
+            print("default-off did not create output", streams(off), flush=True)
         for case in [WITNESS, *cases]:
             name = case[0]
             if arm == "A" and name not in ("stdin-map", "combined", "output-only"):

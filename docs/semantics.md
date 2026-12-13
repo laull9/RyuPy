@@ -719,6 +719,13 @@ v3 声明的 utf8 参数严格编码实际字符串，嵌入 NUL 原样保留，
 普通串、隐式拼接、f-string片段/规格和对象桥保留原码点。原始字面量已在两份独立C ABI
 声明的JIT/NativeAOT四产品重验，严格编码继续报UnicodeEncodeError，早期失败日志保留。
 
+与上述 ABI 分开，原生 str.encode 仅支持 UTF-8、ASCII、Latin-1 的基本名称与有限别名。
+直接、保存方法、继承和根描述符共用 encoding/errors 绑定；普通模式在真正遇到
+不可编码的码点时才解析错误策略，支持 strict、ignore、replace、xmlcharrefreplace。
+严格异常的 object 保留原接收者，start/end 按 Python 码点，独立代理项不与补充字符混同。
+未实现完整别名表、注册表、自定义处理器及 -X dev 的提前查验；未知编码或处理器
+按未注册处理，已知但不支持的标准处理器遇错显式拒绝。不改变 bytes.decode、文件流或标准流。
+
 ### 4.11 zlib/gzip 原生容器与有界解压（ADR0176）
 
 `zlib.compress/decompress/adler32/crc32` 与 `gzip.compress/decompress/open` 使用 .NET

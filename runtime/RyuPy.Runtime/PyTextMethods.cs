@@ -49,7 +49,6 @@ public static partial class PyOps
 
     private static object? StringMethod(string text, string name, object?[] args) => name switch
     {
-        "encode" => new PyBytes(PyEncoding.Encode(text, args.Length > 0 ? AsText(args[0]) : "utf-8")),
         "upper" => PyUnicodePoints.Transfer(text, text.ToUpperInvariant()),
         "lower" => PyUnicodePoints.Transfer(text, text.ToLowerInvariant()),
         "title" => PyTextProviderMethods.Title(text, args, [], []),
