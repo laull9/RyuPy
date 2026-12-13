@@ -203,7 +203,7 @@ CPython 一致的消息。
   均受守卫限制；后九组含既有反向派发顺序债，并非声称这些运算本来都属于字符串协议。
   类 `__name__/__qualname__` 修改、类/实例 `__dict__` 与实例 `__class__` 修改仍明确拒绝。
 - `encoding/errors` 解码构造尚未实现；合法解码域明确 `NotImplementedError`，不假作普通
-  `str(object)`。路径、正则、JSON 等其它 consumer 没有随本切统一接入，不宣称接受子类载体。
+  `str(object)`。路径、JSON 等其它 consumer 未统一接入；正则的有限文本输入支持见下。
 - 排序在2026-11-17接入中央码点比较，精确字符串与str子类根slot共用规则；真实补充平面
   字符与独立代理码点保留区别，方法新建结果的剩余传播范围见ADR-0235。
   `tests/fixtures/str_subclass/unicode_order.py.pending` 与 `custom_new.py.pending` 保完整合法
@@ -1049,6 +1049,12 @@ JSON保留大整数/插入顺序/hook，dump按块读取当前write，编码失�
 源码码点错误位置与真实ValueError子类分开于宿主UTF16位置。自定义cls/真值flag与bytes surrogatepass
 仍有明确拒绝及独立pending；深度256与默认4300位十进制转换是公开容量边界。
 re只接收经过Python子集解析的模式，Unicode分类固定3.12.13/Unicode15，不采用.NET默认分类/组编号。
+模块和普通 Pattern 的文本匹配、查找、拆分及替换允许以原生 str 子类作 subject。
+按真实布局读载体，不调用用户 __str__；Match.string（包括替换回调）保留原对象，命中组、
+拆分文本和替换结果是精确 str。不扩大 pattern、替换模板和回调返回值、escape、Scanner 或
+provider 的范围。子类输入若含有边界旁表标记的相邻独立代理码点则明确拒绝。
+CPython 3.9.25 组引用替换与 Match.expand 可调用 subject[:0]，3.12.13 未观察到该调用；
+本切仅支持两者一致的默认下标布局，已有类发布和修改守卫禁止自定义 __getitem__。
 空匹配后同位置非空重试、回调None空替换、达到count立即停止均有回归；
 模式长度/译后体积/嵌套256/单次匹配2秒保护与64项缓存见API表，未支持语法明确拒绝。
 不可变 bytes 域已接现有匹配、捕获、替换及 escape API，40专项与四应用通过、正常完整门禁通过；身份、ASCII、模板两阶段拼接及可变输入边界见 ADR-0080，不代表完整 re 或项目兼容。

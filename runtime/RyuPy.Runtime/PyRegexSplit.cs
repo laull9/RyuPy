@@ -78,8 +78,11 @@ public sealed partial class PyRegexPattern
             if (limit < 0) return new PyList([bytes]);
             return SplitRaw(Encoding.Latin1.GetString(bytes.Bytes), limit, bytes, null);
         }
-        if (source is string text)
+        if (source is string or PyStringInstance)
+        {
+            string text = source as string ?? PyStringLayout.RequireRaw(PyRegex.Subject(source));
             return limit < 0 ? new PyList([text]) : SplitRaw(text, limit, null, null);
+        }
         // 活性/导出检查先于交叉域错误；即使maxsplit为负，也不能绕过subject检查。
         if (source is PyByteArray or PyMemoryView)
         {
@@ -87,7 +90,6 @@ public sealed partial class PyRegexPattern
             throw PyRegexBytes.Own(new PyTypeError("cannot use a string pattern on a bytes-like object"));
         }
         if (source is PyBytes) throw PyRegexBytes.Own(new PyTypeError("cannot use a string pattern on a bytes-like object"));
-        if (source is PyStringInstance) throw PyRegexBytes.Unsupported("split native str subclass subject");
         throw PyRegexBytes.Own(new PyTypeError($"expected string or bytes-like object, got '{PyRepr.TypeName(source)}'"));
     }
 

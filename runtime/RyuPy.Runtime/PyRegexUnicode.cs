@@ -93,7 +93,9 @@ internal sealed class PyRegexSet
 /// <summary>每次匹配操作一次建立码点边界；所有公开pos/span使用Python码点，而非UTF16索引。</summary>
 internal sealed class PyRegexText
 {
-    internal string Text { get; }
+    // 共享一次原对象引用，不向每个 Match 增加字段；扫描只取不可变字符载体。
+    internal object Source { get; }
+    internal string Text => PyStringLayout.RequireRaw(Source);
 #if EXPERIMENTAL_TEXT_COORDINATES
     // 只在公开文本确实逐码点等于 UTF-16 单元时省去边界数组。
     // 保留原来含代理项的分支及数组边界检查，不根据模式、位置或库名猜测。
@@ -106,9 +108,10 @@ internal sealed class PyRegexText
     internal int[] Offsets { get; }
     internal int Length => Offsets.Length - 1;
 #endif
-    internal PyRegexText(string text)
+    internal PyRegexText(object source)
     {
-        Text = text;
+        Source = source;
+        string text = Text;
 #if EXPERIMENTAL_TEXT_COORDINATES
         if (PyText.IsUnitIndexed(text)) return;
 #endif

@@ -27,7 +27,7 @@ public sealed class PyRegexMatch : PyNativeObject
     /// <inheritdoc />
     public override object? GetAttr(string name) => name switch
     {
-        "re" => _pattern, "string" => _mutable?.Source ?? (object?)_bytes ?? _text!.Text, "pos" => (long)_start, "endpos" => (long)_end,
+        "re" => _pattern, "string" => _mutable?.Source ?? (object?)_bytes ?? _text!.Source, "pos" => (long)_start, "endpos" => (long)_end,
         "group" when BytesDomain => PyRegex.Function("group", ["args"], [], 1,
             bound => ((PyTuple)bound[0]!).Items.Length switch
             { 0 => Group(0), 1 => Group(GroupNumber(((PyTuple)bound[0]!).Items[0])),

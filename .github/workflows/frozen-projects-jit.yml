@@ -52,6 +52,10 @@ on:
       - runtime/RyuPy.Runtime.Tests/PyOptparse*Tests.cs
       - crates/ryupy-driver/tests/optparse_core.rs
       - tests/fixtures/optparse_core/**
+      - runtime/RyuPy.Runtime/PyRegex*.cs
+      - runtime/RyuPy.Runtime.Tests/PyRegexTextSubjectTests.cs
+      - crates/ryupy-driver/tests/str_subclass.rs
+      - tests/fixtures/str_subclass/regex_subject.py
 permissions:
   contents: read
 
@@ -111,6 +115,12 @@ jobs:
           export PYTHON="$RUNNER_TEMP/cp/bin/python"
           dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyOptparse'
           cargo test --locked -p ryupy-driver --test optparse_core
+      - name: 原生字符串子类正则输入与回调身份
+        run: |
+          set -euo pipefail
+          export PYTHON="$RUNNER_TEMP/cp/bin/python"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyRegex|FullyQualifiedName~PyStringLayout'
+          cargo test --locked -p ryupy-driver --test str_subclass
       - name: ContextManager 捕获原始类与定义命名空间
         run: |
           set -euo pipefail

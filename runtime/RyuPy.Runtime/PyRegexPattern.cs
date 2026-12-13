@@ -64,9 +64,9 @@ public sealed partial class PyRegexPattern : PyNativeObject
                 args => SubstituteBytesInput(args[0], args[1], args[2], name == "subn")),
         "match" or "search" or "fullmatch" or "findall" or "finditer" =>
             PyRegex.Function(name, ["string", "pos", "endpos"], [null, 0L, (long)int.MaxValue], 1,
-                args => Apply(name, PyRegex.Text(args[0]), PyRegex.Number(args[1]), PyRegex.Number(args[2]))),
+                args => Apply(name, PyRegex.Subject(args[0]), PyRegex.Number(args[1]), PyRegex.Number(args[2]))),
         "sub" or "subn" => PyRegex.Function(name, ["repl", "string", "count"], [null, null, 0L], 2,
-            args => Substitute(args[0], PyRegex.Text(args[1]), PyRegex.Number(args[2]), name == "subn")),
+            args => Substitute(args[0], PyRegex.Subject(args[1]), PyRegex.Number(args[2]), name == "subn")),
         _ => throw Missing(name),
     };
     // 白名单闭合：未来普通Pattern新增方法不会自动开放给Scanner计划。
@@ -86,9 +86,9 @@ public sealed partial class PyRegexPattern : PyNativeObject
             throw PyRegexScanner.Unsupported("Pattern copy or pickle"),
         _ => throw Missing(name),
     };
-    internal object? Apply(string method, string value, int start, int end)
+    internal object? Apply(string method, object source, int start, int end)
     {
-        var text = new PyRegexText(value); start = Math.Clamp(start, 0, text.Length); end = Math.Clamp(end, 0, text.Length);
+        var text = new PyRegexText(source); start = Math.Clamp(start, 0, text.Length); end = Math.Clamp(end, 0, text.Length);
         if (method == "finditer") return new PyRegexIterator(Enumerate(text, start, end).GetEnumerator());
         if (method == "findall")
         {
@@ -98,7 +98,7 @@ public sealed partial class PyRegexPattern : PyNativeObject
             return new PyList(values);
         }
         if (start > end) return PyNone.Instance;
-        Match result = Run(method == "fullmatch" ? _full.Value : _search, value[..text.Offsets[end]], text.Offsets[start]);
+        Match result = Run(method == "fullmatch" ? _full.Value : _search, text.Text[..text.Offsets[end]], text.Offsets[start]);
         if (!result.Success || method == "match" && result.Index != text.Offsets[start]) return PyNone.Instance;
         return new PyRegexMatch(this, text, result, start, end);
     }
@@ -123,14 +123,15 @@ public sealed partial class PyRegexPattern : PyNativeObject
         try { return regex.Match(subject, position); }
         catch (RegexMatchTimeoutException) { throw new PyRuntimeError("re: supported matching time budget exceeded (2 seconds)"); }
     }
-    internal object Substitute(object? replacement, string value, int count, bool tuple)
+    internal object Substitute(object? replacement, object source, int count, bool tuple)
     {
         PyRegexReplacement? template = replacement is string text ? new PyRegexReplacement(this, text) : null;
         if (template is null && (PyOps.CallBuiltin("callable", [replacement], [], []) is not true
             || replacement is PyInstance instance && !instance.Class.TryLookup("__call__", out _, out _)))
             throw new PyTypeError("replacement must be a string or callable");
         if (replacement is PyBytes or PyByteArray) throw new PyTypeError("cannot use a bytes replacement on a string pattern");
-        var input = new PyRegexText(value); var output = new StringBuilder(); int end = 0, changed = 0;
+        var input = new PyRegexText(source); string value = input.Text;
+        var output = new StringBuilder(); int end = 0, changed = 0;
         if (count >= 0) foreach (var match in Enumerate(input, 0, input.Length))
         {
             output.Append(value, end, match.Raw.Index - end);

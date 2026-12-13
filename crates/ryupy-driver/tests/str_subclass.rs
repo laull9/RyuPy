@@ -210,6 +210,16 @@ fn str_subclass_methods_and_raw_consumers_match_python() {
     assert_success(&expected, &actual);
 }
 
+#[test]
+fn str_subclass_regex_subject_identity_matches_python() {
+    let (_root, expected, actual) = execute(
+        include_str!("../../../tests/fixtures/str_subclass/regex_subject.py"),
+        "str_regex.py",
+        0,
+    );
+    assert_success(&expected, &actual);
+}
+
 // 仅忽略源码展示、caret及路径前缀；全部File帧和非缩进异常/链标记均保留。
 fn trace_projection(output: &Output) -> Vec<String> {
     let text = String::from_utf8_lossy(&output.stderr);

@@ -43,7 +43,7 @@ public static class PyRegex
                 {
                     PyRegexPattern pattern = Compile(args[0], args[2]);
                     PyRegexScannerPattern.RejectConsumer(pattern);
-                    return pattern.BytePattern is null ? pattern.Apply(captured, Text(args[1]), 0, int.MaxValue)
+                    return pattern.BytePattern is null ? pattern.Apply(captured, Subject(args[1]), 0, int.MaxValue)
                         : pattern.ApplyBytesInput(captured, args[1], 0L, long.MaxValue);
                 });
         }
@@ -55,7 +55,7 @@ public static class PyRegex
                 {
                     PyRegexPattern pattern = Compile(args[0], args[4]);
                     PyRegexScannerPattern.RejectConsumer(pattern);
-                    return pattern.BytePattern is null ? pattern.Substitute(args[1], Text(args[2]), Number(args[3]), tuple)
+                    return pattern.BytePattern is null ? pattern.Substitute(args[1], Subject(args[2]), Number(args[3]), tuple)
                         : pattern.SubstituteBytesInput(args[1], args[2], args[3], tuple);
                 });
         }
@@ -105,6 +105,14 @@ public static class PyRegex
         if ((flags & 4) != 0) throw new PyValueError("cannot use LOCALE flag with a str pattern");
         if ((flags & (256 | 32)) == (256 | 32)) throw new PyValueError("ASCII and UNICODE flags are incompatible");
         if ((flags & ~(2 | 8 | 16 | 32 | 64 | 256)) != 0) throw new PyNotImplementedError("re: unsupported flags");
+    }
+    // 仅文本 subject 可以是原生 str 子类；不扩大模式缓存、模板、escape 或代理转换。
+    internal static object Subject(object? value)
+    {
+        if (value is not PyStringInstance instance) return Text(value);
+        // 后端不能区分两个相邻独立代理码点和一个补充平面字符，不默默合并。
+        if (PyUnicodePoints.Has(instance.Value)) throw PyRegexBytes.Unsupported("str subclass subject with split surrogate pairs");
+        return instance;
     }
     internal static string Text(object? value) => value switch
     {
