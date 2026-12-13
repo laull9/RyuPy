@@ -62,7 +62,7 @@ def prepare_build_tools(cache_root):
         with tempfile.TemporaryDirectory(prefix='packaging-', dir=cache) as temporary:
             candidate = Path(temporary) / 'ready'
             # 仅使用已核验的基础发行安装构建工具；不改用户venv或应用需求。
-            command = [sys.executable, '-I', '-X', 'utf8', '-m', 'pip', '--isolated',
+            command = [sys.executable, '-I', '-B', '-X', 'utf8', '-m', 'pip', '--isolated',
                        '--disable-pip-version-check', 'install', '--only-binary=:all:',
                        '--no-deps', '--no-compile', '--target', str(candidate), 'packaging==25.0']
             result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
