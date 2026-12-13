@@ -78,6 +78,11 @@ pub(crate) fn build() {
         ])
         .arg(&artifacts)
         .arg(records_diagnostics)
+        .arg(if cfg!(feature = "native-int-subclass") {
+            "-p:NativeIntSubclass=true"
+        } else {
+            "-p:NativeIntSubclass=false"
+        })
         .arg(local_reduction)
         .arg(
             if std::env::var_os("CARGO_FEATURE_NATIVE_TEXT_ABI").is_some() {

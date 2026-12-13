@@ -13,6 +13,9 @@ public static partial class PyOps
     /// </remarks>
     public static bool Truthy(object? value) => value switch
     {
+#if NATIVE_INT_SUBCLASS
+        PyIntSubclass.Value integer => !integer.Bits.IsZero,
+#endif
         IPyForeignObject foreign => foreign.Truth(),
         PyInstance { ForeignInstance: { } foreignDerived } => foreignDerived.Truth(),
         PyNotImplemented => PyWarnings.BooleanNotImplemented(),

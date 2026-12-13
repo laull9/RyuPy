@@ -22,6 +22,8 @@ pub struct Class {
     pub ordinary_mi_bases: Option<Vec<ExprId>>,
     /// 未知动态单基仅选择延后发布合同；不证明MI身份，不改变真实基值与专用布局判断。
     pub deferred_runtime_base: bool,
+    #[cfg(feature = "native-int-subclass")]
+    pub int_subclass: bool,
     /// 空字段模板：空串表示根，否则为同模块静态父键与可选的单一字面量布尔关键字。
     /// 不代表真正的父类或装饰器身份：运行时须验收实际替换类。
     pub dataclass_template: Option<String>,

@@ -6,6 +6,9 @@ public static partial class PyModuleInstances
     /// <summary>旧 ABI 不授予子类回调能力；词法、无 cell 与动态基路径继续独立验证。</summary>
     public static void ClassCellGuard(object value)
     {
+#if NATIVE_INT_SUBCLASS
+        if (value is PyIntSubclass integer) { integer.Publish(); return; }
+#endif
         var cls = GuardCellDescriptors(value);
         if (cls.Template is { } template) { template.Finish(cls); return; }
         if (cls.BaseClass is { } parent && parent.TryLookup("__init_subclass__", out _, out _))

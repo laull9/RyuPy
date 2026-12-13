@@ -29,6 +29,11 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
 }
 
 pub(crate) fn valid_values(runtime: RuntimeFn, args: &[Operand]) -> bool {
+    #[cfg(feature = "native-int-subclass")]
+    if runtime == RuntimeFn::PrepareIntSubclass {
+        return matches!(args, [Operand::Const(Constant::Str(name)), Operand::Array(bases)]
+            if !name.is_empty() && matches!(bases.as_slice(), [Operand::Local(_)]));
+    }
     if runtime == RuntimeFn::PackageKeyGuard {
         return matches!(args, [Operand::Const(Constant::Str(owner)), Operand::Const(Constant::Str(key)), Operand::Const(Constant::Bool(_))]
             if !owner.is_empty() && key.starts_with(|c: char| c.is_ascii_alphabetic())

@@ -45,6 +45,14 @@ impl FunctionBuilder<'_> {
         let mi_bases = cls.ordinary_mi_bases.clone();
         let ordinary_mi = mi_bases.is_some();
         let deferred_runtime_base = cls.deferred_runtime_base;
+        #[cfg(feature = "native-int-subclass")]
+        let int_layout = cls.int_subclass
+            && deferred_runtime_base
+            && !cls.has_class_cell
+            && matches!(base, Some(ClassBase::Runtime(expr)) if matches!(
+                self.hir.functions[self.current_hir_fn].body.exprs[expr].kind,
+                ryupy_hir::ExprKind::Builtin(ryupy_hir::Builtin::Int)
+            ));
         // 冷发布合同不代表实际布局：动态单基由独立运行时入口保留旧单继承能力。
         let template = cls.dataclass_template.clone();
         let deferred_publication = ordinary_mi || deferred_runtime_base || template.is_some();
@@ -101,6 +109,8 @@ impl FunctionBuilder<'_> {
                 ) => {
                     vec![self.freeze_expression(expr)]
                 }
+                #[cfg(feature = "native-int-subclass")]
+                Some(ClassBase::Runtime(expr)) if int_layout => vec![self.freeze_expression(expr)],
                 Some(ClassBase::Runtime(expr)) => {
                     let value = self.freeze_expression(expr);
                     vec![self.expr_builder().runtime_call(
@@ -139,8 +149,15 @@ impl FunctionBuilder<'_> {
                 vec![Operand::Const(Constant::Str(name)), Operand::Array(bases)],
             )
         } else if deferred_runtime_base {
+            let prepare = RuntimeFn::PrepareRuntimeDerivedClass;
+            #[cfg(feature = "native-int-subclass")]
+            let prepare = if int_layout {
+                RuntimeFn::PrepareIntSubclass
+            } else {
+                prepare
+            };
             (
-                RuntimeFn::PrepareRuntimeDerivedClass,
+                prepare,
                 vec![Operand::Const(Constant::Str(name)), Operand::Array(bases)],
             )
         } else if let Some(context) = &class_context {

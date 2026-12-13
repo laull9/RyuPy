@@ -22,6 +22,7 @@
     <DefineConstants Condition="'$(RecordsGuardDiagnostics)' == 'true'">$(DefineConstants);RECORDS_GUARD_DIAGNOSTICS</DefineConstants>
     <DefineConstants Condition="'$(NativeFrozenForward)' == 'true'">$(DefineConstants);NATIVE_FROZEN_FORWARD</DefineConstants>
     <DefineConstants Condition="'$(CilEntryProbe)' == 'true'">$(DefineConstants);CIL_ENTRY_PROBE</DefineConstants>
+    <DefineConstants Condition="'$(NativeIntSubclass)' == 'true'">$(DefineConstants);NATIVE_INT_SUBCLASS</DefineConstants>
     <DefineConstants Condition="'$(TraceAdapterTest)' == 'true'">$(DefineConstants);TRACE_ADAPTER_TEST</DefineConstants>
   </PropertyGroup>
 

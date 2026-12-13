@@ -45,6 +45,9 @@ public static class PyIntConstructor
     private static int Base(object? value)
     {
         object? integer = value;
+#if NATIVE_INT_SUBCLASS
+        if (value is PyIntSubclass.Value v) integer = v.Exact();
+#endif
         if (integer is not (bool or int or long or BigInteger))
         {
             if (!PyObject.TryMethod(value, "__index__", [], out integer))
@@ -62,6 +65,9 @@ public static class PyIntConstructor
     {
         try
         {
+#if NATIVE_INT_SUBCLASS
+            if (value is PyIntSubclass.Value v) return v.Exact();
+#endif
             if (value is string or PyBytes or PyByteArray) return PyIntText.Parse(value, 10);
             if (PyObject.TryMethod(value, "__int__", [], out object? result)) return Result(result, "__int__");
             if (PyObject.TryMethod(value, "__index__", [], out result)) return Result(result, "__index__");

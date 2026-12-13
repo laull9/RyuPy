@@ -31,6 +31,9 @@ public static partial class PyHash
     // CP 的槽返回合同与 hash(int) 不同：可放进 i64 时保原数值，只有超界才使用整数值 hash。
     private static long UserHashResult(object? result) => result switch
     {
+#if NATIVE_INT_SUBCLASS
+        PyIntSubclass.Value v => UserHashResult(v.Exact()),
+#endif
         bool value => value ? 1 : 0,
         int value => NormalizeHashSentinel(value),
         long value => NormalizeHashSentinel(value),

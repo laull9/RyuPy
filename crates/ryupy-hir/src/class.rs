@@ -418,6 +418,8 @@ pub fn parse_class_def(
         base,
         ordinary_mi_bases,
         deferred_runtime_base,
+        #[cfg(feature = "native-int-subclass")]
+        int_subclass: globals.int_subclass.contains(&class_def.range),
         dataclass_template: template.map(|plan| plan.0),
         fields,
         declared_fields,

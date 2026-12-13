@@ -8,6 +8,8 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
         }
         #[cfg(feature = "native-abc-views")]
         RuntimeFn::PrepareNativeViewClass => (&[Str, Dynamic, Str], Dynamic),
+        #[cfg(feature = "native-int-subclass")]
+        RuntimeFn::PrepareIntSubclass => (&[Str, Dynamic], Dynamic),
         RuntimeFn::PrepareSiblingClass => (&[Str, Dynamic, Str], Dynamic),
         RuntimeFn::ForeignClassPrepare => (&[Str, Str, Dynamic], Dynamic),
         RuntimeFn::LexicalClassPrepare | RuntimeFn::LexicalNamedTuplePrepare => {

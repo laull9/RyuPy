@@ -5,6 +5,10 @@ use crate::scope::{GlobalScope, Resolution};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryupy_syntax::ast;
 
+#[cfg(feature = "native-int-subclass")]
+#[path = "int_subclass.rs"]
+mod int_subclass;
+
 pub(crate) fn candidate<'a>(
     class: &'a ast::StmtClassDef,
     globals: &GlobalScope,
@@ -29,6 +33,8 @@ pub(crate) fn register(
             _ => None,
         })
         .collect();
+    #[cfg(feature = "native-int-subclass")]
+    int_subclass::register(statements, globals, module_vars, &declared);
     // 每次成功迭代至少增加一个定义名；上界只是当前模块定义数，不是全程序分析。
     for _ in 0..=definitions.len() {
         let mut changed = false;
@@ -89,6 +95,16 @@ fn candidate_inner<'a>(
                     crate::scope::resolve_builtin(name.as_str()),
                     Some(Builtin::Str | Builtin::Dynamic("list" | "dict" | "slice"))
                 );
+            #[cfg(feature = "native-int-subclass")]
+            let builtin_runtime = builtin_runtime
+                || (allow_builtin
+                    && globals.int_subclass.contains(&class.range)
+                    && !globals.names.contains_key(&name)
+                    && !module_vars.contains_key(&name)
+                    && matches!(
+                        crate::scope::resolve_builtin(name.as_str()),
+                        Some(Builtin::Int)
+                    ));
             (runtime_name || builtin_runtime).then_some(base)
         }
         _ => None,

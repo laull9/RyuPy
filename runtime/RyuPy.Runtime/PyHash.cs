@@ -59,6 +59,9 @@ public static partial class PyHash
 
     private static long GeneralHash(object? value) => value switch
     {
+#if NATIVE_INT_SUBCLASS
+        PyIntSubclass.Value integer => Of(integer.Exact()),
+#endif
         IPyForeignObject foreign => foreign.Hash(),
         PyInstance { ForeignInstance: { } foreignDerived } => foreignDerived.Hash(),
         null or PyNone => 0x1F2A3B4C5D6E7F80L,
@@ -137,6 +140,9 @@ public static partial class PyHash
 
     private static bool GeneralEqual(object? a, object? b)
     {
+#if NATIVE_INT_SUBCLASS
+        if (a is not null && b is not null) PyIntSubclass.NormalizePair(ref a, ref b);
+#endif
         if (a is IPyForeignObject left) return left.Compare(PyOps.Eq, b, false);
         if (a is PyInstance { ForeignInstance: { } leftDerived }) return leftDerived.Compare(PyOps.Eq, b, false);
         if (b is IPyForeignObject right) return right.Compare(PyOps.Eq, a, true);

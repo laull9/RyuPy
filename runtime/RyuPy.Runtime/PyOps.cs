@@ -105,6 +105,9 @@ public static partial class PyOps
     /// <remarks>操作码带 <see cref="InPlaceFlag"/> 时按增量赋值处理（见 <c>PySequenceOps.cs</c>）。</remarks>
     public static object Binary(int op, object a, object b)
     {
+#if NATIVE_INT_SUBCLASS
+        PyIntSubclass.NormalizePair(ref a, ref b);
+#endif
         // 外部 ABI 没有该操作码，不能把未登记操作交给 provider。
         if ((op & ~InPlaceFlag) == MatMul) return MatrixProduct(a, b, (op & InPlaceFlag) != 0);
         if (a is IPyForeignObject leftForeign) return leftForeign.Binary(op, b, false);
@@ -289,6 +292,9 @@ public static partial class PyOps
     /// <summary>比较运算：返回 Python <c>bool</c>。NaN 下所有排序比较为假，相等为假、不等为真。</summary>
     public static bool Compare(int op, object a, object b)
     {
+#if NATIVE_INT_SUBCLASS
+        PyIntSubclass.NormalizePair(ref a, ref b);
+#endif
         if (a is string sa && b is string sb) return CompareStrings(op, sa, sb);
         if (a is IPyForeignObject leftForeign) return leftForeign.Compare(op, b, false);
         if (a is PyInstance { ForeignInstance: { } leftDerived }) return leftDerived.Compare(op, b, false);
@@ -384,6 +390,9 @@ public static partial class PyOps
     /// <summary>一元运算。</summary>
     public static object Unary(int op, object value)
     {
+#if NATIVE_INT_SUBCLASS
+        if (value is PyIntSubclass.Value integer) value = integer.Exact();
+#endif
         if (value is IPyForeignObject foreign) return foreign.Unary(op);
         if (value is PyInstance { ForeignInstance: { } derivedForeign }) return derivedForeign.Unary(op);
         switch (op)

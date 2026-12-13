@@ -55,6 +55,10 @@ public static partial class PyObject
         PyBaseObject => PyBaseObject.Type,
         PyNativeTraceback => PyNativeTraceback.Type,
         PyThreadLocal => PyThreadLocal.Type,
+#if NATIVE_INT_SUBCLASS
+        PyIntSubclass.Value integer => integer.Layout,
+        PyIntSubclass => PyType.Get("type"),
+#endif
         PyNativeObject native => native is PyTypingTypeVar ? PyTypingTypeVar.Type
             : native is PyStarMap ? PyStarMap.Type
             : native is PyAttrGetter ? PyAttrGetter.Type

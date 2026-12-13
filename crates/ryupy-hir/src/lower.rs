@@ -211,6 +211,8 @@ pub fn lower_with_sites(
                     base: None,
                     ordinary_mi_bases: None,
                     deferred_runtime_base: false,
+                    #[cfg(feature = "native-int-subclass")]
+                    int_subclass: false,
                     dataclass_template: None,
                     fields: Vec::new(),
                     has_annotations: false,

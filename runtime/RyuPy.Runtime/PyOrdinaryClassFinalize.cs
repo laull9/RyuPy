@@ -139,6 +139,9 @@ public static partial class PyOps
     /// <param name="value">实际普通类对象；不替换身份。</param>
     public static void FinalizeOrdinaryClass(object value)
     {
+#if NATIVE_INT_SUBCLASS
+        if (value is PyIntSubclass integer) { integer.Finish(); return; }
+#endif
         if (PyTypingNamedTuple.TryFinishDefinition(value)) return;
         try
         {

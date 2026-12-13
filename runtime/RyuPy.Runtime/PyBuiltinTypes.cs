@@ -7,6 +7,13 @@ public static partial class PyOps
 {
     private static bool MatchesType(object? value, object? type) => type switch
     {
+#if NATIVE_INT_SUBCLASS
+        PyIntSubclass cls => value is PyIntSubclass.Value item && ReferenceEquals(item.Layout, cls),
+        PyType root when value is PyIntSubclass.Value =>
+            ReferenceEquals(root, PyType.Get("int")) || ReferenceEquals(root, PyBaseObject.Type),
+        PyType root when value is PyIntSubclass =>
+            ReferenceEquals(root, PyType.Get("type")) || ReferenceEquals(root, PyBaseObject.Type),
+#endif
         PyTuple tuple => MatchesTuple(value, tuple),
         IPyForeignObject foreign when foreign.IsInstanceOf(PyType.Get("tuple")) => MatchesForeignTuple(value, foreign),
         IPyForeignObject foreign => foreign.IsInstanceOf(PyType.Get("type")) ? foreign.Accepts(value) : throw new PyTypeError("isinstance() arg 2 must be a type, a tuple of types, or a union"),
@@ -146,6 +153,11 @@ public static partial class PyOps
     {
         (_, PyTypingForm { Name: "ContextManager" }) => PyAbc.TypingContextSubclass(child),
         (_, PyClass root) when PyAbc.IsContextRoot(root) => PyAbc.ContextSubclass(child),
+#if NATIVE_INT_SUBCLASS
+        (PyIntSubclass actual, PyIntSubclass target) => ReferenceEquals(actual, target),
+        (PyIntSubclass, PyType root) => ReferenceEquals(root, PyType.Get("int")) || ReferenceEquals(root, PyBaseObject.Type),
+        (PyIntSubclass, PyClass) or (PyClass or PyType, PyIntSubclass) => false,
+#endif
         (_, PyTypingAlias { Name: PyAbc.ContextAlias }) => throw new PyTypeError("issubclass() argument 2 cannot be a parameterized generic"),
         (PyTypingAlias, PyTypingForm { Name: "Type" }) => PyTypingGeneric.RejectRuntimeAlias(),
         (PyType or PyClass or PyNativeType or PyTypedDictType, PyTypingForm { Name: "Type" }) =>

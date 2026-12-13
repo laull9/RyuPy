@@ -5,6 +5,8 @@ pub(crate) struct ClassRefs {
     pub prepare_view: MethodRefIndex,
     pub prepare_sibling: MethodRefIndex,
     pub prepare_ordinary_mi: MethodRefIndex,
+    #[cfg(feature = "native-int-subclass")]
+    pub prepare_int_layout: MethodRefIndex,
     pub prepare_runtime_derived: MethodRefIndex,
     pub foreign_prepare: MethodRefIndex,
     pub lexical_prepare: MethodRefIndex,
@@ -38,6 +40,10 @@ impl ClassRefs {
             ),
             prepare_ordinary_mi: res.push_method_reference(
                 method_ref! { static object @ops::PrepareOrdinaryMiClass(string, object[]) },
+            ),
+            #[cfg(feature = "native-int-subclass")]
+            prepare_int_layout: res.push_method_reference(
+                method_ref! { static object @ops::PrepareIntSubclass(string, object[]) },
             ),
             prepare_runtime_derived: res.push_method_reference(
                 method_ref! { static object @ops::PrepareRuntimeDerivedClass(string, object[]) },

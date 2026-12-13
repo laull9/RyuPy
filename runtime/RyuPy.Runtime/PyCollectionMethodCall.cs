@@ -19,6 +19,11 @@ public static partial class PyOps
         object?[] rawValues
     )
     {
+#if NATIVE_INT_SUBCLASS
+        if (obj is PyType && ReferenceEquals(obj, PyType.Get("int"))
+            && name is ("__new__" or "__int__" or "__index__" or "__hash__"))
+            return CallValue(PyObject.GetAttr(obj, name), rawArgs, rawNames, rawValues);
+#endif
         // 公共runtime调用已取得参数值，仍须先读super属性，再展开其star参数。
         if (obj is PyType && (ReferenceEquals(obj, PyModuleIdentity.Root)
             || (name == "__init__" && ReferenceEquals(obj, PyType.Get("ValueError")))))
