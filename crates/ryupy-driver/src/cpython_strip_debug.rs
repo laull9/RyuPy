@@ -21,8 +21,18 @@ fn enabled(value: Option<&OsStr>) -> Result<bool> {
     }
 }
 
-pub(super) fn apply(plan: &Plan, python: &Path) -> Result<Option<Value>> {
-    if !enabled(std::env::var_os(OPTION).as_deref())? {
+pub(super) fn apply(plan: &Plan, python: &Path, requested: bool) -> Result<Option<Value>> {
+    let value = std::env::var_os(OPTION);
+    if requested {
+        ensure!(
+            value.is_none(),
+            "--strip-libpython-debug 与已设置的 {OPTION} 互斥"
+        );
+        return prepare(plan, python)
+            .context("--strip-libpython-debug：拒绝裁剪 libpython")
+            .map(Some);
+    }
+    if !enabled(value.as_deref())? {
         return Ok(None);
     }
     prepare(plan, python)

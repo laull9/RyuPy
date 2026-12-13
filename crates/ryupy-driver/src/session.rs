@@ -22,6 +22,8 @@ pub struct Session {
     pub cpython_provider: Option<PathBuf>,
     /// 自动 provider 的完整审计报告使用紧凑 JSON；不改变配置、执行域或清单字段。
     pub compact_provider_report: bool,
+    /// 仅请求裁剪本次自动 provider 的随包共享库副本；不写进程环境变量。
+    pub strip_libpython_debug: bool,
     /// 显式原生组件来源、许可证与ABI声明；不自动加载宿主开发库。
     pub cpython_native_components: Option<PathBuf>,
     /// 显式随包非 Python 应用数据清单（JIT / NativeAOT / OneFile 共用）。

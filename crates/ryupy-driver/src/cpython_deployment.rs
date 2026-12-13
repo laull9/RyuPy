@@ -7,7 +7,7 @@ use std::path::Path;
 #[path = "cpython_strip_debug.rs"]
 mod strip_debug;
 
-pub(super) fn stage(plan: &Plan, output: &Path, compact: bool) -> Result<()> {
+pub(super) fn stage(plan: &Plan, output: &Path, sess: &crate::Session) -> Result<()> {
     let resolved_output = output.canonicalize()?;
     ensure!(
         !resolved_output.starts_with(&plan.root),
@@ -95,7 +95,7 @@ pub(super) fn stage(plan: &Plan, output: &Path, compact: bool) -> Result<()> {
     );
     std::fs::copy(&plan.shim, output.join(native::shim_name()))?;
     let aliases = super::components::aliases(&plan.dependency_report, &site_packages, output)?;
-    let strip_report = strip_debug::apply(plan, &python)?;
+    let strip_report = strip_debug::apply(plan, &python, sess.strip_libpython_debug)?;
     let architecture_convergence = native::relocate_with_components(output, &aliases)?;
     let mut files = Vec::new();
     list_files(&python, output, &mut files)?;
@@ -179,7 +179,7 @@ pub(super) fn stage(plan: &Plan, output: &Path, compact: bool) -> Result<()> {
     if let Some(evidence) = strip_report {
         report["libpython_strip_debug"] = evidence;
     }
-    write_report(output, &report, compact)
+    write_report(output, &report, sess.compact_provider_report)
 }
 
 // 只选择最后一步的 JSON 序列化器；不省略分析或修改任一字段，沿用原发布事务。

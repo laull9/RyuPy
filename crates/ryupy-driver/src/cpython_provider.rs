@@ -96,6 +96,11 @@ pub(crate) struct Plan {
 }
 
 pub(crate) fn prepare(sess: &mut Session, opts: &crate::BuildOptions) -> Result<()> {
+    ensure!(
+        !sess.strip_libpython_debug
+            || (opts.aot && sess.cpython_provider.as_deref() == Some(Path::new("auto"))),
+        "--strip-libpython-debug 需要自动 CPython provider 和 AOT"
+    );
     prepare_input(sess, &opts.input, &opts.search_paths)
 }
 
@@ -541,7 +546,7 @@ pub(crate) fn copy_runtime_to(sess: &Session, output: &Path) -> Result<()> {
 }
 pub(crate) fn stage(sess: &Session, output: &Path) -> Result<()> {
     if let Some(plan) = &sess.cpython_provider_state.plan {
-        deployment::stage(plan, output, sess.compact_provider_report)?;
+        deployment::stage(plan, output, sess)?;
     }
     Ok(())
 }

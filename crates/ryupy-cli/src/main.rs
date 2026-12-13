@@ -47,6 +47,7 @@ fn main() -> ExitCode {
         distribution_metadata: cli.distribution_metadata,
         cpython_provider: cli.cpython_provider,
         compact_provider_report: cli.compact_provider_report,
+        strip_libpython_debug: cli.strip_libpython_debug,
         cpython_native_components: cli.cpython_native_components,
         bundle_data: cli.bundle_data,
         exclude_site_hook: cli.exclude_site_hook,

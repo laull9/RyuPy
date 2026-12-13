@@ -22,6 +22,19 @@ ryupy main.py -o release              # 指定输出根，默认./dist
 ryupy main.py --cpython-entry --cpython-module web  # 显式委派入口及本地 web 包
 ```
 
+Linux glibc x64 可选：对合格的自动 PBS 共享发行，构建时只裁剪随包 libpython 的两份副本。
+需 GNU objcopy 与 patchelf；不改变基础发行，不裁剪应用、扩展或稳定 ABI 库。
+会丢失 DWARF 源码行调试信息，原签名不再适用，请在最终发布产物生成后再签名。减小体积不保证提速。
+
+```sh
+ryupy main.py --strip-libpython-debug -o release-one
+ryupy build main.py --aot --cpython-provider auto --strip-libpython-debug -o release-dir
+```
+
+默认关闭。旧环境变量 `RYUPY_CPYTHON_STRIP_DEBUG=1` 继续可用；与新选项互斥，
+即使值为 `0` 或空也需先取消设置。此选项不用于 JIT、纯原生、显式 provider 清单、
+原生绑定或分离符号套件；旧 `build` 不会因此自动开启 provider。
+
 普通多文件项目的静态导入自动进入编译图。工具依次探测项目venv、激活环境和PATH中的Python，
 核验完整版本和ABI，收齐已安装的第三方依赖、metadata与包资源。无需填写版本号或provider JSON，
 构建工具在RyuPy私有缓存准备。`--help`查看常用调用，`--help-advanced`查看开发选项，

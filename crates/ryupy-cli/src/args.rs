@@ -21,6 +21,9 @@ pub(super) struct Cli {
     /// 自动 provider 构建时仅压紧审计报告 JSON 排版，保留完整目录和全部字段
     #[arg(long, global = true, conflicts_with = "native")]
     pub(super) compact_provider_report: bool,
+    /// Linux glibc x64 自动 PBS AOT：移除随包 libpython 的 DWARF；旧 build 需 --cpython-provider auto
+    #[arg(long, global = true, conflicts_with_all = ["native", "licenses", "help_advanced"])]
+    pub(super) strip_libpython_debug: bool,
     /// 仅 Linux glibc x64 单文件：balanced 用更长打包时间换取更小体积（Brotli 6）
     #[arg(long, global = true, value_parser = ["balanced"])]
     onefile_compression: Option<String>,
@@ -191,6 +194,61 @@ impl Cli {
         }
         let command = self.resolve_command()?;
         let argv: Vec<_> = argv.into_iter().collect();
+        if self.strip_libpython_debug {
+            let mut flags = 0;
+            let mut providers = 0;
+            for arg in argv.iter().take_while(|arg| *arg != "--") {
+                match arg.to_str() {
+                    Some("--strip-libpython-debug") => flags += 1,
+                    Some(s)
+                        if s == "--cpython-provider" || s.starts_with("--cpython-provider=") =>
+                    {
+                        providers += 1
+                    }
+                    _ => {}
+                }
+            }
+            let app = &self.application;
+            anyhow::ensure!(
+                flags == 1
+                    && providers <= 1
+                    && !self.native
+                    && self.onefile_symbols.is_none()
+                    && (!legacy
+                        || (app.mode.is_none()
+                            && !app.standalone
+                            && !app.onefile
+                            && app.app_name.is_none()
+                            && app.input.is_none()))
+                    && matches!(
+                        &command,
+                        Command::Build {
+                            aot,
+                            onefile,
+                            native_binding: None,
+                            macos_app: None,
+                            ..
+                        } if *aot || *onefile
+                    ),
+                "--strip-libpython-debug 仅限目录或单文件 AOT，禁止重复、绑定或分离符号"
+            );
+            anyhow::ensure!(
+                self.cpython_provider.as_deref() == Some(std::path::Path::new("auto")),
+                "--strip-libpython-debug 需要自动 provider；旧 build 请显式添加 --cpython-provider auto"
+            );
+            anyhow::ensure!(
+                cfg!(all(
+                    target_os = "linux",
+                    target_arch = "x86_64",
+                    target_env = "gnu"
+                )),
+                "--strip-libpython-debug 仅支持 Linux glibc x64"
+            );
+            anyhow::ensure!(
+                std::env::var_os("RYUPY_CPYTHON_STRIP_DEBUG").is_none(),
+                "--strip-libpython-debug 与已设置的 RYUPY_CPYTHON_STRIP_DEBUG 互斥"
+            );
+        }
         if self.native_aot_package {
             let mut counts = [0; 3];
             for arg in argv.iter().take_while(|arg| *arg != "--") {
