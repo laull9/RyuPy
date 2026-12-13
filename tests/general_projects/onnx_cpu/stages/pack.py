@@ -17,13 +17,14 @@ def unique(exe, packed):
         return index
 
 
-def mirror(dist, raw):
+def mirror(dist, raw, *, entry=b'app'):
+    assert entry in (b'app', b'probe') and (dist / entry.decode('ascii')).is_file()
     # 只镜像此已审计的 Linux dist；若出现过滤项等布局变更，外壳逐字核验会拒绝。
     nodes = sorted((p.relative_to(dist).as_posix().encode(), p) for p in dist.rglob('*'))
     assert 0 < len(nodes) <= 100_000
     files = total = 0
     with raw.open('xb') as out:
-        out.write(b'RYUPYOF1' + struct.pack('<I3sI', 3, b'app', len(nodes)))
+        out.write(b'RYUPYOF1' + struct.pack('<I', len(entry)) + entry + struct.pack('<I', len(nodes)))
         for name, p in nodes:
             assert not p.is_symlink() and (p.is_file() or p.is_dir())
             assert 0 < len(name) <= 4096
@@ -66,17 +67,20 @@ def parser(root, source):
     return out.strip().splitlines()[-1]
 
 
-def republish(source, dist, official, work, diagnostic):
+def republish(source, dist, official, work, diagnostic, *, entry=b'app'):
     work.mkdir()
     for f in ['Program.cs', 'DecodedPayloadStream.cs', 'Payload.cs', 'Pack.cs',
               'Pack.csproj', 'Tests.cs', 'Launcher.csproj']:
         shutil.copy2(source / f, work)
     raw, packed = work / 'payload.raw', work / 'payload.br'
-    stats = mirror(dist, raw)
+    stats = mirror(dist, raw, entry=entry)
     dotnet(work, 'run', '--project', 'Pack.csproj', '-c', 'Release', '-p:BaseIntermediateOutputPath=obj-pack/')
     raw.unlink()
     stats['stock_offset'] = unique(official, packed)
     stats['compressed'] = packed.stat().st_size
+    if entry == b'probe':
+        from hashlib import sha256
+        stats['compressed_sha256'] = sha256(packed.read_bytes()).hexdigest()
     instrument(work)
     stats['parser'] = parser(work / 'parser', source)
     assert stats['parser'] == parser(work / 'instrumented', work)

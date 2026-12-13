@@ -98,7 +98,7 @@ def wait_port(process, cwd, deadline):
 
 
 @contextlib.contextmanager
-def live(command, mode, cwd, env, db, records, *, metrics=None, observe=None):
+def live(command, mode, cwd, env, db, records, *, metrics=None, observe=None, stamps=None):
     """每个进程使用独立临时目录。强杀只用于回收失败用例，不算通过。"""
     cwd.mkdir()
     temp = cwd / 'tmp'
@@ -130,6 +130,8 @@ def live(command, mode, cwd, env, db, records, *, metrics=None, observe=None):
             code = process.wait(timeout=30)
             if metrics is not None:
                 exited = time.monotonic()
+                if stamps is not None:
+                    stamps.extend(round(t * 10**9) for t in (started, ready, exited))
                 metrics.update(work_ms=1000 * (finished - ready), stop_ms=1000 * (exited - finished),
                                process_ms=1000 * (exited - started), exit_code=code)
             assert code == 0, (mode, cwd.name, code, f'0x{code & 0xffffffff:08X}')
@@ -273,7 +275,7 @@ def verify_stripped(data, mode):
     print(mode, 'libpython/别名：', before, '→', actual, '字节（重定位后）', flush=True)
 
 
-def build_products(args, work, entry, venv, env, options, strip_debug):
+def build_products(args, work, entry, venv, env, options, strip_debug, stage=None):
     products = {}
     build_env = dict(env, VIRTUAL_ENV=str(venv))
     if strip_debug:
@@ -288,6 +290,10 @@ def build_products(args, work, entry, venv, env, options, strip_debug):
                                           work / ('搬迁 空格 ' + mode))
         if args.expected_rid:
             image_header(products[mode], args.expected_rid)
+        if stage is not None and mode == 'onefile':
+            from tcp_stages import prepare
+            stage.update(prepare(ROOT, work, provider_data(output, entry.stem, mode),
+                                 products[mode], entry))
         shutil.rmtree(output)
     return products
 
@@ -303,6 +309,7 @@ def main():
     comparison.add_argument('--strip-debug', action='store_true', help='Linux x64 构建时裁剪 PBS libpython 调试节')
     comparison.add_argument('--compare-strip', type=Path, help='Linux x64 同机对比两份包体与配对首响应，写入仓库外新 JSON')
     parser.add_argument('--expected-rid', choices=['linux-x64', 'osx-arm64', 'win-x64'])
+    parser.add_argument('--stage-report', type=Path, help='Linux x64：对照同压缩流的诊断外壳，须同时 --profile')
     parser.add_argument('--profile', type=Path, help='Linux：原合同结束后另跑六轮独立负载，写入仓库外新 JSON')
     parser.add_argument('--probe-libpython-alias', action='store_true', help='仅在 Linux 裁剪目录副本做加载名三臂诊断')
     args = parser.parse_args()
@@ -324,6 +331,15 @@ def main():
         def copy_entry(target):
             return copy_project(ROOT / 'tests/fixtures/projects/fastapi-restful',
                                 target, 'fastapi_tcp/server')
+
+    if args.stage_report:
+        if (not args.profile or args.expected_rid != 'linux-x64' or not args.ryupy
+                or args.compare_strip or args.strip_debug):
+            parser.error('--stage-report 需要 --profile 与 --ryupy --expected-rid linux-x64，限原版双形态')
+        args.stage_report = args.stage_report.resolve()
+        if (args.stage_report == args.profile or args.stage_report.is_relative_to(ROOT)
+                or args.stage_report.exists() or not args.stage_report.parent.is_dir()):
+            parser.error('--stage-report 需要独立的仓库外新文件')
 
     if (args.mode or args.expected_rid or args.strip_debug or args.compare_strip) and not args.ryupy:
         parser.error('--mode、--expected-rid、--strip-debug、--compare-strip 需要 --ryupy')
@@ -376,7 +392,8 @@ def main():
                 variants[name] = build_products(args, directory, entry, venv, env, options,
                                                strip_debug=name == 'trimmed')
         else:
-            products = build_products(args, work, entry, venv, env, options, args.strip_debug)
+            stage = {} if args.stage_report else None
+            products = build_products(args, work, entry, venv, env, options, args.strip_debug, stage)
         shutil.rmtree(inputs)
         empty = work / 'empty'
         empty.mkdir()
@@ -391,6 +408,9 @@ def main():
             if args.profile:
                 run_profile(args.profile, work, python, env, products, polluted, live, copy_entry,
                             contract, args.ryupy, args.strip_debug)
+                if args.stage_report:
+                    from tcp_stages import measure
+                    measure(args, work, products, stage, polluted, expected, live, exercise)
         if args.probe_libpython_alias:
             trimmed = variants['trimmed'] if args.compare_strip else products
             run_probe(trimmed['standalone'], work, polluted, expected, exercise)

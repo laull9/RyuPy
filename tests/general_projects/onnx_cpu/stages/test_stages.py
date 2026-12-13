@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from onnx_cpu.stages.pack import unique
+from onnx_cpu.stages.pack import mirror, unique
 from onnx_cpu.stages.trace import phases, schedule
 
 
@@ -22,6 +22,22 @@ class TestStages(unittest.TestCase):
                 exe.write_bytes(fake)
                 with self.assertRaises(AssertionError):
                     unique(exe, packed)
+
+    def test_entry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dist = Path(folder) / 'dist'
+            dist.mkdir()
+            (dist / 'app').write_bytes(b'abc')
+            raw = dist.parent / 'payload'
+            mirror(dist, raw)
+            self.assertTrue(raw.read_bytes().startswith(b'RYUPYOF1' + struct.pack('<I3sI', 3, b'app', 1)))
+            raw.unlink()
+            for bad in (b'probe', b'../app', b''):
+                with self.assertRaises(AssertionError):
+                    mirror(dist, raw, entry=bad)
+            (dist / 'app').rename(dist / 'probe')
+            mirror(dist, raw, entry=b'probe')
+            self.assertTrue(raw.read_bytes().startswith(b'RYUPYOF1' + struct.pack('<I5sI', 5, b'probe', 1)))
 
     def test_accounting(self):
         with tempfile.TemporaryDirectory() as folder:
