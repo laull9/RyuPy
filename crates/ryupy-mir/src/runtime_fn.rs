@@ -95,6 +95,8 @@ pub enum RuntimeFn {
     InstanceClassGuard,
     /// 类体/普通终结之后，词法class cell填充之前的冷能力检查。
     InstanceClassCellGuard,
+    /// 仅显式实例普通单基 class cell：冷检查、填入原类、执行继承回调。
+    InstanceFinishSubclassCell,
     InstanceMakeClass,
     /// 每次真实import消费前检查该frame捕获的导入函数。
     InstanceImportGuard,

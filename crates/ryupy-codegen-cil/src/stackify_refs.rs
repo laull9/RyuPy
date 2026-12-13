@@ -29,6 +29,7 @@ pub struct RuntimeRefs {
     pub(crate) deletions: Option<crate::module_deletion_refs::DeletionRefs>,
     pub(crate) owned_functions: Option<crate::owned_function_refs::OwnedFunctionRefs>,
     pub(crate) class_cell_guard: Option<MethodRefIndex>,
+    pub(crate) finish_subclass_cell: Option<MethodRefIndex>,
     pub(crate) zero_call_frame: Option<MethodRefIndex>,
     pub(crate) instances: Option<crate::instance_refs::InstanceRefs>,
     pub(crate) vectors: Option<crate::vector_refs::VectorRefs>,

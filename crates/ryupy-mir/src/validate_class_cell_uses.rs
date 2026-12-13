@@ -98,7 +98,7 @@ pub(crate) fn validate_owner_uses(
                                     && !defaults.iter().chain(instance_context.iter()).any(|op| uses_local(op, cell.cell))
                             })
                         }
-                        Rvalue::Call { callee: Callee::Runtime(RuntimeFn::CellSet), args } => {
+                        Rvalue::Call { callee: Callee::Runtime(RuntimeFn::CellSet | RuntimeFn::InstanceFinishSubclassCell), args } => {
                             matches!(args.as_slice(), [Operand::Local(local), Operand::Local(original)] if *local == cell.cell && *original == cell.original_class)
                         }
                         _ => false,

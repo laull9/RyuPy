@@ -1556,8 +1556,14 @@ B2当轮的急切推导式、嵌套class、super/__class__、自定义build_clas
 装饰器替换/失败不改变已填原类。旧方法、闭包和生成器跨移植/模块重执行保原cell，
 真实globals与定义时builtins仍按B2规则分别处理。详见[ADR0127](adr/0127-instance-lexical-class-cell.md)。
 
-创建__set_name__/父__init_subclass__协议尚未实现，含cell类在冷边界明确NI；这不模拟
-CP调用这些hooks的时序、副作用或失败cell状态。普通类体终结会将自身命名空间里最终绑定的
+有普通名字异常及相对导入能力的实例文件模块，普通单基且确有 class cell 的定义才可在终结后
+走专用路径。不按模块名判断，显式和同能力目录模块适用，包扩展、provider、stock 入口、
+显式 AOT 守卫及旧默认实例不变。若最近父链钩子
+是 classmethod 包裹的实例归属函数且不依赖 super 上下文，先填入原类，再以子类为接收者
+调用一次、忽略返回值，最后执行装饰器并发布。回调抛错不清空逃逸 cell、不提交本次绑定；
+用户代码自己的副作用不撤回。含特殊布局、未认证钩子或自定义 __set_name__ 的组合仍拒绝。
+无 cell、词法工厂、旧入口及显式实例 AOT 的语法边界没有扩展。本合同不支持通用数据类继承。
+见 tests/cases/class_cells/inherited_hook_order。普通类体终结会将自身命名空间里最终绑定的
 确切Python函数 `__init_subclass__` 包装为 `classmethod`（包括类体赋值别名）；不重复包装
 显式描述符，也不包装类创建后的重绑。该描述符规则不等价于自动调用父类钩子。
 B2-owned函数的__closure__读取NI，

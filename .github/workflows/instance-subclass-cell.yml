@@ -1,0 +1,114 @@
+# 普通实例单基 class cell 专项；不替代 make check、显式 AOT 或真实项目验收。
+name: Instance subclass cell
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/instance-subclass-cell.yml
+      - crates/ryupy-mir/src/class_cell_tests/subclass.rs
+      - crates/ryupy-mir/src/validate_class_cells.rs
+      - crates/ryupy-mir/src/build_class.rs
+      - crates/ryupy-codegen-cil/src/class_cell*.rs
+      - runtime/RyuPy.Runtime/PyInstanceClassCell.cs
+      - runtime/RyuPy.Runtime.Tests/PySubclassCellTests.cs
+      - tests/cases/class_cells/inherited_hook_order/**
+      - tests/instance_subclass_cell/**
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: 固定工具和运行时正反例
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          python -BS -c 'import sys; assert sys.version_info[:3] == (3, 12, 13)'
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PySubclassCellTests' \
+            --logger 'console;verbosity=normal' | tee "$RUNNER_TEMP/managed.log"
+          grep -F 'FilledBeforeHookAndRetainedOnEscape' "$RUNNER_TEMP/managed.log"
+      - name: 校验真实 MIR、无 cell 旧守卫、HIR 边界和精确 PE 调用
+        run: |
+          set -euo pipefail
+          prove() {
+            cargo test --locked --lib -p "$1" "$2" -- --test-threads=1 | tee "$RUNNER_TEMP/proof.log"
+            grep -F "::$3 ... ok" "$RUNNER_TEMP/proof.log"
+          }
+          prove ryupy-hir explicit_aot_ordinary_class_scope_contract explicit_aot_ordinary_class_scope_contract
+          prove ryupy-mir explicit_aot_class_guard_no_cell explicit_aot_class_guard_no_cell_and_old_path_contract
+          prove ryupy-mir class_cell_tests subclass_cell_requires_unique_matching_finish_after_finalize
+          grep -F '::subclass_cell_excludes_other_domains_and_no_cell ... ok' "$RUNNER_TEMP/proof.log"
+          prove ryupy-codegen-cil class_cell_tests subclass_cell_uses_dedicated_lazy_void_abi
+      - name: 同轮 CPython 和实际 CLI 产物差分，另验类后重绑拒绝
+        run: |
+          set -euo pipefail
+          cargo build --locked -p ryupy-cli
+          cli="$PWD/target/debug/ryupy"
+          sha256sum "$cli"
+          run_pair() {
+            local source="$1/entry.py" name="$2"
+            local folder
+            folder=$(mktemp -d "$RUNNER_TEMP/class-cell.XXXXXX")
+            mkdir "$folder/out"
+            python -BS "$source" > "$folder/cp.out" 2> "$folder/cp.err" || { cat "$folder/cp.err"; exit 1; }
+            test ! -s "$folder/cp.err"
+            test -s "$folder/cp.out"
+            "$cli" --native --instance-module "$name" build "$source" -o "$folder/out"
+            "$folder/out/entry" > "$folder/jit.out" 2> "$folder/jit.err" || { cat "$folder/jit.err"; exit 1; }
+            cmp "$folder/cp.err" "$folder/jit.err"
+            if [[ "$name" == late ]]; then
+              printf '%s\n' 'late function: zero arguments' | cmp - "$folder/cp.out"
+              printf '%s\n' 'unsupported late function: old binding' | cmp - "$folder/jit.out"
+            else
+              diff -u "$folder/cp.out" "$folder/jit.out"
+            fi
+            echo "$source"
+            sha256sum "$folder/cp.out" "$folder/jit.out"
+          }
+          for fixture in inherited_hook_order definition_phases failed_body failed_decorator finalize_failure loop_definitions; do
+            run_pair "tests/cases/class_cells/$fixture" subject
+          done
+          run_pair tests/instance_subclass_cell late
+      - name: 静态检查
+        run: cargo clippy --locked -p ryupy-mir -p ryupy-codegen-cil --lib --tests -- -D warnings
+      - name: 格式检查
+        id: fmt
+        if: always()
+        run: |
+          set -euo pipefail
+          if cargo fmt --all --check; then exit 0; fi
+          cargo fmt --all
+          git diff -- '*.rs' > "$RUNNER_TEMP/class-cell-rustfmt.patch"
+          test -s "$RUNNER_TEMP/class-cell-rustfmt.patch"
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.fmt.outcome == 'failure' }}
+        with:
+          name: class-cell-rustfmt
+          path: ${{ runner.temp }}/class-cell-rustfmt.patch
+          if-no-files-found: warn
+          retention-days: 7

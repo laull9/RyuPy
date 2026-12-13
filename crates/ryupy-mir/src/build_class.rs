@@ -20,6 +20,17 @@ use ryupy_hir::{ClassBase, ClassItemKind};
 use crate::build::FunctionBuilder;
 use crate::mir::{Callee, Constant, MirType, Operand, RuntimeFn, Rvalue, Statement};
 
+// 普通文件模块实例能力；没有单独的显式/目录来源位，按完整能力收窄，不猜模块名。
+// 特别保留显式 AOT、provider、入口、包和旧默认实例的原有拒绝域。
+pub(crate) fn permits_subclass_cell(caps: ryupy_base::InstanceCapabilities) -> bool {
+    caps.ordinary_name_handlers
+        && caps.relative_from_import
+        && !caps.aot_class_guards
+        && !caps.package_globals
+        && !caps.provider_namespace
+        && !caps.entry_namespace
+}
+
 impl FunctionBuilder<'_> {
     /// 构建一条 `class` 语句。
     pub(crate) fn build_class_def(&mut self, cls_id: ryupy_hir::ClassId) {
@@ -111,6 +122,7 @@ impl FunctionBuilder<'_> {
             Operand::Const(Constant::Null)
         };
         let dest = self.alloc_temp(MirType::Dynamic);
+        let single_base = bases.len() == 1;
         let (constructor, args) = if ordinary_mi {
             (
                 RuntimeFn::PrepareOrdinaryMiClass,
@@ -221,9 +233,15 @@ impl FunctionBuilder<'_> {
         }
         // 类体和普通类终结均成功后才填入原类；任何 class decorator 都在此之后。
         // 新显式AOT域无cell也核真实hook；旧cell不重复，不制造假cell。
-        if deferred_publication
-            || class_cell.is_some()
-            || self.hir.info.instance_capabilities.aot_class_guards
+        // 只有真实模块实例、单基、带 cell 的定义才进入新 ABI；旧无 cell 守卫不变。
+        let subclass_cell = constructor == RuntimeFn::InstanceMakeClass
+            && single_base
+            && class_cell.is_some()
+            && permits_subclass_cell(self.hir.info.instance_capabilities);
+        if !subclass_cell
+            && (deferred_publication
+                || class_cell.is_some()
+                || self.hir.info.instance_capabilities.aot_class_guards)
         {
             self.push_stmt(Statement::Eval(Rvalue::Call {
                 callee: Callee::Runtime(RuntimeFn::InstanceClassCellGuard),
@@ -238,7 +256,11 @@ impl FunctionBuilder<'_> {
         }
         if let Some(cell) = class_cell {
             self.push_stmt(Statement::Eval(Rvalue::Call {
-                callee: Callee::Runtime(RuntimeFn::CellSet),
+                callee: Callee::Runtime(if subclass_cell {
+                    RuntimeFn::InstanceFinishSubclassCell
+                } else {
+                    RuntimeFn::CellSet
+                }),
                 args: vec![Operand::Local(cell), class_object.clone()],
             }));
         }

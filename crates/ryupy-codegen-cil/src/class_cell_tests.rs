@@ -111,3 +111,56 @@ fn class_cell_guard_emits_exact_abi_without_default_metadata_cost() {
         }
     }
 }
+
+#[test]
+fn subclass_cell_uses_dedicated_lazy_void_abi() {
+    let mut program = program(true);
+    let (_, probe) = program.functions.iter_mut().next().unwrap();
+    let block = &mut probe.body.blocks[probe.body.entry];
+    let Statement::Eval(Rvalue::Call { callee, args }) = &mut block.stmts[0] else {
+        unreachable!()
+    };
+    *callee = Callee::Runtime(RuntimeFn::InstanceFinishSubclassCell);
+    args.push(args[0].clone());
+    let options = crate::EmitOptions {
+        assembly_name: "subclass_cell_abi".into(),
+        entry_source_path: None,
+    };
+    let bytes = crate::emit_assembly(&program, &options).unwrap();
+    let res = Resolution::parse(&bytes, ReadOptions::default()).unwrap();
+    let entries: Vec<_> = res
+        .method_references
+        .iter()
+        .filter(|method| method.name == "FinishSubclassCell")
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].signature, msig! { static void(object, object) });
+    let MethodReferenceParent::Type(parent) = &entries[0].parent else {
+        panic!("必须属于实际运行时类型")
+    };
+    assert_eq!(
+        parent.show(&res),
+        "[RyuPy.Runtime]RyuPy.Runtime.PyModuleInstances"
+    );
+    let method = res
+        .type_definitions
+        .iter()
+        .flat_map(|t| &t.methods)
+        .find(|method| method.name == "probe")
+        .unwrap();
+    let instructions = &method.body.as_ref().unwrap().instructions;
+    assert_eq!(instructions.len(), 4);
+    assert!(matches!(instructions[0], Instruction::LoadArgument(0)));
+    assert!(matches!(instructions[1], Instruction::LoadArgument(0)));
+    assert!(
+        instructions[2]
+            .show(&res)
+            .contains("PyModuleInstances.FinishSubclassCell(")
+    );
+    assert!(matches!(instructions[3], Instruction::Return));
+    assert!(
+        !res.method_references
+            .iter()
+            .any(|method| method.name == "ClassCellGuard")
+    );
+}

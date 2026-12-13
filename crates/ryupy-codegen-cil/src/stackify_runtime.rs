@@ -43,6 +43,11 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
                 .class_cell_guard
                 .expect("已收集class cell守卫ABI"),
         )),
+        RuntimeFn::InstanceFinishSubclassCell => ins.push(Instruction::call(
+            ctx.runtime_refs
+                .finish_subclass_cell
+                .expect("已收集子类 cell 终结 ABI"),
+        )),
         RuntimeFn::InstanceClassGuard => ins.push(Instruction::call(
             crate::instance_refs::required(ctx.runtime_refs).class_guard,
         )),

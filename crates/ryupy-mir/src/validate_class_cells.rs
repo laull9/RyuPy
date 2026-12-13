@@ -94,6 +94,14 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                 let (Statement::Assign { value, .. } | Statement::Eval(value)) = statement else {
                     continue;
                 };
+                if let Rvalue::Call {
+                    callee: Callee::Runtime(RuntimeFn::InstanceFinishSubclassCell),
+                    args,
+                } = value
+                    && !matches!(args.first(), Some(Operand::Local(id)) if locals.contains(&(caller_id, *id)))
+                {
+                    errors.push("子类回调必须使用登记的真实类 cell".into());
+                }
                 let position = (block, index);
                 if let Rvalue::MakeFunction {
                     func: target, env, ..
@@ -217,7 +225,18 @@ fn validate_definition(
     let valid_class = cell.lexical.as_ref().map_or_else(|| matches!((original.as_slice(), created.as_slice()),
         ([((class_block, class_index), Rvalue::Call { callee: Callee::Runtime(RuntimeFn::InstanceMakeClass), .. })], [((cell_block, cell_index), _)])
         if class_block == cell_block && class_index + 1 == *cell_index), |_| crate::lexical_class_cells::valid_source(function, cell));
+    // 由原类构造的真实基数组反查能力；不能把裸 CellSet 和回调终结相互替换。
+    let subclass_cell = cell.lexical.is_none()
+        && crate::build_class::permits_subclass_cell(function.instance_capabilities)
+        && matches!(original.as_slice(), [(_, Rvalue::Call {
+            callee: Callee::Runtime(RuntimeFn::InstanceMakeClass), args
+        })] if matches!(args.last(), Some(Operand::Array(bases)) if bases.len() == 1));
     validate_owner_uses(function, cell, errors);
+    let expected = if subclass_cell {
+        RuntimeFn::InstanceFinishSubclassCell
+    } else {
+        RuntimeFn::CellSet
+    };
     let mut fills = Vec::new();
     let mut publications = Vec::new();
     for (block, body) in function.body.blocks.iter() {
@@ -229,16 +248,20 @@ fn validate_definition(
                 );
             }
             if let Statement::Eval(Rvalue::Call {
-                callee: Callee::Runtime(RuntimeFn::CellSet),
+                callee: Callee::Runtime(op),
                 args,
             }) = statement
+                && matches!(op, RuntimeFn::CellSet | RuntimeFn::InstanceFinishSubclassCell)
                 && matches!(args.first(), Some(Operand::Local(local)) if *local == cell.cell)
             {
                 let previous = index.checked_sub(1).and_then(|i| body.stmts.get(i));
-                let finalized = index.checked_sub(2).and_then(|i| body.stmts.get(i));
+                let finalized = index
+                    .checked_sub(if subclass_cell { 1 } else { 2 })
+                    .and_then(|i| body.stmts.get(i));
                 let valid = block == cell.completion
                     && matches!(args.as_slice(), [_, Operand::Local(value)] if *value == cell.original_class)
-                    && matches!(previous, Some(Statement::Eval(Rvalue::Call { callee: Callee::Runtime(RuntimeFn::InstanceClassCellGuard), args })) if matches!(args.as_slice(), [Operand::Local(value)] if *value == cell.original_class))
+                    && *op == expected
+                    && (subclass_cell || matches!(previous, Some(Statement::Eval(Rvalue::Call { callee: Callee::Runtime(RuntimeFn::InstanceClassCellGuard), args })) if matches!(args.as_slice(), [Operand::Local(value)] if *value == cell.original_class)))
                     && if cell.lexical.is_some() {
                         matches!(finalized, Some(Statement::Assign { dest, value: Rvalue::Call { callee: Callee::Runtime(RuntimeFn::LexicalClassFinish), .. } }) if *dest == cell.original_class)
                     } else {
@@ -313,9 +336,11 @@ fn validate_definition_flow(
                         },
                 } if *dest == cell.cell => state = 1,
                 Statement::Eval(Rvalue::Call {
-                    callee: Callee::Runtime(RuntimeFn::CellSet),
+                    callee: Callee::Runtime(op),
                     args,
-                }) if matches!(args.first(), Some(Operand::Local(local)) if *local == cell.cell) => {
+                }) if matches!(op, RuntimeFn::CellSet | RuntimeFn::InstanceFinishSubclassCell)
+                    && matches!(args.first(), Some(Operand::Local(local)) if *local == cell.cell) =>
+                {
                     if state != 1 {
                         errors.push("类 cell 只能在本次空 cell 上填充一次".into());
                     }

@@ -1,7 +1,11 @@
 //! 真实 class cell MIR 的正反例：每次定义的新cell、同源Env、填充相位与暂停恢复。
 use crate::*;
 const SIMPLE: &str = "class C:\n    def f(self):\n        return __class__\n";
+mod subclass;
 fn compile(source: &str) -> Program {
+    compile_with(source, Default::default())
+}
+fn compile_with(source: &str, instance_capabilities: ryupy_base::InstanceCapabilities) -> Program {
     let mut db = ryupy_base::SourceDb::default();
     let file = db.add("cell.py", source);
     let (parsed, diagnostics) = ryupy_syntax::parse(file, source);
@@ -10,6 +14,7 @@ fn compile(source: &str) -> Program {
         &parsed,
         &ryupy_hir::ModuleInfo {
             instance_globals: true,
+            instance_capabilities,
             ..Default::default()
         },
         source,

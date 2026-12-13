@@ -4,6 +4,9 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
     if runtime == RuntimeFn::PackageKeyGuard {
         return Some((&[MirType::Str, MirType::Str, MirType::Bool], MirType::Bool));
     }
+    if runtime == RuntimeFn::InstanceFinishSubclassCell {
+        return Some((&[MirType::Dynamic, MirType::Dynamic], MirType::Unit));
+    }
     if runtime == RuntimeFn::BeginTypeKeywords {
         return Some((&[MirType::Bool, MirType::Dynamic], MirType::Dynamic));
     }
