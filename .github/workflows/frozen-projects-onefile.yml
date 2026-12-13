@@ -164,7 +164,10 @@ jobs:
         run: |
           args=()
           # push 仍受上面的 paths 约束；只读已检出提交标题，不把消息插入 shell 源码。
-          if [[ "$PROFILE" == true ]] || {
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/wip/real-project-aot-20261212 &&
+                "$(git log -1 --format=%s)" == "[profile:allocations] "* ]]; then
+            args+=(--profile-allocations)
+          elif [[ "$PROFILE" == true ]] || {
             [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/wip/real-project-aot-20261212 ]] &&
             [[ "$(git log -1 --format=%s)" == "[profile:onefile] "* ]]
           }; then

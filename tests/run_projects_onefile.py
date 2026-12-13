@@ -140,7 +140,7 @@ def run_case(cli, python, original_store, env, project, archives, case, owners=N
         return row
 
 
-def execute(cli, store, output, profile=False):
+def execute(cli, store, output, profile=False, profile_allocations=False):
     if host_rid() != "linux-x64" or sys.implementation.name != "cpython":
         raise GateError("该门仅验收 Linux x64 和固定 CPython")
     if ".".join(map(str, sys.version_info[:3])) != (ROOT / "tests/pinned-python.txt").read_text().strip():
@@ -192,7 +192,8 @@ def execute(cli, store, output, profile=False):
     if profile and valid:
         from project_cost import suite
         try:
-            diagnostic = suite(cli, python, store, env, rows, results, archives, output, build, owners)
+            diagnostic = suite(cli, python, store, env, rows, results, archives, output, build, owners,
+                               profile_allocations=profile_allocations)
             if (candidate_identity(ROOT) != identity or audit_sources(ROOT, store, rows)[0] != sources
                     or any(sha256(path) != sha for path, sha in tools.items())):
                 raise GateError("诊断期间候选、工具或固定输入发生变化")
@@ -214,6 +215,7 @@ def main():
     parser.add_argument("--source-store", type=Path, default=ROOT / "third_party/projects")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--profile", action="store_true", help="附加原版进程与组合吞吐诊断，独立报告")
+    parser.add_argument("--profile-allocations", action="store_true", help="另跑三原件和组合的 OneFile 分配观察，包含 --profile")
     args = parser.parse_args()
     output = args.output.resolve()
     if output.is_relative_to(ROOT) or args.output.is_symlink():
@@ -223,7 +225,8 @@ def main():
     except OSError as error:
         parser.error(str(error))
     try:
-        return execute(executable(args.cli), args.source_store.resolve(strict=True), output, args.profile)
+        return execute(executable(args.cli), args.source_store.resolve(strict=True), output,
+                       args.profile or args.profile_allocations, args.profile_allocations)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         write_json(output / "summary.json", {"mode": MODE, "valid": False, "error": str(error)})
         print(str(error), file=sys.stderr)

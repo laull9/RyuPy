@@ -86,6 +86,117 @@ class Controls(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cost.product(root, 'app', ['pkg'])
 
+    stats = dict(main_ms=2.5, alloc_bytes=998, gc0=2, gc1=1, gc2=0,
+                 gc_pause_ms=0.1, jit_ms=0, jit_methods=0, heap_bytes=1001)
+
+    def test_stats_only_complete_native_fresh_records(self):
+        target = self.root / 'report'
+        target.write_text(json.dumps(self.stats))
+        self.assertEqual(cost.allocation_record(target), self.stats)
+        for bad in ({}, dict(self.stats, extra=0), dict(self.stats, alloc_bytes=True),
+                    dict(self.stats, gc0=-1), dict(self.stats, gc1=4), dict(self.stats, jit_methods=1),
+                    dict(self.stats, main_ms=float('nan')), dict(self.stats, gc_pause_ms=float('inf'))):
+            target.write_text(json.dumps(bad))
+            with self.assertRaises(ValueError):
+                cost.allocation_record(target)
+        target.write_text('{"main_ms":9,' + json.dumps(self.stats)[1:])
+        with self.assertRaises(ValueError):
+            cost.allocation_record(target)
+        target.write_text(json.dumps(self.stats))
+        other = self.root / 'other'
+        other.hardlink_to(target)
+        with self.assertRaises(cost.GateError):
+            cost.allocation_record(target)
+        other.unlink()
+        other.symlink_to(target)
+        with self.assertRaises(cost.GateError):
+            cost.allocation_record(other)
+
+    def test_private_record_per_process_and_drift(self):
+        app = self.root / 'entry'
+        app.write_bytes(b'dummy')
+        arms = {'oracle': ([app], {}), 'onefile': ([app], {})}
+        streams = (b'ok', b'', {})
+        before = cost.digest(app), cost.digest(app)
+        seen = []
+
+        def observe(command, mode, env, root, streaming, stats_target):
+            self.assertEqual(mode, 'onefile')
+            self.assertEqual(str(stats_target), env['RYUPY_STATS'])
+            self.assertFalse(stats_target.exists())
+            self.assertTrue(all(not old.parent.exists() for old in seen))
+            self.assertNotIn(stats_target, seen)
+            seen.append(stats_target)
+            stats_target.write_text(json.dumps(self.stats))
+            return streams, {'worker': [1, '2', 3, 4]}
+
+        with mock.patch.object(cost, 'sample', side_effect=observe):
+            for streaming in (False, True):
+                record = cost.allocations(arms, self.root, streaming, streams, before)
+                self.assertEqual(record['process'], self.stats)
+                self.assertEqual(record['stdin'], cost.SEEDS if streaming else 'DEVNULL')
+            with self.assertRaisesRegex(cost.GateError, '业务流'):
+                cost.allocations(arms, self.root, False, (b'bad', b'', {}), before)
+            app.write_bytes(b'changed')
+            with self.assertRaisesRegex(cost.GateError, '统计前'):
+                cost.allocations(arms, self.root, False, streams, before)
+
+    def test_absent_worker_or_wrong_inheritance_fails(self):
+        process = mock.Mock(pid=9)
+        process.poll.return_value = 0
+        with self.assertRaisesRegex(cost.GateError, '未捕获'):
+            cost.inherited_worker(process, Path('binary'), self.root, self.root/'stats')
+        process.poll.return_value = None
+        state = {'worker': {'identity': [11, '1', 0, 1]}}
+        with mock.patch.object(cost, 'snapshot', return_value=state), \
+             mock.patch.object(Path, 'read_bytes', return_value=b'RYUPY_STATS=/stale\x00'), \
+             self.assertRaisesRegex(cost.GateError, '未继承'):
+            cost.inherited_worker(process, Path('binary'), self.root, self.root/'stats')
+
+    def test_probe_pipe_preserves_cli_and_streams(self):
+        for streaming, script in [(False, 'printf "hello\\n"'),
+                                  (True, 'echo ready; while read n; do [ "$n" = stop ] && exit 0; echo "$n"; done')]:
+            command = [Path('/bin/sh'), '-c', script]
+            expected, _ = cost.sample(command, 'oracle', {}, self.root, streaming)
+            with tempfile.TemporaryDirectory(dir=self.root) as private, \
+                 mock.patch.object(cost, 'inherited_worker', return_value={'worker': 1}):
+                actual, proof = cost.sample(command, 'onefile', {}, self.root, streaming,
+                                            stats_target=Path(private) / 'probe')
+            self.assertEqual(actual, expected)
+            self.assertEqual(proof, {'worker': 1})
+
+    def test_sync_exit_does_not_rescue_decoys(self):
+        # 非产品：模拟独立 worker 已核验，但退出只留下旁路文件，不得猜测统计位置。
+        binary = Path('/bin/echo')
+        arms = {'oracle': ([binary], {}), 'onefile': ([binary], {})}
+        before = (cost.digest(binary),) * 2
+        (self.root / 'stats.json').write_text(json.dumps(self.stats))
+        with mock.patch.object(cost, 'inherited_worker', return_value={'worker': 1}), \
+             self.assertRaises(FileNotFoundError):
+            cost.allocations(arms, self.root, False, (b'\n', b'', {}), before)
+        with tempfile.TemporaryDirectory(dir=self.root) as private:
+            target = Path(private) / 'stats.json'
+            def premature(process, app, tmp, path):
+                path.write_text(json.dumps(self.stats))
+                return {'worker': 1}
+            with mock.patch.object(cost, 'inherited_worker', side_effect=premature), \
+                 self.assertRaisesRegex(cost.GateError, '释放前'):
+                cost.sample([binary], 'onefile', {}, self.root, False, stats_target=target)
+
+    def test_profile_observes_after_timing_only(self):
+        entry = self.root / 'test.py'
+        entry.write_text('print("ok")')
+        arms = {'oracle': ([Path(sys.executable), '-IBS', entry], {}),
+                'onefile': ([Path('/bin/echo'), 'ok'], {})}
+        original = dict.fromkeys(arms, (b'ok\n', b''))
+        pending = {}
+        with mock.patch.object(cost, 'allocations', return_value='later') as observe:
+            result = cost.benchmark(arms, self.root, False, original, pending=pending, case='first')
+            self.assertEqual(len(result['blocks']), 12)
+            observe.assert_not_called()
+            self.assertEqual(pending['first'](), 'later')
+            observe.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()

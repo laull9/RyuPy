@@ -1,11 +1,13 @@
 """原样项目和驻留应用共用的成本诊断。三臂均须经同轮 CP 校验，不做 ADR-0223 晋升裁决。"""
 from contextlib import contextmanager
+import hashlib
 import itertools
 import json
 import os
 import re
 from pathlib import Path
 import signal
+import stat
 import statistics
 import subprocess
 import tempfile
@@ -80,7 +82,7 @@ def proc_info(pid, expected, native):
     return dict(identity=before, libpython_mapped='libpython' in maps, **rss)
 
 
-def snapshot(pid, mode, binary, tmp):
+def snapshot(pid, mode, binary, tmp, *, stats=False):
     """OneFile 壳和直接业务进程分列；不相加冒充进程树峰值。"""
     if mode != 'onefile':
         return {'worker': proc_info(pid, binary, mode != 'oracle')}
@@ -90,6 +92,18 @@ def snapshot(pid, mode, binary, tmp):
             children.update(int(n) for n in (thread / 'children').read_text().split())
         except FileNotFoundError:
             continue
+    if stats and not (Path('/proc') / str(pid) / 'task' / str(pid) / 'children').exists():
+        # 未提供 /task/*/children 的 Linux；仅看该次新会话同组、直接父子关系仍可证的 PID。
+        for item in Path('/proc').iterdir():
+            if not item.name.isdecimal():
+                continue
+            child = int(item.name)
+            try:
+                if child != pid and os.getpgid(child) == pid and int(
+                        (item / 'stat').read_text().rsplit(')', 1)[1].split()[1]) == pid:
+                    children.add(child)
+            except (FileNotFoundError, ProcessLookupError):
+                continue
     require(len(children) == 1, '不能确认唯一内层进程')
     child = children.pop()
     inner = (Path('/proc') / str(child) / 'exe').resolve(strict=True)
@@ -116,7 +130,84 @@ BATCH = 64
 SEEDS = [11, *range(101, 109), *range(201, 201 + BATCH)]
 
 
-def sample(command, mode, env, root, streaming, observe=False):
+def inherited_worker(process, binary, tmp, target):
+    """仅附加观察轮等待实际解包子进程；普通计时绝不轮询 /proc。"""
+    needle = b'RYUPY_STATS=' + os.fsencode(target)
+    until = time.monotonic() + 15
+    while process.poll() is None and time.monotonic() < until:
+        try:
+            state = snapshot(process.pid, 'onefile', binary, tmp, stats=True)
+        except (FileNotFoundError, ProcessLookupError, GateError):
+            time.sleep(.0005)  # 还在解包或 exec；外层 deadline 兜底
+            continue
+        pid = state['worker']['identity'][0]
+        entries = (Path('/proc') / str(pid) / 'environ').read_bytes().split(b'\0')
+        require([x for x in entries if x.startswith(b'RYUPY_STATS=')] == [needle],
+                '内层未继承本轮唯一 RYUPY_STATS 路径')
+        again = snapshot(process.pid, 'onefile', binary, tmp, stats=True)
+        require(all(s['identity'] == again[k]['identity'] for k, s in state.items()), '观察期间进程被替换')
+        return {k: s['identity'] for k, s in state.items()}
+    raise GateError('未捕获 OneFile 内层，分配量未知')
+
+
+def allocation_record(target):
+    info = target.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+            and 0 < info.st_size <= 4096 and list(target.parent.iterdir()) == [target], '统计文件来源不明')
+    data = json.loads(target.read_bytes(), object_pairs_hook=no_duplicate_keys)
+    counts = {'alloc_bytes', 'heap_bytes', 'gc0', 'gc1', 'gc2', 'jit_methods'}
+    times = {'main_ms', 'gc_pause_ms', 'jit_ms'}
+    require(type(data) is dict and set(data) == counts | times
+            and all(type(data[k]) is int and 0 <= data[k] < 2**53 for k in counts)
+            and all(type(data[k]) in (int, float) and 0 <= data[k] < 2**53 for k in times)
+            and data['alloc_bytes'] > 0 and data['main_ms'] > 0 and data['gc0'] >= data['gc1'] >= data['gc2']
+            and data['jit_ms'] == data['jit_methods'] == 0, '缺失或无效的 NativeAOT PyStats')
+    return data
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def allocations(arms, root, streaming, expected, before):
+    """对原门完全相同的无参数 OneFile 另起一次进程；不把探针墙钟混入计时。"""
+    command, env = arms['onefile']
+    source = arms['oracle'][0][-1]
+    require(len(command) == 1 and 'RYUPY_STATS' not in env, 'OneFile 观察命令或环境不符')
+    require(before == (digest(command[0]), digest(source)), '统计前产品或源已变化')
+    with tempfile.TemporaryDirectory(dir=root) as scratch:
+        target = Path(scratch) / 'stats.json'
+        require(stat.S_IMODE(target.parent.stat().st_mode) == 0o700 and not os.listdir(scratch), '统计目录非私有空目录')
+        actual, ids = sample(command, 'onefile', dict(env, RYUPY_STATS=str(target)), root,
+                             streaming, stats_target=target)
+        require(actual == expected, '统计轮与未插桩的业务流或写文件不同')
+        record = allocation_record(target)
+    require(not os.path.lexists(scratch) and before == (digest(command[0]), digest(source)),
+            '观察期间文件改变或临时路径残留')
+    return dict(image_sha256=before[0], source_sha256=before[1], stdin=SEEDS if streaming else 'DEVNULL',
+                stop=streaming, identities=ids, worker_env_checked=True, writer_pid='unknown',
+                stdout_sha256=hashlib.sha256(expected[0]).hexdigest(),
+                stderr_sha256=hashlib.sha256(expected[1]).hexdigest(), process=record)
+
+
+@contextmanager
+def witness_pipe(enabled):
+    """仅观察轮在 exec 前填满一根私管道，短 CLI 最迟在首个 stdout write 阻塞，避免 PID 抢跑。"""
+    if not enabled:
+        yield subprocess.PIPE, None, None
+        return
+    import fcntl
+    read, write = os.pipe()
+    with os.fdopen(read, 'rb') as src, os.fdopen(write, 'wb', buffering=0) as dst:
+        size = fcntl.fcntl(write, fcntl.F_GETPIPE_SZ)
+        require(0 < size <= 1 << 20, '观察管道容量无效')
+        prefix = bytes(size)
+        require(dst.write(prefix) == size, '观察管道未填满')
+        yield dst, src, prefix
+
+
+def sample(command, mode, env, root, streaming, observe=False, *, stats_target=None):
     """一次 fresh exec。普通 CLI 不伪造 ready/吞吐；驻留协议返回整批完整原始响应。"""
     with tempfile.TemporaryDirectory(dir=root) as folder:
         cwd = Path(folder)
@@ -124,14 +215,22 @@ def sample(command, mode, env, root, streaming, observe=False):
         tmp.mkdir()
         child = dict(env, TMPDIR=str(tmp), HOME=folder, XDG_CACHE_HOME=folder + '/.cache')
         metrics, snapshots = {}, {}
-        with (cwd / 'err').open('wb') as err, deadline(90):
+        with (cwd / 'err').open('wb') as err, deadline(90), witness_pipe(stats_target is not None) as pipe:
+            sink, reader, prefix = pipe
             start = time.perf_counter_ns()
             with subprocess.Popen(command, stdin=subprocess.PIPE if streaming else subprocess.DEVNULL,
-                                  stdout=subprocess.PIPE, stderr=err, cwd=cwd, env=child,
+                                  stdout=sink, stderr=err, cwd=cwd, env=child,
                                   start_new_session=True) as process:
                 try:
+                    if stats_target is not None:
+                        sink.close()
+                        snapshots = inherited_worker(process, command[0], tmp, stats_target)
+                        require(not os.listdir(stats_target.parent), '业务输出释放前已有统计或其他文件')
+                        require(reader.read(len(prefix)) == prefix, '观察管道前缀不符')
+                    else:
+                        reader = process.stdout
                     if streaming:
-                        require(process.stdout.readline(256) == b'ready\n', '驻留入口未就绪')
+                        require(reader.readline(256) == b'ready\n', '驻留入口未就绪')
                         metrics['ready_ns'] = time.perf_counter_ns() - start
                         if observe:
                             snapshots['ready'] = snapshot(process.pid, mode, command[0], tmp)
@@ -139,7 +238,7 @@ def sample(command, mode, env, root, streaming, observe=False):
                             mark = time.perf_counter_ns()
                             process.stdin.write(b''.join(b'%d\n' % n for n in seeds))
                             process.stdin.flush()
-                            replies = [process.stdout.readline(4096) for _ in seeds]
+                            replies = [reader.readline(4096) for _ in seeds]
                             elapsed = time.perf_counter_ns() - mark
                             require(all(x.endswith(b'\n') and len(x) < 4096 for x in replies), '响应缺失或超长')
                             return elapsed, replies
@@ -156,9 +255,9 @@ def sample(command, mode, env, root, streaming, observe=False):
                         stop = time.perf_counter_ns()
                         process.stdin.write(b'stop\n')
                         process.stdin.close()
-                        require(process.stdout.read(1) == b'', '额外输出')
+                        require(reader.read(1) == b'', '额外输出')
                     else:
-                        payload = process.stdout.read(8 << 20)
+                        payload = reader.read(8 << 20)
                         require(len(payload) < (8 << 20), 'CLI 输出超限')
                     code = process.wait()
                     end = time.perf_counter_ns()
@@ -179,7 +278,7 @@ def sample(command, mode, env, root, streaming, observe=False):
         if streaming:
             require(sum(v for k, v in metrics.items() if k != 'process_ns') <= metrics['process_ns'],
                     '测量窗口重叠')
-        return (payload, (cwd / 'err').read_bytes(), written), snapshots if observe else metrics
+        return (payload, (cwd / 'err').read_bytes(), written), snapshots if observe or stats_target is not None else metrics
 
 
 def summarize(rows):
@@ -201,7 +300,7 @@ def summarize(rows):
     return result
 
 
-def benchmark(arms, root, streaming, original=None):
+def benchmark(arms, root, streaming, original=None, *, pending=None, case=None):
     """先做正确性/内存独立观察，随后全排列平衡顺序采 12 组，保留每条原始值。"""
     def run(mode, observe):
         output, result = sample(arms[mode][0], mode, arms[mode][1], root, streaming, observe)
@@ -214,6 +313,8 @@ def benchmark(arms, root, streaming, original=None):
     def identities():
         return {mode: file_state(command[0]) for mode, (command, _) in arms.items()}
     initial = identities()
+    if pending is not None:
+        before = digest(arms['onefile'][0][0]), digest(arms['oracle'][0][-1])
     oracle, _ = sample(arms['oracle'][0], 'oracle', arms['oracle'][1], root, streaming)
     if streaming:
         require(oracle[1] == b'', '驻留对照出现 stderr')
@@ -221,6 +322,9 @@ def benchmark(arms, root, streaming, original=None):
     permutations = list(itertools.permutations(arms))
     rows = [{mode: run(mode, False) for mode in order} for order in permutations * (12 // len(permutations))]
     require(identities() == initial, '测量期间发布入口变化')
+    if pending is not None:
+        expected = (*original['onefile'], oracle[2]) if original is not None else oracle
+        pending[case] = lambda: allocations(arms, root, streaming, expected, before)
     return dict(executables=initial, controls=controls, blocks=rows, summary=summarize(rows))
 
 
@@ -237,7 +341,7 @@ def warning_paths(raw, old, current):
                     if header.match(line) else line for line in raw.splitlines(keepends=True))
 
 
-def suite(cli, python, store, env, rows, results, archives, output, build, owners):
+def suite(cli, python, store, env, rows, results, archives, output, build, owners, *, profile_allocations=False):
     """原版入口不改。单次进程耗时和驻留吞吐分表；未通过项保留在原分母中。"""
     from run_projects_gate import ROOT, write_json
     from project_gate_contract import audit_sources
@@ -250,6 +354,12 @@ def suite(cli, python, store, env, rows, results, archives, output, build, owner
     child = dict(PATH='', LC_ALL='C.UTF-8', NO_COLOR='1')
     target = output / 'cost.json'
     errors = (OSError, ValueError, KeyError, TypeError, AssertionError)
+    ids = {'tomli', 'sortedcontainers', 'tabulate'}
+    pending = {} if profile_allocations else None
+    if profile_allocations:
+        report['allocation_audit'] = dict(scope='onefile-process-managed-allocations',
+                                          attribution='unknown', timing=False, stdout_backpressure=True,
+                                          complete=False, promotion=False)
     for project, result in zip(rows, results, strict=True):
         name = project['id']
         require(result['id'] == name, '原矩阵顺序发生变化')
@@ -277,13 +387,13 @@ def suite(cli, python, store, env, rows, results, archives, output, build, owner
                     and not copied.parent.exists(), '原门输入位置或清理状态不符')
             stdout, stderr = original['oracle']
             original['oracle'] = stdout, warning_paths(stderr, copied.parent / 'sources', store)
-            item['process'] = benchmark(arms, output, False, original)
+            item['process'] = benchmark(arms, output, False, original,
+                                        pending=pending if name in ids else None, case=name)
             item['cost'] = 'measured'
         except errors as exc:
             item.update(cost='invalid', error=str(exc))
         write_json(target, report)
 
-    ids = {'tomli', 'sortedcontainers', 'tabulate'}
     selected = [row for row in rows if row['id'] in ids]
     workload = report['composition'] = dict(ids=sorted(ids), batches=BATCH,
                                             warmup=len(SEEDS)-BATCH-1, original_project=False)
@@ -319,11 +429,25 @@ def suite(cli, python, store, env, rows, results, archives, output, build, owner
             require(not work.exists(), '未移除组合构建输入')
             arms = {'oracle': cp_arm(python, entry, source_dirs(selected, store), child),
                     'standalone': ([standalone], child), 'onefile': ([onefile], child)}
-            workload['observations'] = benchmark(arms, output, True)
+            workload['observations'] = benchmark(arms, output, True,
+                                                pending=pending, case='batch_report')
             workload['status'] = 'measured'
+            if profile_allocations:
+                audit = report['allocation_audit']
+                key = 'eligibility'
+                try:
+                    require(set(pending) == ids | {'batch_report'}, '三原件或组合未完成')
+                    cases = {}
+                    for key, run in pending.items():
+                        cases[key] = run()
+                    audit.update(order=list(cases), cases=cases, complete=True)
+                except errors as exc:
+                    # 不保留原始环境、临时绝对路径或未经筛选的进程错误。
+                    audit.update(failed_case=key, error=type(exc).__name__)
     except errors as exc:
         workload.update(status='invalid', error=str(exc))
     report['diagnostics_complete'] = (len(report['originals']) == 20 and workload['status'] == 'measured'
+                          and (not profile_allocations or report['allocation_audit']['complete'])
                           and all(row['cost'] != 'invalid' for row in report['originals']))
     report['measured_originals'] = sum(r['cost'] == 'measured' for r in report['originals'])
     print('全局诊断：原入口', report['measured_originals'], '/20；组合', workload['status'],
