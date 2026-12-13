@@ -8,7 +8,23 @@ import tempfile
 import run_projects_onefile as gate
 
 ROOT = gate.ROOT
-CASES = {"validation/standard_stream/writer.py": "8a3558346c62fd5b3dd2282c019117f666ddc3f0e25cfc4793bbd0bf3bdfaf62"}
+# 原始 writer.py 单独保留为精确类准入拒绝对照；不能把它计入写入成功。
+CASES = {
+    "validation/standard_stream/writer.py": "8a3558346c62fd5b3dd2282c019117f666ddc3f0e25cfc4793bbd0bf3bdfaf62",
+    "validation/standard_stream/writer_supported.py": "46ab19f2f259872fec9a1af8877f4719bf3d45dc9086476ece861cbcfd1b2617",
+}
+DENIED = (b'Traceback (most recent call last):\n  File "writer.py", line 5, in <module>\n'
+          b'NotImplementedError: str subclass slot __len__ is not supported\n')
+
+
+def verify(name, arm, result, actual, cp):
+    negative = name == "writer.py"
+    expected = (b"", DENIED) if negative else cp
+    if (result["exit"] != int(negative) or result["failure"]
+            or not result["raw_streams_complete"] or actual != expected):
+        raise ValueError((name, arm, result, actual[0][:100], actual[1][-500:]))
+    print(name, arm, "admission-denied" if negative else "write-matched",
+          sha256(actual[int(negative)]).hexdigest(), flush=True)
 
 
 def oracle(commands, entry, evidence):
@@ -54,9 +70,7 @@ def check(source, digest, cli, commands, env, case):
     if not correct or gate.sha256(source) != digest:
         raise ValueError("JIT runtime or source mismatch")
     for arm, result, actual in (("jit", jit, gate.streams(evidence, "jit")), ("onefile", native, streams)):
-        if result["exit"] != 0 or result["failure"] or not result["raw_streams_complete"] or actual != cp:
-            raise ValueError((arm, result, actual[0][:100], actual[1][-500:]))
-        print(source.stem, arm, sha256(actual[0]).hexdigest(), flush=True)
+        verify(source.name, arm, result, actual, cp)
 
 
 def main():

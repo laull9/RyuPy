@@ -1,0 +1,127 @@
+# 只在测试编译器里的固定普通实例方法；不开放产品，不计项目。
+name: Single late error target diagnostic
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/ordered-error.yml
+      - tests/validation/ordered_error/**
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      UseSharedCompilation: 'false'
+      PROBE: 18290fd7d30780aa84a8c2e8e5dde16bcee63767
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 冻结独立临时编译器与输入
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$PROBE" HEAD
+          E="$RUNNER_TEMP/ordered-evidence"
+          W="$RUNNER_TEMP/late-contract"
+          O="$GITHUB_WORKSPACE/tests/validation/ordered_error"
+          mkdir "$E"
+          printf 'E=%s\nW=%s\nO=%s\n' "$E" "$W" "$O" >> "$GITHUB_ENV"
+          echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/ordered-sdk" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/late-target" >> "$GITHUB_ENV"
+          printf '%s\n' '{"sdk":{"version":"10.0.404","rollForward":"disable"}}' > "$RUNNER_TEMP/global.json"
+          git worktree add --detach "$W" "$PROBE"
+          {
+            git rev-parse HEAD
+            git -C "$W" rev-parse HEAD 'HEAD^{tree}'
+            sha256sum "$O"/*.py "$O"/*.rs "$O"/case/*.py "$W/Cargo.lock"
+          } | tee "$E/versions.txt"
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 实际来源与双 CPython 对照
+        run: |
+          set -euo pipefail
+          cd "$W"
+          test "$(dotnet --version)" = 10.0.404
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/older"
+          { dotnet --version; rustc -Vv; cargo -V; } | tee "$E/tools.txt"
+          "$RUNNER_TEMP/cp/bin/python" -IBS -u "$O/run.py" controls | tee "$E/controls.log"
+          python3 -IBS "$O/overlay.py" apply | tee "$E/applied.txt"
+      - name: 默认 CLI 没有选入试验
+        run: |
+          set -euo pipefail
+          cd "$W"
+          cargo check --locked -p ryupy-cli --bin ryupy --message-format=json-render-diagnostics > "$RUNNER_TEMP/default.jsonl"
+          python3 -IBS - "$RUNNER_TEMP/default.jsonl" <<'PY' | tee "$E/default-feature.log"
+          import sys, json
+          names = set()
+          for line in open(sys.argv[1]):
+              row = json.loads(line)
+              if row['reason'] == 'compiler-artifact':
+                  if 'late-error-proof' in row['features']:
+                      raise ValueError(row['target']['name'])
+                  names.add(row['target']['name'])
+          if not {'ryupy', 'ryupy_driver', 'ryupy_hir'} <= names: raise ValueError(names)
+          print('默认 CLI 未选入试验')
+          PY
+      - name: 真实模块计划、来源及异常链参数
+        run: |
+          set -euo pipefail
+          cd "$W"
+          cargo test --locked -p ryupy-driver --lib --features late-error-proof late_error:: -- --format pretty 2>&1 | tee "$E/rust.log"
+          python3 -IBS - "$E/rust.log" <<'PY'
+          import os, runpy, sys
+          from pathlib import Path
+          check = Path(os.environ['O']).parent / 'ordered_sibling/check.py'
+          runpy.run_path(str(check))['check_tests'](Path(sys.argv[1]).read_text(), {
+              'late_error::immutable_ordinary_owner_and_real_dispatch', 'late_error::scope_tuple_and_non_name_receiver_stay_closed'})
+          PY
+      - name: 双轮搬迁 PE 差分，原生模块写保护单列
+        run: |
+          set -euo pipefail
+          cd "$W"
+          dotnet build runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release --artifacts-path "$RUNNER_TEMP/late-runtime"
+          "$RUNNER_TEMP/cp/bin/python" -IBS -u "$O/run.py" replay | tee "$E/replayed.log"
+          cargo clippy --locked -p ryupy-driver --lib --tests --features late-error-proof -- -D warnings
+      - name: 核对全部临时源以及原始检出
+        if: always()
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          cd "$W"
+          python3 -IBS "$O/overlay.py" audit | tee "$E/audited.txt"
+          cmp "$E/applied.txt" "$E/audited.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ordered-error-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ordered-evidence
+          if-no-files-found: error
+          retention-days: 5
