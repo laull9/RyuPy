@@ -226,17 +226,39 @@ pub(crate) fn resolve_plan(
 pub(crate) fn stage(
     plan: &DelegationPlan,
     python_dir: &Path,
+    omit_compiled_sources: bool,
 ) -> Result<(Option<String>, Option<String>)> {
     plan.bundle_data.validate_targets(&plan.compiled_sources)?;
-    for source in &plan.compiled_sources {
-        let target = python_dir.join(&source.destination);
-        std::fs::create_dir_all(target.parent().context("编译源码缺少目标目录")?)?;
-        let boundary = source
-            .source
-            .parent()
-            .context("编译源码缺少输入目录")?
-            .canonicalize()?;
-        copy_delegated_tree(&source.source, &target, &boundary, &mut Vec::new())?;
+    if omit_compiled_sources {
+        ensure!(
+            !plan.compiled_sources.is_empty()
+                && plan.entry_script.is_none()
+                && plan.local_payloads.is_empty()
+                && plan.local_modules.is_empty()
+                && plan.dynamic_modules.is_empty(),
+            "虚拟源码位置必须来自无委派的完整编译图"
+        );
+        // 不能因跳过写入而允许旧文件、链接或资源占用源码位置。
+        ensure!(
+            python_dir
+                .join("ryupy_compiled")
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+            "仅保留虚拟位置时编译源码目录必须为空且不存在"
+        );
+        plan.bundle_data
+            .validate_virtual_targets(&plan.compiled_sources)?;
+    } else {
+        for source in &plan.compiled_sources {
+            let target = python_dir.join(&source.destination);
+            std::fs::create_dir_all(target.parent().context("编译源码缺少目标目录")?)?;
+            let boundary = source
+                .source
+                .parent()
+                .context("编译源码缺少输入目录")?
+                .canonicalize()?;
+            copy_delegated_tree(&source.source, &target, &boundary, &mut Vec::new())?;
+        }
     }
     plan.bundle_data.stage(python_dir)?;
     let search_path = if !plan.local_payloads.is_empty() {

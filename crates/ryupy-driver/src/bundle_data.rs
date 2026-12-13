@@ -47,6 +47,27 @@ impl BundleData {
         Ok(())
     }
 
+    /// 不复制源码时仍将全部锚点视作已占用文件；无数据清单时也检查大小写及目录别名。
+    pub(super) fn validate_virtual_targets(&self, compiled: &[DelegatedEntry]) -> Result<()> {
+        ensure!(
+            compiled
+                .iter()
+                .all(|entry| entry.destination.starts_with("ryupy_compiled/")
+                    && entry.destination.ends_with(".py"))
+                && self
+                    .destinations()
+                    .all(|dest| dest.starts_with("ryupy_compiled/") && !python_path(dest)),
+            "虚拟位置或随包数据目标无效，不能注入 Python 源码或字节码"
+        );
+        crate::resources::validate_unique_layout_artifact_paths(
+            compiled
+                .iter()
+                .map(|s| s.destination.as_str())
+                .chain(self.destinations()),
+        )
+        .context("随包数据/虚拟源码位置冲突或不便携")
+    }
+
     pub(super) fn stage(&self, python: &Path) -> Result<()> {
         for data in &self.files {
             let target = python.join(&data.destination);
@@ -290,12 +311,12 @@ mod tests {
             .as_ref()
             .unwrap()
             .delegation;
-        super::super::delegation::stage(plan, &published).unwrap();
+        super::super::delegation::stage(plan, &published, false).unwrap();
         assert_eq!(
             std::fs::read(published.join("ryupy_compiled/locales/translations.json")).unwrap(),
             b"{}"
         );
-        assert!(super::super::delegation::stage(plan, &published).is_err());
+        assert!(super::super::delegation::stage(plan, &published, false).is_err());
 
         std::fs::write(
             &manifest,
@@ -365,7 +386,7 @@ mod tests {
             destination: "ryupy_compiled/src/main.py".into(),
         });
         let published = root.join("published");
-        assert!(super::super::delegation::stage(plan, &published).is_err());
+        assert!(super::super::delegation::stage(plan, &published, false).is_err());
         assert!(!published.exists());
     }
 
@@ -379,5 +400,81 @@ mod tests {
         assert!(resolve_source(&root, "alias/input.txt").is_err());
         std::os::unix::fs::symlink(root.join("real/input.txt"), root.join("link.txt")).unwrap();
         assert!(resolve_source(&root, "link.txt").is_err());
+    }
+
+    #[test]
+    fn static_import_omit_reserves_virtual_sources_and_keeps_frozen_data() {
+        use super::super::delegation::stage;
+        let root = crate::test_temp::Root::new("virtual-data");
+        let manifest = root.join("data.json");
+        std::fs::write(root.join("info.txt"), "frozen").unwrap();
+        std::fs::write(root.join("body.py"), "secret = 4").unwrap();
+        let source = DelegatedEntry {
+            source: root.join("body.py"),
+            destination: "ryupy_compiled/pkg/body.py".into(),
+        };
+        for (input, destination) in [
+            ("body.py", "pkg/info.txt"),
+            ("info.txt", "pkg/body.py"),
+            ("info.txt", "pkg/body.PYC"),
+            ("info.txt", "pkg/__PyCache__/body.dat"),
+            ("info.txt", "pkg/body.py/data"),
+        ] {
+            std::fs::write(
+                &manifest,
+                serde_json::json!({
+                    "schema_version":1, "files":[{"source":input,"destination":destination}]
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let mut sess = test_session(&root, &manifest);
+            sess.omit_compiled_sources = true;
+            assert!(extend(&mut sess).is_err(), "{input} -> {destination}");
+        }
+        std::fs::write(
+            &manifest,
+            r#"{"schema_version":1,"files":[{"source":"info.txt","destination":"pkg/info.txt"}]}"#,
+        )
+        .unwrap();
+        let mut sess = test_session(&root, &manifest);
+        extend(&mut sess).unwrap();
+        let plan = &mut sess
+            .cpython_provider_state
+            .plan
+            .as_mut()
+            .unwrap()
+            .delegation;
+        plan.compiled_sources.push(source.clone());
+        let original = root.join("original");
+        stage(plan, &original, false).unwrap();
+        assert_eq!(
+            std::fs::read(original.join(&source.destination)).unwrap(),
+            b"secret = 4"
+        );
+        std::fs::remove_file(&source.source).unwrap();
+        std::fs::write(root.join("info.txt"), "changed").unwrap();
+        let published = root.join("published");
+        stage(plan, &published, true).unwrap();
+        assert!(!published.join(&source.destination).exists());
+        assert_eq!(
+            std::fs::read(published.join("ryupy_compiled/pkg/info.txt")).unwrap(),
+            b"frozen"
+        );
+        assert!(stage(plan, &original, true).is_err());
+        let invalid = root.join("invalid");
+        for name in ["pkg", "Pkg/message.txt", "pkg/body.py", "pkg/body.pyc"] {
+            plan.bundle_data.files[0].destination = format!("ryupy_compiled/{name}");
+            assert!(stage(plan, &invalid, true).is_err());
+            assert!(!invalid.exists());
+        }
+        plan.bundle_data = Default::default();
+        stage(plan, &invalid, true).unwrap();
+        assert!(!invalid.exists());
+        plan.compiled_sources.push(DelegatedEntry {
+            destination: "ryupy_compiled/PKG/other.py".into(),
+            ..source
+        });
+        assert!(stage(plan, &invalid, true).is_err());
     }
 }

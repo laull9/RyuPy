@@ -457,3 +457,39 @@ fn static_import_gate_requires_automatic_stock_build_or_run() {
         }
     }
 }
+
+#[test]
+fn static_import_omit_compiled_sources_is_never_implied() {
+    let omit = "--omit-compiled-sources";
+    let gate = "--require-cil-import-plan";
+    let stock = "--experimental-stock-module-namespaces";
+    for args in [
+        vec!["ryupy", omit, "main.py"],
+        vec!["ryupy", stock, omit, "main.py"],
+        vec!["ryupy", omit, gate, "main.py"],
+        vec!["ryupy", omit, gate, stock, "main.py", "--cpython-entry"],
+    ] {
+        if let Ok(mut cli) = Cli::try_parse_from(args) {
+            assert!(cli.take_command().is_err());
+        }
+    }
+    for mode in ["--aot", "--onefile"] {
+        let mut cli = Cli::try_parse_from([
+            "ryupy",
+            stock,
+            "--cpython-provider",
+            "auto",
+            gate,
+            "build",
+            "main.py",
+            mode,
+            omit,
+        ])
+        .unwrap();
+        cli.take_command().unwrap();
+        assert!(cli.require_cil_import_plan && cli.omit_compiled_sources);
+    }
+    let mut default = Cli::try_parse_from(["ryupy", stock, gate, "main.py"]).unwrap();
+    default.take_command().unwrap();
+    assert!(!default.omit_compiled_sources);
+}

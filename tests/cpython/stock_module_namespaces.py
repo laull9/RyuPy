@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 
+from compiled_source_contract import bait_control, check_payload
 from support import (
     ROOT, audit_native_paths, built_product, environment, generated_entry,
     inspect_host_report, provider_data, rid, standalone_layout,
@@ -109,7 +110,10 @@ def main():
     parser.add_argument('--mode', choices=('jit', 'standalone', 'onefile', 'all'), default='all',
                         help='all 保持 JIT/目录 AOT 双形态；OneFile 可单独指定')
     parser.add_argument('--evidence-dir', type=Path, help='仅固定 3.12.13 导入门：逐形态输出无本机路径的摘要')
+    parser.add_argument('--omit-compiled-sources', action='store_true', help='固定静态导入门：仅保留已编译模块的位置元数据')
     args = parser.parse_args()
+    if args.omit_compiled_sources and args.case != ['cil_import_plan']:
+        parser.error('--omit-compiled-sources 仅适用 --case cil_import_plan')
     args.cli, args.python = args.cli.resolve(), args.python.resolve()
     logs = Path.home() / '.cache/ryupy/validation/stock-module-namespaces'
     logs.mkdir(parents=True, exist_ok=True)
@@ -142,6 +146,8 @@ def main():
                 fixture = ROOT / 'tests/cases/stock_module_namespaces' / case
                 for mode in ('jit', 'standalone') if args.mode == 'all' else (args.mode,):
                     label = case + '-' + mode
+                    if args.omit_compiled_sources:
+                        label += '-metadata'
                     work = root / label
                     work.mkdir()
                     inputs, output = work / 'private input', work / 'build output'
@@ -165,6 +171,8 @@ def main():
                     if mode == 'onefile': command.append('--onefile')
                     if strict:
                         command.extend(['--require-cil-import-plan', '-I', inputs / 'external'])
+                    if args.omit_compiled_sources:
+                        command.append('--omit-compiled-sources')
                     built = run(label + '-build', command, work, timeout=600)
                     if mode == 'onefile':
                         executable = generated_entry(built.stderr)
@@ -192,8 +200,10 @@ def main():
                         assert config['cil_import_policy'] == {
                             'schema': 1, 'compiled_modules': ['__main__', 'ledger', 'ledger.rollup'],
                             'builtin_interfaces': ['sys']}
+                        sources = check_payload(payload, inputs, data, config, args.omit_compiled_sources)
                         if args.evidence_dir:
                             proof = {
+                                'compiled_source_payload': sources,
                                 'schema': 1, 'python_version': version, 'build': data['source']['build_id'],
                                 'source': [dict(module=row['module'], compiled=row['compiled'], execution=row['execution'])
                                            for row in source_record['modules']], 'config_schema': config['schema'],
@@ -240,6 +250,11 @@ def main():
                             # 仅在一次性产品上破坏清单。独立进程冷启，不能靠上一轮缓存通过。
                             location = moved / payload.relative_to(bundle) / 'ryupy-cpython.json'
                             rejected = check_missing_owner(location, run, label, moved / filename, work, process_env)
+                            bait = bait_control(location.parent, label, moved / filename, work, process_env, run,
+                                                oracle, inspect_host_report,
+                                                lambda host: check_import_policy(host, inputs, version))
+                            if args.evidence_dir:
+                                proof['compiled_source_bait'] = bait
                         if args.evidence_dir:
                             save_evidence(args.evidence_dir, label, proof, observed, report, oracle, actual, rejected)
                     print('PASS', version, case, mode, flush=True)

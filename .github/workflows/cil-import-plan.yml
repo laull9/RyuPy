@@ -8,6 +8,9 @@ on:
       - crates/ryupy-driver/src/cil_import_plan.rs
       - tests/cases/stock_module_namespaces/cil_import_plan/**
       - tests/cpython/stock_module_namespaces.py
+      - tests/cpython/compiled_source_contract.py
+      - crates/ryupy-driver/src/cpython_delegation.rs
+      - crates/ryupy-driver/src/cpython_deployment.rs
 permissions:
   contents: read
 jobs:
@@ -95,6 +98,12 @@ jobs:
             exit 1
           fi
           grep -F '静态导入门：__main__ → time：缺少运行时内建对象身份核验' "$app/clock.log"
+          if "$cli" "$app/main.py" --mode jit -o "$app/reject-omit" \
+              --experimental-stock-module-namespaces --omit-compiled-sources 2>"$app/omit.log"; then
+            echo "缺少完整导入门时不可省略源码" >&2
+            exit 1
+          fi
+          grep -F -- '--omit-compiled-sources 需要 --require-cil-import-plan' "$app/omit.log"
           printf 'import sys as s; loader = __import__\n' > "$app/alias.py"
           printf 'import sys as s; print(getattr(s, "__import__"))\n' > "$app/attr.py"
           for sample in alias attr; do
@@ -112,10 +121,14 @@ jobs:
             "$RUNNER_TEMP/env/bin/python" -B tests/cpython/stock_module_namespaces.py \
               --cli target/debug/ryupy --python "$RUNNER_TEMP/env/bin/python" \
               --case cil_import_plan --mode "$mode" --evidence-dir "$RUNNER_TEMP/cil-proof"
+            "$RUNNER_TEMP/env/bin/python" -B tests/cpython/stock_module_namespaces.py \
+              --cli target/debug/ryupy --python "$RUNNER_TEMP/env/bin/python" \
+              --case cil_import_plan --mode "$mode" --evidence-dir "$RUNNER_TEMP/cil-proof" --omit-compiled-sources
           done
           cd "$RUNNER_TEMP/cil-proof"
           for mode in jit standalone onefile; do
             sha256sum -c "cil_import_plan-$mode.sha256"
+            sha256sum -c "cil_import_plan-$mode-metadata.sha256"
           done
       - uses: actions/upload-artifact@v4
         if: always()

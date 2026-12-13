@@ -18,6 +18,10 @@ pub(crate) struct BuiltinInventory {
 
 /// 在发现环境、启动构建工具之前拒绝委派；裸 driver 调用与 CLI 遵守同一合同。
 pub(crate) fn validate_request(sess: &Session) -> Result<()> {
+    ensure!(
+        !sess.omit_compiled_sources || sess.require_cil_import_plan,
+        "--omit-compiled-sources 需要 --require-cil-import-plan"
+    );
     if !sess.require_cil_import_plan {
         return Ok(());
     }
@@ -48,6 +52,9 @@ pub(crate) struct RuntimePolicy {
     schema: u32,
     compiled_modules: BTreeSet<String>,
     builtin_interfaces: BTreeSet<String>,
+    // 只给本次部署核验；虚拟路径不是运行时权限，绝不写进宿主配置。
+    #[serde(skip)]
+    pub(crate) omitted_anchors: Option<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -57,10 +64,10 @@ pub(crate) struct Checked {
 
 pub(crate) fn check(sess: &mut Session, sources: &[SourceModule]) -> Result<Option<Checked>> {
     sess.cpython_provider_state.runtime_policy = None;
+    validate_request(sess)?;
     if !sess.require_cil_import_plan {
         return Ok(None);
     }
-    validate_request(sess)?;
     let state = &sess.cpython_provider_state;
     let provider = state
         .plan
@@ -272,7 +279,22 @@ impl Checked {
             "dynamic_execution": "unverified", "builtin_imports": self.builtins,
             "source_modules": sources.iter().map(|s| &s.name).collect::<Vec<_>>(),
         });
+        let omitted_anchors = if sess.omit_compiled_sources {
+            let anchors = &plan.delegation.compiled_sources;
+            ensure!(
+                anchors.len() == sources.len()
+                    && anchors
+                        .iter()
+                        .zip(sources)
+                        .all(|(a, s)| a.source == s.resolved_source_path),
+                "仅保留虚拟位置时编译来源必须与已链接模块逐一对应"
+            );
+            Some(anchors.iter().map(|a| a.destination.clone()).collect())
+        } else {
+            None
+        };
         sess.cpython_provider_state.runtime_policy = Some(RuntimePolicy {
+            omitted_anchors,
             schema: 1,
             compiled_modules: sources.iter().map(|s| s.name.clone()).collect(),
             builtin_interfaces: self.builtins,

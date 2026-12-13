@@ -8,6 +8,27 @@ use std::path::Path;
 mod strip_debug;
 
 pub(super) fn stage(plan: &Plan, output: &Path, sess: &crate::Session) -> Result<()> {
+    let omitted = sess
+        .cpython_provider_state
+        .runtime_policy
+        .as_ref()
+        .and_then(|policy| policy.omitted_anchors.as_deref());
+    ensure!(
+        sess.omit_compiled_sources == omitted.is_some(),
+        "源码发布请求与链接证明不符"
+    );
+    if let Some(anchors) = omitted {
+        crate::cil_import_plan::validate_request(sess)?;
+        ensure!(
+            !anchors.is_empty()
+                && anchors.iter().eq(plan
+                    .delegation
+                    .compiled_sources
+                    .iter()
+                    .map(|s| &s.destination)),
+            "编译模块虚拟位置与链接证明不符"
+        );
+    }
     let resolved_output = output.canonicalize()?;
     ensure!(
         !resolved_output.starts_with(&plan.root),
@@ -88,7 +109,7 @@ pub(super) fn stage(plan: &Plan, output: &Path, sess: &crate::Session) -> Result
         copy_authorized(&payload.source, &destination, &payload.source)?;
     }
     let (delegated_search_path, entry_script) =
-        super::delegation::stage(&plan.delegation, &python)?;
+        super::delegation::stage(&plan.delegation, &python, omitted.is_some())?;
     ensure!(
         output.join("RyuPy.CPython.dll").is_file(),
         "CPython托管桥尚未随同Runtime冻结"
@@ -191,6 +212,19 @@ pub(super) fn stage(plan: &Plan, output: &Path, sess: &crate::Session) -> Result
         "certificate_policy": native::certificate_policy()?,
         "dependency_downloads_at_runtime": false,
     });
+    if let Some(anchors) = omitted {
+        let mut virtual_paths: Vec<_> = anchors
+            .iter()
+            .map(|path| format!("python/{path}"))
+            .collect();
+        virtual_paths.sort();
+        // 接口目录只描述物理文件，不能把虚拟锚点登记为已部署源码或已分析接口。
+        report["interface_catalog"]["coverage"]["compiled_sources"] = json!(false);
+        report["compiled_source_payload"] = json!({
+            "schema": 1, "mode": "metadata_only", "physical_source_files": 0,
+            "virtual_paths": virtual_paths, "source_reflection": "unverified",
+        });
+    }
     if let Some(evidence) = strip_report {
         report["libpython_strip_debug"] = evidence;
     }

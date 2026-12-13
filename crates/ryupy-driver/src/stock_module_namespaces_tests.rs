@@ -289,3 +289,50 @@ fn static_import_plan_rejects_source_shadowing_exact_builtin_and_absent_namespac
     }
     assert!(!Session::default().require_cil_import_plan);
 }
+
+#[test]
+fn static_import_omit_preserves_linked_module_locations_and_schema() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/cases/stock_module_namespaces/cil_import_plan");
+    let mut invalid = guarded(&root);
+    invalid.omit_compiled_sources = true;
+    invalid.require_cil_import_plan = false;
+    assert!(crate::cil_import_plan::validate_request(&invalid).is_err());
+    for aot in [false, true] {
+        let mut sess = guarded(&root);
+        sess.omit_compiled_sources = true;
+        let (linked, _, _) = compile_linked_locations(
+            &mut sess,
+            &root.join("entry.py"),
+            &[root.join("external")],
+            false,
+            None,
+            aot,
+        )
+        .unwrap_or_else(|error| panic!("{error}: {}", sess.render_diagnostics(false)));
+        let state = &sess.cpython_provider_state;
+        let policy = state.runtime_policy.as_ref().unwrap();
+        let anchors = policy.omitted_anchors.as_ref().unwrap();
+        assert_eq!(anchors.len(), 3);
+        assert_eq!(
+            state
+                .plan
+                .as_ref()
+                .unwrap()
+                .delegation
+                .compiled_sources
+                .len(),
+            3
+        );
+        assert_eq!(
+            serde_json::to_value(policy).unwrap(),
+            serde_json::json!({"schema":1,"compiled_modules":["__main__","ledger","ledger.rollup"],"builtin_interfaces":["sys"]})
+        );
+        for ((_, module), anchor) in linked.modules.iter().zip(anchors) {
+            assert_eq!(
+                module.location,
+                ryupy_mir::ModuleLocation::BundleRelative(format!("python/{anchor}"))
+            );
+        }
+    }
+}

@@ -78,6 +78,9 @@ pub(super) struct Cli {
     /// 静态导入门：权威模块字典下仅接受已编译源码和冻结解释器的内建模块；不证明动态执行
     #[arg(long, global = true, conflicts_with_all = ["native", "cpython_entry", "cpython_modules", "cpython_dynamic_modules"])]
     pub(super) require_cil_import_plan: bool,
+    /// 仅在受限导入门下不复制已编译应用的 .py 正文；保留虚拟位置，不保证源码反射
+    #[arg(long, global = true)]
+    pub(super) omit_compiled_sources: bool,
     /// 诊断：保SLP守卫/物化，以标量运算作为packed SIMD的公平控制组
     #[arg(
         long,
@@ -197,6 +200,10 @@ impl Cli {
         }
         let command = self.resolve_command()?;
         let argv: Vec<_> = argv.into_iter().collect();
+        anyhow::ensure!(
+            !self.omit_compiled_sources || self.require_cil_import_plan,
+            "--omit-compiled-sources 需要 --require-cil-import-plan"
+        );
         if self.require_cil_import_plan {
             anyhow::ensure!(
                 self.experimental_stock_module_namespaces

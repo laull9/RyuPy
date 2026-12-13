@@ -178,7 +178,7 @@ fn delegation_stages_local_package_and_entry_safely() {
 
     let python_dir = root.join("dist/python");
     std::fs::create_dir_all(&python_dir).unwrap();
-    let (search_path, entry_rel) = stage(&plan, &python_dir).unwrap();
+    let (search_path, entry_rel) = stage(&plan, &python_dir, false).unwrap();
     assert_eq!(search_path.as_deref(), Some("python/ryupy_delegated"));
     assert_eq!(entry_rel.as_deref(), Some("python/ryupy_entry/probe.py"));
     assert!(
@@ -225,7 +225,7 @@ fn delegation_rejects_symlink_escape() {
     let python_dir = root.join("out/python");
     std::fs::create_dir_all(&python_dir).unwrap();
     assert!(
-        stage(&plan, &python_dir)
+        stage(&plan, &python_dir, false)
             .unwrap_err()
             .to_string()
             .contains("越过授权源根")
