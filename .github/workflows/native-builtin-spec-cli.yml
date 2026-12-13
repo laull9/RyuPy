@@ -1,0 +1,129 @@
+# 仅验证在旧产品归档临时投影的内建 spec。两份收据必须一起解读，未更改默认产品。
+name: Native builtins spec JIT (isolated overlay)
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-builtin-spec-cli.yml
+      - tests/validation/native/builtin_spec_cli/**
+permissions:
+  contents: read
+jobs:
+  builtin-spec:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: gate
+          persist-credentials: false
+      # 仅复查 7ce14a7c 原生 JIT。新门不是当前产品，绝不从新版本提取产品或原验收输入。
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: baseline
+          ref: 7ce14a7c13c0c893f604ba56d03992ade7924b58
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/module-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Compare temporary spec overlay with unmodified eight-case JIT gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd gate
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          test "$(rustc -V | cut -d' ' -f2)" = 1.99.1
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(cd "$RUNNER_TEMP" && dotnet --version)" = 10.0.404
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$RUNNER_TEMP/$v"
+            test "$("$RUNNER_TEMP/$v/bin/python" -V)" = "Python $v"
+          done
+          archive="$RUNNER_TEMP/six-1.16.0.tar.gz"
+          curl --fail --silent --show-error --retry 3 --proto '=https' \
+            'https://files.pythonhosted.org/packages/71/39/171f1c67cd00715f190ba0b100d606d440a28c93c7714febeca8b79af85e/six-1.16.0.tar.gz' -o "$archive"
+          echo "1e61c37477a1626458e36f7b1d82aa5c9b094fa4802892072e49de9c60c4c926  $archive" | sha256sum --check
+          unset RYUPY_RUNTIME_DIR
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/globals-target"
+          test "$(git -C ../baseline rev-parse HEAD)" = 7ce14a7c13c0c893f604ba56d03992ade7924b58
+          test "$(cd ../baseline && dotnet --version)" = 10.0.404
+          stage="$RUNNER_TEMP/spec-candidate"
+          git -C ../baseline worktree add --quiet --detach "$stage" HEAD
+          python="$RUNNER_TEMP/3.12.13/bin/python"
+          "$python" -IBS tests/validation/native/builtin_spec_cli/prepare.py "$stage" "$RUNNER_TEMP"
+          # 不替换现有二进制；从新投影和实际 driver 构建并保留内嵌 Runtime 一致性硬门。
+          (
+            cd "$stage"
+            export NativeBuiltinSpec=true
+            dotnet msbuild runtime/RyuPy.Runtime/RyuPy.Runtime.csproj -getProperty:DefineConstants -p:Configuration=Release |
+              tr ';' '\n' | grep -x NATIVE_BUILTIN_SPEC
+            cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$RUNNER_TEMP/global-cargo.jsonl"
+            git diff --exit-code --quiet
+            test "$(git write-tree)" = 461209b557029c900ff5b10eff7504a7b284bea3
+          )
+          # 原 run.py 的 product_head/tree 仅描述冻结底座。候选身份由此独立收据给出。
+          "$python" -IBS - "$RUNNER_TEMP" <<'PY'
+          from pathlib import Path
+          import hashlib, json, os, sys
+          root = Path(sys.argv[1])
+          lines = [json.loads(line) for line in (root / "global-cargo.jsonl").read_bytes().splitlines()]
+          out, = [Path(line["out_dir"]) for line in lines if line["reason"] == "build-script-executed"
+                  and "ryupy-driver" in line["package_id"]]
+          dll = (out / "dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll").read_bytes()
+          assert b"PyBuiltinMetadata" in dll
+          data = dict(gate=os.environ["GITHUB_SHA"], mode="private-jit-overlay", NativeBuiltinSpec=True,
+                      base="7ce14a7c13c0c893f604ba56d03992ade7924b58",
+                      actual_candidate_tree="461209b557029c900ff5b10eff7504a7b284bea3",
+                      runtime=hashlib.sha256(dll).hexdigest(), default_product=False, promotion=False)
+          (root / "overlay.json").write_text(json.dumps(data, indent=2))
+          PY
+          "$RUNNER_TEMP/3.12.13/bin/python" -IBS tests/validation/native/module_globals_cli/run.py \
+            --baseline "$GITHUB_WORKSPACE/baseline" --cp39 "$RUNNER_TEMP/3.9.25/bin/python" --archive "$archive" \
+            --cargo-log "$RUNNER_TEMP/global-cargo.jsonl" --work "$RUNNER_TEMP/isolated" --report "$RUNNER_TEMP/module-globals.json"
+          # 不仅当次双 CP 一致，还必须与 49176761748 已核的输入和双 CP 行为一致。
+          "$python" -IBS - "$RUNNER_TEMP" <<'PY'
+          from pathlib import Path
+          import hashlib, json, sys
+          root = Path(sys.argv[1])
+          r = json.loads((root / "module-globals.json").read_bytes())
+          p = json.loads((root / "overlay.json").read_bytes())
+          assert r["head"] == p["gate"] and r["product_head"] == p["base"]
+          assert r["runtime"] == p["runtime"] and r["state"] == "jit-complete-isolated-inputs"
+          oracle = {k: {f: row[f] for f in ("entry", "source", "expected", "cp", "oracle_stdout")}
+                    for k, row in r["cases"].items()}
+          assert hashlib.sha256(json.dumps(oracle, sort_keys=True).encode()).hexdigest() == (
+              "70920bbbedbb4c6336e3fbc1f1a7a28e306435245970fa07e4504f5c590f9515")
+          assert r["cases"]["fallback"]["actual_stdout"] == "True builtins False\n"
+          PY
+          git diff --exit-code
+          git -C "$GITHUB_WORKSPACE/baseline" diff --exit-code
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: module-spec-overlay-jit-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/module-globals.json
+            ${{ runner.temp }}/overlay.json
+          if-no-files-found: error
