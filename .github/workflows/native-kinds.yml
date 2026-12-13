@@ -1,0 +1,66 @@
+# 仅在独立的临时归档内编译，不变更产品，不代表实际 Web 应用原生通过。
+name: Trusted function kinds (isolated JIT)
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-kinds.yml
+      - .github/validation/native_kinds/**
+permissions:
+  contents: read
+jobs:
+  contract:
+    if: >-
+      github.repository == 'laull9/RyuPy' &&
+      github.ref == 'refs/heads/wip/real-project-aot-20261212' &&
+      (github.event_name == 'workflow_dispatch' ||
+       startsWith(github.event.head_commit.message, '[probe:native-kinds] '))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/coro-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 双版本行为、元数据、编译器双臂、真实 PE 与 JIT 搬迁
+        run: |
+          set -euo pipefail
+          e="$RUNNER_TEMP/evidence"
+          mkdir "$e"
+          echo prepare > "$e/stage"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          { git rev-parse HEAD 'HEAD^{tree}'; rustc -Vv; cargo -V; dotnet --version; } | tee "$e/tools"
+          grep -Fx "release: 1.99.1" "$e/tools"
+          for ver in 3.12.13 3.9.25; do
+            uv venv --managed-python --python "$ver" "$RUNNER_TEMP/$ver"
+          done
+          bash .github/validation/native_kinds/gate.sh \
+            "$RUNNER_TEMP/3.12.13/bin/python" "$RUNNER_TEMP/3.9.25/bin/python"
+          git diff --exit-code
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-kinds-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+          retention-days: 10

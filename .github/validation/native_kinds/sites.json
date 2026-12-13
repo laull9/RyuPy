@@ -1,0 +1,179 @@
+{
+  "sources": {
+    "crates/ryupy-cli/Cargo.toml": "89517b5132b7849ebf0c56c82b6ede0c807eb7b5",
+    "crates/ryupy-driver/Cargo.toml": "504ac2a5ca3db4269bd298c2574cf0bbcb2c8276",
+    "crates/ryupy-driver/runtime_bundle_build.rs": "8c71e432a182e2f8fa148f8951110b805866cb1d",
+    "crates/ryupy-driver/src/lib.rs": "70b69918e6963064d1f33866afe52491be3db865",
+    "crates/ryupy-mir/Cargo.toml": "228e1fcb4639711fd317a79c549f5aee8008a3f2",
+    "crates/ryupy-mir/src/build.rs": "80cc270700b763189a3d5f7da27be1e8da770aee",
+    "crates/ryupy-mir/src/generator_state.rs": "d74a9698a4d4b6624adfd10ab05e3319423171ba",
+    "crates/ryupy-mir/src/function_definition.rs": "17b2e2c7703a0d80fe8b1afe46a9a26a42041e67",
+    "runtime/RyuPy.Runtime/RyuPy.Runtime.csproj": "8c67df2531d7d64e5b67bc595889e35834059463",
+    "runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj": "b9d520613cd5304924caf1aa14cb50f41950e350",
+    "runtime/RyuPy.Runtime/PyInspectFunctionKind.cs": "ff04dc3968156f1117f86bac10d91a242081b1df",
+    "runtime/RyuPy.Runtime/PyInspectModule.cs": "19a71aec254bcdf05f43fb54f5e41777c4b55cd9",
+    ".github/validation/instance_coroutine/keeper.py": "ef48ad4afb42840922eac539cf7c782419c99e51",
+    ".github/validation/instance_coroutine/subject.py": "725eadcf5c21e8667ad4de3f3bac6e638f836815",
+    "Cargo.lock": "04e25e11437942680d3ca8e138245d0c5a3ee3f7",
+    "crates/ryupy-codegen-cil/src/callables.rs": "a1bbbfcee996042f1cc3ef670116a67c59bf3e87",
+    "crates/ryupy-codegen-cil/src/make_function.rs": "1b4fe59f4df994ee9d556cc6e16c17edf3d055b7",
+    "crates/ryupy-driver/tests/inspect_kind_structure.rs": "3a4009ad83b82a38ee4610a5be5bc1f3315fc3f6",
+    "crates/ryupy-mir/src/fixed_runtime_abi.rs": "21da91471d54bb0e9df286deee95164be6fff648",
+    "runtime/RyuPy.Runtime/PyForwardCode.cs": "471dc211839c6432bd839981be17185d7a11c818",
+    "runtime/RyuPy.Runtime/PyFunctionMetadata.cs": "5dd07b8f6ae87be4ff77fb3d896876c5894ccff7",
+    "runtime/RyuPy.Runtime/PyInspectCallable.cs": "07f16ef2c469fbdc93b56e944a01b937c66422fa",
+    "tests/aot/coroutine_super/pause.py": "44ae99b15a8b46dfe5852d8716abf580c1a087b9",
+    "crates/ryupy-codegen-cil/src/owned_function_refs.rs": "407c4b94f6f9cf97493af63be32f86a6158eb799",
+    "crates/ryupy-driver/src/module_factory.rs": "c88f55f348525e7f08a0605c202b6ef987825b44",
+    "crates/ryupy-driver/src/native_module_requirements.rs": "d3451647d3870df52fe6cf34d8ef2a7a0e940d56",
+    "crates/ryupy-hir/src/function_definition.rs": "1202ee0636ce3d1d3204693cecfd3b9fe7e1defa",
+    "crates/ryupy-hir/src/lower.rs": "2102db933be8a322ded31c7b138a6d7130cd1c71",
+    "crates/ryupy-hir/src/lower_fn.rs": "b427e8e074d018054a0f2b4688894507c8812a36"
+  },
+  "replace": [
+    [
+      "runtime/RyuPy.Runtime/RyuPy.Runtime.csproj",
+      "    <DefineConstants Condition=\"'$(NativeTypeFactory)' == 'true'\">$(DefineConstants);NATIVE_TYPE_FACTORY</DefineConstants>",
+      "    <DefineConstants Condition=\"'$(NativeTypeFactory)' == 'true'\">$(DefineConstants);NATIVE_TYPE_FACTORY</DefineConstants>\n    <DefineConstants Condition=\"'$(NativeInspectKinds)' == 'true'\">$(DefineConstants);NATIVE_INSPECT_KINDS</DefineConstants>"
+    ],
+    [
+      "runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj",
+      "    <DefineConstants Condition=\"'$(NativeTypeFactory)' == 'true'\">$(DefineConstants);NATIVE_TYPE_FACTORY</DefineConstants>",
+      "    <DefineConstants Condition=\"'$(NativeTypeFactory)' == 'true'\">$(DefineConstants);NATIVE_TYPE_FACTORY</DefineConstants>\n    <DefineConstants Condition=\"'$(NativeInspectKinds)' == 'true'\">$(DefineConstants);NATIVE_INSPECT_KINDS</DefineConstants>"
+    ],
+    [
+      "runtime/RyuPy.Runtime/PyInspectFunctionKind.cs",
+      "    private sealed record Info(long Kind);",
+      "#if NATIVE_INSPECT_KINDS\n    // 原桥接域仍是 0…4。16…20 仅由无 provider 的编译器在实际 MakeFunction 后签发。\n    private sealed record Info(long Kind, PySignature? Shape = null, PyCall? Entry = null);\n    internal static long NativeKind(PyFunction function)\n    {\n        if (PyProvider.Current is not null || PyInspectForeign.Current is not null || !Kinds.TryGetValue(function, out Info? info)\n            || info.Kind is < 16 or > 20 || !ReferenceEquals(info.Shape, function.Signature)\n            || !ReferenceEquals(info.Entry, function.Body))\n            throw new PyNotImplementedError(\"native inspect requires an unchanged compiled definition\");\n        return info.Kind - 16;\n    }\n#else\n    private sealed record Info(long Kind);\n#endif"
+    ],
+    [
+      "runtime/RyuPy.Runtime/PyInspectFunctionKind.cs",
+      "        if (kind < 0 || kind > 4) throw new PyValueError(\"invalid trusted function introspection kind\");",
+      "#if NATIVE_INSPECT_KINDS\n        if (kind is >= 16 and <= 20)\n        {\n            if (PyProvider.Current is not null || PyInspectForeign.Current is not null || PyFunctionDefinition.Source(actual.Signature) is null\n                || actual.DefinitionFirstLine < 1)\n                throw new PyNotImplementedError(\"native inspect needs a compiled code source\");\n            if (!Kinds.TryAdd(actual, new(kind, actual.Signature, actual.Body)))\n                throw new PyRuntimeError(\"canonical function introspection kind is already registered\");\n            return;\n        }\n#endif\n        if (kind < 0 || kind > 4) throw new PyValueError(\"invalid trusted function introspection kind\");"
+    ],
+    [
+      "runtime/RyuPy.Runtime/PyInspectModule.cs",
+      "        key => Attributes.Value.TryGetValue(key, out object? value) ? value",
+      "        key => Attributes.Value.TryGetValue(key, out object? value)\n#if NATIVE_INSPECT_KINDS\n            || PyInspectPredicates.TryGet(key, out value)\n#endif\n            ? value"
+    ],
+    [
+      "runtime/RyuPy.Runtime/PyInspectModule.cs",
+      "    public static object Export(string name) => Attributes.Value.TryGetValue(name, out object? value) && value is not null",
+      "    public static object Export(string name) => (Attributes.Value.TryGetValue(name, out object? value)\n#if NATIVE_INSPECT_KINDS\n        || PyInspectPredicates.TryGet(name, out value)\n#endif\n        ) && value is not null"
+    ],
+    [
+      "runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj",
+      "    <DefineConstants Condition=\"'$(NativeIntSubclass)' == 'true'\">$(DefineConstants);NATIVE_INT_SUBCLASS</DefineConstants>",
+      "    <DefineConstants Condition=\"'$(NativeIntSubclass)' == 'true'\">$(DefineConstants);NATIVE_INT_SUBCLASS</DefineConstants>\n    <DefineConstants Condition=\"'$(NativeFrozenForward)' == 'true'\">$(DefineConstants);NATIVE_FROZEN_FORWARD</DefineConstants>"
+    ],
+    [
+      "crates/ryupy-cli/Cargo.toml",
+      "native-type-factory = [\"ryupy-driver/native-type-factory\"]",
+      "native-type-factory = [\"ryupy-driver/native-type-factory\"]\nnative-inspect-kinds = [\"ryupy-driver/native-inspect-kinds\"]"
+    ],
+    [
+      "crates/ryupy-driver/Cargo.toml",
+      "native-type-factory = [\"ryupy-mir/native-type-factory\", \"ryupy-codegen-cil/native-type-factory\"]",
+      "native-type-factory = [\"ryupy-mir/native-type-factory\", \"ryupy-codegen-cil/native-type-factory\"]\nnative-inspect-kinds = [\"ryupy-mir/native-inspect-kinds\"]"
+    ],
+    [
+      "crates/ryupy-mir/Cargo.toml",
+      "native-type-factory = [\"ryupy-hir/native-type-factory\"]",
+      "native-type-factory = [\"ryupy-hir/native-type-factory\"]\nnative-inspect-kinds = []"
+    ],
+    [
+      "crates/ryupy-driver/runtime_bundle_build.rs",
+      "        .arg(if cfg!(feature = \"native-type-factory\") {",
+      "        .arg(if cfg!(feature = \"native-inspect-kinds\") {\n            \"-p:NativeInspectKinds=true\"\n        } else {\n            \"-p:NativeInspectKinds=false\"\n        })\n        .arg(if cfg!(feature = \"native-type-factory\") {"
+    ],
+    [
+      "crates/ryupy-driver/src/lib.rs",
+      "    let (mut mir, exports, diags) = if generic_defaults {\n        ryupy_mir::build::build_program_with_generic(&hir, &types)\n    } else {\n        ryupy_mir::build_program(&hir, &types)\n    };\n",
+      "    let build = || {\n        // 只为无外部执行域的普通源码签发；不启用 provider 的 introspection_profile。\n        #[cfg(feature = \"native-inspect-kinds\")]\n        if sess.cpython_provider.is_none()\n            && sess.cpython_provider_state.plan.is_none()\n            && !sess.cpython_entry\n            && !sess.trace_product_v1\n            && !sess.fixed_binding_build\n            && !sess.experimental_stock_thin_functions\n            && !sess.experimental_stock_module_namespaces\n            && sess.cpython_modules.is_empty()\n            && sess.cpython_dynamic_modules.is_empty()\n            && !plan.capabilities.provider_namespace\n        {\n            #[cfg(feature = \"native-text-abi\")]\n            let foreign = sess.experimental_native_text_abi;\n            #[cfg(not(feature = \"native-text-abi\"))]\n            let foreign = false;\n            if !foreign {\n                return ryupy_mir::build::build_program_with_native_kinds(\n                    &hir,\n                    &types,\n                    generic_defaults,\n                );\n            }\n        }\n        if generic_defaults {\n            ryupy_mir::build::build_program_with_generic(&hir, &types)\n        } else {\n            ryupy_mir::build_program(&hir, &types)\n        }\n    };\n    let (mut mir, exports, diags) = build();\n"
+    ],
+    [
+      "crates/ryupy-mir/src/build.rs",
+      "pub(crate) fn build_program_with_origins(",
+      "/// 原生谓词的显式冷数据。沿用直接 HIR 分类，不改变 HIR 语法或跨域能力。\n#[cfg(feature = \"native-inspect-kinds\")]\npub fn build_program_with_native_kinds(\n    hir: &Module,\n    types: &ModuleTypes,\n    generic: bool,\n) -> (Program, Vec<crate::mir::ModuleExport>, Vec<Diagnostic>) {\n    let native = !hir.info.foreign_class_construction\n        && !hir.info.stock_thin_functions\n        && !hir.info.introspection_profile\n        && !hir.info.instance_capabilities.provider_namespace;\n    crate::generator_state::build_program_with_kinds(hir, types, generic, native)\n}\n\npub(crate) fn build_program_with_origins("
+    ],
+    [
+      "crates/ryupy-mir/src/build.rs",
+      "    build_program_cores(hir, types, origins, deferred, trace_product, false)",
+      "    build_program_cores(hir, types, origins, deferred, trace_product, false, false)"
+    ],
+    [
+      "crates/ryupy-mir/src/build.rs",
+      "    trace_product: bool,\n    generic: bool,",
+      "    trace_product: bool,\n    generic: bool,\n    native_kinds: bool,"
+    ],
+    [
+      "crates/ryupy-mir/src/build.rs",
+      "                    introspection_kind: hir.info.introspection_profile.then_some(",
+      "                    introspection_kind: crate::function_definition::for_domain(\n                        hir.info.introspection_profile,\n                        native_kinds,"
+    ],
+    [
+      "crates/ryupy-mir/src/generator_state.rs",
+      "pub(crate) fn build_program_with_generic(\n    hir: &ryupy_hir::Module,\n    types: &ryupy_ty::ModuleTypes,\n    generic: bool,\n) -> (\n    Program,\n    Vec<crate::ModuleExport>,\n    Vec<ryupy_base::Diagnostic>,\n) {\n",
+      "pub(crate) fn build_program_with_generic(\n    hir: &ryupy_hir::Module,\n    types: &ryupy_ty::ModuleTypes,\n    generic: bool,\n) -> (\n    Program,\n    Vec<crate::ModuleExport>,\n    Vec<ryupy_base::Diagnostic>,\n) {\n    build_program_with_kinds(hir, types, generic, false)\n}\n\npub(crate) fn build_program_with_kinds(\n    hir: &ryupy_hir::Module,\n    types: &ryupy_ty::ModuleTypes,\n    generic: bool,\n    native_kinds: bool,\n) -> (\n    Program,\n    Vec<crate::ModuleExport>,\n    Vec<ryupy_base::Diagnostic>,\n) {\n"
+    ],
+    [
+      "crates/ryupy-mir/src/generator_state.rs",
+      "    let (mut program, exports, diagnostics) =\n        crate::build::build_program_cores(hir, types, None, Some(&mut deferred), false, generic);",
+      "    let (mut program, exports, diagnostics) = crate::build::build_program_cores(\n        hir,\n        types,\n        None,\n        Some(&mut deferred),\n        false,\n        generic,\n        native_kinds,\n    );"
+    ],
+    [
+      "crates/ryupy-mir/src/function_definition.rs",
+      "    OrdinaryNonModule = 4,\n}",
+      "    OrdinaryNonModule = 4,\n    #[cfg(feature = \"native-inspect-kinds\")]\n    NativeOrdinaryModule = 16,\n    #[cfg(feature = \"native-inspect-kinds\")]\n    NativeGenerator = 17,\n    #[cfg(feature = \"native-inspect-kinds\")]\n    NativeCoroutine = 18,\n    #[cfg(feature = \"native-inspect-kinds\")]\n    NativeAsyncGenerator = 19,\n    #[cfg(feature = \"native-inspect-kinds\")]\n    NativeOrdinaryNonModule = 20,\n}\n\n// 0..4 继续只属旧 bridge；通用 RuntimeFn 严禁 16..20，只有实际 MakeFunction 发布。\npub(crate) fn for_domain(\n    provider: bool,\n    _native: bool,\n    kind: PythonFunctionKind,\n) -> Option<PythonFunctionKind> {\n    if provider {\n        return Some(kind);\n    }\n    #[cfg(feature = \"native-inspect-kinds\")]\n    if _native {\n        use PythonFunctionKind::*;\n        return Some(match kind {\n            OrdinaryModule => NativeOrdinaryModule,\n            Generator => NativeGenerator,\n            Coroutine => NativeCoroutine,\n            AsyncGenerator => NativeAsyncGenerator,\n            OrdinaryNonModule => NativeOrdinaryNonModule,\n            _ => unreachable!(\"untranslated HIR kind required\"),\n        });\n    }\n    None\n}"
+    ],
+    [
+      "crates/ryupy-mir/src/fixed_runtime_abi.rs",
+      "        for kind in [-1, 5, i64::MAX] {",
+      "        for kind in [-1, 5, 16, 17, 18, 19, 20, i64::MAX] {"
+    ],
+    [
+      "crates/ryupy-driver/tests/inspect_kind_structure.rs",
+      "fn compile(profile: bool) -> Program {",
+      "fn compile(profile: bool, _native: bool) -> Program {"
+    ],
+    [
+      "crates/ryupy-driver/tests/inspect_kind_structure.rs",
+      "    let (mut program, _, diagnostics) = ryupy_mir::build::build_program_with_generic(&hir, &types);",
+      "    #[cfg(feature = \"native-inspect-kinds\")]\n    let (mut program, _, diagnostics) = if _native {\n        ryupy_mir::build::build_program_with_native_kinds(&hir, &types, true)\n    } else {\n        ryupy_mir::build::build_program_with_generic(&hir, &types)\n    };\n    #[cfg(not(feature = \"native-inspect-kinds\"))]\n    let (mut program, _, diagnostics) = ryupy_mir::build::build_program_with_generic(&hir, &types);"
+    ],
+    [
+      "crates/ryupy-driver/tests/inspect_kind_structure.rs",
+      "        let program = compile(profile);",
+      "        let program = compile(profile, false);"
+    ],
+    [
+      "crates/ryupy-driver/tests/inspect_kind_structure.rs",
+      "            assert!(function.signature_global.is_none());\n        }\n    }\n}\n",
+      "            assert!(function.signature_global.is_none());\n        }\n    }\n}\n\n#[cfg(feature = \"native-inspect-kinds\")]\n#[test]\nfn native_tags_require_explicit_request_and_never_replace_bridge_tags() {\n    for profile in [false, true] {\n        let program = compile(profile, true);\n        let mut seen = Vec::new();\n        for (_, function) in program.functions.iter() {\n            if function.signature_global.is_none() {\n                continue;\n            }\n            let tag = function.definition.as_ref().unwrap().introspection_kind.unwrap() as i64;\n            seen.push(tag);\n        }\n        seen.sort_unstable();\n        let base = if profile { 0 } else { 16 };\n        let mut expected = vec![base, base + 1];\n        if cfg!(feature = \"native-coroutines\") {\n            expected.push(base + 2);\n        }\n        assert_eq!(seen, expected);\n    }\n}\n"
+    ]
+  ],
+  "new": {
+    "runtime/RyuPy.Runtime/PyInspectPredicates.cs": "PyInspectPredicates",
+    "runtime/RyuPy.Runtime.Tests/PyNativeInspectKindsTests.cs": "PyNativeInspectKindsTests",
+    "crates/ryupy-codegen-cil/tests/inspect_actual_pe.rs": "inspect_actual_pe"
+  },
+  "outputs": {
+    "crates/ryupy-cli/Cargo.toml": "87d6b40070492aa7efa38beb49d6ad4da9a11b81e530e58500fa26c08dc35925",
+    "crates/ryupy-codegen-cil/tests/inspect_actual_pe.rs": "8b16d6f22a5a5911d278776212a1a2851f9f190d011e8e9539c6324adac4bd9d",
+    "crates/ryupy-driver/Cargo.toml": "6d8f753a8940aa707f61f941e7f6ee0fa0943dbf178f16c3fbf1fee5a32f6b39",
+    "crates/ryupy-driver/runtime_bundle_build.rs": "38eed59bc8cf7efc9141c108a9d671a637ce5b69729852e4df79c2bbcb30718c",
+    "crates/ryupy-driver/src/lib.rs": "458944ee2f79eee21f7a58d2ca3dc86e4ab02a5d06f50a3bd82f9e104207f2cf",
+    "crates/ryupy-driver/tests/inspect_kind_structure.rs": "ca5f39d2624c81bb5ad7b7bfa5c706fbd55c34b388159248269ff69f0bdcadbc",
+    "crates/ryupy-mir/Cargo.toml": "191a62f30a3c439020b6224e5e10eb454dc484539479eb419f0359b7d5986cf2",
+    "crates/ryupy-mir/src/build.rs": "0145498e4aa00d681b17c1062eff2144a6820f5d536f2bafb9b77758d3a3d352",
+    "crates/ryupy-mir/src/fixed_runtime_abi.rs": "cbe4c9bd441836be7d1b1972bc29ebcf8edae7674561d41ebd9e4fc7447ed1fa",
+    "crates/ryupy-mir/src/function_definition.rs": "4a989b14dc89d5d797c1dbc17bdbe94fe1732c0ab2f44dbb25706dac9ce66f7b",
+    "crates/ryupy-mir/src/generator_state.rs": "ce495c03a142ed799ef904cdff9cfea5f5c3b2f54d7e596bc8a9e09b85070775",
+    "runtime/RyuPy.Runtime.Tests/PyNativeInspectKindsTests.cs": "b56706df43c023ef086e0f0cadba320f275960872a84b9bea2f7add10399a572",
+    "runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj": "cca73d336c059af260c360e15837a480c4201b60998040650d0dd7851e80ad8e",
+    "runtime/RyuPy.Runtime/PyInspectFunctionKind.cs": "f3aaf046f39493d3ed694aec0a883849f941d7bba8c1b7e730f0e81edfa95677",
+    "runtime/RyuPy.Runtime/PyInspectModule.cs": "e818f8257a64f622771f5a86d87e2d0c6788c4e1955e44f2c39c6211ff5c13d6",
+    "runtime/RyuPy.Runtime/PyInspectPredicates.cs": "5b1abb345e8a6f7b00dec95cb76ec51dcc4f949773e96123996a9f7d3410d604",
+    "runtime/RyuPy.Runtime/RyuPy.Runtime.csproj": "e00abf2b309efa9281753e16034c02448f37986176903b428849214bd28d206c"
+  }
+}
