@@ -100,16 +100,17 @@ impl Check {
     fn ordinary_local(&self, target: &str) -> bool {
         self.ordinary_locals
             && !self.generator
-            && matches!(self.scope, crate::module_deletions::DeleteScope::Function(_))
+            && matches!(
+                self.scope,
+                crate::module_deletions::DeleteScope::Function(_)
+            )
             && !self.scope.owns_module_name(target)
             && !self.nonlocals.iter().any(|n| n.as_str() == target)
     }
 
     // 仅普通具名处理器单目标；捕获槽仍须经过实际词法解析的 allow_cell_delete 检查。
     fn handler_delete(&self, targets: &[ast::Expr]) -> bool {
-        let (Handler::Named(alias), [ast::Expr::Name(target)]) =
-            (&self.handler, targets)
-        else {
+        let (Handler::Named(alias), [ast::Expr::Name(target)]) = (&self.handler, targets) else {
             return false;
         };
         alias.as_str() != target.id.as_str() && self.ordinary_local(target.id.as_str())

@@ -169,9 +169,15 @@ fn handler_slot_checks_the_exact_local_before_each_delete_and_read() {
         ("del tb", 1, 0),
         ("tb = None\n        del tb\n        return tb", 1, 1),
         ("tb = None\n        del tb\n        del tb", 2, 0),
-        ("tb = None\n        del tb\n        tb = te\n        return tb", 1, 1),
+        (
+            "tb = None\n        del tb\n        tb = te\n        return tb",
+            1,
+            1,
+        ),
     ] {
-        let source = format!("def f(action):\n    try: action()\n    except TypeError as te:\n        {body}\n");
+        let source = format!(
+            "def f(action):\n    try: action()\n    except TypeError as te:\n        {body}\n"
+        );
         let mut db = ryupy_base::SourceDb::default();
         let (parsed, errors) = ryupy_syntax::parse(db.add("handler.py", source.as_str()), &source);
         assert!(errors.is_empty(), "{errors:?}");
@@ -197,13 +203,20 @@ fn handler_slot_checks_the_exact_local_before_each_delete_and_read() {
             for (_, block) in f.body.blocks.iter() {
                 for (i, stmt) in block.stmts.iter().enumerate() {
                     let Statement::Assign {
-                        value: Rvalue::Call {
-                            callee: Callee::Runtime(RuntimeFn::LoadChecked), args,
-                        },
+                        value:
+                            Rvalue::Call {
+                                callee: Callee::Runtime(RuntimeFn::LoadChecked),
+                                args,
+                            },
                         ..
-                    } = stmt else { continue };
+                    } = stmt
+                    else {
+                        continue;
+                    };
                     let [Operand::Local(slot), Operand::Const(Constant::Str(name))] = &args[..]
-                    else { continue };
+                    else {
+                        continue;
+                    };
                     if name != "tb" {
                         continue;
                     }
@@ -220,6 +233,11 @@ fn handler_slot_checks_the_exact_local_before_each_delete_and_read() {
                 }
             }
         }
-        assert_eq!((checks, clears), (deletes + reads, deletes), "{}", pretty::dump(&program));
+        assert_eq!(
+            (checks, clears),
+            (deletes + reads, deletes),
+            "{}",
+            pretty::dump(&program)
+        );
     }
 }
