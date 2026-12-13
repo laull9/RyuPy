@@ -41,6 +41,110 @@ public class PyOptparseParseTests : IDisposable
         var sys = PyModules.Import("sys"); sys.SetAttr("stderr", new PyStandardStream("test", null, new StringWriter())); return sys;
     }
     [Fact]
+    public void AppendConsumesOneTokenAndConstantFlagsShareOneDestination()
+    {
+        var p = Parser();
+        object item = Call(p, "add_option", ["-x", "--extension"], ["action"], ["append"])!;
+        object quiet = Call(p, "add_option", ["-q", "--quiet"], ["action", "dest", "const", "default"],
+            ["store_const", "level", 60L, 50L])!;
+        Call(p, "add_option", ["-v"], ["action", "dest", "const"], ["store_const", "level", 30L]);
+        Call(p, "add_option", ["--noisy"], ["action", "dest", "const"], ["store_const", "level", 10L]);
+        Assert.Equal(true, Call(item, "takes_value")); Assert.Equal(false, Call(quiet, "takes_value"));
+        Assert.Equal(1L, Get(item, "nargs")); Assert.Same(PyNone.Instance, Get(quiet, "nargs"));
+        Assert.Equal(50L, Get(Item(Parse(p), 0)!, "level"));
+        var parsed = Parse(p, "-qvxone", "--ext=two", "A", "-x", "-v", "--noisy", "-x", "", "--", "-q");
+        object values = Item(parsed, 0)!;
+        Assert.Equal("['one', 'two', '-v', '']", PyRepr.Repr(Get(values, "extension")));
+        Assert.Equal(10L, Get(values, "level")); Assert.Equal("['A', '-q']", PyRepr.Repr(Item(parsed, 1)));
+        Assert.Same(PyNone.Instance, Get(Item(Parse(p), 0)!, "extension"));
+    }
+
+    [Fact]
+    public void AppendPreservesAliasesAndOnlyReplacesMissingOrNone()
+    {
+        var p = Parser(); var seed = new PyList(); var marker = new PyList();
+        Call(p, "add_option", ["-i", "--item"], ["action", "type", "default"], ["append", "int", seed]);
+        Call(p, "add_option", ["-a"], ["action", "dest", "const"], ["store_const", "item", marker]);
+        Call(p, "add_option", ["-n"], ["action", "dest"], ["store_const", "item"]);
+        Assert.Same(seed, Get(Item(Parse(p, "-i0x10"), 0)!, "item"));
+        Assert.Same(seed, Get(Item(Parse(p, "--item", "-2"), 0)!, "item"));
+        Assert.Equal("[16, -2]", PyRepr.Repr(seed));
+        Assert.Same(marker, Get(Item(Parse(p, "-ai3"), 0)!, "item"));
+        Assert.Equal("[3]", PyRepr.Repr(marker));
+        Assert.Equal("[4]", PyRepr.Repr(Get(Item(Parse(p, "-ni4"), 0)!, "item")));
+        var supplied = New("Values");
+        Assert.Same(supplied, Item(Call(p, "parse_args", [new PyList(["-i5"]), supplied])!, 0));
+        Assert.Equal("[5]", PyRepr.Repr(Get(supplied, "item")));
+        foreach (object bad in new object[] { false, 0L, "", new PyTuple([]) })
+        {
+            PyObject.SetAttr(supplied, "item", bad);
+            Assert.Throws<PyAttributeError>(() => Call(p, "parse_args", [new PyList(["-i6", "tail"]), supplied]));
+            Assert.Same(bad, Get(supplied, "item")); Assert.Equal("['tail']", PyRepr.Repr(Get(p, "rargs")));
+        }
+    }
+
+    [Fact]
+    public void AppendDispatchesToShadowedEnsureAndArbitraryAppend()
+    {
+        var p = Parser(); Add(p, "-x", "append", "int");
+        var supplied = New("Values"); var sink = New("Values"); var fallbacks = new List<object?>();
+        var received = new List<object?>();
+        PyObject.SetAttr(supplied, "ensure_value", PyNativeFunctions.Create("custom", ["dest", "fallback"],
+            [null, null], 2, a => { Assert.Equal("x", a[0]); fallbacks.Add(a[1]); return sink; }));
+        PyObject.SetAttr(sink, "append", PyNativeFunctions.Create("append", ["n"], [null], 1,
+            a => { received.Add(a[0]); return null; }));
+        Call(p, "parse_args", [new PyList(["-x1", "-x2"]), supplied]);
+        Assert.Equal(new object?[] { 1L, 2L }, received);
+        Assert.NotSame(fallbacks[0], fallbacks[1]); Assert.Throws<PyAttributeError>(() => Get(supplied, "x"));
+        var raised = new PyValueError("rejected");
+        PyObject.SetAttr(sink, "append", PyNativeFunctions.Create("append", ["n"], [null], 1, _ => throw raised));
+        Assert.Same(raised, Assert.Throws<PyValueError>(() =>
+            Call(p, "parse_args", [new PyList(["-x3", "tail"]), supplied])));
+        Assert.Equal("['tail']", PyRepr.Repr(Get(p, "rargs")));
+        PyObject.SetAttr(supplied, "ensure_value", PyNone.Instance);
+        Assert.Throws<PyTypeError>(() => Call(p, "parse_args", [new PyList(["-x4"]), supplied]));
+    }
+
+    [Fact]
+    public void ValuesEnsureHasAnExplicitProtocolBoundary()
+    {
+        var v = New("Values"); var fallback = new PyList();
+        Assert.Same(fallback, Call(v, "ensure_value", ["_ordinary", fallback]));
+        Assert.Same(fallback, Call(v, "ensure_value", ["_ordinary", new PyList()]));
+        PyObject.SetAttr(v, "other", false);
+        Assert.Equal(false, Call(v, "ensure_value", ["other", fallback]));
+        Assert.Throws<PyNotImplementedError>(() => Call(v, "ensure_value", ["__dict__", fallback]));
+        Assert.Throws<PyNotImplementedError>(() => Call(v, "ensure_value", ["read_file", fallback]));
+        var invalid = Assert.Throws<PyTypeError>(() => Call(v, "ensure_value", [7L, fallback]));
+        Assert.Equal("attribute name must be string, not 'int'", PyRepr.Str(invalid));
+        Assert.Same(fallback, Call(v, "ensure_value", [], ["attr", "value"], ["by_name", fallback]));
+        PyObject.SetAttr(v, "read_file", fallback);
+        Assert.Same(fallback, Call(v, "ensure_value", ["read_file", new PyList()]));
+        var p = Parser(); Add(p, "--ensure-value", "append");
+        Assert.Throws<PyTypeError>(() => Parse(p, "--ensure-value=abc"));
+        var q = Parser(); Add(q, "-x", "append", "int");
+        Assert.Equal("[None]", PyRepr.Repr(Get(Item(Parse(q, "-x", PyNone.Instance), 0)!, "x")));
+    }
+
+    [Fact]
+    public void ActionErrorsPreserveConsumptionAndDoNotPublishFailedAppends()
+    {
+        QuietSystem(); var p = Parser();
+        Call(p, "add_option", ["-x", "--thing"], ["action", "choices"], ["append", new PyList(["a", "b"])]);
+        Call(p, "add_option", ["--quiet"], ["action", "const"], ["store_const", 123L]);
+        var exit = Assert.Throws<PySystemExit>(() => Parse(p, "abc", "-xb", "--thi=c", "last"));
+        Assert.Equal(2L, exit.Code); Assert.IsType<PyOptionValueError>(exit.Context);
+        Assert.Equal("['b']", PyRepr.Repr(Get(Get(p, "values")!, "thing")));
+        Assert.Equal("['abc']", PyRepr.Repr(Get(p, "largs"))); Assert.Equal("['last']", PyRepr.Repr(Get(p, "rargs")));
+        Assert.Throws<PySystemExit>(() => Parse(p, "-xz"));
+        Assert.Same(PyNone.Instance, Get(Get(p, "values")!, "thing"));
+        foreach (string opt in new[] { "-x", "--thing" })
+            Assert.Equal(2L, Assert.Throws<PySystemExit>(() => Parse(p, opt)).Code);
+        Assert.Equal(2L, Assert.Throws<PySystemExit>(() => Parse(p, "--qui=7", "tail")).Code);
+        Assert.Equal("['7', 'tail']", PyRepr.Repr(Get(p, "rargs")));
+    }
+
+    [Fact]
     public void InterspersedOptionsReturnNewRemainingAndDoNotMutateInput()
     {
         var p = Parser(); Add(p, "--name"); var input = new PyList(["a", "--name", "x", "b"]);

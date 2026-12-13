@@ -70,7 +70,11 @@ public class PyOptparseObjectsTests
         Assert.Throws<PyOptionError>(() => New("Option", ["--x"], ["type"], ["bogus"]));
         Assert.Throws<PyOptionError>(() => New("Option", ["--x"], ["action", "type"], ["store_true", "int"]));
         Assert.Throws<PyOptionError>(() => New("Option", ["--x"], ["type"], ["choice"]));
-        Assert.Throws<PyNotImplementedError>(() => New("Option", ["--x"], ["action"], ["append"]));
+        Assert.Throws<PyNotImplementedError>(() => New("Option", ["--x"], ["action"], ["append_const"]));
+        Assert.Throws<PyOptionError>(() => New("Option", ["--x"], ["action", "type"], ["store_const", "int"]));
+        Assert.Throws<PyOptionError>(() => New("Option", ["--x"], ["action", "nargs"], ["store_const", 1L]));
+        Assert.Throws<PyOptionError>(() => New("Option", ["--x"], ["action", "const"], ["append", 1L]));
+        Assert.Throws<PyNotImplementedError>(() => New("Option", ["--x"], ["action", "nargs"], ["append", 2L]));
     }
     [Fact]
     public void UnknownAttributesPrecedeActionChecksAndChoicesImplyType()

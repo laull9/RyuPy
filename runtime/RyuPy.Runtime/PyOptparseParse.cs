@@ -86,7 +86,7 @@ public sealed partial class PyOptparseParser
             name = matches[0];
         }
         PyOptparseOption option = Long[name]; object? value = null;
-        if (option.Action == "store")
+        if (option.ValueType is not null)
         {
             if (PyOps.Len(args) == 0) Error(name + " option requires 1 argument");
             value = PopArgument(args);
@@ -104,7 +104,7 @@ public sealed partial class PyOptparseParser
             string name = "-" + cluster.Substring(offset, width); offset += width;
             if (!Short.TryGetValue(name, out PyOptparseOption? option)) throw PyOptparse.Error("BadOptionError", name);
             object? value = null; bool attached = false;
-            if (option.Action == "store")
+            if (option.ValueType is not null)
             {
                 if (offset < cluster.Length)
                 {
@@ -120,9 +120,17 @@ public sealed partial class PyOptparseParser
     }
     private void Perform(PyOptparseOption option, string name, object? value, PyOptparseValues values)
     {
+        // 已按 takes_value 消费完整选项；先转换，再查找动作目标。失败时不发布新列表。
+        if (option.ValueType is not null && !PyOptparse.None(value)) value = option.CheckValue(name, value);
         switch (option.Action)
         {
-            case "store": values.SetAttr(PyOptparse.Text(option.Dest), option.CheckValue(name, value)); break;
+            case "store": values.SetAttr(PyOptparse.Text(option.Dest), value); break;
+            case "store_const": values.SetAttr(PyOptparse.Text(option.Dest), option.GetAttr("const")); break;
+            case "append":
+                // ensure_value 可以被实例属性遮蔽；既有目标也可能自定义 append 或抛错。
+                object? target = PyOps.CallMethod(values, "ensure_value", [option.Dest, new PyList()], [], []);
+                PyOps.CallMethod(target, "append", [value], [], []);
+                break;
             case "store_true": values.SetAttr(PyOptparse.Text(option.Dest), true); break;
             case "store_false": values.SetAttr(PyOptparse.Text(option.Dest), false); break;
             case "help": PyOps.CallValue(GetAttr("print_help"), [], [], []); Exit(0L, null); break;

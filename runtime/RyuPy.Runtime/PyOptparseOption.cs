@@ -90,7 +90,7 @@ public sealed class PyOptparseOption : PyNativeObject
             if (!PyOptparse.None(Data["callback_args"])) throw Failure("callback_args supplied for non-callback option");
             if (!PyOptparse.None(Data["callback_kwargs"])) throw Failure("callback_kwargs supplied for non-callback option");
         }
-        if (action is not ("store" or "store_true" or "store_false" or "help" or "version")) throw PyOptparse.Unsupported("action " + action);
+        if (action is not ("store" or "store_const" or "append" or "store_true" or "store_false" or "help" or "version")) throw PyOptparse.Unsupported("action " + action);
         if (ValueType is not (null or "string" or "int" or "choice")) throw PyOptparse.Unsupported("type " + ValueType);
         if (typed && (!PyInt.IsInt(Data["nargs"]) || PyInt.ToBigInteger(Data["nargs"]!) != 1)) throw PyOptparse.Unsupported("multi-value nargs");
     }

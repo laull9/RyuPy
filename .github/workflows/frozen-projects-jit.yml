@@ -48,6 +48,10 @@ on:
       - runtime/RyuPy.Runtime/PyDivmodBuiltin.cs
       - runtime/RyuPy.Runtime/PyEnum.cs
       - runtime/RyuPy.Runtime/PyExitStack.cs
+      - runtime/RyuPy.Runtime/PyOptparse*.cs
+      - runtime/RyuPy.Runtime.Tests/PyOptparse*Tests.cs
+      - crates/ryupy-driver/tests/optparse_core.rs
+      - tests/fixtures/optparse_core/**
 permissions:
   contents: read
 
@@ -101,6 +105,12 @@ jobs:
           "$root/product/main" > "$root/native.out" 2> "$root/native.err"
           cmp "$root/cp.out" "$root/native.out"
           cmp "$root/cp.err" "$root/native.err"
+      - name: optparse 的原生选项动作及命令行差分
+        run: |
+          set -euo pipefail
+          export PYTHON="$RUNNER_TEMP/cp/bin/python"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyOptparse'
+          cargo test --locked -p ryupy-driver --test optparse_core
       - name: ContextManager 捕获原始类与定义命名空间
         run: |
           set -euo pipefail

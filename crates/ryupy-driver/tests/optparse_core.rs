@@ -112,6 +112,13 @@ fn token_grammar_and_interspersed_arguments() {
     );
 }
 #[test]
+fn append_and_store_const_keep_aliases_and_partial_state() {
+    same_raw(
+        include_str!("../../../tests/fixtures/optparse_core/actions.py"),
+        "opt_actions.py",
+    );
+}
+#[test]
 fn real_objects_defaults_and_values_identity() {
     same_raw(
         include_str!("../../../tests/fixtures/optparse_core/objects.py"),

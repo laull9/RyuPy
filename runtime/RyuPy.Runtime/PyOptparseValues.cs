@@ -29,12 +29,33 @@ public sealed class PyOptparseValues : PyNativeObject
         return name switch
         {
             "__class__" => PyOptparse.ValuesType,
+            "ensure_value" => PyNativeFunctions.Create(name, ["attr", "value"], [null, null], 2,
+                a => EnsureValue(a[0], a[1])),
             "__hash__" => PyNone.Instance,
             "__eq__" => PyNativeFunctions.Create(name, ["other"], [null], 1, a =>
                 a[0] is PyOptparseValues other ? PyOps.Compare(PyOps.Eq, Attributes, other.Attributes)
                 : a[0] is PyDict dict ? PyOps.Compare(PyOps.Eq, Attributes, dict) : PyNotImplemented.Instance),
             _ => throw Missing(name),
         };
+    }
+    // 缺失和 None 才设默认值；已有空列表、假值和自定义对象均保留身份。
+    private object? EnsureValue(object? attr, object? fallback)
+    {
+        // 属性名须为真实字符串；不能调用用户 __str__ 把无效名称转成键。
+        if (!PyStringLayout.TryGet(attr, out string name))
+            throw PyOptparse.Own(new PyTypeError($"attribute name must be string, not '{PyRepr.TypeName(attr)}'"));
+        if (name.StartsWith("__", StringComparison.Ordinal)) throw PyOptparse.Unsupported("special Values destination");
+        bool found;
+        try { _ = GetAttr(name); found = true; }
+        catch (PyAttributeError)
+        {
+            // 未实现的方法仍是 CPython 的已有属性，不能误当缺失并写入。
+            if (name is "read_file" or "read_module" or "_update" or "_update_loose" or "_update_careful")
+                throw PyOptparse.Unsupported("unimplemented Values method destination");
+            found = false;
+        }
+        if (!found || PyOptparse.None(GetAttr(name))) SetAttr(name, fallback);
+        return GetAttr(name);
     }
     /// <inheritdoc/>
     public override void SetAttr(string name, object? value)

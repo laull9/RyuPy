@@ -277,6 +277,17 @@ NaN/Inf/±0短结果保符号规则，非零有限值复用固定.NET10显式有
 
 ## 4. 语义陷阱清单
 
+### optparse 追加与常量动作（有限）
+
+`append` 按单值 `store` 的规则消费和转换参数，再调用实际的
+`values.ensure_value(dest, []).append(value)`。仅在属性缺失或为 None 时新建列表；
+已有可变默认值会跨次解析共享，已有假值不会被静默替换。转换失败时保留此前赋值和已消费的参数。
+`store_const` 不消费参数，按原对象身份赋值，未给常量时为 None；显式 `--flag=value` 报错。
+
+仅覆盖普通 `Values` 的字符串属性名。未被遮蔽的未实现类方法和特殊双下划线名称明确拒绝；
+非字符串名抛 TypeError，文案按 CPython 3.12，不保证与 3.9 一致。
+不扩展 `append_const`、`count`、回调、复杂 `nargs` 或自定义解析器。
+
 ### 显式原生整数单基布局（默认关闭）
 
 `native-int-subclass` 只允许模块顶层直接、无装饰器的真实 `int` 单基；禁止动态或
@@ -1216,7 +1227,7 @@ OSError/BadZipFile并恢复已处理回调现场。BadZipFile通过真实异常�
 默认帮助保原空白、流调用与构造时COLUMNS快照，帮助字符串缓存跨调用保留。
 不提供完整formatter/OptionGroup/callback/复杂nargs及任意内部状态猴补。
 同parser递归帮助和未显式metavar的非ASCII dest帮助为显式未支持边界，正常解析不因此禁止。
-当前47项专项C#、真实差分6/6与完整门禁本地已验；未发布，不声称pyfiglet已通过。
+原 47 项专项 C# 和 6 项差分为此前本地记录；新增动作边界见 §4，不据此宣称应用整体验收。
 详见[ADR0060](adr/0060-optparse-common-options.md)。
 
 ### len 冷长度结果协议（有限本地验收）
