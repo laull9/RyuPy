@@ -5,6 +5,8 @@ use rustc_hash::FxHashSet;
 pub struct DefinitionInfo {
     pub lexical_qualname: String,
     pub firstlineno: u32,
+    /// 静态嵌套函数转发证明；0 无权限。未经新编译器证明不构造运行时代码能力。
+    pub forward_code: u8,
     /// 显式profile才携带；每个实际canonical def在构造后冷登记。
     pub introspection_kind: Option<PythonFunctionKind>,
 }

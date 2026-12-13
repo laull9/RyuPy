@@ -13,6 +13,8 @@ native-text-abi = []
 native-abc-views = ["ryupy-mir/native-abc-views"]
 # 仅隔离S2a测试产物；不用于默认项目或发布。
 trace-adapter-test = ["ryupy-mir/trace-adapter-test"]
+# 仅编译期试验：静态同源无闭包转发函数的身份替换。
+native-forward = ["ryupy-mir/native-forward"]
 
 [dependencies]
 ryupy-base.workspace = true

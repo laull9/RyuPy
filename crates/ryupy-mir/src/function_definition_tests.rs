@@ -22,6 +22,7 @@ fn program() -> Program {
         instance_capabilities: Default::default(),
         module_state_source: None,
         definition: Some(DefinitionInfo {
+            forward_code: 0,
             lexical_qualname: "Owner.factory.<locals>.child".into(),
             firstlineno: 37,
             introspection_kind: None,
@@ -78,6 +79,7 @@ fn function_definition_link_preserves_python_source_without_prefix() {
     assert_eq!(
         function.definition.as_ref().unwrap(),
         &DefinitionInfo {
+            forward_code: 0,
             lexical_qualname: "Owner.factory.<locals>.child".into(),
             firstlineno: 37,
             introspection_kind: None,

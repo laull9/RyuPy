@@ -87,6 +87,7 @@ fn stock_thin_pe_has_static_typed_adapter_and_cold_factory() {
         ty: MirType::Dynamic,
     }];
     core.definition = Some(DefinitionInfo {
+        forward_code: 0,
         lexical_qualname: "f".into(),
         firstlineno: 7,
         introspection_kind: None,

@@ -444,6 +444,16 @@ impl<'a> ExprLowerCtx<'a> {
         } else if let Some(builtin) = resolve_builtin(name.as_str()) {
             ExprKind::Builtin(builtin)
         } else if crate::unresolved_globals::unsupported_builtin(name.as_str()) {
+            #[cfg(feature = "native-forward")]
+            if let Some(sites) = &self.global_scope.forward_sites {
+                let off = name_expr.start().to_usize();
+                if name.as_str() == "compile" && off == sites.compile {
+                    return ExprKind::Builtin(crate::Builtin::Dynamic("@frozen-forward-compile"));
+                }
+                if name.as_str() == "exec" && off == sites.exec {
+                    return ExprKind::Builtin(crate::Builtin::Dynamic("@frozen-forward-exec"));
+                }
+            }
             self.diagnostics.push(
                 Diagnostic::error(
                     Span::new(self.file, name_expr.range),
@@ -499,8 +509,49 @@ impl<'a> ExprLowerCtx<'a> {
         }
         use crate::hir::CallArg;
 
+        #[cfg(feature = "native-forward")]
+        if let Some(sites) = &self.global_scope.forward_sites
+            && call.start().to_usize() == sites.merge
+            && let ast::Expr::Attribute(op) = &*call.func
+            && let ast::Expr::Attribute(dst) = &*op.value
+            && let [ast::Expr::Attribute(src)] = &*call.arguments.args
+        {
+            let callee = self.body.exprs.alloc(Expr {
+                kind: ExprKind::Builtin(crate::Builtin::Dynamic("@frozen-forward-update")),
+                range: call.func.range(),
+            });
+            return ExprKind::Call {
+                callee,
+                args: vec![
+                    CallArg::Positional(self.lower_expr(&dst.value)),
+                    CallArg::Positional(self.lower_expr(&src.value)),
+                ],
+            };
+        }
         let callee = self.lower_expr(&call.func);
         let mut args = Vec::new();
+        #[cfg(feature = "native-forward")]
+        if let Some(sites) = &self.global_scope.forward_sites
+            && matches!(
+                self.body.exprs[callee].kind,
+                ExprKind::Builtin(crate::Builtin::Dynamic("@frozen-forward-compile"))
+            )
+        {
+            let fields = sites
+                .payload
+                .iter()
+                .map(|value| {
+                    self.body.exprs.alloc(Expr {
+                        kind: ExprKind::Literal(Literal::Str(value.as_str().into())),
+                        range: call.range(),
+                    })
+                })
+                .collect();
+            args.push(CallArg::Positional(self.body.exprs.alloc(Expr {
+                kind: ExprKind::Tuple(fields),
+                range: call.range(),
+            })));
+        }
         for arg in &*call.arguments.args {
             match arg {
                 ast::Expr::Starred(starred) => {

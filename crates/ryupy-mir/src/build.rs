@@ -241,6 +241,10 @@ pub(crate) fn build_program_cores(
                 .map(|info| crate::DefinitionInfo {
                     lexical_qualname: info.lexical_qualname.clone(),
                     firstlineno: info.firstlineno,
+                    #[cfg(feature = "native-forward")]
+                    forward_code: crate::forward_plan::recognize(hir, hir_fn),
+                    #[cfg(not(feature = "native-forward"))]
+                    forward_code: 0,
                     introspection_kind: hir.info.introspection_profile.then_some(
                         if hir_fn.is_coroutine {
                             crate::PythonFunctionKind::Coroutine

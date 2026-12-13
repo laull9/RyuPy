@@ -20,9 +20,16 @@ public sealed partial class PyFunction
     {
         "__name__" => Name,
         "__qualname__" => PyFunctionDefinition.GetQualname(this),
+#if NATIVE_FROZEN_FORWARD
+        "__code__" => PyForwardCode.Read(this),
+#else
         "__code__" => throw UnsupportedCode(),
+#endif
         "__closure__" when Body.Target is PyFunctionOwner => throw new PyNotImplementedError("instance function closure reflection is not supported"),
         "__module__" => Module,
+#if NATIVE_FROZEN_FORWARD
+        "__globals__" when PyFrozenForward.TryGlobals(this, out var globals) => globals,
+#endif
         "__globals__" => PyFunctionOwner.GetContext(this).State.View,
         "__builtins__" => PyFunctionOwner.GetContext(this).BuiltinsView,
         "__doc__" => _doc ?? PyNone.Instance,
@@ -47,7 +54,11 @@ public sealed partial class PyFunction
                 Name = value as string ?? throw new PyTypeError("__name__ must be set to a string object");
                 break;
             case "__qualname__": PyFunctionDefinition.SetQualname(this, value); break;
+#if NATIVE_FROZEN_FORWARD
+            case "__code__": SwapForwardCode(value); break;
+#else
             case "__code__": throw UnsupportedCode();
+#endif
             case "__closure__" when Body.Target is PyFunctionOwner: throw new PyAttributeError("readonly attribute");
             case "__globals__":
             case "__builtins__": throw new PyAttributeError("readonly attribute");

@@ -143,7 +143,7 @@ public static class PyBinder
             int required = state?.RequiredPositionalCount ?? signature.RequiredCount;
             if (args.Length > total)
             {
-                throw TooManyPositionals(signature, total, args.Length);
+                throw TooManyPositionals(signature, total, args.Length, state, kwNames);
             }
             if (args.Length < required)
             {
@@ -152,7 +152,7 @@ public static class PyBinder
                 {
                     missing.Add(signature.Names[i]);
                 }
-                throw MissingArguments(signature, missing, "positional");
+                throw MissingArguments(signature, state, missing, "positional");
             }
             if (args.Length == total)
             {
@@ -208,7 +208,7 @@ public static class PyBinder
             }
             else
             {
-                throw TooManyPositionals(signature, positionalSlots.Count, args.Length);
+                throw TooManyPositionals(signature, positionalSlots.Count, args.Length, state, kwNames);
             }
         }
         if (varPositional >= 0)
@@ -230,7 +230,7 @@ public static class PyBinder
                 if (filled[slot])
                 {
                     throw new PyTypeError(
-                        $"{signature.Name}() got multiple values for argument '{name}'"
+                        $"{ErrorName(signature, state)}() got multiple values for argument '{name}'"
                     );
                 }
                 bound[slot] = value;
@@ -247,14 +247,14 @@ public static class PyBinder
             else
             {
                 throw new PyTypeError(
-                    $"{signature.Name}() got an unexpected keyword argument '{name}'"
+                    $"{ErrorName(signature, state)}() got an unexpected keyword argument '{name}'"
                 );
             }
         }
         if (positionalOnlyPassed.Count > 0)
         {
             throw new PyTypeError(
-                $"{signature.Name}() got some positional-only arguments passed as keyword "
+                $"{ErrorName(signature, state)}() got some positional-only arguments passed as keyword "
                     + $"arguments: '{string.Join("', '", positionalOnlyPassed)}'"
             );
         }
@@ -296,11 +296,11 @@ public static class PyBinder
         }
         if (missingPositional.Count > 0)
         {
-            throw MissingArguments(signature, missingPositional, "positional");
+            throw MissingArguments(signature, state, missingPositional, "positional");
         }
         if (missingKeywordOnly.Count > 0)
         {
-            throw MissingArguments(signature, missingKeywordOnly, "keyword-only");
+            throw MissingArguments(signature, state, missingKeywordOnly, "keyword-only");
         }
         return bound;
     }
@@ -331,23 +331,47 @@ public static class PyBinder
         return false;
     }
 
+    private static string ErrorName(PySignature signature, PyFunctionDefaults? state) =>
+        state?.BindingOwner is { } owner ? PyFunctionDefinition.GetQualname(owner) : signature.Name;
+
     private static PyTypeError TooManyPositionals(
         PySignature signature,
         int named,
-        int given
-    ) =>
-        new(
-            $"{signature.Name}() takes {named} positional argument"
-                + $"{(named == 1 ? "" : "s")} but {given} were given"
-        );
+        int given,
+        PyFunctionDefaults? state,
+        string[] keywords
+    )
+    {
+        if (state?.BindingOwner is null)
+            return new PyTypeError($"{signature.Name}() takes {named} positional argument"
+                + $"{(named == 1 ? "" : "s")} but {given} were given");
+
+        // CPython先处理关键字绑定，再报告过多位置参数。只在异常分支作第二次查名。
+        string name = ErrorName(signature, state);
+        int keywordOnly = 0;
+        foreach (string keyword in keywords)
+        {
+            int slot = FindByName(signature, keyword);
+            if (slot < 0) continue; // 已证明存在 **kwargs
+            if (signature.Kinds[slot] == PyParamKind.KeywordOnly) keywordOnly++;
+            else return new PyTypeError($"{name}() got multiple values for argument '{keyword}'");
+        }
+        int count = state.PositionalDefaultCount;
+        string expected = count == 0 ? $"{named} positional argument{(named == 1 ? "" : "s")}"
+            : $"from {named - count} to {named} positional arguments";
+        string actual = keywordOnly == 0 ? $"{given}"
+            : $"{given} positional arguments (and {keywordOnly} keyword-only argument{(keywordOnly == 1 ? "" : "s")})";
+        return new PyTypeError($"{name}() takes {expected} but {actual} were given");
+    }
 
     private static PyTypeError MissingArguments(
         PySignature signature,
+        PyFunctionDefaults? state,
         List<string> names,
         string kind
     ) =>
         new(
-            $"{signature.Name}() missing {names.Count} required {kind} argument"
+            $"{ErrorName(signature, state)}() missing {names.Count} required {kind} argument"
                 + $"{(names.Count == 1 ? "" : "s")}: {FormatMissingNames(names)}"
         );
 
@@ -372,9 +396,9 @@ public sealed partial class PyFunction
     /// <summary>函数名；Python __name__ 写入由元数据入口校验。</summary>
     public string Name { get; private set; }
     /// <summary>参数元数据。</summary>
-    public PySignature Signature { get; }
+    public PySignature Signature { get; private set; }
     /// <summary>调用入口（生成代码里的 thunk）。</summary>
-    public PyCall Body { get; }
+    public PyCall Body { get; private set; }
     /// <summary>默认值数组，与参数下标对齐。</summary>
     public object?[] Defaults { get; private set; }
 

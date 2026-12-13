@@ -28,6 +28,8 @@ pub enum Resolution {
 /// 模块级名字表：第一遍收集所有顶层 `def` / `class`，因此函数之间可以前向引用。
 #[derive(Debug, Default)]
 pub struct GlobalScope {
+    #[cfg(feature = "native-forward")]
+    pub(crate) forward_sites: Option<crate::lower::ForwardSites>,
     pub(crate) package_key_guards: bool,
     /// 仅模块语句及其直接急切推导；整个模块降级共用，按赋值节点而非名字分派。
     pub(crate) named_module: FxHashMap<TextRange, crate::ModuleVarId>,

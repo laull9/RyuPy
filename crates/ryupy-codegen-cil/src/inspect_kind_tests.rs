@@ -28,6 +28,7 @@ fn inspect_kind_registers_actual_new_function_and_leaves_original_on_stack() {
         );
         function.signature_global = Some(signature);
         function.definition = Some(DefinitionInfo {
+            forward_code: 0,
             lexical_qualname: "public".into(),
             firstlineno: 1,
             introspection_kind: kind,

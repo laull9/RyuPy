@@ -29,6 +29,8 @@ local-reduction-probe = ["ryupy-driver/local-reduction-probe"]
 trace-adapter-test = ["ryupy-driver/trace-adapter-test"]
 # ADR-0241显式实验构建；发行默认保持严格重定位。
 experimental-minimal-macho-relocation = ["ryupy-driver/experimental-minimal-macho-relocation"]
+# 仅编译期试验：静态同源无闭包转发函数的身份替换。
+native-forward = ["ryupy-driver/native-forward"]
 
 [dependencies]
 ryupy-driver.workspace = true

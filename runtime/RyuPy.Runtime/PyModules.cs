@@ -77,6 +77,11 @@ public sealed class PyModule
         this.set = set;
     }
 
+#if NATIVE_FROZEN_FORWARD
+    internal bool OwnsLegacyGlobals(CompiledCodeSource unit) =>
+        !instanceGlobals && ForeignObject is null && get == unit.LegacyGetter && Name == unit.InitialName;
+#endif
+
     internal void RunInit() => init();
 
     // PyProvider.Module 也允许无 ForeignObject 的自定义访问器；不能用缺失外来指针冒领描述符。

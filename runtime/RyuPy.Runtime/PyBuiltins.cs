@@ -24,6 +24,11 @@ public static partial class PyOps
         object?[] kwValues
     ) => name switch
     {
+#if NATIVE_FROZEN_FORWARD
+        "@frozen-forward-compile" when kwNames.Length == 0 => PyFrozenForward.Select(args),
+        "@frozen-forward-exec" when kwNames.Length == 0 => PyFrozenForward.Publish(args),
+        "@frozen-forward-update" when kwNames.Length == 0 => PyFrozenForward.Merge(args),
+#endif
         "type" => PyTypeCall.Invoke(args, kwNames),
         "object" => PyBaseObject.Create(args, kwNames),
         "slice" => PySlice.Create(args, kwNames),

@@ -38,6 +38,39 @@ pub fn lower_legacy_source(
     leaves: &crate::legacy_star::Leaves,
     package_key_guards: bool,
 ) -> (Module, Vec<Diagnostic>) {
+    lower_with_sites(
+        #[cfg(feature = "native-forward")]
+        None,
+        parsed,
+        info,
+        source,
+        native_exceptions,
+        leaves,
+        package_key_guards,
+    )
+}
+
+/// 仅由上层对同一来源逐 AST 验证后传入；不从环境和模块名推断。
+#[cfg(feature = "native-forward")]
+#[derive(Debug)]
+pub struct ForwardSites {
+    pub compile: usize,
+    pub exec: usize,
+    pub merge: usize,
+    pub payload: Vec<String>,
+}
+
+pub fn lower_with_sites(
+    #[cfg(feature = "native-forward")] forward_sites: Option<ForwardSites>,
+    parsed: &ParsedModule,
+    info: &ModuleInfo,
+    source: &str,
+    native_exceptions: &[&str],
+    leaves: &crate::legacy_star::Leaves,
+    package_key_guards: bool,
+) -> (Module, Vec<Diagnostic>) {
+    #[cfg(feature = "native-forward")]
+    let needs_forward_sites = forward_sites.is_some();
     if info.instance_globals {
         let diagnostics = if info.stock_thin_functions {
             crate::stock_thin::validate(parsed)
@@ -70,6 +103,8 @@ pub fn lower_legacy_source(
     let mut functions = Arena::default();
     let mut classes = Arena::default();
     let mut global_scope = GlobalScope {
+        #[cfg(feature = "native-forward")]
+        forward_sites,
         source_text: source.to_owned(),
         package_key_guards: package_key_guards
             && info.resolve_file_at_runtime
@@ -533,6 +568,31 @@ pub fn lower_legacy_source(
                     );
                 }
             }
+        }
+    }
+    #[cfg(feature = "native-forward")]
+    if needs_forward_sites {
+        let mut counts = [0_u32; 3];
+        for (_, function) in module.functions.iter() {
+            for (_, expression) in function.body.exprs.iter() {
+                if let crate::ExprKind::Builtin(crate::Builtin::Dynamic(kind)) = expression.kind {
+                    match kind {
+                        "@frozen-forward-compile" => counts[0] += 1,
+                        "@frozen-forward-exec" => counts[1] += 1,
+                        "@frozen-forward-update" => counts[2] += 1,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if counts != [1; 3] {
+            diagnostics.push(
+                Diagnostic::error(
+                    Span::new(parsed.file, ryupy_base::TextRange::default()),
+                    "frozen forwarding requires exact unshadowed compile/exec sites",
+                )
+                .with_code("E0100"),
+            );
         }
     }
     crate::unresolved_globals::resolve(&mut module);

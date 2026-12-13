@@ -11,6 +11,25 @@ internal static class CilEntryProbe
     private static readonly string? Path = Environment.GetEnvironmentVariable("RYUPY_TEST_CIL_ENTRIES");
     private static FileStream? _output;
 
+#if NATIVE_FROZEN_FORWARD
+    // 此事件只表示进入 C# 固定转发 thunk 的调用点，不计入用户 CIL 入口。
+    internal static void Frozen(string unit, string name, string target)
+    {
+        if (string.IsNullOrEmpty(Path)) return;
+        _output ??= new FileStream(Path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+        using var json = new Utf8JsonWriter(_output);
+        json.WriteStartObject();
+        json.WriteString("kind", "native-template");
+        json.WriteString("module", unit);
+        json.WriteString("function", name);
+        json.WriteString("target", target);
+        json.WriteEndObject();
+        json.Flush();
+        _output.WriteByte((byte)'\n');
+        _output.Flush();
+    }
+#endif
+
     internal static void Observe(int line)
     {
         if (string.IsNullOrEmpty(Path)) return;

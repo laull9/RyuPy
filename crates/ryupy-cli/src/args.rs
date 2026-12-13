@@ -39,6 +39,10 @@ pub(super) struct Cli {
     /// 显式随包非 Python 应用数据清单（部署到随包编译源码根，JIT/AOT/OneFile 共用）
     #[arg(long, global = true, conflicts_with = "native")]
     pub(super) bundle_data: Option<PathBuf>,
+    /// 显式冻结的 AST 转发输入，仅限实验性 native 源码编译。
+    #[cfg(feature = "native-forward")]
+    #[arg(long, global = true, hide = true)]
+    pub(super) frozen_forward_plan: Option<PathBuf>,
     /// 纯原生 gettext 目录清单，随应用静态冻结，无宿主目录搜索
     #[arg(long, global = true, hide = true)]
     pub(super) native_locales: Option<PathBuf>,

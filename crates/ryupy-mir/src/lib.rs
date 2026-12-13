@@ -194,6 +194,8 @@ mod dynamic_origin_tests;
 #[cfg(test)]
 mod function_locals_tests;
 
+#[cfg(feature = "native-forward")]
+mod forward_plan;
 mod function_definition;
 pub use function_definition::{DefinitionInfo, PythonFunctionKind};
 #[cfg(test)]

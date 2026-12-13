@@ -43,6 +43,8 @@ mod module_environments;
 mod module_hints;
 mod ordinary_mi;
 pub use module_environments::{ModuleEnvironmentDecision, ModuleEnvironmentPolicy};
+#[cfg(feature = "native-forward")]
+pub mod frozen_forward;
 mod manifest;
 mod manifest_files;
 mod manifest_sdk;
@@ -160,7 +162,16 @@ fn compile_module(
         resolve_file_at_runtime: true,
     };
     trace.mark("begin", "hir", &module.name);
-    let (hir, diags) = ryupy_hir::lower::lower_legacy_source(
+    #[cfg(feature = "native-forward")]
+    let sites = sess
+        .frozen_forward_bank
+        .as_ref()
+        .map(|bank| bank.sites(module, &info))
+        .transpose()?
+        .flatten();
+    let (hir, diags) = ryupy_hir::lower::lower_with_sites(
+        #[cfg(feature = "native-forward")]
+        sites,
         &module.parsed,
         &info,
         &module.text,

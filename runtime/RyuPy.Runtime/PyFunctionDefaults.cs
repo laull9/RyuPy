@@ -61,6 +61,13 @@ internal sealed class PyFunctionDefaults
                 ? " must be set to a tuple object" : " must be set to a dict object"));
     }
 
+    // 更换代码后，异常须指向当前函数的公开名称而非来源代码的名字。
+#if NATIVE_FROZEN_FORWARD
+    internal PyFunction? BindingOwner { get; init; }
+#else
+    internal PyFunction? BindingOwner => null;
+#endif
+    internal int PositionalDefaultCount => _positional?.Length ?? 0;
     internal int RequiredPositionalCount => Math.Max(0, _positionalCount - (_positional?.Length ?? 0));
 
     // 公开字典可经任意别名原地增删/覆盖；Version只追踪结构，不能将它用于值缓存。

@@ -58,6 +58,13 @@ pub(crate) fn build() {
     };
     let result = Command::new(dotnet)
         .arg("build")
+        .arg(
+            if std::env::var_os("CARGO_FEATURE_NATIVE_FORWARD").is_some() {
+                "-p:NativeFrozenForward=true"
+            } else {
+                "-p:NativeFrozenForward=false"
+            },
+        )
         .arg(workspace.join("runtime/RyuPy.CPython/RyuPy.CPython.csproj"))
         .args([
             "-c",

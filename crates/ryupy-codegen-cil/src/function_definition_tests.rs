@@ -10,6 +10,7 @@ fn function_definition_registers_once_in_cold_signature_initialization() {
         (
             "backend_symbol",
             Some(DefinitionInfo {
+                forward_code: 0,
                 lexical_qualname: "Container.make.<locals>.child".into(),
                 firstlineno: 19,
                 introspection_kind: None,

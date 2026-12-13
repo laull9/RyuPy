@@ -47,6 +47,26 @@ fn main() -> ExitCode {
         detached_onefile: cli.onefile_symbols.is_some(),
         native_locales: cli.native_locales,
         distribution_metadata: cli.distribution_metadata,
+        #[cfg(feature = "native-forward")]
+        frozen_forward_bank: if let Some(path) = &cli.frozen_forward_plan {
+            if !cli.native
+                || cli.cpython_provider.is_some()
+                || !cli.instance_modules.is_empty()
+                || !matches!(command, Command::Build { .. } | Command::Run { .. })
+            {
+                eprintln!("error: --frozen-forward-plan requires explicit --native run/build");
+                return ExitCode::FAILURE;
+            }
+            match ryupy_driver::frozen_forward::Bank::load(path) {
+                Ok(value) => Some(value),
+                Err(err) => {
+                    eprintln!("error: {err:#}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        } else {
+            None
+        },
         cpython_provider: cli.cpython_provider,
         compact_provider_report: cli.compact_provider_report,
         strip_libpython_debug: cli.strip_libpython_debug,
