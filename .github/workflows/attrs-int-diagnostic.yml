@@ -64,7 +64,7 @@ jobs:
           "$t/3.12.13/bin/python" -IBS "$t/probe/run.py" prepare | tee "$t/logs/prepare.txt"
           cd "$t/B"
           "$t/3.12.13/bin/python" -IBS "$t/probe/overlay.py"
-          test "$(git diff --cached --full-index | sha256sum | cut -d' ' -f1)" = e6ae9130192794e924c5b660e0bd69bcc447a7d415b306cfb0260ffca095e88b
+          test "$(git diff --cached --full-index | sha256sum | cut -d' ' -f1)" = 100f2e6987eaccc6fe9c0eaf6f7b17777d232dbbb8c1fa7bd2fb75548ec9f54a
           git diff --cached --stat > "$t/logs/overlay.txt"
       - name: A 原始入口与摘录必须复现未知基类
         id: baseline
@@ -124,7 +124,7 @@ jobs:
           cd "$t/B"
           "$t/3.12.13/bin/python" -IBS "$t/probe/run.py" B | tee "$t/logs/B.txt"
           git diff --exit-code
-          test "$(git write-tree)" = 01fb6e8eeaf730395bfa9ba56f859398a9de1b1b
+          test "$(git write-tree)" = 34df9ecf713cef921276b9d0cfc49cf687297a61
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

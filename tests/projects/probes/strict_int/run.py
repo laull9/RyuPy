@@ -1,5 +1,6 @@
 """整数子类隔离诊断：分开记录真实源码入口和逐字摘录，绝不写回项目验收表。"""
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -70,7 +71,9 @@ def check(arm, name):
     _, roots = gate.audit_sources(gate.ROOT, STORE, [PROJECT])
     paths = roots if original else []
     source = ENTRY if original else TEMP / "cases312" / (name + ".py")
-    if not original:
+    if name == "dispatch":
+        source = HERE / "dispatch.py"
+    elif not original:
         assert source.read_bytes() == (TEMP / "cases39" / source.name).read_bytes()
     with tempfile.TemporaryDirectory(dir=evidence.parent) as folder:
         work = Path(folder)
@@ -93,18 +96,20 @@ def check(arm, name):
             build_err = gate.streams(proof, "build")[1]
             print(arm, name, "OneFile", row, build_err[:380].decode(errors="replace"), flush=True)
             gate.audit_sources(gate.ROOT, STORE, [PROJECT])
+            # 本轮只修静态槽调用。严格保留后续源码诊断与位置，不能用新的异常替代。
+            assert jit["exit"] == 1 and row["status"] == "unsupported"
+            expected = [
+                ("类体内暂不支持：类体内暂不支持该语句", "803:9"),
+                ("推导式暂不支持出现在此位置", "2793:13"),
+                ("内建名称 `compile` 尚未实现", "317:16"),
+                ("内建名称 `eval` 尚未实现", "318:5"),
+            ]
             if arm == "A":
-                assert jit["exit"] == 1 and row["status"] == "unsupported"
-                for raw in (err, build_err):
-                    assert UNKNOWN in raw and b"_make.py:82:" in raw
-            else:
-                # 只记录下一处阻断。无论是否推进，不以错误消失宣称已兼容。
-                assert row["status"] in ("native", "unsupported", "runtime-error")
-                if not jit["exit"]:
-                    assert (out, err) == cp
-                else:
-                    assert gate.DIAGNOSTIC.search(err) or err.startswith(b"Traceback (most recent call last):")
-                print("原 int 诊断仍在 JIT/OneFile:", UNKNOWN in err, UNKNOWN in build_err)
+                expected.insert(0, ("未知基类 `int`", "82:25"))
+            for raw in (err, build_err):
+                pairs = re.findall(r"(?m)^\[E0100\] Error: (.+)\n[^\n]*?/attr/_make\.py:(\d+:\d+)", raw.decode())
+                assert pairs == expected and len(gate.DIAGNOSTIC.findall(raw)) == len(expected), pairs
+            print("保留阻断，非项目通过：", expected, flush=True)
             return
         if name.startswith("reject_") or (arm == "A" and name != "shadow"):
             assert jit["exit"] == 1 and not out and err.startswith(UNKNOWN)
@@ -133,7 +138,7 @@ if __name__ == "__main__":
         failures = []
         cases = sorted(p.stem for p in (TEMP / "cases312").glob("*.py"))
         assert len(cases) == 12 and cases.count("locked") == 1
-        for case in ["original", *cases]:
+        for case in ["original", "dispatch", *cases]:
             try:
                 check(arm, case)
             except Exception as exc:

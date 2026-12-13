@@ -47,6 +47,52 @@ public sealed class PyStrictIntAbiTests
     }
 
     [Fact]
+    public void StaticDescriptorsRouteThroughRealCapturedPicAndArrayCalls()
+    {
+        var cls = Begin();
+        PyOps.FinalizeOrdinaryClass(cls);
+        PyModuleInstances.ClassCellGuard(cls);
+        var x = Call(cls, -1L);
+        var root = PyType.Get("int");
+        // 捕获判据针对接收者，不应为了四个静态槽位改变普通类型的全部方法。
+        var captured = PyOps.IsModule(root);
+        Assert.False(captured);
+        foreach (var name in new[] { "__index__", "__int__", "__hash__", "__new__" })
+        {
+            var target = PyOps.CaptureModuleTarget(root, name);
+            Assert.Same(root, target);
+            var arg = name == "__new__" ? cls : x;
+            var attr = PyObject.GetAttr(root, name)!;
+            Assert.Same(attr, PyOps.PrepareMethod(root, name));
+            object?[] results = [
+                Call(attr, arg),
+                PyPic.CallCapturedMethod1(1, captured, target, name, arg),
+                PyOps.CallCapturedMethod(captured, target, name, [arg], [], []),
+            ];
+            foreach (var result in results)
+            {
+                if (name == "__new__")
+                {
+                    Assert.Same(cls, PyObject.TypeOf(result));
+                    Assert.Equal(0L, PyOps.ToIntValue(result!));
+                }
+                else Assert.Equal(name == "__hash__" ? -2L : -1L, result);
+            }
+        }
+        var fake = new PyClass("int");
+        int count = 0;
+        fake.SetAttr("__index__", new PyFunction("__index__", PySignature.Create("__index__", ["self"], ["pos"], ["0"]),
+            (_, _, _, _) => { count++; return 7L; }, [], false));
+        Assert.Throws<PyTypeError>(() => PyPic.CallMethod1(1, root, "__index__", new PyInstance(fake)));
+        Assert.Equal(0, count);
+        Assert.Throws<PyTypeError>(() => PyOps.CallMethod(root, "__new__", [PyType.Get("bool")], [], []));
+        Assert.Throws<PyAttributeError>(() => PyOps.CallMethod(root, "__bogus__", [x], [], []));
+        Assert.Equal(1L, PyPic.CallMethod1(1, root, "__index__", true));
+        Assert.Equal(7L, PyPic.CallMethod1(1, fake, "__index__", new PyInstance(fake)));
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
     public void RejectOtherRootsMethodsAndPrematurePublication()
     {
         var root = PyType.Get("int");

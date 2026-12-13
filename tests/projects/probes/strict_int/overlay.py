@@ -142,6 +142,11 @@ insert("PyBuiltinTypes", '        (_, PyTypingAlias { Name: PyAbc.ContextAlias }
        """        (PyStrictInt actual, PyStrictInt target) => ReferenceEquals(actual, target),
         (PyStrictInt, PyType root) => ReferenceEquals(root, PyType.Get("int")) || ReferenceEquals(root, PyBaseObject.Type),
         (PyStrictInt, PyClass) or (PyClass or PyType, PyStrictInt) => false,""")
+# 仅 canonical int 的四个已登记描述符复用 GetAttr。普通接收者、其它类型和 PIC 判据不变。
+insert("PyCollectionMethodCall", "        // 公共runtime调用已取得参数值",
+       """        if (obj is PyType && ReferenceEquals(obj, PyType.Get("int"))
+            && name is ("__new__" or "__int__" or "__index__" or "__hash__"))
+            return CallValue(PyObject.GetAttr(obj, name), rawArgs, rawNames, rawValues);""")
 insert("PyClassNamespace", "        if (cls is not PyClass target)",
        "        if (cls is PyStrictInt integer) return integer.Contains(name);")
 insert("PyHash", "        IPyForeignObject foreign => foreign.Hash(),",
@@ -180,5 +185,5 @@ git("add", "--", "crates", "runtime", "tests")
 git("diff", "--cached", "--check")
 tree = git("write-tree")
 print("overlay tree", tree)
-if tree != "01fb6e8eeaf730395bfa9ba56f859398a9de1b1b":
+if tree != "34df9ecf713cef921276b9d0cfc49cf687297a61":
     raise ValueError(tree)
