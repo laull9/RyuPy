@@ -1,5 +1,6 @@
 // str.expandtabs的唯一绑定/转换/两遍填充权威；冷类型槽调用共享窄帮助器，不扩全局调用ABI。
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 
@@ -24,8 +25,12 @@ internal static class PyTextExpandTabs
         // 空串/无tab也必须完成转换及其警告；相同长度不代表相同内容。
         if (text.IndexOf('\t') < 0) return text;
         int length = Measure(text, size);
-        return string.Create(length, (text, size), static (destination, state) =>
-            Fill(destination, state.text, state.size));
+        // 删除 tab 也可能让原本分隔的两个孤立代理项相邻；不能把它们折叠为一个码点。
+        List<int>? splits = PyUnicodePoints.Has(text) || (size <= 0 && text.AsSpan().IndexOfAnyInRange('\ud800', '\udbff') >= 0)
+            ? new() : null;
+        string result = string.Create(length, (text, size, splits), static (destination, state) =>
+            Fill(destination, state.text, state.size, state.splits));
+        return PyUnicodePoints.WithSplits(result, splits);
     }
 
     private static int Index(object? value) => value switch
@@ -97,7 +102,7 @@ internal static class PyTextExpandTabs
             }
             else
             {
-                int width = Width(text, offset);
+                int width = PyText.CodePointWidth(text, offset);
                 length += width;
                 column = current is '\r' or '\n' ? 0 : column + 1;
                 offset += width;
@@ -107,11 +112,7 @@ internal static class PyTextExpandTabs
         return (int)length;
     }
 
-    // 有效代理对是一列两个UTF16单位；孤立代理逐单位原拷贝，只有CR/LF重置逻辑列。
-    private static int Width(string text, int offset) => char.IsHighSurrogate(text[offset])
-        && offset + 1 < text.Length && char.IsLowSurrogate(text[offset + 1]) ? 2 : 1;
-
-    private static void Fill(Span<char> destination, string text, int size)
+    private static void Fill(Span<char> destination, string text, int size, List<int>? splits)
     {
         long column = 0;
         int written = 0;
@@ -128,7 +129,10 @@ internal static class PyTextExpandTabs
             }
             else
             {
-                int width = Width(text, offset);
+                int width = PyText.CodePointWidth(text, offset);
+                if (splits is not null && char.IsLowSurrogate(current) && written > 0
+                    && char.IsHighSurrogate(destination[written - 1]))
+                    splits.Add(written - 1);
                 text.AsSpan(offset, width).CopyTo(destination.Slice(written, width));
                 written += width;
                 column = current is '\r' or '\n' ? 0 : column + 1;

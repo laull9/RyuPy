@@ -43,6 +43,7 @@ public static class PyInspectModule
             ["_ParameterKind"] = PyInspectKind.Type,
             ["signature"] = Method("signature", (a, n, v) => PyInspectCallable.SignatureCall(a, n, v)),
             ["unwrap"] = Method("unwrap", (a, n, v) => PyInspectCallable.UnwrapCall(a, n, v)),
+            ["cleandoc"] = Method("cleandoc", PyInspectCleanDoc.Invoke),
         };
         RegisterIdentity(result["signature"]!, 15); RegisterIdentity(result["unwrap"]!, 16);
         return result;

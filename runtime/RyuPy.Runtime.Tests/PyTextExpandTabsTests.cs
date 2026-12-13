@@ -23,6 +23,29 @@ public sealed class PyTextExpandTabsTests
     private static string Expand(string text, object? size) => Assert.IsType<string>(Route("direct", text, [size]));
 
     [Fact]
+    public void SeparateCodePointsKeepColumnsAndShiftedBoundaries()
+    {
+        string split = PyUnicodePoints.FromPoints("\0\t\0\ud801\0\udc00\0\t\0x");
+        foreach (string route in new[] { "direct", "saved", "prepared", "root" })
+        {
+            string result = Assert.IsType<string>(Route(route, split, [4L]));
+            Assert.Equal("    𐐀  x", result);
+            Assert.True(PyUnicodePoints.IsSplit(result, 4));
+            Assert.Equal(9L, PyOps.Len(result));
+            string scalar = Assert.IsType<string>(Route(route, "\t𐐀\tx", [4L]));
+            Assert.Equal("    𐐀   x", scalar);
+            Assert.False(PyUnicodePoints.Has(scalar));
+            foreach (long size in new[] { 0L, -1L })
+            {
+                string joined = Assert.IsType<string>(Route(route, "\ud801\t\udc00", [size]));
+                Assert.Equal("𐐀", joined);
+                Assert.True(PyUnicodePoints.IsSplit(joined, 0));
+                Assert.Equal(2L, PyOps.Len(joined));
+            }
+        }
+    }
+
+    [Fact]
     public void FourRoutesShareDefaultsKeywordsAndBindingPriority()
     {
         int calls = 0; var index = Index(() => { calls++; return 4L; });
