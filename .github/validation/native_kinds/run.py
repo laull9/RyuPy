@@ -33,6 +33,17 @@ def launch(arm, name, directory, wanted):
     managed = internal / (name + ".dll")
     (x / "sha.json").write_text(json.dumps({"launcher": sha(exe), "runtime": rt, "pe": sha(managed)}))
     if name == "main":
+        official = json.loads((E / arm / "official.json").read_bytes())
+        original = (E / arm / "pe.sha256").read_text().split()[0]
+        assert official["arm"] == arm and official["sha256"] == sha(managed) == original
+        assert len(official["result"]["Calls"]) == (10 if arm == "on" else 0)
+        if arm == "off" or official["tail"] is not None:
+            tail = official["tail"]
+            assert tail["LastWidth"] == 5 and tail["OldMax"] == tail["Last"] + 1
+            assert tail["End"] == tail["Last"] + 5 == tail["Handler"] + tail["Length"]
+            assert official["negatives"] == [
+                f'handler-end:{tail["Token"]}:{tail["End"] + 1}',
+                f'branch:{tail["Token"]}:{tail["Last"] + 1}']
         rows = json.loads(shutil.copyfile(internal / "module-environment.json", x / "modules.json").read_bytes())["modules"]
         assert sorted(r["module"] for r in rows) == ["__main__", "keeper", "pause", "subject"]
         assert all(r["compiled"] and not r.get("provider_namespace") for r in rows)

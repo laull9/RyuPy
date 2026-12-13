@@ -51,6 +51,23 @@ cargo test --locked -p ryupy-driver --features native-inspect-kinds,native-insta
 grep -F 'native_tags_require_explicit_request_and_never_replace_bridge_tags ... ok' "$e/mir.log"
 grep -F 'kind_is_definition_data_and_canonical_registration_follows_actual_creation ... ok' "$e/mir.log"
 
+phase reader
+# 独立 SDK 读器只读真实 PE 字节；不加载 .dll、不改写源码或任何编译产物。
+mkdir "$tmp/review"
+cp "$check/ReadKinds.cs" "$tmp/review/Program.cs"
+cat > "$tmp/review/review.csproj" <<'PROJ'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+</Project>
+PROJ
+dotnet build "$tmp/review/review.csproj" -c Release -p:UseSharedCompilation=false | tee "$e/reader.log"
+reader="$tmp/review/bin/Release/net10.0/review.dll"
+sha256sum "$reader" "$check/ReadKinds.cs" > "$e/reader.sha256"
 for arm in off on; do
     phase "cli-$arm"
     x="$e/$arm"
@@ -96,9 +113,26 @@ for arm in off on; do
         sha256sum -c "$e/inputs.sha256"
     )
     phase "pe-$arm"
-    KINDS_PE="$tmp/$arm/internal/main.dll" KINDS_ARM="$arm" \
-        cargo test --locked -p ryupy-codegen-cil --test inspect_actual_pe -- --nocapture 2>&1 | tee "$x/pe.log"
-    grep -F 'test result: ok. 1 passed; 0 failed;' "$x/pe.log"
+    pe="$tmp/$arm/internal/main.dll"
+    sha256sum "$pe" > "$x/pe.sha256"
+    # 固定原始的 49154059536 解析失败。不得吞掉编译失败、发布断言或不同的解析错误。
+    if KINDS_PE="$pe" KINDS_ARM="$arm" cargo test --locked -p ryupy-codegen-cil \
+        --test inspect_actual_pe -- --nocapture 2>&1 | tee "$x/pe.log"; then
+        test "$arm" = on
+        grep -F 'test result: ok. 1 passed; 0 failed;' "$x/pe.log"
+    else
+        status=("${PIPESTATUS[@]}")
+        test "${status[*]}" = "101 0"
+        grep -F 'panicked at crates/ryupy-codegen-cil/tests/inspect_actual_pe.rs:8:65:' "$x/pe.log"
+        grep -F 'test result: FAILED. 0 passed; 1 failed;' "$x/pe.log"
+        test "$(grep -cF 'Resolve(IndexOutOfRange { kind: "handler",' "$x/pe.log")" = 1
+        echo '旧读器未完成，独立逐字节边界检查尚未通过。'
+    fi
+    phase "reader-$arm"
+    sha256sum -c "$x/pe.sha256"
+    dotnet "$reader" "$pe" "$arm" "$x/pe.log" > "$x/official.json" 2> >(tee "$x/official.err" >&2)
+    sha256sum -c "$x/pe.sha256"
+    sha256sum -c "$e/reader.sha256"
     sha256sum -c "$x/toolchain.sha256"
 done
 phase move
