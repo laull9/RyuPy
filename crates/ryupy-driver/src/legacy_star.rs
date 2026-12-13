@@ -1,4 +1,5 @@
 //! 只给默认原生 Legacy 实际选入的用户源码叶子授予星号导入；不能凭 catalog 名单猜测闭包。
+pub(crate) mod instance;
 use crate::{
     ModuleEnvironmentPolicy, Session,
     module_environments::ModuleEnvironmentPlan,
@@ -20,11 +21,21 @@ fn enabled(sess: &Session) -> bool {
 pub(crate) fn enqueue(sess: &Session, module: &SourceModule, queue: &mut Vec<String>) {
     if enabled(sess) {
         queue.extend(edges(&module.parsed, &module.package).map(|(_, name)| name));
+    } else if sess.experimental_package_globals
+        && let Some(source) = &sess.experimental_instance_star_source
+        && source
+            .rsplit_once('.')
+            .is_some_and(|(p, _)| p == module.name)
+        && sess.instance_modules.contains(&module.name)
+        && edges(&module.parsed, &module.package).any(|(_, name)| &name == source)
+    {
+        queue.push(source.clone());
     }
 }
 
 #[derive(Default)]
 pub(crate) struct Plans {
+    instance_edge: bool,
     users: BTreeSet<String>,
     leaves: Leaves,
     denied: Leaves,
@@ -32,7 +43,9 @@ pub(crate) struct Plans {
 
 impl Plans {
     pub(crate) fn package_key_guards(&self, module: &SourceModule) -> bool {
-        module.kind == SourceKind::Package && self.users.contains(&module.name)
+        module.kind == SourceKind::Package
+            && self.users.contains(&module.name)
+            && !self.instance_edge
     }
 
     pub(crate) fn for_module(&self, name: &str) -> &Leaves {
@@ -103,6 +116,7 @@ pub(crate) fn plans(
     }
     Plans {
         users,
+        instance_edge: false,
         leaves,
         denied: Leaves::new(),
     }

@@ -101,7 +101,11 @@ pub(crate) fn plan_validated(
         };
     }
     let admitted = !aot || validated.is_some_and(|v| v.selects(index));
-    if session.instance_modules.contains(&source.name) && admitted {
+    let star_child = session.experimental_package_globals
+        && !aot
+        && session.experimental_instance_star_source.as_ref() == Some(&source.name)
+        && source.kind == SourceKind::ModuleFile;
+    if admitted && (star_child || session.instance_modules.contains(&source.name)) {
         let package_globals = (session.experimental_package_globals
             && package_globals_allowed(session, source, aot))
             || (aot
@@ -123,7 +127,12 @@ pub(crate) fn plan_validated(
             },
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: false,
-            reason: "explicit-instance".into(),
+            reason: if star_child {
+                "explicit-instance-star-source"
+            } else {
+                "explicit-instance"
+            }
+            .into(),
         };
     }
     // 令牌只证明来源；角色与完整Instance AST能力分别准入，不catch后重编或授新协议。

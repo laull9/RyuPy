@@ -61,6 +61,14 @@ pub(super) struct Cli {
     /// 仅选择实际源码图中的原生JIT包，启用权威字典和急切推导式环境。
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_package_globals: bool,
+    /// 只允许显式实例包的直系单个源码文件。
+    #[arg(
+        long,
+        global = true,
+        hide = true,
+        requires = "experimental_package_globals"
+    )]
+    pub(super) experimental_instance_star_source: Option<String>,
     /// 单一顶层源码包的静态 NativeAOT，必须具备完整显式资源锚点。
     #[arg(long, global = true, hide = true)]
     pub(super) native_aot_package: bool,
@@ -391,19 +399,19 @@ impl Cli {
         } else if self.experimental_package_globals {
             // clap 合并子命令两侧的 global 参数时可能覆盖整组值，包括重复/空值。
             // 不二次绑定参数，只对照实际出现次数，发生丢失即拒绝，避免选择错误的包。
-            let mut counts = [0usize; 3];
+            let mut counts = [0usize; 4];
             for arg in argv.into_iter().take_while(|arg| arg != "--") {
-                match arg.to_str() {
+                match arg.to_str().and_then(|s| s.split('=').next()) {
                     Some("--experimental-package-globals") => counts[0] += 1,
                     Some("--native") => counts[1] += 1,
-                    Some(s) if s == "--instance-module" || s.starts_with("--instance-module=") => {
-                        counts[2] += 1
-                    }
+                    Some("--instance-module") => counts[2] += 1,
+                    Some("--experimental-instance-star-source") => counts[3] += 1,
                     _ => {}
                 }
             }
+            let star = usize::from(self.experimental_instance_star_source.is_some());
             anyhow::ensure!(
-                counts == [1, 1, self.instance_modules.len()],
+                counts == [1, 1, self.instance_modules.len(), star],
                 "实验包模式要求显式 --native，标志不可重复，全部 --instance-module 请放在子命令同一侧"
             );
             anyhow::ensure!(

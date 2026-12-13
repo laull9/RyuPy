@@ -145,6 +145,17 @@ impl FunctionBuilder<'_> {
                     Operand::Local(temp)
                 });
                 if let Some(explicit) = star_explicit {
+                    if let Some(state) = self.module_state {
+                        self.push_stmt(Statement::Eval(Rvalue::Call {
+                            callee: Callee::Runtime(RuntimeFn::InstanceImportStar),
+                            args: vec![
+                                Operand::Local(state),
+                                Operand::Const(Constant::Str(self.hir.info.name.clone())),
+                                Operand::Const(Constant::Str(module.clone())),
+                            ],
+                        }));
+                        return;
+                    }
                     let package = if relative.is_some() {
                         self.hir.info.package.clone()
                     } else {

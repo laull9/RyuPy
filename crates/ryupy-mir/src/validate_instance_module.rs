@@ -125,6 +125,20 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                 if let Statement::Assign { value, .. } | Statement::Eval(value) = stmt {
                     validate_frame_write(function, value, block_id, statement_index, errors);
                     crate::provider_import::validate(function, value, errors);
+                    if let Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::InstanceImportStar),
+                        args,
+                    } = value
+                        && (id != program.entry
+                            || !caps.package_globals
+                            || !matches!(
+                                args.as_slice(),
+                                [Operand::Local(_), Operand::Const(Constant::Str(owner)), Operand::Const(Constant::Str(source))]
+                                    if source.rsplit_once('.').is_some_and(|(p, n)| p == owner.as_str() && !n.is_empty())
+                            ))
+                    {
+                        errors.push(format!("函数 {} 的实例星号边身份不合法", function.name));
+                    }
                     if matches!(
                         value,
                         Rvalue::Call {
@@ -159,6 +173,7 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                                 | RuntimeFn::InstanceRelativeImport
                                 | RuntimeFn::InstanceRelativeImportAttr
                                 | RuntimeFn::InstanceImportGuard
+                                | RuntimeFn::InstanceImportStar
                                 | RuntimeFn::InstanceImportName
                                 | RuntimeFn::InstanceImportAttribute
                                 | RuntimeFn::InstanceDirectGlobals

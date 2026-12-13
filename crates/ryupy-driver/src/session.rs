@@ -66,6 +66,8 @@ pub struct Session {
     pub instance_direct_globals: bool,
     /// 只在显式原生JIT包中复用实例直接globals与急切推导式环境。
     pub experimental_package_globals: bool,
+    /// 仅给显式包的首条相对星号边选定一个实例源码文件；不自动扩展到其它模块。
+    pub experimental_instance_star_source: Option<String>,
     /// 与实验 JIT 包分离的单包、单根、显式资源闭图模式。
     pub native_aot_package: bool,
     /// 编译会话的隔离候选策略；无公开CLI开关，也不改变运行时模式数。

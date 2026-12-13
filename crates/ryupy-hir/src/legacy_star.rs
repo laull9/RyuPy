@@ -1,4 +1,6 @@
 //! 只为原生 Legacy 普通源码叶子规划星号导入；真实值与模块初始化一律留到语句执行时。
+mod instance;
+pub use instance::instance_edge;
 mod overlap;
 mod self_read;
 
@@ -17,6 +19,7 @@ use ryupy_syntax::ast::{
 
 #[derive(Debug, Clone)]
 pub struct StarExports {
+    instance: Option<(String, TextRange)>,
     direct: overlap::Imports,
     pub(crate) facade: bool,
     pub(crate) explicit: bool,
@@ -174,6 +177,7 @@ pub fn plan(parsed: &ParsedModule) -> Option<StarExports> {
         names
     };
     names.iter().all(|n| allowed(n)).then_some(StarExports {
+        instance: None,
         direct: if explicit {
             Default::default()
         } else {
@@ -258,6 +262,7 @@ pub fn facade(
             .iter()
             .all(|n| names.contains(n) && allowed(n))
             .then_some(StarExports {
+                instance: None,
                 direct: Default::default(),
                 facade: true,
                 explicit: true,
@@ -276,6 +281,7 @@ pub fn facade(
         .iter()
         .all(|n| allowed(n) || reducer(n))
         .then(|| StarExports {
+            instance: None,
             direct: Default::default(),
             facade: true,
             explicit: false,
@@ -291,7 +297,11 @@ pub(crate) fn register(
     vars: &mut Arena<ModuleVar>,
     slots: &mut FxHashMap<Name, ModuleVarId>,
 ) {
-    if leaves.is_empty() || globals.instance_globals {
+    if leaves.is_empty() {
+        return;
+    }
+    if globals.instance_globals {
+        instance::register(info, leaves, globals);
         return;
     }
     let mut fixed = BTreeSet::new();
@@ -314,6 +324,9 @@ pub(crate) fn register(
         let Some(plan) = leaves.get(&source) else {
             continue;
         };
+        if plan.instance.is_some() {
+            continue;
+        }
         // 不可覆盖已经静态解析的函数、类、特例导入身份。其余写回与后续读取使用同一动态槽。
         // 同源同名绑定及隐式包内后续的单名自读都走动态槽。不开放其它导入身份。
         let self_read = owner

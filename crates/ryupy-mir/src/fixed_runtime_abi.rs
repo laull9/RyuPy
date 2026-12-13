@@ -7,6 +7,12 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
     if runtime == RuntimeFn::PackageKeyGuard {
         return Some((&[MirType::Str, MirType::Str, MirType::Bool], MirType::Bool));
     }
+    if runtime == RuntimeFn::InstanceImportStar {
+        return Some((
+            &[MirType::Dynamic, MirType::Str, MirType::Str],
+            MirType::Unit,
+        ));
+    }
     if runtime == RuntimeFn::InstanceFinishSubclassCell {
         return Some((&[MirType::Dynamic, MirType::Dynamic], MirType::Unit));
     }

@@ -12,6 +12,7 @@ pub(crate) struct InstanceRefs {
     pub store_name: MethodRefIndex,
     pub execution_source: MethodRefIndex,
     pub import_guard: MethodRefIndex,
+    pub import_star: Option<MethodRefIndex>,
     pub import_name: MethodRefIndex,
     pub import_attribute: MethodRefIndex,
     pub relative_import: MethodRefIndex,
@@ -46,6 +47,7 @@ impl InstanceRefs {
             relative_attribute: res.push_method_reference(method_ref! { static object @instances::RelativeImportAttr(object, object, string) }),
             import_name: res.push_method_reference(method_ref! { static object @instances::ImportName(object, string, long, object, bool) }),
             import_attribute: res.push_method_reference(method_ref! { static object @instances::ImportAttribute(object, object, string) }),
+            import_star: None,
             import_guard: res.push_method_reference(method_ref! { static void @instances::ImportGuard(object) }),
             execute_ctor: res.push_method_reference(method_ref! { void @execute::.ctor(object, nint) }),
             register: res.push_method_reference(method_ref! { static void @modules::RegisterInstanceSourceLocated(string, string, string, long, string, bool, @execute) }),
@@ -103,7 +105,25 @@ pub(crate) fn for_program(
         .modules
         .iter()
         .any(|(_, module)| module.execution == ryupy_mir::ModuleExecutionKind::InstanceGlobals)
-        .then(|| InstanceRefs::build(res, runtime))
+        .then(|| {
+            let mut refs = InstanceRefs::build(res, runtime);
+            // 普通实例程序不新增引用或改变现有 token。
+            if program.functions.iter().any(|(_, f)| {
+                f.instance_capabilities.package_globals && f.body.blocks.iter().any(|(_, b)| {
+                    b.stmts.iter().any(|s| matches!(s,
+                        ryupy_mir::Statement::Eval(ryupy_mir::Rvalue::Call {
+                            callee: ryupy_mir::Callee::Runtime(ryupy_mir::RuntimeFn::InstanceImportStar),
+                            ..
+                        })
+                    ))
+                })
+            }) {
+                let instances = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleInstances in #runtime });
+                let instances: MethodType = BaseType::class(instances).into();
+                refs.import_star = Some(res.push_method_reference(method_ref! { static void @instances::ImportInstanceStar(object, string, string) }));
+            }
+            refs
+        })
 }
 
 pub(crate) fn required(refs: &crate::stackify_refs::RuntimeRefs) -> &InstanceRefs {

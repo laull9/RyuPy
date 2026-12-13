@@ -75,6 +75,11 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         RuntimeFn::InstanceImportAttribute => ins.push(Instruction::call(
             crate::instance_refs::required(ctx.runtime_refs).import_attribute,
         )),
+        RuntimeFn::InstanceImportStar => ins.push(Instruction::call(
+            crate::instance_refs::required(ctx.runtime_refs)
+                .import_star
+                .expect("validated instance star ABI"),
+        )),
         RuntimeFn::InstanceImportGuard => ins.push(Instruction::call(
             crate::instance_refs::required(ctx.runtime_refs).import_guard,
         )),
