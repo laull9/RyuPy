@@ -18,6 +18,8 @@ from native_evidence import snapshot
 
 # Source SHA, number of direct calls in the emitted entry PE (not runtime invocations).
 CASES = {
+    "factory_bare_cell": ("406cc78914ca775574310b92b4e29811dfb3d04f9a894c523e4e6d5eec23cd3d", 3, 0),
+    "factory_cell": ("ac46330a1f746e04899b8a86e98a16ddcf1d88ea9587f227303a212670fe45bf", 6, 0),
     "factory_entry": ("af2ee20b8279dd3aa9487de9559011e7e09b7bdf5b0c8bf7bf7f950fd71443f9", 2, 2),
     "factory_inherit": ("97da4b12766ec0ff8d7466616d6b53a70270a2354324d5a4df4cb2af5e81c5e2", 3, 2),
     "factory_controls_loop": ("a6fe5e8fe00406c95a834acb5e5e084ef7b5a33a6014844ccce8463df7705a94", 3, 0),
@@ -52,6 +54,17 @@ def audit_pe(pe, stem, cwd, env):
         check(real == [dict(owner="RyuPy.Runtime.PyLexicalClassFactory", name=name,
                             signature_hex=sig)] * n, (name, n, real))
         counts[name] = len(real)
+    if stem in {"factory_cell", "factory_bare_cell"}:
+        # 只有原始定义拥有 cell，重建和继承方法不能重新生成或填充。
+        cells, reads = (2, 4) if stem == "factory_cell" else (1, 1)
+        for owner, name, sig, n in [("PyOps", "CellNew", "00001c", cells),
+                                    ("PyOps", "CellSet", "0002011c1c", cells),
+                                    ("PyOps", "CellGetFree", "00031c1c0a0e", reads),
+                                    ("PyModuleInstances", "ClassCellGuard", "0001011c", cells)]:
+            real = [v for v in calls if v["name"] == name]
+            check(real == [dict(owner="RyuPy.Runtime." + owner, name=name,
+                                signature_hex=sig)] * n, (name, n, real))
+            counts[name] = n
     return counts
 
 

@@ -10,7 +10,10 @@ impl FunctionBuilder<'_> {
             || self.module_state.is_some()
             || self.hir.info.foreign_class_construction
             || self.hir.info.instance_capabilities.provider_namespace
-            || cls.has_class_cell
+            || (cls.has_class_cell
+                && matches!(cls.base, Some(ClassBase::Runtime(expr))
+                if matches!(self.hir.functions[self.current_hir_fn].body.exprs[expr].kind,
+                    ryupy_hir::ExprKind::Builtin(ryupy_hir::Builtin::Type))))
             || cls.has_annotations
             || cls.is_dataclass
             || cls.is_exception
@@ -58,6 +61,13 @@ impl FunctionBuilder<'_> {
         } else {
             vec![]
         };
+        // 新建 cell 仅作为私有后缀传递，不接收用户命名空间成员。
+        let original = self.alloc_temp(MirType::Dynamic);
+        let cell = self.begin_class_cell(id, original);
+        let mut explicit = explicit;
+        if let Some(local) = cell {
+            explicit.push(Operand::Local(local));
+        }
         let frame = self.expr_builder().runtime_call(
             RuntimeFn::PrepareOwnedType,
             vec![
@@ -71,10 +81,17 @@ impl FunctionBuilder<'_> {
         let cleanup = self.begin_class_cleanup();
         let saved = self.class_namespace.replace(frame.clone());
         let mode = std::mem::replace(&mut self.lexical_namespace, true);
+        let outer = std::mem::replace(&mut self.class_cell, cell.map(|c| (id, Operand::Local(c))));
+        if let Some(local) = cell {
+            self.lexical_cell_stack.push((id, Operand::Local(local)));
+        }
         self.build_class_items(&items, frame.clone(), false);
+        if cell.is_some() {
+            self.lexical_cell_stack.pop();
+        }
+        self.class_cell = outer;
         self.class_namespace = saved;
         self.lexical_namespace = mode;
-        let original = self.alloc_temp(MirType::Dynamic);
         self.push_stmt(Statement::Assign {
             dest: original,
             value: Rvalue::Call {
@@ -82,6 +99,34 @@ impl FunctionBuilder<'_> {
                 args: vec![frame.clone()],
             },
         });
+        if let Some(local) = cell {
+            self.push_stmt(Statement::Eval(Rvalue::Call {
+                callee: Callee::Runtime(RuntimeFn::InstanceClassCellGuard),
+                args: vec![Operand::Local(original)],
+            }));
+            self.push_stmt(Statement::Eval(Rvalue::Call {
+                callee: Callee::Runtime(RuntimeFn::CellSet),
+                args: vec![Operand::Local(local), Operand::Local(original)],
+            }));
+            let published = self.apply_decorators(Operand::Local(original), decorators, false);
+            if let Operand::Local(value) = &published
+                && let Some((_, plan)) = self.class_cells.iter_mut().find(|(_, p)| p.cell == local)
+            {
+                plan.completion = self.current_bb;
+                plan.published_class = *value;
+            }
+            let Operand::Local(namespace) = &frame else {
+                unreachable!()
+            };
+            self.publish_lexical_class(
+                ryupy_hir::LexicalBinding::Outer(Binding::ModuleVar(target)),
+                published,
+                *namespace,
+                cell,
+            );
+            self.end_class_cleanup(cleanup, frame);
+            return;
+        }
         self.end_class_cleanup(cleanup, frame);
         if let Some(ClassBase::Runtime(expr)) = base
             && matches!(

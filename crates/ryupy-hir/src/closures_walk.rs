@@ -38,6 +38,7 @@ pub(crate) fn collect_module_nested(
     body: &[ast::Stmt],
     parent: usize,
     instance_class_cells: bool,
+    owned: &FxHashMap<TextRange, ClassId>,
     functions: &mut Arena<Function>,
     scopes: &mut Vec<ScopeData>,
     nested_funcs: &mut FxHashMap<TextRange, FuncId>,
@@ -61,6 +62,9 @@ pub(crate) fn collect_module_nested(
                 {
                     collector.visit_expr(annotation);
                 }
+            }
+            ast::Stmt::ClassDef(class) if owned.contains_key(&class.range) => {
+                collector.visit_class_header(class);
             }
             ast::Stmt::ClassDef(class) => {
                 collector.visit_class_expressions(class);

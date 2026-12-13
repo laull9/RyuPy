@@ -273,6 +273,7 @@ fn owned_type_capture_needs_reachable_site_and_real_dominating_type() {
 fn owned_type_real_sources_preserve_proof_through_default_pipeline() {
     for source in [
         include_str!("../../../tests/aot/owned_type/factory_entry.py"),
+        include_str!("../../../tests/aot/owned_type/factory_cell.py"),
         include_str!("../../../tests/aot/owned_type/factory_controls.py"),
         include_str!("../../../tests/aot/owned_type/factory_inherit.py"),
         include_str!("../../../tests/aot/owned_type/factory_local.py"),
@@ -293,5 +294,176 @@ fn owned_type_real_sources_preserve_proof_through_default_pipeline() {
         source_provenance::require_program(&program).unwrap();
         let linked = link(vec![(program, meta)], 0);
         source_provenance::require_linked(&linked).unwrap();
+    }
+}
+
+#[test]
+fn owned_type_cell_captures_actual_source_and_refuses_retargeting() {
+    const INPUT: &str = include_str!("../../../tests/aot/owned_type/factory_cell.py");
+    let (program, meta) = source_unit("unit", INPUT);
+    crate::validate::validate(&program).unwrap();
+    let cells = program
+        .classes
+        .iter()
+        .filter_map(|(_, c)| c.class_cell.as_ref())
+        .collect::<Vec<_>>();
+    assert_eq!(cells.len(), 2);
+    assert_eq!((cells[0].captures.len(), cells[1].captures.len()), (3, 3));
+    let old = cells[0].cell;
+    let original = cells[0].original_class;
+    let second = cells[1].cell;
+    assert_ne!(old, second);
+    assert_ne!(cells[1].original_class, cells[1].published_class);
+    let mut linked = link(vec![(program, meta)], 0);
+    source_provenance::require_linked(&linked).unwrap();
+    let id = linked.modules[linked.entry].init;
+    let (head, index) = find(
+        &linked.functions[id].body,
+        RuntimeFn::PrepareOwnedType,
+        Some("Product"),
+    );
+    let guarded = go(&linked.functions[id].body, head);
+    let baseline = linked.functions[id].body.blocks[head].stmts.clone();
+    let protected = linked.functions[id].body.blocks[guarded].stmts.clone();
+    // 把准备移到入口首项：缺前驱分配，必须正常返回拒绝而非越界崩溃。
+    let entry = linked.functions[id].body.entry;
+    let first = linked.functions[id].body.blocks[entry].stmts.clone();
+    for mutation in 0..14 {
+        let body = &mut linked.functions[id].body;
+        body.blocks[entry].stmts = first.clone();
+        body.blocks[head].stmts = baseline.clone();
+        body.blocks[guarded].stmts = protected.clone();
+        if mutation == 0 {
+            let Statement::Assign {
+                value: Rvalue::Call { args, .. },
+                ..
+            } = &mut body.blocks[head].stmts[index]
+            else {
+                panic!()
+            };
+            let Operand::Array(a) = &mut args[2] else {
+                panic!()
+            };
+            *a.last_mut().unwrap() = Operand::Local(old);
+        } else if mutation == 6 {
+            let prepare = body.blocks[head].stmts.remove(index);
+            body.blocks[entry].stmts.insert(0, prepare);
+        } else if mutation == 7 {
+            let Statement::Assign {
+                value: Rvalue::Use(Operand::Global(slot)),
+                ..
+            } = &baseline[index - 2]
+            else {
+                panic!()
+            };
+            body.blocks[head].stmts.insert(
+                index - 2,
+                Statement::SetGlobal {
+                    dest: *slot,
+                    value: Operand::Local(original),
+                },
+            );
+        } else if mutation == 8 {
+            let other = baseline
+                .iter()
+                .find_map(|s| match s {
+                    Statement::Assign {
+                        value: Rvalue::Use(Operand::Global(x)),
+                        ..
+                    } => Some(*x),
+                    _ => None,
+                })
+                .unwrap();
+            let Statement::Assign {
+                value: Rvalue::Use(Operand::Global(slot)),
+                ..
+            } = &mut body.blocks[head].stmts[index - 2]
+            else {
+                panic!()
+            };
+            assert_ne!(*slot, other);
+            *slot = other;
+        } else {
+            let stmts = &mut body.blocks[guarded].stmts;
+            let n = stmts.len();
+            match mutation {
+                1 => {
+                    stmts.swap(n - 3, n - 2);
+                }
+                2 => {
+                    stmts.remove(n - 4);
+                }
+                3 => {
+                    stmts.insert(n - 3, stmts[n - 3].clone());
+                }
+                4 => {
+                    let Statement::Eval(Rvalue::Call { args, .. }) = &mut stmts[n - 3] else {
+                        panic!()
+                    };
+                    args[1] = Operand::Local(original);
+                }
+                5 => {
+                    let env = stmts
+                        .iter_mut()
+                        .find_map(|stmt| match stmt {
+                            Statement::Assign {
+                                value: Rvalue::MakeFunction { env, .. },
+                                ..
+                            } => Some(env),
+                            _ => None,
+                        })
+                        .unwrap();
+                    env[0] = Operand::Local(old);
+                }
+                9 => {
+                    let Statement::SetGlobal { value, .. } = &mut stmts[n - 1] else {
+                        panic!()
+                    };
+                    *value = Operand::Local(original);
+                }
+                10 | 11 | 13 => {
+                    let Statement::Assign {
+                        value: Rvalue::Call { args, .. },
+                        ..
+                    } = &mut stmts[n - 2]
+                    else {
+                        panic!()
+                    };
+                    if mutation == 10 {
+                        args[0] = Operand::Local(original);
+                    } else if mutation == 13 {
+                        // 另一处已冻结的合法临时值也不是本声明的装饰器。
+                        let wrong = baseline[..index - 2]
+                            .iter()
+                            .find_map(|s| match s {
+                                Statement::Assign {
+                                    dest,
+                                    value: Rvalue::Use(Operand::Global(_)),
+                                } => Some(*dest),
+                                _ => None,
+                            })
+                            .unwrap();
+                        assert_ne!(args[0], Operand::Local(wrong));
+                        args[0] = Operand::Local(wrong);
+                    } else {
+                        args[1] = Operand::Array(vec![Operand::Local(original)]);
+                    }
+                }
+                12 => {
+                    let Statement::SetGlobal { value, .. } = &mut stmts[n - 1] else {
+                        panic!()
+                    };
+                    let Statement::Assign { dest, .. } = &protected[n - 5] else {
+                        panic!()
+                    };
+                    *value = Operand::Local(*dest);
+                }
+                _ => unreachable!(),
+            }
+        }
+        assert!(
+            source_provenance::require_linked(&linked).is_err(),
+            "accepted mutation {mutation}"
+        );
     }
 }

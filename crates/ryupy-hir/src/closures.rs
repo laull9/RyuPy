@@ -97,6 +97,7 @@ pub(crate) fn analyze_closures(
     functions: &mut Arena<Function>,
     main_id: FuncId,
     instance_classes: Option<&FxHashMap<TextRange, ClassId>>,
+    owned: &FxHashMap<TextRange, ClassId>,
     lexical_classes: &FxHashMap<TextRange, ClassId>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> ClosureAnalysis {
@@ -129,6 +130,7 @@ pub(crate) fn analyze_closures(
         &parsed.module.body,
         main_scope,
         instance_classes.is_some(),
+        owned,
         functions,
         &mut scopes,
         &mut nested_funcs,
@@ -157,6 +159,7 @@ pub(crate) fn analyze_closures(
             Stmt::ClassDef(cls_def) => {
                 let parent = instance_classes
                     .and_then(|classes| classes.get(&cls_def.range))
+                    .or_else(|| owned.get(&cls_def.range))
                     .map_or(main_scope, |class| {
                         crate::closures_walk::walk_class_scope(
                             cls_def,
@@ -191,9 +194,18 @@ pub(crate) fn analyze_closures(
 
     // CP 的 super 名字读取隐式请求 __class__，即使 super 被参数/local/global 遮蔽。
     // 仍走下面的普通词法解析：__class__ 自身的遮蔽不能被这份隐式需求覆盖。
-    if instance_classes.is_some() || !lexical_classes.is_empty() {
+    let lexical = instance_classes.is_some() || !lexical_classes.is_empty();
+    if lexical || !owned.is_empty() {
+        let signed: FxHashSet<_> = scopes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                (!lexical && s.class.is_some() && owned.contains_key(&s.range)).then_some(i)
+            })
+            .collect();
         for scope in &mut scopes {
             if !scope.is_module
+                && (lexical || scope.parent.is_some_and(|p| signed.contains(&p)))
                 && scope.class.is_none()
                 && let Some((_, range)) = scope
                     .reads

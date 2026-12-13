@@ -37,7 +37,64 @@ pub(super) fn calls(
     result
 }
 
+pub(super) fn captured(
+    hir: &ryupy_hir::Module,
+    id: ryupy_hir::ClassId,
+    functions: &FxHashMap<ryupy_hir::FuncId, FnId>,
+) -> Vec<FnId> {
+    hir.classes[id]
+        .body
+        .iter()
+        .filter_map(|item| match &item.kind {
+            ryupy_hir::ClassItemKind::Method { func, .. }
+                if hir.functions[*func].closure.class_cell == Some(id) =>
+            {
+                Some(functions[func])
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+// 只绑定未被改写的独立函数槽，不把动态模块变量或任意可调用对象视作该声明。
+pub(super) fn decorator(
+    hir: &ryupy_hir::Module,
+    id: ryupy_hir::ClassId,
+    functions: &FxHashMap<ryupy_hir::FuncId, FnId>,
+    definitions: &la_arena::Arena<Function>,
+) -> Option<(FnId, GlobalId)> {
+    let class = &hir.classes[id];
+    if !class.has_class_cell {
+        return None;
+    }
+    let [ryupy_hir::Decorator::Expr(expr)] = class.decorators.as_slice() else {
+        return None;
+    };
+    let ryupy_hir::ExprKind::Func(decl) = hir.functions[hir.main].body.exprs[*expr].kind else {
+        return None;
+    };
+    let f = functions[&decl];
+    Some((f, definitions[f].function_global?))
+}
+
 type Definitions<'a> = FxHashMap<LocalId, Option<(usize, &'a Rvalue)>>;
+
+// 旧零参 super 会按查找 owner 或 TLS 而非定义位置绑定。
+// 只接收直接单 cell 环境和两个显式实参。
+pub(super) fn explicit_only(function: &Function) -> bool {
+    function.env.is_some() && function.module_state_source.is_none()
+        && function.body.blocks.iter().all(|(_,b)| b.stmts.iter().all(|stmt| {
+            let (Statement::Assign{value,..} | Statement::Eval(value))=stmt else { return true; };
+            match value {
+                Rvalue::Call{callee:Callee::Runtime(RuntimeFn::DynBuiltin),args}
+                    if matches!(args.first(),Some(Operand::Const(Constant::Str(n))) if n=="super") =>
+                    matches!(args.as_slice(),[_,Operand::Array(p),Operand::Array(k),Operand::Array(v)]
+                        if p.len()==2 && k.is_empty() && v.is_empty()),
+                Rvalue::CallWithArgs{callee:RuntimeFn::DynBuiltin,..} | Rvalue::InstanceZeroCall{..} => false,
+                _ => true,
+            }
+        }))
+}
 
 fn publications(
     stmts: &[&Statement],
@@ -311,12 +368,26 @@ pub(super) fn verify(
                 }
                 previous = Some(*id);
                 identities.insert(decl.binding, *id);
-                match (pair.as_slice(), decl.metaclass) {
+                let pair = if decl.captured.is_empty() {
+                    pair.as_slice()
+                } else {
+                    let Some((_, rest)) = pair.split_last() else {
+                        errors.push("缺失词法 cell 私有后缀".into());
+                        continue;
+                    };
+                    rest
+                };
+                match (pair, decl.metaclass) {
                     ([], None) => true,
                     ([Operand::Local(actual), Operand::Local(expected)], Some((issuer, slot)))
                         if issuer < *id && identities.get(&slot) == Some(&issuer) =>
                     {
-                        edge(&defs, &sequence, index, *actual, *expected, issuer, slot)
+                        let Some(at) = index.checked_sub(usize::from(!decl.captured.is_empty()))
+                        else {
+                            errors.push("词法 cell 的签发使用点越过入口边界".into());
+                            continue;
+                        };
+                        edge(&defs, &sequence, at, *actual, *expected, issuer, slot)
                     }
                     _ => false,
                 }

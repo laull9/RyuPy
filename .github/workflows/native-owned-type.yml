@@ -10,6 +10,9 @@ on:
     branches: [wip/real-project-aot-20261212]
     paths:
       - .github/workflows/native-owned-type.yml
+      - tests/aot/owned_type/factory_cell.py
+      - tests/aot/owned_type/factory_bare_cell.py
+      - crates/ryupy-mir/src/owned_type_flow_tests.rs
       - tests/aot/owned_type/gate.py
       - tests/aot/owned_type/moved.py
       - tests/aot/owned_type/publish.py
@@ -81,7 +84,7 @@ jobs:
           cargo test --locked -p ryupy-mir --lib --features native-type-factory \
             owned_type_ \
             2>&1 | tee "$t/meta/mir.log"
-          grep -F '5 passed; 0 failed' "$t/meta/mir.log"
+          grep -F '6 passed; 0 failed' "$t/meta/mir.log"
           cargo test --locked -p ryupy-codegen-cil --lib --features native-type-factory \
             lexical_class_factory_references_have_exact_clr_signatures \
             2>&1 | tee "$t/meta/abi.log"
@@ -117,7 +120,7 @@ jobs:
           sha256sum -c "$t/meta/build.sha256"
           git diff --exit-code HEAD -- runtime crates tests
           exit "$status"
-      - name: Independent NativeAOT releases for factory_entry only (unprobed)
+      - name: Independent NativeAOT releases for factory_entry and factory_cell (unprobed)
         shell: bash
         run: |
           set -euo pipefail
@@ -137,6 +140,10 @@ jobs:
             --cli "$t/plain/debug/ryupy" --runtime "${plain[0]}" --disabled "$t/off/debug/ryupy" \
             --reference "$t/meta/results" --moved "$t/meta/moved" --evidence "$t/owned-aot/plain" \
             2>&1 | tee "$t/owned-aot/plain.log" || status=$?
+          "$t/3.12.13/bin/python" -IBS tests/aot/owned_type/publish.py --stem factory_cell \
+            --cli "$t/plain/debug/ryupy" --runtime "${plain[0]}" --disabled "$t/off/debug/ryupy" \
+            --reference "$t/meta/results" --moved "$t/meta/moved" --evidence "$t/owned-aot/cell" \
+            2>&1 | tee "$t/owned-aot/cell.log" || status=$?
           sha256sum -c "$t/owned-aot/plain.sha256"
           sha256sum -c "$t/meta/build.sha256"
           git diff --exit-code HEAD -- runtime crates tests

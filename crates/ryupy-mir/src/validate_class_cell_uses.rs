@@ -99,6 +99,14 @@ pub(crate) fn validate_owner_uses(
                         value if crate::lexical_cell_read::is_direct_read(value, cell) => {
                             crate::validate_instance_module::context_dominates(function, cell.cell, block_id, index)
                         }
+                        #[cfg(feature="native-type-factory")]
+                        Rvalue::Call { callee:Callee::Runtime(RuntimeFn::PrepareOwnedType), args } => {
+                            matches!((&cell.lexical,statement),
+                                (Some(plan),Statement::Assign{dest,..}) if *dest==plan.namespace)
+                            && matches!(args.as_slice(),[_, Operand::Array(bases),Operand::Array(a),_]
+                                if a.len()%2 == 1 && matches!(a.last(),Some(Operand::Local(x)) if *x==cell.cell)
+                                && !bases.iter().chain(&a[..a.len()-1]).any(|op| uses_local(op,cell.cell)))
+                        }
                         Rvalue::MakeFunction { func, env, defaults, instance_context } => {
                             cell.captures.iter().find(|capture| capture.function == *func).is_some_and(|capture| {
                                 matches!(env.get(capture.index), Some(Operand::Local(local)) if *local == cell.cell)

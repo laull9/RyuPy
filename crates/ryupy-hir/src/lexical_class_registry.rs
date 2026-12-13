@@ -141,21 +141,36 @@ impl<'a> Visitor<'a> for Registry<'_> {
 }
 
 /// 保留旧类登记顺序，在函数发现后才把词法owner范围解析为实际函数身份。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn analyze(
     parsed: &ryupy_syntax::ParsedModule,
     functions: &mut Arena<Function>,
     classes: &mut Arena<Class>,
     main: FuncId,
     instance_classes: Option<&FxHashMap<TextRange, ClassId>>,
+    definitions: &FxHashMap<TextRange, ClassId>,
+    globals: &crate::scope::GlobalScope,
     lines: &[usize],
     diagnostics: &mut Vec<ryupy_base::Diagnostic>,
 ) -> crate::closures::ClosureAnalysis {
     let lexical = register(&parsed.module.body, parsed.module.range, classes);
+    // 静态模块中只有直接签发的具体声明有定义作用域，不借用整个实例命名空间。
+    #[cfg(feature = "native-type-factory")]
+    let owned: FxHashMap<_, _> = definitions
+        .iter()
+        .filter_map(|(r, id)| globals.owned_types.contains(r).then_some((*r, *id)))
+        .collect();
+    #[cfg(not(feature = "native-type-factory"))]
+    let owned = {
+        let _ = (definitions, globals);
+        FxHashMap::default()
+    };
     let analysis = crate::closures::analyze_closures(
         parsed,
         functions,
         main,
         instance_classes,
+        &owned,
         &lexical,
         diagnostics,
     );

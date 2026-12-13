@@ -157,11 +157,14 @@ def exercise(target, proof, identity, source, expected, case):
 
 
 def main():
+    global STEM
     parser = argparse.ArgumentParser()
     for key in ("cli", "disabled", "runtime", "reference", "moved", "evidence"):
         parser.add_argument("--" + key, type=lambda s: Path(s).resolve(), required=True)
     parser.add_argument("--probe", action="store_true", help="use the independently recorded diagnostic build")
+    parser.add_argument("--stem", choices=["factory_entry", "factory_cell"], default=STEM)
     args = parser.parse_args()
+    STEM = args.stem
     reference = args.reference / "proof.json"
     prior = json.loads(reference.read_bytes())
     check(prior["scope"] == "jit-only" and not prior["failures"] and prior["all_attempted"], reference)

@@ -171,6 +171,15 @@ impl<'a> Graph<'a> {
             }
             self.cleanup(body, cursor, frame)?;
             let protected = &self.blocks[&cursor].stmts;
+            if !site.captured.is_empty() {
+                cell_corridor(site, frame, &path, protected)?;
+                path.extend(protected.iter());
+                cursor = self.next(cursor)?;
+                if seen.contains(&cursor) || !self.incoming[&cursor].protected.is_empty() {
+                    return None;
+                }
+                continue;
+            }
             if !matches!(protected.last(), Some(Statement::Assign { value: Rvalue::Call {
                 callee: Callee::Runtime(RuntimeFn::LexicalClassFinish), args
             }, .. }) if matches!(args.as_slice(), [Operand::Local(actual)] if *actual == frame))
@@ -209,6 +218,171 @@ impl<'a> Graph<'a> {
         }
         Some(path)
     }
+}
+
+// 新形状仅允许在 Prepare 之前立即创建 cell；同一异常清理区覆盖类体、
+// Finish、唯一填充、装饰器应用与晚发布。
+fn cell_corridor(
+    site: &OwnedSite,
+    frame: LocalId,
+    path: &[&Statement],
+    body: &[Statement],
+) -> Option<()> {
+    let [
+        ..,
+        Statement::Assign {
+            dest: cell,
+            value:
+                Rvalue::Call {
+                    callee: Callee::Runtime(RuntimeFn::CellNew),
+                    args: empty,
+                },
+        },
+        Statement::Assign {
+            value:
+                Rvalue::Call {
+                    callee: Callee::Runtime(RuntimeFn::PrepareOwnedType),
+                    args,
+                },
+            ..
+        },
+    ] = path
+    else {
+        return None;
+    };
+    if !empty.is_empty()
+        || !matches!(args.get(2),Some(Operand::Array(a))
+        if a.len()==if site.metaclass.is_some(){3}else{1}
+        && matches!(a.last(),Some(Operand::Local(c)) if c==cell))
+    {
+        return None;
+    }
+    let count = usize::from(site.decorated) + 1;
+    let (items, publish) = body.split_at(body.len().checked_sub(count)?);
+    if !matches!(publish.last(),Some(Statement::SetGlobal{dest,..}) if *dest==site.binding)
+        || (site.decorated
+            && !matches!(
+                publish.first(),
+                Some(Statement::Assign {
+                    value: Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::CallValue),
+                        ..
+                    },
+                    ..
+                })
+            ))
+    {
+        return None;
+    }
+    let [
+        items @ ..,
+        Statement::Assign {
+            dest: original,
+            value:
+                Rvalue::Call {
+                    callee: Callee::Runtime(RuntimeFn::LexicalClassFinish),
+                    args: f,
+                },
+        },
+        Statement::Eval(Rvalue::Call {
+            callee: Callee::Runtime(RuntimeFn::InstanceClassCellGuard),
+            args: g,
+        }),
+        Statement::Eval(Rvalue::Call {
+            callee: Callee::Runtime(RuntimeFn::CellSet),
+            args: s,
+        }),
+    ] = items
+    else {
+        return None;
+    };
+    if !matches!(f.as_slice(),[Operand::Local(x)] if *x==frame)
+        || !matches!(g.as_slice(),[Operand::Local(x)] if x==original)
+        || !matches!(s.as_slice(),[Operand::Local(c),Operand::Local(x)] if c==cell && x==original)
+    {
+        return None;
+    }
+    // 此处校验签发函数与其冻结槽；publications 再核实原类实参与装饰结果唯一写入。
+    if site.decorated {
+        decorator_edge(site, path, publish)?;
+    }
+    let mut captures = site.captured.iter();
+    for stmt in items {
+        if let Statement::Assign {
+            value:
+                Rvalue::MakeFunction {
+                    func,
+                    env,
+                    instance_context,
+                    ..
+                },
+            ..
+        } = stmt
+            && (site.captured.contains(func)
+                || env.iter().any(|o| matches!(o,Operand::Local(x) if x==cell)))
+            && (captures.next() != Some(func)
+                || instance_context.is_some()
+                || !matches!(env.as_slice(),[Operand::Local(c)] if c==cell))
+        {
+            return None;
+        }
+    }
+    captures.next().is_none().then_some(())
+}
+
+// 仅在新签发 cell 声明上检查装饰器。定义、真实公开、冻结、当前 class cell
+// 分配顺序不可互换；类体中稍后发生的修改不得改变已冻结的对象。
+fn decorator_edge(site: &OwnedSite, path: &[&Statement], publish: &[Statement]) -> Option<()> {
+    let (expected, slot) = site.cell_decorator?;
+    let [
+        prefix @ ..,
+        Statement::Assign {
+            dest: frozen,
+            value: Rvalue::Use(Operand::Global(actual)),
+        },
+        _,
+        _,
+    ] = path
+    else {
+        return None;
+    };
+    if *actual != slot
+        || !matches!(publish.first(),Some(Statement::Assign{value:Rvalue::Call{args,..},..})
+        if matches!(args.first(),Some(Operand::Local(x)) if x==frozen))
+    {
+        return None;
+    }
+    let mut made = None;
+    let mut issued = false;
+    for stmt in prefix {
+        match stmt {
+            Statement::Assign {
+                dest,
+                value:
+                    Rvalue::MakeFunction {
+                        func,
+                        env,
+                        instance_context,
+                        ..
+                    },
+            } if *func == expected => {
+                if made.replace(*dest).is_some() || !env.is_empty() || instance_context.is_some() {
+                    return None;
+                }
+            }
+            Statement::SetGlobal { dest, value } if *dest == slot => {
+                if made.is_none() && matches!(value, Operand::Const(Constant::Null)) {
+                    continue;
+                }
+                if issued || !matches!(value,Operand::Local(x) if Some(*x)==made) {
+                    return None;
+                }
+                issued = true;
+            }
+            _ => {}
+        }
+    }
+    issued.then_some(())
 }
 
 fn operation(stmt: &Statement) -> Option<(RuntimeFn, &[Operand])> {

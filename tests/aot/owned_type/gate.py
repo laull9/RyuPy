@@ -17,6 +17,11 @@ DIAGNOSTIC = "factory_controls"
 LOOP = "factory_controls_loop"
 ORIGINAL = "5c0e3f5c3f98e079b73323f4fbe9cf58ff8d1a73ec6340b3e17c08a8bcfbe5be"
 EXPECTED = {
+    "factory_bare_cell": ("909780ac231fa2ae8935ec1f2830cbfa0b96270715641a43d66dcdab13c814a3",
+                          {"Owner.owner": 3}),
+    "factory_cell": ("cafb25fc068f3fdf47d3658bb11f2dff4efed6ddfa1ae37c7191012966d697d8",
+                     {"observe": 1, "rebuild": 1, "Root.token": 2, "Base.owner": 4, "Base.lexical": 2,
+                      "Base.named": 2, "Product.owner": 7, "Product.lexical": 3, "Product.named": 3}),
     "factory_entry": ("46e2509af20ac981ab2ea66153f79524d19d39b65600831870279685057219f1",
                      {"Memo.__init__": 2, "Memo.__call__": 3, "Token.__init__": 3}),
     LOOP: ("f2d344490f4413ac3158078d7903d77234a70f9da46d41966e148b0904b71601",
@@ -29,7 +34,35 @@ EXPECTED[DIAGNOSTIC] = EXPECTED[LOOP]
 ROOT = "class M(type):\n    pass\n"
 REBOUND = "class X(metaclass=M):\n    __slots__=()\n    print('body')\nprint(X.__name__)\n"
 MISMATCH = "native type factory does not support metaclass declaration identity mismatch"
+CELL_UNBOUND = "词法 cell 装饰器缺失同域直接函数身份或实际绑定"
+DECORATOR = ROOT + ("def direct(cls):\n    print('first')\n"
+                    "    return M(cls.__name__, cls.__bases__, cls.__dict__.copy())\n")
+SECOND = ("    print('second')\n"
+          "    return M(cls.__name__, cls.__bases__, cls.__dict__.copy())\n")
+DECORATED = ("@direct\nclass X:\n    __slots__ = ()\n"
+             "    def owner(self): return __class__\nprint(X().owner() is X)\n")
 FAIL = {
+    # Python 允许重新绑定；本期没有唯一直接函数凭据时在执行前拒绝。
+    "cell_rebound": (DECORATOR + "def other(cls):\n" + SECOND + "direct = other\n" + DECORATED, CELL_UNBOUND),
+    "cell_redefined": (DECORATOR + "def direct(cls):\n" + SECOND + DECORATED, CELL_UNBOUND),
+    # 两版 CP 均执行真实钩子。候选在首次副作用之前明确拒绝，
+    # 不把拒绝当作对相应协议的支持。
+    "cell_hook": ("class M(type):\n    def __init__(cls, name, bases, ns): print('hook')\n"
+                  "class X(metaclass=M):\n    __slots__=()\n    print('body')\n"
+                  "    def owner(self): return __class__\nprint(X.__name__)\n",
+                  "native type factory rejects class-cell creation hooks"),
+    "cell_custom_new": ("class M(type):\n    def __new__(cls, n, b, ns):\n"
+                        "        print('hook')\n        return type.__new__(cls,n,b,ns)\n"
+                        "class X(metaclass=M):\n    __slots__=()\n    def owner(self): return __class__\n"
+                        "print(X.__name__)\n", "未知基类 "+chr(96)+"type"+chr(96)),
+    "cell_set_name": (ROOT + "class D(metaclass=M):\n    __slots__=()\n"
+                      "    def __set_name__(self, cls, name): print('hook')\n"
+                      "class X(metaclass=M):\n    __slots__=()\n    item=D()\n"
+                      "    def owner(self): return __class__\nprint(X.__name__)\n", "不支持类关键字"),
+    "cell_subclass": (ROOT + "class Parent(metaclass=M):\n    __slots__=()\n"
+                      "    def __init_subclass__(cls): print('hook')\n"
+                      "class X(Parent):\n    __slots__=()\n    def owner(self): return __class__\n"
+                      "print(X.__name__)\n", "不支持类关键字"),
     "rebound": (ROOT + "class N(type):\n    pass\nM = N\n" + REBOUND, MISMATCH),
     "callable": (ROOT + "def other(name, bases, ns):\n    return type(name, bases, ns)\nM = other\n" + REBOUND, MISMATCH),
     "slots": (ROOT + "class X(metaclass=M):\n    __slots__=('a',)\nprint(X.__name__)\n",
@@ -132,7 +165,10 @@ def proof(prog, stem, src, marker, temp, env, output, record):
     if marker is None:
         check(record["stdout"] == EXPECTED[stem][0], (stem, record))
     else:
-        check(truth[0] == (b"body\nX\n" if marker == MISMATCH else b"X\n"), truth[0])
+        controls = {"cell_rebound": b"second\nFalse\n", "cell_redefined": b"second\nFalse\n",
+                    "cell_hook": b"body\nhook\nX\n", "cell_custom_new": b"hook\nX\n",
+                    "cell_set_name": b"hook\nX\n", "cell_subclass": b"hook\nX\n"}
+        check(truth[0] == controls.get(stem, b"body\nX\n" if marker == MISMATCH else b"X\n"), truth[0])
     if prog.oracle_only:
         return record
     for label, cli, pic in [("off", prog.disabled, "0"), ("pic0", prog.cli, "0"), ("pic1", prog.cli, "1")]:
@@ -157,7 +193,7 @@ def proof(prog, stem, src, marker, temp, env, output, record):
             if label == "off" or marker is not None:
                 message = "未知基类 " + chr(96) + "type" + chr(96) if label == "off" else marker
                 check(proc.returncode == 1 and not proc.stdout and message in proc.stderr.decode(), detail)
-                if label == "off" or stem in {"slots", "new"}:
+                if label == "off" or stem in {"slots", "new", "cell_custom_new", "cell_set_name", "cell_subclass"}:
                     check(b"[E0100]" in proc.stderr, detail)
                 receipt["expected_refusal"] = message
                 continue

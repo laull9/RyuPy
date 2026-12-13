@@ -21,6 +21,7 @@ public sealed partial class PyClass
         internal readonly PyDict Fields = fields;
         internal readonly ModuleExecutionSource? Execution = PyTraceback.CallerSource(1).Origin as ModuleExecutionSource
             ?? metaclass?._publishedType?.Execution;
+        internal object?[]? DefinitionCell;
         internal bool Ready;
         internal bool Failed;
     }
@@ -56,15 +57,34 @@ public sealed partial class PyClass
     private static bool DataField(object? value) =>
         value is null or PyNone or bool or int or long or double or string or PyList or PyDict or PyTuple;
 
-    private static void CheckField(CompiledCodeSource source, string key, object? value, bool meta)
+    // 复制方法必须保留原 cell 与原函数身份。同形闭包、不同签发点
+    // 或不同代的 cell 都不构成新类接收该方法的凭据。
+    private static bool MethodCell(PyFunction fn, object?[]? fresh, bool meta,
+        ModuleExecutionSource? execution)
+    {
+        if (fn.Env is null) return !fn.UsesSuper;
+        if (meta || fn.Env is not [object?[] cell] || cell.Length != 1) return false;
+        if (ReferenceEquals(cell, fresh)) return cell[0] is PyUnbound;
+        if (cell[0] is not PyClass original || execution is null) return false;
+        var proof = original.RequirePublished();
+        if (proof.Meta || !ReferenceEquals(proof.DefinitionCell, cell)
+            || !ReferenceEquals(proof.Execution, execution)) return false;
+        foreach (var (_, field) in proof.Fields.Entries())
+            if (ReferenceEquals(field, fn)) return true;
+        return false;
+    }
+
+    private static void CheckField(CompiledCodeSource source, string key, object? value, bool meta,
+        object?[]? fresh, ModuleExecutionSource? execution)
     {
         if (key == "__qualname__" && value is not string)
             throw new PyTypeError($"type __qualname__ must be a str, not {PyRepr.TypeName(value)}");
         if (key is "__module__" or "__qualname__" && value is string) return;
         if (key == "__doc__" && value is null or PyNone or string) return;
         if (!meta && key == "__slots__" && value is PyTuple { Length: 0 } t && t.GetType() == typeof(PyTuple)) return;
-        bool method = value is PyFunction { UsesSuper: false, Env: null } fn
-            && fn.Body.Target is null && ReferenceEquals(PyFunctionDefinition.Source(fn.Signature), source);
+        bool method = value is PyFunction fn && fn.Body.Target is null
+            && ReferenceEquals(PyFunctionDefinition.Source(fn.Signature), source)
+            && MethodCell(fn, fresh, meta, execution);
         if (key is "__init__" or "__call__" && method) return;
         if (!key.StartsWith("__", StringComparison.Ordinal) && (method || DataField(value))) return;
         throw FactoryUnsupported("class member " + key);
@@ -95,7 +115,8 @@ public sealed partial class PyClass
     }
 
     // 冷提交仅接收已经求值结束的 namespace，不接收类体回调；每次创建新身份。
-    internal static PyClass BuildOwnedType(object actualMeta, string name, PyTuple declared, PyDict ns)
+    internal static PyClass BuildOwnedType(object actualMeta, string name, PyTuple declared, PyDict ns,
+        object?[]? fresh = null)
     {
         var source = FactoryCaller();
         if (name.Contains('\0')) throw new PyValueError("type name must not contain null characters");
@@ -122,12 +143,17 @@ public sealed partial class PyClass
         // 直接 type 子类没有隐式实例描述符。产品类目前只接已能忠实发布的空槽布局。
         if (!ns.Contains("__module__") || (!meta && !ns.Contains("__slots__")))
             throw FactoryUnsupported("implicit descriptors or globals");
+        var execution = PyTraceback.CallerSource(1).Origin as ModuleExecutionSource
+            ?? selected?._publishedType?.Execution;
+        if (fresh is not null && (meta || execution is null || fresh.Length != 1 || fresh[0] is not PyUnbound
+            || selected is not null && selected.TryLookup("__init__", out _, out _)))
+            throw FactoryUnsupported("class-cell creation hooks");
         var result = new PyClass(name) { BaseClass = parent };
         var fields = new PyDict();
         foreach (var (key, value) in ns.Entries())
         {
             if (key is not string member) throw FactoryUnsupported("non-string key");
-            CheckField(source, member, value, meta);
+            CheckField(source, member, value, meta, fresh, execution);
             result.Attributes[member] = value;
             if (member != "__qualname__") fields.Set(member, value);
         }
@@ -148,6 +174,7 @@ public sealed partial class PyClass
             order.Add(PyBaseObject.Type);
         }
         var state = new PublishedType(source, meta, selected, bases, new PyTuple(order.ToArray()), fields);
+        state.DefinitionCell = fresh;
         result._publishedType = state;
         try
         {

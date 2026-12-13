@@ -63,6 +63,9 @@ pub struct OwnedSite {
     pub site: i64,
     pub decorated: bool,
     pub methods: Vec<crate::FnId>,
+    pub captured: Vec<crate::FnId>,
+    /// 词法 cell 装饰点只接收同模块直接函数声明与其实际公开槽。
+    pub cell_decorator: Option<(crate::FnId, crate::GlobalId)>,
     pub name: String,
     pub binding: crate::GlobalId,
     pub metaclass: Option<(i64, crate::GlobalId)>,

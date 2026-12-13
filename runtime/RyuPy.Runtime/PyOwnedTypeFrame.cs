@@ -13,6 +13,7 @@ public static partial class PyLexicalClassFactory
         internal readonly PyTuple Declared = bases;
         internal readonly object Meta = meta;
         internal readonly PyDict Fields = fields;
+        internal object?[]? DefinitionCell;
     }
 
     /// <summary>仅静态文件模块的签发语句；不接收用户可传递的代码 token。</summary>
@@ -20,16 +21,30 @@ public static partial class PyLexicalClassFactory
     {
         var caller = PyTraceback.CallerSource(1);
         if (site < 0 || caller.Origin is not ModuleExecutionSource origin || !ReferenceEquals(PyClass.FactoryCaller(), origin.Source)
-            || string.IsNullOrEmpty(name) || bases.Length > 1 || explicitMeta.Length is not (0 or 2))
+            || string.IsNullOrEmpty(name) || bases.Length > 1 || explicitMeta.Length > 3)
             throw Unsupported("owned class source");
         var declared = new PyTuple((object?[])bases.Clone());
+        // MIR 已校验的私有后缀不进入 Python 字典。Finish 成功到 CellSet 的区间
+        // 不能由任何用户钩子观察。
+        object?[]? cell = null;
+        if (explicitMeta.Length is 1 or 3)
+        {
+            if (explicitMeta[^1] is not object?[] { Length: 1 } slot || slot[0] is not PyUnbound)
+                throw Unsupported("owned definition requires a fresh cell");
+            cell = slot;
+            explicitMeta = explicitMeta[..^1];
+        }
         var meta = PyClass.SelectFactory(declared, explicitMeta);
+        if (cell is not null && ((bases.Length != 0 && ReferenceEquals(bases[0], PyType.Get("type")))
+            || meta is PyClass selected && selected.TryLookup("__init__", out _, out _)
+            || bases is [PyClass parent] && parent.TryLookup("__init_subclass__", out _, out _)))
+            throw new PyNotImplementedError("native type factory rejects class-cell creation hooks");
         if (!caller.TryReadName(out var module) || module is not string)
             throw Unsupported("owned class globals");
         var fields = new PyDict();
         fields.Set("__module__", module);
         fields.Set("__qualname__", name);
-        return new OwnedFrame(name, origin, declared, meta, fields);
+        return new OwnedFrame(name, origin, declared, meta, fields) { DefinitionCell = cell };
     }
 
     private sealed class TypeCall(object root, CompiledCodeSource code) : IPyNativeCallable

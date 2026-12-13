@@ -154,6 +154,10 @@ pub(crate) fn link_with_origins(
                             .owned_sites
                             .iter()
                             .map(|s| crate::module_execution::OwnedSite {
+                                cell_decorator: s
+                                    .cell_decorator
+                                    .map(|(id, g)| (fn_map[&id], global_map[&g])),
+                                captured: s.captured.iter().map(|id| fn_map[id]).collect(),
                                 methods: s.methods.iter().map(|id| fn_map[id]).collect(),
                                 site: s.site,
                                 decorated: s.decorated,

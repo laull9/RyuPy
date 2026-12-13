@@ -226,7 +226,7 @@ public static partial class PyLexicalClassFactory
 #if NATIVE_TYPE_FACTORY
             if (current is OwnedFrame owned)
             {
-                var cls = PyClass.BuildOwnedType(owned.Meta, owned.Name, owned.Declared, owned.Fields);
+                var cls = PyClass.BuildOwnedType(owned.Meta, owned.Name, owned.Declared, owned.Fields, owned.DefinitionCell);
                 current.Phase = 2;
                 return cls;
             }

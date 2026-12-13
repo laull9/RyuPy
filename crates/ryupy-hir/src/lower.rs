@@ -315,6 +315,8 @@ pub fn lower_with_sites(
         &mut classes,
         main_id,
         info.instance_globals.then_some(&definition_classes),
+        &definition_classes,
+        &global_scope,
         &line_starts,
         &mut diagnostics,
     );

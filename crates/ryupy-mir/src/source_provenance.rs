@@ -51,6 +51,13 @@ pub(crate) fn allocate(
                                     }
                                     let binding = class.decorated_binding?;
                                     Some(crate::module_execution::OwnedSite {
+                                        captured: owned_type_proof::captured(hir, *id, functions),
+                                        cell_decorator: owned_type_proof::decorator(
+                                            hir,
+                                            *id,
+                                            functions,
+                                            definitions,
+                                        ),
                                         methods: class
                                             .body
                                             .iter()
@@ -263,6 +270,28 @@ fn validate(functions: &Arena<Function>, globals: &Arena<GlobalDecl>, errors: &m
                 .all(|id| members.contains(id) && seen.insert(*id))
             {
                 errors.push("元类方法来源缺失、重复或跨模块".into());
+            }
+            for site in &source.owned_sites {
+                if site.cell_decorator.is_some() != (site.decorated && !site.captured.is_empty())
+                    || site.cell_decorator.is_some_and(|(id, slot)| {
+                        !members.contains(&id)
+                            || seen.contains(&id)
+                            || !functions
+                                .iter()
+                                .any(|(fid, f)| fid == id && f.function_global == Some(slot))
+                    })
+                {
+                    errors.push("词法 cell 装饰器缺失同域直接函数身份或实际绑定".into());
+                }
+                for method in &site.captured {
+                    if !site.methods.contains(method)
+                        || !functions
+                            .iter()
+                            .any(|(id, f)| id == *method && owned_type_proof::explicit_only(f))
+                    {
+                        errors.push("类 cell 仅支持本声明直接方法与显式两参 super".into());
+                    }
+                }
             }
             if !source.owned_calls.iter().all(|(owner, site)| {
                 *site >= 0

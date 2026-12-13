@@ -100,6 +100,12 @@ pub(crate) fn valid_source(function: &Function, cell: &ClassCellDefinition) -> b
     let prepared = matches!((prepares.as_slice(), created.as_slice()),
         ([((block, index), Rvalue::Call { callee: Callee::Runtime(RuntimeFn::LexicalClassPrepare | RuntimeFn::ForeignClassPrepare), .. })],
          [((cell_block, cell_index), _)]) if block == cell_block && index + 1 == *cell_index);
+    #[cfg(feature = "native-type-factory")]
+    let prepared = prepared
+        || matches!((prepares.as_slice(),created.as_slice()),
+        ([((block,index),Rvalue::Call {callee:Callee::Runtime(RuntimeFn::PrepareOwnedType),args})],
+         [((born,slot),_)]) if block==born && slot+1==*index && matches!(plan.publication,LexicalClassPublication::Global(_))
+            && matches!(args.get(2),Some(Operand::Array(a)) if a.len()%2 == 1 && matches!(a.last(),Some(Operand::Local(x)) if *x==cell.cell)));
     let finished = matches!(original.as_slice(),
         [((block, index), Rvalue::Call { callee: Callee::Runtime(RuntimeFn::LexicalClassFinish), args })]
         if matches!(args.as_slice(), [Operand::Local(namespace)] if *namespace == plan.namespace)
