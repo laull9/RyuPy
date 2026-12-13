@@ -11,6 +11,7 @@ if not __debug__:
     raise SystemExit("必须启用断言")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from builds import MODES, OUT, REV, TEMP, aot, blocks, md, prepare, s3, sha256, write_json
+from project_gate_contract import GateError
 from project_cost import BATCH, SEEDS, sample, snapshot, deadline
 
 ORDERS = ("ABMC", "MCBA", "AMBC", "BACM", "BMAC", "MACB",
@@ -75,7 +76,17 @@ def resident(job, scratch, expected):
         with subprocess.Popen(cmd, cwd=t, env=child, stdin=-1, stdout=-1, stderr=-1, start_new_session=True) as p:
             try:
                 assert p.stdout.readline(256) == b"ready\n"
+                if mode == "oracle":
+                    # 同一真实 CP 进程。业务脚本是存在的普通文件，但绝不是 /proc/PID/exe。
+                    try:
+                        sample_process(p.pid, mode, cmd[-1], Path(t), inner)
+                    except GateError as exc:
+                        assert str(exc) == "观察到非预期进程映像"
+                    else:
+                        raise AssertionError("未拒绝业务脚本冒充 CP 解释器")
                 rss = {"ready": sample_process(p.pid, mode, cmd[0], Path(t), inner)}
+                if mode == "oracle":
+                    rss["ready"]["worker"]["script_as_exe_rejected"] = True
                 replies = []
                 for group in (SEEDS[:1], SEEDS[1:9], SEEDS[9:]):
                     p.stdin.write(b"".join(b"%d\n" % n for n in group))

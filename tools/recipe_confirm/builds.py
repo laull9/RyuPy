@@ -143,7 +143,7 @@ def prepare(case, dest, proof):
     copied = dest / "oracle"
     shutil.copytree(src, copied)
     locations = [str(copied / Path(p).relative_to(src)) for p in paths[1::2]]
-    oracle = [sys.executable, "-BS", copied / entry.relative_to(src)], os.pathsep.join(locations)
+    oracle = [Path(sys.executable), "-BS", copied / entry.relative_to(src)], os.pathsep.join(locations)
     name = entry.stem
     products, refs, hashes = {}, {}, {}
     original = s3.freeze(stock)

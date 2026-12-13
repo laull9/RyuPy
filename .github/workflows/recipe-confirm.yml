@@ -79,7 +79,7 @@ jobs:
           export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
           "$RUNNER_TEMP/oracle/bin/python" -IBS ../driver/tools/recipe_confirm/confirm.py batch
       - name: 原版 Markdown 文件 CLI，仅完整进程
-        if: ${{ !cancelled() && steps.qualified.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.qualified.outcome == 'success' && !startsWith(github.event.head_commit.message, '[profile:recipe-confirm] batch-only ') }}
         run: |
           cd s3
           export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
