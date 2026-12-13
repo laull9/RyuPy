@@ -8,6 +8,7 @@ on:
       - .github/workflows/native-exception-call.yml
       - scripts/catch_receiver_pe.py
       - scripts/catch_frame_identity.py
+      - scripts/catch_frame_edges.py
       - tests/aot/exception_call_gate.py
       - tests/e2e/phase3/exception_call_bindings.py
       - crates/ryupy-mir/src/call_builtins.rs
@@ -93,6 +94,10 @@ jobs:
           set -euo pipefail
           uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/older"
           "$CP" -IBS scripts/catch_frame_identity.py "$RUNNER_TEMP/older/bin/python" | tee "$E/frames.log"
+      - name: 同一正常返回 PE 的静态入口与调用边（仅解码）
+        run: |
+          set -euo pipefail
+          "$CP" -IBS scripts/catch_frame_edges.py "$RUNNER_TEMP/pe-reader/PeAudit.dll" | tee "$E/edges.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

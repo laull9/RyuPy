@@ -170,6 +170,8 @@ def probe(reader, source, normal, evidence):
             else:
                 raise AssertionError("接受了损坏的 PE：" + reason)
         check(dll.read_bytes() == original, "产品不得改写")
+        if normal and "RUNNER_TEMP" in os.environ:
+            (Path(os.environ["RUNNER_TEMP"]) / "caught-return.bin").write_bytes(original)
 
 
 if __name__ == "__main__":
