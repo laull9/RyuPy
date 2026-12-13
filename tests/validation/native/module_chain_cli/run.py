@@ -23,8 +23,8 @@ EXEC = "[E0100] Error: 内建名称 `exec` 尚未实现"
 SHA = lambda data: sha256(data).hexdigest()
 
 
-def git(ref):
-    return subprocess.check_output(["git", "rev-parse", ref], cwd=ROOT).decode().strip()
+def git(ref, root=ROOT):
+    return subprocess.check_output(["git", "rev-parse", ref], cwd=root).decode().strip()
 
 
 def clean_env(**extra):
@@ -51,15 +51,22 @@ def freeze(opts, report):
                   provider=False, runtime_complete=False, aot=False, promotion=False)
     report["tools"]={} if opts.cp_only else {cmd:subprocess.check_output([cmd,"--version"]).decode().splitlines()[0] for cmd in ("rustc","cargo","dotnet")}
     require(report["head"] == os.environ.get("GITHUB_SHA", report["head"]), "非目标版本")
-    require(all(git("HEAD:" + k)==v for k,v in TREES.items()), "产品树变化")
-    lock = ROOT / "tests/projects/lock.tsv"
+    # 固定旧实验的提交与完整树；新提交只提供诊断外壳，不能充当产品证据。
+    base = opts.baseline.resolve(strict=True)
+    report.update(product_head=git("HEAD", base), product_tree=git("HEAD^{tree}", base))
+    require(report["product_head"] == "47b5b429e0617192597050e00440ab584c37e0ac"
+            and report["product_tree"] == "3e00b1eaae1fe85c03290b9b6027dd8112aa8d35", "不是 47b5 实验基线")
+    require(all(git("HEAD:" + k, base)==v for k,v in TREES.items()), "产品树变化")
+    require(git("HEAD:tests/projects") == TREES["tests/projects"], "测试矩阵变化")
+    subprocess.run(["git", "diff", "--exit-code", "--quiet", "HEAD"], cwd=base, check=True)
+    lock = base / "tests/projects/lock.tsv"
     require(SHA(lock.read_bytes()) == "108a09f5f7d506e2dc4cb5157dc51b0c3e1891334ebfaa20ae0ad9800fe34f78", "锁文件")
     row, = [s.split("\t") for s in lock.read_text().splitlines() if s.startswith("six\t1.16.0\t")]
     require(row[3] == ARCHIVE, "锁定 sdist")
     module, part = source(opts.archive)
-    app = (ROOT / "tests/projects/entries/six_sample.py").read_bytes()
+    app = (base / "tests/projects/entries/six_sample.py").read_bytes()
     require(SHA(app) == "dd4a8d034ad6d74d78e1bf3f96a57f8d30ccced78c6b7ff2b33ac91d09968b4a", "原入口")
-    old = ROOT / "tests/aot/native_module_layout"
+    old = base / "tests/aot/native_module_layout"
     controls = runpy.run_path(str(old / "controls.py"))["CASES"]
     cases = {"six_sample": app, "axis": (old / "axis.py").read_bytes(),
              "indirect": controls["indirect"][0].encode()+b'print("unreachable")\n',
@@ -88,7 +95,7 @@ def freeze(opts, report):
     unit = opts.work / "src"
     unit.mkdir()
     # 从提交提取，不复制原始工作区的修改、构建物、凭据或缓存。
-    with subprocess.Popen(["git","archive","--format=tar","HEAD"],cwd=ROOT,stdout=subprocess.PIPE) as p:
+    with subprocess.Popen(["git","archive","--format=tar",report["product_head"]],cwd=base,stdout=subprocess.PIPE) as p:
         with tarfile.open(fileobj=p.stdout, mode="r|") as tar:
             tar.extractall(unit, filter="data")
         require(p.wait()==0, "git archive")
@@ -133,6 +140,28 @@ def safe_head(s):
     return lines[:8]
 
 
+def frame_counts(rows, entry):
+    # 仅保留有限位置和封闭类别；不抄录文件名、模块名、函数名或其他任意事件字段。
+    def scope(value, allowed):
+        return "missing" if value is None else "entry" if value in allowed else "other"
+
+    def line(value):
+        return value if type(value) is int and 0 <= value < 2**31 else None
+
+    groups = {}
+    for index, event in enumerate(rows, 1):
+        kind = event.get("kind")
+        key = (kind if kind in ("module", "function", "unknown") else "other",
+               scope(event.get("module"), ("__main__",)),
+               scope(event.get("file"), (str(entry), entry.name)),
+               event.get("qualname") is not None,
+               line(event.get("first_line")), line(event.get("statement")))
+        groups.setdefault(key, []).append(index)
+    return [dict(kind=k, module_scope=m, file_scope=f, named=n, first_line=a, statement=b,
+                 count=len(indices), positions=indices)
+            for (k, m, f, n, a, b), indices in groups.items()]
+
+
 def run_one(opts,report,arm,cli,name,data,module,expected,row):
     folder=opts.work/"run"/arm/name
     entry,libs=fixture(folder,name,data,module)
@@ -173,12 +202,15 @@ def run_one(opts,report,arm,cli,name,data,module,expected,row):
     row.update(assembly=SHA(pe),owner="LegacySingleton",sources=list(sources),providers={k:m.get("provider") for k,m in plan.items()})
     if arm=="witness":
         rows=[json.loads(line) for line in trace.read_text().splitlines()]
-        compare=runpy.run_path(str(ROOT/"tests/projects/compiled_class_graph.py"))["compare"]
+        if 0 < len(rows) <= 128:
+            row["frame_counts"] = frame_counts(rows, entry)
+        compare=runpy.run_path(str(opts.baseline/"tests/projects/compiled_class_graph.py"))["compare"]
         stats=compare(report["reference"],rows)
+        if "frame_counts" in row:
+            row["witness"] = stats
         require(not stats["cil_unknown"] and not stats["cp_modules_without_cil_statement"],"未归类帧")
         require(all(e["module"]=="__main__" and Path(e["file"]).name==entry.name for e in rows),"事件来源")
         require(sum(e["kind"]=="module" for e in rows)==1,"入口数")
-        row.update(witness=stats,events=[{k:v for k,v in e.items() if k!="file"} for e in rows])
 
 
 def gate(opts,report):
@@ -217,7 +249,7 @@ def gate(opts,report):
 
 if __name__=="__main__":
     ap=argparse.ArgumentParser()
-    for key in ("archive","cp39","work","report"):
+    for key in ("archive","cp39","work","report","baseline"):
         ap.add_argument("--"+key,type=Path,required=True)
     ap.add_argument("--cp-only",action="store_true")
     args=ap.parse_args()

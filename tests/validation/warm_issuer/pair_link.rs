@@ -14,8 +14,17 @@ impl Plans {
             let (_, dst) = p.modules.iter().find(|(_, m)| m.name == site.target).unwrap();
             anyhow::ensure!(dst.file == src.file && dst.instance_capabilities == p.functions[dst.init].instance_capabilities);
             let stars = [&sites[1].source[..], &sites[0].source[..]];
-            anyhow::ensure!(pair_path(&p.functions[dst.init], &site.target, &site.source, &site.keys,
-                if idx == 0 { &stars } else { &[] }), "ordered fromlist flow mismatch in {}", site.target);
+            let accepted = pair_path(&p.functions[dst.init], &site.target, &site.source, &site.keys,
+                if idx == 0 { &stars } else { &[] });
+            #[cfg(test)]
+            if !accepted {
+                for (n, s) in sites.iter().enumerate() {
+                    if let Some((_, module)) = p.modules.iter().find(|(_, m)| m.name == s.target) {
+                        pair_ir(n, &p.functions[module.init], &s.keys);
+                    }
+                }
+            }
+            anyhow::ensure!(accepted, "ordered fromlist flow mismatch at site {idx}");
         }
         Ok(())
     }
@@ -56,4 +65,103 @@ pub(crate) fn pair_path(f: &ryupy_mir::Function, target: &str, src: &str, names:
     !it.any(|s| matches!(s, S::Assign { value:R::Call {callee:Callee::Runtime(
         F::InstanceRelativeImport | F::InstanceRelativeImportAttr), ..}, .. } |
         S::Eval(R::Call {callee:Callee::Runtime(F::InstanceImportOrderedStar), ..})))
+}
+
+// 仅测试失败后读取两个实际初始化器。只列静态标签与编号，绝不格式化任意 MIR 载荷。
+#[cfg(test)]
+fn pair_ir(site: usize, f: &ryupy_mir::Function, keys: &[String; 2]) {
+    use ryupy_mir::{Callee, Constant as K, InstanceStateSource as Source, MirType as Ty,
+        Operand as O, RuntimeFn as F, Rvalue as R, Statement as S, Terminator as T};
+    fn ty(t: &Ty) -> &'static str {
+        match t {
+            Ty::I64 => "I64", Ty::F64 => "F64", Ty::V128F64 => "V128F64", Ty::Bool => "Bool",
+            Ty::Str => "Str", Ty::Unit => "Unit", Ty::Class(_) => "Class", Ty::Dynamic => "Dynamic",
+        }
+    }
+    fn items(xs: &[O], keys: &[String; 2], nested: bool) -> String {
+        let mut out = xs.iter().take(4).map(|v| arg(v, keys, nested)).collect::<Vec<_>>();
+        if xs.len() > 4 { out.push("truncated".into()); }
+        out.join(",")
+    }
+    fn arg(v: &O, keys: &[String; 2], nested: bool) -> String {
+        match v {
+            O::Local(id) => format!("L{}", id.into_raw().into_u32()),
+            O::Global(_) => "global".into(),
+            O::Array(_) if nested => "[truncated]".into(),
+            O::Array(a) => format!("[{}]", items(a, keys, true)),
+            O::Const(c) => match c {
+                K::Str(s) if s == &keys[0] => "key0",
+                K::Str(s) if s == &keys[1] => "key1",
+                K::Str(_) => "str", K::Unicode(_) => "unicode", K::I64(_) => "i64",
+                K::BigInt(_) => "bigint", K::F64(_) => "f64", K::Bool(_) => "bool",
+                K::Null => "null", K::None => "None",
+            }.into(),
+        }
+    }
+    let id = |x: ryupy_mir::LocalId| x.into_raw().into_u32();
+    let origin = match f.module_state_source {
+        Some(Source::ModuleEntryParameter) => "ModuleEntryParameter",
+        Some(Source::FunctionParameter) => "FunctionParameter",
+        Some(Source::StockThinLease) => "StockThinLease",
+        Some(Source::GeneratorFrame { .. }) => "GeneratorFrame",
+        None => "None",
+    };
+    let state = f.module_state.map_or_else(|| "None".to_string(), |l| format!("L{}", id(l)));
+    println!("PAIR-IR site={site} entry=B{} blocks={} regions={} state={state} origin={origin}",
+        f.body.entry.into_raw().into_u32(), f.body.blocks.len(), f.body.regions.len());
+    for (l, decl) in f.body.locals.iter().take(24) {
+        println!("PAIR-IR L{} {}", id(l), ty(&decl.ty));
+    }
+    if f.body.locals.len() > 24 { println!("PAIR-IR locals truncated"); }
+    for (bb, block) in f.body.blocks.iter().take(4) {
+        let b = bb.into_raw().into_u32();
+        for (n, stmt) in block.stmts.iter().take(24).enumerate() {
+            let (dst, value) = match stmt {
+                S::Line(_) => continue,
+                S::Assign { dest, value } => (format!("L{} =", id(*dest)), value),
+                S::Eval(v) => ("eval".into(), v),
+                _ => {
+                    println!("PAIR-IR B{b}:{n} unknown-stmt");
+                    continue;
+                }
+            };
+            let op = match value {
+                R::Call { callee: Callee::Runtime(op), args } => {
+                    let tag = match op {
+                        F::InstanceExecutionSource => "InstanceExecutionSource",
+                        F::ModuleExecutionSource => "ModuleExecutionSource",
+                        F::ModuleExecutionSourceWithCode => "ModuleExecutionSourceWithCode",
+                        F::TracePush => "TracePush",
+                        F::TracePushWithOrigin => "TracePushWithOrigin",
+                        F::TracePopTo => "TracePopTo",
+                        F::InstanceRelativeImport => "InstanceRelativeImport",
+                        F::InstanceRelativeImportAttr => "InstanceRelativeImportAttr",
+                        F::InstanceStoreName => "InstanceStoreName",
+                        F::InstanceImportOrderedStar => "InstanceImportOrderedStar",
+                        _ => {
+                            println!("PAIR-IR B{b}:{n} {dst} unknown-runtime");
+                            continue;
+                        }
+                    };
+                    format!("{}({})", tag, items(args, keys, false))
+                }
+                R::Use(v) => format!("Use({})", arg(v, keys, false)),
+                R::Box { value, from } => format!("Box({},{})", ty(from), arg(value, keys, false)),
+                R::Unbox { value, to } => format!("Unbox({},{})", ty(to), arg(value, keys, false)),
+                _ => "unknown".into(),
+            };
+            println!("PAIR-IR B{b}:{n} {dst} {op}");
+        }
+        if block.stmts.len() > 24 { println!("PAIR-IR B{b} stmts truncated"); }
+        let end = match &block.terminator {
+            T::Goto(to) => format!("Goto B{}", to.into_raw().into_u32()),
+            T::Return(None) => "Return(None)".into(),
+            T::Return(Some(v)) => format!("Return({})", arg(v, keys, false)),
+            T::Branch {then_, else_, ..} => format!("Branch B{} B{}", then_.into_raw().into_u32(), else_.into_raw().into_u32()),
+            T::Raise {..} => "Raise".into(), T::Suspend {..} => "Suspend".into(),
+            T::Unreachable => "Unreachable".into(),
+        };
+        println!("PAIR-IR B{b} -> {end}");
+    }
+    if f.body.blocks.len() > 4 { println!("PAIR-IR blocks truncated"); }
 }

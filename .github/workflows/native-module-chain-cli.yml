@@ -26,6 +26,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          path: gate
+          persist-credentials: false
+      # 仅复查 47b5 那次隔离实验。新门不是当前产品，绝不从新版本提取产品或原验收输入。
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: baseline
+          ref: 47b5b429e0617192597050e00440ab584c37e0ac
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
         with:
@@ -42,6 +49,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cd gate
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(uname -m)" = x86_64
           test "$(rustc -V | cut -d' ' -f2)" = 1.99.1
@@ -59,9 +67,10 @@ jobs:
           echo "1e61c37477a1626458e36f7b1d82aa5c9b094fa4802892072e49de9c60c4c926  $archive" | sha256sum --check
           unset RYUPY_RUNTIME_DIR
           "$RUNNER_TEMP/3.12.13/bin/python" -IBS tests/validation/native/module_chain_cli/run.py \
-            --cp39 "$RUNNER_TEMP/3.9.25/bin/python" --archive "$archive" \
+            --baseline "$GITHUB_WORKSPACE/baseline" --cp39 "$RUNNER_TEMP/3.9.25/bin/python" --archive "$archive" \
             --work "$RUNNER_TEMP/isolated" --report "$RUNNER_TEMP/module-chain.json"
           git diff --exit-code
+          git -C "$GITHUB_WORKSPACE/baseline" diff --exit-code
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
