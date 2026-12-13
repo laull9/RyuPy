@@ -12,6 +12,8 @@ on:
       - runtime/RyuPy.Runtime.Tests/InstanceStarTests.cs
       - runtime/RyuPy.Runtime.Tests/OrderedInstanceStarTests.cs
       - runtime/RyuPy.Runtime/PyOrderedInstanceStar.cs
+      - runtime/RyuPy.Runtime/PyOrderedParent.cs
+      - runtime/RyuPy.Runtime.Tests/PublishedInstanceStarTests.cs
       - crates/ryupy-hir/src/legacy_star/ordered.rs
       - crates/ryupy-mir/src/validate_ordered_star.rs
 permissions:
@@ -51,6 +53,7 @@ jobs:
           cargo test --locked -p ryupy-hir --lib legacy_star
           cargo test --locked -p ryupy-driver --lib stable_star_link_requires_both_actual_endpoints_and_one_fixed_op
           cargo test --locked -p ryupy-driver --lib ordered_star_link_proves_every_site_in_cfg_order
+          cargo test --locked -p ryupy-driver --lib published_star_link_rejects_joint_operand_drift_and_missing_authority
           dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter FullyQualifiedName~InstanceStarTests
       - name: 旧单边 strict 双版本对照，完整 dateutil 仍未通过
         run: |
@@ -72,4 +75,10 @@ jobs:
           set -euo pipefail
           for v in 3.9.25 3.12.13; do
             "$RUNNER_TEMP/cp-$v/bin/python" -IBS tests/validation/instance_star/ordered.py target/debug/ryupy
+          done
+      - name: 单一私有键发布和父包回读双版本对照，非任意循环
+        run: |
+          set -euo pipefail
+          for v in 3.9.25 3.12.13; do
+            "$RUNNER_TEMP/cp-$v/bin/python" -IBS tests/validation/instance_star/publication.py target/debug/ryupy
           done

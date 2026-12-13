@@ -188,6 +188,35 @@ impl FunctionBuilder<'_> {
                     }));
                     return;
                 }
+                // 真实语法在图上已复核。命名站点自身负责一次普通实例字典写入。
+                if let Some(state) = self.module_state
+                    && let Some((1, raw)) = relative
+                    && let [(key, Binding::ModuleVar(slot))] = names.as_slice()
+                    && self.hir.vars[*slot].name.as_str() == key.as_str()
+                    && ryupy_base::ordered_private_member(key)
+                {
+                    use ryupy_base::StableStarRole as Role;
+                    let op = match self.hir.info.instance_capabilities.stable_star {
+                        Role::OrderedOwner(_) if !raw.is_empty() => {
+                            Some(RuntimeFn::InstancePublishOrderedName)
+                        }
+                        Role::OrderedLeaf(_) if raw.is_empty() => {
+                            Some(RuntimeFn::InstanceReadOrderedParent)
+                        }
+                        _ => None,
+                    };
+                    if let Some(op) = op {
+                        self.push_stmt(Statement::Eval(Rvalue::Call {
+                            callee: Callee::Runtime(op),
+                            args: vec![
+                                Operand::Local(state),
+                                Operand::Const(Constant::Str(module.clone())),
+                                Operand::Const(Constant::Str(key.clone())),
+                            ],
+                        }));
+                        return;
+                    }
+                }
                 let module = module.clone();
                 let names = names.clone();
                 if self.hir.info.instance_capabilities.provider_namespace {

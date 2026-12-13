@@ -343,6 +343,7 @@ pub(crate) fn link_with_origins(
         native_locales: None,
         distribution_metadata: None,
         trace_product: None,
+        ordered_parent_read: None,
         functions,
         classes,
         globals,

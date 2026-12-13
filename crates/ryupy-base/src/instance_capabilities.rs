@@ -29,3 +29,31 @@ pub enum StableStarRole {
     OrderedOwner(usize),
     OrderedLeaf(usize),
 }
+
+// 第一个发布协议只取一个私有非元数据键。名称本身永远不授予任何读取权限。
+pub fn ordered_private_member(key: &str) -> bool {
+    key.starts_with('_')
+        && key.bytes().any(|c| c != b'_')
+        && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        && !matches!(
+            key,
+            "__name__"
+                | "__doc__"
+                | "__loader__"
+                | "__package__"
+                | "__spec__"
+                | "__path__"
+                | "__file__"
+                | "__cached__"
+                | "__builtins__"
+                | "__dict__"
+                | "__class__"
+                | "__getattr__"
+                | "__dir__"
+                | "__all__"
+                | "__annotations__"
+                | "__annotate__"
+                | "__import__"
+                | "__initializing__"
+        )
+}

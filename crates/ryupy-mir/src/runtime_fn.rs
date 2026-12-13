@@ -106,6 +106,9 @@ pub enum RuntimeFn {
     InstanceImportStableStar,
     /// 有序实例初始化专用；下一站由注册时的不可变代码序列决定。
     InstanceImportOrderedStar,
+    /// 仅已登记的有序父子站点；不会降级到通用 IMPORT_FROM。
+    InstancePublishOrderedName,
+    InstanceReadOrderedParent,
     /// 真实捕获builtins中活读hook；模块D/D，普通函数D/None，返回任意Python值。
     InstanceImportName,
     /// 原生IMPORT_FROM：属性访问、权威sys.modules缓存回退及ImportError字段。

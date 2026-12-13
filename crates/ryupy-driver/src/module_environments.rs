@@ -102,7 +102,11 @@ pub(crate) fn plan_validated(
     }
     let admitted = !aot || validated.is_some_and(|v| v.selects(index));
     let ordered = session.experimental_instance_star_plan.as_deref();
-    let ordinal = ordered.and_then(|names| names.iter().position(|n| n == &source.name));
+    let ordinal = ordered.and_then(|names| {
+        names
+            .iter()
+            .position(|n| crate::legacy_star::instance::source_name(n) == source.name)
+    });
     let star_child = session.experimental_package_globals
         && !aot
         && (ordinal.is_some()

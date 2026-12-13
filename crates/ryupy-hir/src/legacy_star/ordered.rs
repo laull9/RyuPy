@@ -57,10 +57,22 @@ fn passive(f: &ast::StmtFunctionDef) -> bool {
 }
 
 // 不接受任意初始化回调。类和实例仍由真实类构造及实例模块路径执行。
-fn direct_source(parsed: &ParsedModule, reserved: &BTreeSet<&str>) -> Option<()> {
+fn direct_source(
+    parsed: &ParsedModule,
+    reserved: &BTreeSet<&str>,
+    publish: Option<&str>,
+    read: Option<&str>,
+) -> Option<()> {
     let mut bound = BTreeSet::new();
     let mut classes = BTreeSet::new();
-    for stmt in skip_docstring(&parsed.module.body) {
+    let mut body = skip_docstring(&parsed.module.body);
+    if let Some(key) = read {
+        let (site, rest) = body.split_first()?;
+        require_named(site, None, key)?;
+        bound.insert(key);
+        body = rest;
+    }
+    for stmt in body {
         let key = match stmt {
             ast::Stmt::Pass(_) => continue,
             ast::Stmt::FunctionDef(f) if passive(f) => f.name.as_str(),
@@ -98,17 +110,39 @@ fn direct_source(parsed: &ParsedModule, reserved: &BTreeSet<&str>) -> Option<()>
             }
             _ => return None,
         };
-        if !allowed(key) || reserved.contains(key) || !bound.insert(key) {
+        if (!allowed(key) && Some(key) != publish) || reserved.contains(key) || !bound.insert(key) {
             return None;
         }
     }
+    if publish.is_some_and(|key| !bound.contains(key)) {
+        return None;
+    }
     Some(())
+}
+
+fn require_named(site: &ast::Stmt, module: Option<&str>, key: &str) -> Option<()> {
+    let ast::Stmt::ImportFrom(from) = site else {
+        return None;
+    };
+    (from.level == 1
+        && from.module.as_ref().map(|name| name.as_str()) == module
+        && matches!(&from.names[..], [name] if name.name.as_str() == key && name.asname.is_none()))
+    .then_some(())
 }
 
 pub fn ordered_instance_edges(
     package: &ParsedModule,
     owner: &str,
     peers: &[(&str, &ParsedModule)],
+) -> Option<Leaves> {
+    ordered_with_publication(package, owner, peers, None)
+}
+
+pub fn ordered_with_publication(
+    package: &ParsedModule,
+    owner: &str,
+    peers: &[(&str, &ParsedModule)],
+    member: Option<&str>,
 ) -> Option<Leaves> {
     if peers.len() < 2 || owner.is_empty() || owner.contains(['.', ',']) {
         return None;
@@ -119,6 +153,9 @@ pub fn ordered_instance_edges(
         if owner != parent || child.is_empty() || child.contains(',') || !reserved.insert(child) {
             return None;
         }
+    }
+    if member.is_some_and(|k| !ryupy_base::ordered_private_member(k) || reserved.contains(k)) {
+        return None;
     }
     let mut body = skip_docstring(&package.module.body);
     let mut seen = BTreeSet::new();
@@ -137,18 +174,31 @@ pub fn ordered_instance_edges(
         }
         body = &body[1..];
     }
-    let (sites, suffix) = body.split_at_checked(peers.len())?;
+    let (sites, suffix) = body.split_at_checked(peers.len() + usize::from(member.is_some()))?;
     for stmt in suffix {
         let ast::Stmt::FunctionDef(f) = stmt else {
             return None;
         };
         let key = f.name.as_str();
-        if !passive(f) || !allowed(key) || seen.contains(key) || !reserved.insert(key) {
+        if !passive(f)
+            || !allowed(key)
+            || seen.contains(key)
+            || Some(key) == member
+            || !reserved.insert(key)
+        {
             return None;
         }
     }
     let mut leaves = Leaves::new();
-    for (site, &(source, leaf)) in sites.iter().zip(peers) {
+    let mut sites = sites.iter();
+    for (i, &(source, leaf)) in peers.iter().enumerate() {
+        let issuer = i == peers.len() - 2;
+        let reader = i == peers.len() - 1;
+        if reader && let Some(key) = member {
+            let published = peers[i - 1].0.rsplit_once('.')?.1;
+            require_named(sites.next()?, Some(published), key)?;
+        }
+        let site = sites.next()?;
         let ast::Stmt::ImportFrom(from) = site else {
             return None;
         };
@@ -158,7 +208,12 @@ pub fn ordered_instance_edges(
         {
             return None;
         }
-        direct_source(leaf, &reserved)?;
+        direct_source(
+            leaf,
+            &reserved,
+            if issuer { member } else { None },
+            if reader { member } else { None },
+        )?;
         leaves.insert(
             source.to_owned(),
             StarExports {
@@ -187,6 +242,35 @@ mod tests {
         let (m, errors) = ryupy_syntax::parse(file, src);
         assert!(errors.is_empty());
         m
+    }
+
+    #[test]
+    fn one_publication_is_an_exact_pair_not_a_member_hint() {
+        let prior = parse("class T: pass\n_pin=T");
+        let post = parse("from . import _pin\nout=_pin");
+        let pair = [("p.first", &prior), ("p.last", &post)];
+        let good = "from .first import *\nfrom .first import _pin\nfrom .last import *";
+        let ok = |body: &str, key: &str| {
+            ordered_with_publication(&parse(body), "p", &pair, Some(key)).is_some()
+        };
+        assert!(ok(good, "_pin"));
+        assert!(!ok(good, "_other"));
+        assert!(!ok(
+            &good.replace("import _pin", "import _pin as _pin"),
+            "_pin"
+        ));
+        assert!(!ok(
+            &good.replace("from .first import _pin", "from .last import _pin"),
+            "_pin"
+        ));
+        assert!(!ok(
+            &good.replace("from .last", "_pin=3\nfrom .last"),
+            "_pin"
+        ));
+        for key in ["__name__", "__loader__", "__path__", "__all__", "public"] {
+            assert!(!ryupy_base::ordered_private_member(key));
+        }
+        assert!(ordered_instance_edges(&parse(good), "p", &pair).is_none());
     }
 
     #[test]

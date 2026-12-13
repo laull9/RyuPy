@@ -7,7 +7,7 @@
 //! 约束：本 crate 不得依赖任何其它 `ryupy-*` crate。
 
 mod instance_capabilities;
-pub use instance_capabilities::{InstanceCapabilities, StableStarRole};
+pub use instance_capabilities::{InstanceCapabilities, StableStarRole, ordered_private_member};
 pub mod diagnostic;
 pub mod source;
 

@@ -16,6 +16,9 @@ pub(crate) struct InstanceRefs {
     pub import_stable_star: Option<MethodRefIndex>,
     pub import_ordered_star: Option<MethodRefIndex>,
     pub bind_ordered_star: Option<MethodRefIndex>,
+    pub bind_parent_read: Option<MethodRefIndex>,
+    pub publish_name: Option<MethodRefIndex>,
+    pub read_parent: Option<MethodRefIndex>,
     pub import_name: MethodRefIndex,
     pub import_attribute: MethodRefIndex,
     pub relative_import: MethodRefIndex,
@@ -54,6 +57,9 @@ impl InstanceRefs {
             import_stable_star: None,
             import_ordered_star: None,
             bind_ordered_star: None,
+            bind_parent_read: None,
+            publish_name: None,
+            read_parent: None,
             import_guard: res.push_method_reference(method_ref! { static void @instances::ImportGuard(object) }),
             execute_ctor: res.push_method_reference(method_ref! { void @execute::.ctor(object, nint) }),
             register: res.push_method_reference(method_ref! { static void @modules::RegisterInstanceSourceLocated(string, string, string, long, string, bool, @execute) }),
@@ -141,6 +147,11 @@ pub(crate) fn for_program(
                 let instances: MethodType = BaseType::class(instances).into();
                 refs.import_ordered_star = Some(res.push_method_reference(method_ref! { static void @instances::ImportOrderedInstanceStar(object, string, string) }));
                 refs.bind_ordered_star = Some(res.push_method_reference(method_ref! { static void @instances::BindOrderedStarPlan(string, string) }));
+                if program.ordered_parent_read.is_some() {
+                    refs.bind_parent_read = Some(res.push_method_reference(method_ref! { static void @instances::BindOrderedParentRead(string, string) }));
+                    refs.publish_name = Some(res.push_method_reference(method_ref! { static void @instances::PublishOrderedName(object, string, string) }));
+                    refs.read_parent = Some(res.push_method_reference(method_ref! { static void @instances::ReadOrderedParent(object, string, string) }));
+                }
             }
             refs
         })
@@ -178,4 +189,12 @@ pub(crate) fn bind_ordered_stars(
     ));
     ins.push(Instruction::load_string(names.join(",")));
     ins.push(Instruction::call(bind));
+    if let Some(edge) = &program.ordered_parent_read {
+        ins.push(Instruction::load_string(&program.modules[edge.owner].name));
+        ins.push(Instruction::load_string(&edge.key));
+        ins.push(Instruction::call(
+            refs.and_then(|r| r.bind_parent_read)
+                .expect("validated named read"),
+        ));
+    }
 }

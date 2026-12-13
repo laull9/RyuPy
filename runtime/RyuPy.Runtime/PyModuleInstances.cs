@@ -181,6 +181,8 @@ public static partial class PyModuleInstances
             if (!registered) throw RefuseStar("ordered initialization requires registered import");
             ExecuteOrdered(code, context, plan);
         }
+        else if (publishedEdges is not null && publishedEdges.TryGetValue(code, out var reader))
+            ExecuteReader(context, reader, registered);
         else code.Execute(context);
     }
     private static PyModuleExecutionContext Context(object state) => state as PyModuleExecutionContext

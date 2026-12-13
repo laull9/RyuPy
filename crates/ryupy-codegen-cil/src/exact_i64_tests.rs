@@ -203,6 +203,7 @@ pub(super) fn program() -> LinkedProgram {
         optional_sources: None,
         distribution_metadata: None,
         trace_product: None,
+        ordered_parent_read: None,
         functions,
         modules,
         classes: Arena::default(),

@@ -77,7 +77,7 @@ pub(super) struct Cli {
         requires = "experimental_instance_star_source"
     )]
     pub(super) experimental_instance_star_overlap: bool,
-    /// 显式有序实例实验：本次包内的完整来源序列，逗号分隔；不得混用旧单边合同。
+    /// 显式有序实例实验：直系来源逗号序列；末项可加 :私有键 请求一次经证明的父包回读。
     #[arg(
         long,
         global = true,

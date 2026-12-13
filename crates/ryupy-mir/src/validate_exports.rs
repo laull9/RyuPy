@@ -9,6 +9,7 @@ pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String
     let mut errors = Vec::new();
     let ordered_calls = validate_stable_star(program, &mut errors);
     if (ordered_calls
+        || program.ordered_parent_read.is_some()
         || program.modules.iter().any(|(_, module)| {
             matches!(
                 module.instance_capabilities.stable_star,
@@ -161,7 +162,11 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
                 if matches!(
                     v,
                     Rvalue::Call {
-                        callee: Callee::Runtime(RuntimeFn::InstanceImportOrderedStar),
+                        callee: Callee::Runtime(
+                            RuntimeFn::InstanceImportOrderedStar
+                                | RuntimeFn::InstancePublishOrderedName
+                                | RuntimeFn::InstanceReadOrderedParent
+                        ),
                         ..
                     }
                 ) {

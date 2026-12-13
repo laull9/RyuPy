@@ -49,6 +49,9 @@ pub(super) fn validate(program: &LinkedProgram) -> bool {
             return false;
         }
     }
+    let proof = program.ordered_parent_read.as_deref();
+    let mut writes = 0;
+    let mut reads = 0;
     let mut calls = 0;
     for (id, f) in program.functions.iter() {
         for (_, block) in f.body.blocks.iter() {
@@ -58,10 +61,44 @@ pub(super) fn validate(program: &LinkedProgram) -> bool {
                 };
                 if let Rvalue::Call {
                     callee: Callee::Runtime(op),
-                    ..
+                    args,
                 } = v
                 {
                     match op {
+                        RuntimeFn::InstancePublishOrderedName
+                        | RuntimeFn::InstanceReadOrderedParent => {
+                            let Some(edge) = proof else {
+                                return false;
+                            };
+                            let (from, to) = if matches!(op, RuntimeFn::InstancePublishOrderedName)
+                            {
+                                writes += 1;
+                                (edge.issuer, edge.owner)
+                            } else {
+                                reads += 1;
+                                (edge.owner, edge.reader)
+                            };
+                            let Some((_, src)) =
+                                program.modules.iter().find(|(mid, _)| *mid == from)
+                            else {
+                                return false;
+                            };
+                            let Some((_, dst)) = program.modules.iter().find(|(mid, _)| *mid == to)
+                            else {
+                                return false;
+                            };
+                            if id != dst.init
+                                || !matches!(stmt, Statement::Eval(_))
+                                || !matches!(
+                                    f.module_state_source,
+                                    Some(InstanceStateSource::ModuleEntryParameter)
+                                )
+                                || !matches!(args.as_slice(), [Operand::Local(state), Operand::Const(Constant::Str(name)), Operand::Const(Constant::Str(key))]
+                                    if Some(*state) == f.module_state && *name == src.name && *key == edge.key)
+                            {
+                                return false;
+                            }
+                        }
                         RuntimeFn::InstanceImportOrderedStar => {
                             if owner.is_none_or(|(dst, _)| id != dst.init)
                                 || !matches!(stmt, Statement::Eval(_))
@@ -82,12 +119,35 @@ pub(super) fn validate(program: &LinkedProgram) -> bool {
         }
     }
     let Some((dst, count)) = owner else {
-        return leaves.is_empty() && calls == 0;
+        return leaves.is_empty() && calls == 0 && proof.is_none();
     };
     if program.external_provider.is_some() || count != calls || leaves.len() != count {
         return false;
     }
     leaves.sort_by_key(|(index, _)| *index);
+    if let Some(edge) = proof {
+        let is = |id, expected: &crate::ModuleDef| {
+            program
+                .modules
+                .iter()
+                .any(|(mid, m)| mid == id && std::ptr::eq(m, expected))
+        };
+        let reader = leaves[count - 1].1;
+        if writes != 1
+            || reads != 1
+            || !is(edge.owner, dst)
+            || !is(edge.reader, reader)
+            || !is(edge.issuer, leaves[count - 2].1)
+            || !ryupy_base::ordered_private_member(&edge.key)
+            || program
+                .modules
+                .iter()
+                .any(|(_, m)| m.name == format!("{}.{}", dst.name, edge.key))
+            || !reader_path(program, reader.init)
+        {
+            return false;
+        }
+    }
     let Some((_, init)) = program.functions.iter().find(|(id, _)| *id == dst.init) else {
         return false;
     };
@@ -103,6 +163,7 @@ pub(super) fn validate(program: &LinkedProgram) -> bool {
     let mut block = init.body.entry;
     let mut visited = rustc_hash::FxHashSet::default();
     let mut next = 0;
+    let mut published = false;
     loop {
         if !visited.insert(block) {
             return false;
@@ -111,6 +172,19 @@ pub(super) fn validate(program: &LinkedProgram) -> bool {
             return false;
         };
         for stmt in &b.stmts {
+            if matches!(
+                stmt,
+                Statement::Eval(Rvalue::Call {
+                    callee: Callee::Runtime(RuntimeFn::InstancePublishOrderedName),
+                    ..
+                })
+            ) {
+                if published || next != count - 1 {
+                    return false;
+                }
+                published = true;
+                continue;
+            }
             let Statement::Eval(Rvalue::Call {
                 callee: Callee::Runtime(RuntimeFn::InstanceImportOrderedStar),
                 args,
@@ -119,7 +193,8 @@ pub(super) fn validate(program: &LinkedProgram) -> bool {
                 continue;
             };
             let (ordinal, src) = leaves[next];
-            if ordinal != next
+            if (next == count - 1 && proof.is_some() != published)
+                || ordinal != next
                 || src.package != dst.name
                 || !matches!(args.as_slice(),
                     [Operand::Local(state), Operand::Const(Constant::Str(owner)), Operand::Const(Constant::Str(name))]
@@ -136,6 +211,45 @@ pub(super) fn validate(program: &LinkedProgram) -> bool {
             Terminator::Return(None) => {
                 return next == count && visited.len() == init.body.blocks.len();
             }
+            _ => return false,
+        }
+    }
+}
+
+// 读者也只能沿唯一正常路径执行其首次导入。禁止分支绕过、循环与不可达伪站点。
+fn reader_path(program: &LinkedProgram, reader: crate::FnId) -> bool {
+    let Some((_, init)) = program.functions.iter().find(|(id, _)| *id == reader) else {
+        return false;
+    };
+    if !init.body.regions.is_empty() {
+        return false;
+    }
+    let mut block = init.body.entry;
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut read = false;
+    loop {
+        if !seen.insert(block) {
+            return false;
+        }
+        let Some((_, b)) = init.body.blocks.iter().find(|(id, _)| *id == block) else {
+            return false;
+        };
+        for stmt in &b.stmts {
+            if let Statement::Eval(Rvalue::Call {
+                callee: Callee::Runtime(op),
+                ..
+            }) = stmt
+            {
+                match op {
+                    RuntimeFn::InstanceReadOrderedParent => read = true,
+                    RuntimeFn::InstanceStoreName if !read => return false,
+                    _ => {}
+                }
+            }
+        }
+        match &b.terminator {
+            Terminator::Goto(to) => block = *to,
+            Terminator::Return(None) => return read && seen.len() == init.body.blocks.len(),
             _ => return false,
         }
     }

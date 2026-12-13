@@ -40,9 +40,19 @@ pub struct Program {
     pub source_name: String,
 }
 
+/// 实例模块的唯一命名发布。绑定具体链接 ID 和完整键，不能只比较两个操作是否一致。
+#[derive(Debug)]
+pub struct OrderedParentRead {
+    pub owner: ModuleId,
+    pub issuer: ModuleId,
+    pub reader: ModuleId,
+    pub key: String,
+}
+
 /// 合并后的程序：所有可达模块 + 入口模块。
 #[derive(Debug)]
 pub struct LinkedProgram {
+    pub ordered_parent_read: Option<Box<OrderedParentRead>>,
     /// driver冻结的可选原生模块需求；手工MIR保守默认保留完整宿主启动。
     pub native_modules: crate::NativeModuleRequirements,
     /// driver 冻结的外部运行时 provider 配置相对位置；后端只组合显式宿主，不发现依赖。

@@ -482,3 +482,115 @@ fn ordered_star_link_proves_every_site_in_cfg_order() {
     };
     assert!(validate_linked_exports(&p).is_err());
 }
+
+#[test]
+fn published_star_link_rejects_joint_operand_drift_and_missing_authority() {
+    use ryupy_mir::validate::validate_linked_exports;
+    use ryupy_mir::{Callee, Constant, Operand, RuntimeFn, Rvalue, Statement, Terminator};
+    let tree = Tree::new();
+    std::fs::create_dir(tree.0.join("atlas")).unwrap();
+    tree.write("main.py", "import atlas\nprint(atlas.out)\n");
+    tree.write(
+        "atlas/__init__.py",
+        "from .seed import *\nfrom .seed import _token\nfrom .viewer import *\n",
+    );
+    tree.write("atlas/seed.py", "_token=[]\n");
+    tree.write("atlas/viewer.py", "from . import _token\nout=_token\n");
+    let mut session = Session {
+        instance_modules: vec!["atlas".into()],
+        experimental_package_globals: true,
+        experimental_instance_star_plan: Some(vec![
+            "atlas.seed".into(),
+            "atlas.viewer:_token".into(),
+        ]),
+        ..Default::default()
+    };
+    let (mut p, _, _) =
+        compile_linked(&mut session, &tree.0.join("main.py"), &[], false, None).unwrap();
+    validate_linked_exports(&p).unwrap();
+    let edge = p.ordered_parent_read.as_ref().unwrap();
+    assert_eq!(edge.key, "_token");
+    let owner = p.modules[edge.owner].init;
+    let reader = p.modules[edge.reader].init;
+    let issuer = p.modules[edge.issuer].init;
+    let locate = |id: ryupy_mir::FnId, which: RuntimeFn| {
+        p.functions[id]
+            .body
+            .blocks
+            .iter()
+            .find_map(|(bb, b)| {
+                b.stmts
+                    .iter()
+                    .position(|s| {
+                        matches!(s, Statement::Eval(Rvalue::Call {
+                callee: Callee::Runtime(op), ..
+            }) if *op == which)
+                    })
+                    .map(|i| (bb, i))
+            })
+            .unwrap()
+    };
+    let (w, wi) = locate(owner, RuntimeFn::InstancePublishOrderedName);
+    let (r, ri) = locate(reader, RuntimeFn::InstanceReadOrderedParent);
+    let pub_block = p.functions[owner].body.blocks[w].clone();
+    let read_block = p.functions[reader].body.blocks[r].clone();
+    for mutation in 0..9 {
+        // 即使两个站点都改成同一个合法私有键，也不能改变链接前的授权。
+        for (id, bb, i) in [(owner, w, wi), (reader, r, ri)] {
+            let block = &mut p.functions[id].body.blocks[bb];
+            let Statement::Eval(Rvalue::Call { args, callee }) = &mut block.stmts[i] else {
+                panic!()
+            };
+            match mutation {
+                0 => args[2] = Operand::Const(Constant::Str("_drift".into())),
+                1 if id == reader => args[1] = Operand::Const(Constant::Str("atlas.seed".into())),
+                2 if id == owner => args[1] = Operand::Const(Constant::Str("atlas.viewer".into())),
+                3 if id == owner => args[0] = Operand::Const(Constant::Null),
+                4 if id == reader => {
+                    *callee = Callee::Runtime(RuntimeFn::InstancePublishOrderedName)
+                }
+                5 if id == reader => {
+                    block.stmts.remove(i);
+                }
+                6 if id == owner => block.stmts.push(pub_block.stmts[i].clone()),
+                7 if id == reader => block.terminator = Terminator::Goto(r),
+                8 if id == owner => {
+                    let pos = block
+                        .stmts
+                        .iter()
+                        .position(|s| {
+                            matches!(
+                                s,
+                                Statement::Eval(Rvalue::Call {
+                                    callee: Callee::Runtime(RuntimeFn::InstanceImportOrderedStar),
+                                    ..
+                                })
+                            )
+                        })
+                        .unwrap();
+                    block.stmts.swap(pos, i);
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            validate_linked_exports(&p).is_err(),
+            "publication mutation {mutation}"
+        );
+        p.functions[owner].body.blocks[w] = pub_block.clone();
+        p.functions[reader].body.blocks[r] = read_block.clone();
+    }
+    let moved = p.functions[reader].body.blocks[r].stmts.remove(ri);
+    let other = p.functions[issuer].body.entry;
+    p.functions[issuer].body.blocks[other].stmts.push(moved);
+    assert!(validate_linked_exports(&p).is_err());
+    p.functions[issuer].body.blocks[other].stmts.pop().unwrap();
+    p.functions[reader].body.blocks[r] = read_block;
+    validate_linked_exports(&p).unwrap();
+    let proof = p.ordered_parent_read.take().unwrap();
+    assert!(validate_linked_exports(&p).is_err());
+    p.ordered_parent_read = Some(proof);
+    let edge = p.ordered_parent_read.as_mut().unwrap();
+    edge.reader = edge.issuer;
+    assert!(validate_linked_exports(&p).is_err());
+}

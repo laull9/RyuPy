@@ -8,10 +8,17 @@ public static partial class PyModuleInstances
 {
     private static ConditionalWeakTable<PyCompiledModuleCode, PyCompiledModuleCode[]>? orderedPlans;
 
-    private sealed class OrderedCursor(PyCompiledModuleCode owner, PyCompiledModuleCode[] sources)
+    private sealed class OrderedCursor(PyCompiledModuleCode owner, PyCompiledModuleCode[] sources,
+        PyModuleExecutionContext context, PublishedEdge? edge)
     {
         internal readonly PyCompiledModuleCode Owner = owner;
         internal readonly PyCompiledModuleCode[] Sources = sources;
+        internal readonly PyModuleExecutionContext Context = context;
+        internal readonly PublishedEdge? Edge = edge;
+        internal WeakReference<PyDict>? Issuer;
+        internal WeakReference<object>? Published;
+        internal bool Entered;
+        internal bool Consumed;
         internal readonly int Thread = Environment.CurrentManagedThreadId;
         internal int Next;
         internal bool Loading;
@@ -50,7 +57,8 @@ public static partial class PyModuleInstances
         PyCompiledModuleCode[] sources)
     {
         _ = StarGlobals(code, context.State);
-        var cursor = new OrderedCursor(code, sources);
+        var cursor = new OrderedCursor(code, sources, context,
+            publishedEdges is not null && publishedEdges.TryGetValue(code, out var edge) ? edge : null);
         ActiveImports.Ordered.Add(context, cursor);
         try
         {
@@ -74,7 +82,12 @@ public static partial class PyModuleInstances
                 || source != cursor.Sources[cursor.Next].Name)
                 throw RefuseStar("unexpected ordered site");
             cursor.Loading = true;
-            ImportStarCore(context, owner, source, stableOverlap: true, ordered: cursor);
+            if (cursor.Edge is { } edge && cursor.Next == cursor.Sources.Length - 1)
+                RunReaderSite(cursor, edge);
+            else
+                ImportStarCore(context, owner, source, stableOverlap: true, ordered: cursor);
+            if (cursor.Edge is { } e && cursor.Next == cursor.Sources.Length - 2)
+                cursor.Issuer = new WeakReference<PyDict>(StarGlobals(e.Source, null));
             cursor.Next++;
             cursor.Loading = false;
         }

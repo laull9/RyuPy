@@ -128,6 +128,31 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                     if let Rvalue::Call {
                         callee:
                             Callee::Runtime(
+                                op @ (RuntimeFn::InstancePublishOrderedName
+                                | RuntimeFn::InstanceReadOrderedParent),
+                            ),
+                        args,
+                    } = value
+                        && (id != program.entry
+                            || !matches!(stmt, Statement::Eval(_))
+                            || !matches!(
+                                (op, caps.stable_star),
+                                (
+                                    RuntimeFn::InstancePublishOrderedName,
+                                    ryupy_base::StableStarRole::OrderedOwner(_)
+                                ) | (
+                                    RuntimeFn::InstanceReadOrderedParent,
+                                    ryupy_base::StableStarRole::OrderedLeaf(_)
+                                )
+                            )
+                            || !matches!(args.as_slice(), [Operand::Local(state), Operand::Const(Constant::Str(_)), Operand::Const(Constant::Str(key))]
+                                if Some(*state) == function.module_state && ryupy_base::ordered_private_member(key)))
+                    {
+                        errors.push(format!("函数 {} 的实例发布站点不合法", function.name));
+                    }
+                    if let Rvalue::Call {
+                        callee:
+                            Callee::Runtime(
                                 op @ (RuntimeFn::InstanceImportStar
                                 | RuntimeFn::InstanceImportStableStar
                                 | RuntimeFn::InstanceImportOrderedStar),
@@ -195,6 +220,8 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                                 | RuntimeFn::InstanceImportStar
                                 | RuntimeFn::InstanceImportStableStar
                                 | RuntimeFn::InstanceImportOrderedStar
+                                | RuntimeFn::InstancePublishOrderedName
+                                | RuntimeFn::InstanceReadOrderedParent
                                 | RuntimeFn::InstanceImportName
                                 | RuntimeFn::InstanceImportAttribute
                                 | RuntimeFn::InstanceDirectGlobals

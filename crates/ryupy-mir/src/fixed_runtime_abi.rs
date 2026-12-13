@@ -12,6 +12,8 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
         RuntimeFn::InstanceImportStar
             | RuntimeFn::InstanceImportStableStar
             | RuntimeFn::InstanceImportOrderedStar
+            | RuntimeFn::InstancePublishOrderedName
+            | RuntimeFn::InstanceReadOrderedParent
     ) {
         return Some((
             &[MirType::Dynamic, MirType::Str, MirType::Str],

@@ -26,7 +26,8 @@ pub(crate) fn enqueue(sess: &Session, module: &SourceModule, queue: &mut Vec<Str
         && sess.instance_modules.contains(&module.name)
     {
         for (_, name) in edges(&module.parsed, &module.package) {
-            if plan.contains(&name) && name.rsplit_once('.').is_some_and(|(p, _)| p == module.name)
+            if plan.iter().any(|s| instance::source_name(s) == name)
+                && name.rsplit_once('.').is_some_and(|(p, _)| p == module.name)
             {
                 queue.push(name);
             }
@@ -46,12 +47,23 @@ pub(crate) fn enqueue(sess: &Session, module: &SourceModule, queue: &mut Vec<Str
 #[derive(Default)]
 pub(crate) struct Plans {
     instance_edge: bool,
+    publication: Option<instance::Publication>,
     users: BTreeSet<String>,
     leaves: Leaves,
     denied: Leaves,
 }
 
 impl Plans {
+    pub(crate) fn link_publication(
+        &self,
+        program: &mut ryupy_mir::LinkedProgram,
+    ) -> anyhow::Result<()> {
+        if let Some(proof) = &self.publication {
+            program.ordered_parent_read = Some(Box::new(proof.resolve(program)?));
+        }
+        Ok(())
+    }
+
     pub(crate) fn package_key_guards(&self, module: &SourceModule) -> bool {
         module.kind == SourceKind::Package
             && self.users.contains(&module.name)
@@ -127,6 +139,7 @@ pub(crate) fn plans(
     Plans {
         users,
         instance_edge: false,
+        publication: None,
         leaves,
         denied: Leaves::new(),
     }

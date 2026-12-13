@@ -91,7 +91,9 @@ def ordered(work):
     positive = build(work, "ordered", entry, args)
     pe = (positive.parent / "internal" / "demo.dll").read_bytes()
     require(all(name in pe for name in (b"BindOrderedStarPlan\0", b"ImportOrderedInstanceStar\0"))
-            and not any(name in pe for name in (b"ImportInstanceStar\0", b"ImportInstanceStarWithStableOverlap\0")),
+            and not any(name in pe for name in (b"ImportInstanceStar\0", b"ImportInstanceStarWithStableOverlap\0",
+                                                b"BindOrderedParentRead\0", b"PublishOrderedName\0",
+                                                b"ReadOrderedParent\0")),
             "ordered PE method identities")
     basis.write_text("receipt = 10\nhead = []\n")
     negative = build(work, "ordered-unsafe", entry, args)

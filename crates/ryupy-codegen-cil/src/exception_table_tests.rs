@@ -103,6 +103,7 @@ fn serialize_clauses(count: usize) -> Vec<u8> {
         optional_sources: None,
         distribution_metadata: None,
         trace_product: None,
+        ordered_parent_read: None,
         functions,
         modules,
         classes: Arena::default(),

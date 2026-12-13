@@ -16,7 +16,11 @@ pub(crate) fn validate(
         sess.diagnostics.push(
             Diagnostic::error(
                 Span::new(sources[entry].parsed.file, TextRange::default()),
-                "有序实例星号要求唯一原生 JIT 包及逐点匹配的不同直系硬源码文件",
+                if plan.iter().any(|n| n.contains(':')) {
+                    "有序实例星号：缺少唯一、已发布的父包私有键或直接读者；不授权子模块发现"
+                } else {
+                    "有序实例星号要求唯一原生 JIT 包及逐点匹配的不同直系硬源码文件"
+                },
             )
             .with_code("E0100"),
         );
@@ -66,6 +70,7 @@ pub(crate) fn validate(
         };
         Some(Plans {
             instance_edge: true,
+            publication: None,
             users: [owner.to_owned()].into(),
             leaves: [(name.to_owned(), leaf)].into(),
             denied: Leaves::new(),
@@ -109,8 +114,25 @@ fn ordered(sess: &Session, sources: &[SourceModule], aot: bool, names: &[String]
     if !package_globals_allowed(sess, package, aot) {
         return None;
     }
+    let member = names.last()?.split_once(':').map(|(_, key)| key);
+    if let Some(key) = member {
+        if !ryupy_base::ordered_private_member(key)
+            || sources.iter().any(|s| s.name == format!("{owner}.{key}"))
+        {
+            return None;
+        }
+        // 命名回读不能授权缺键时的子模块发现。保守拒绝同名文件、目录及不可判断的路径。
+        let root = package.resolved_source_path.parent()?;
+        if root.join(format!("{key}.py")).try_exists().ok()? || root.join(key).try_exists().ok()? {
+            return None;
+        }
+    }
     let mut peers = Vec::new();
-    for name in names {
+    for (i, item) in names.iter().enumerate() {
+        if i + 1 < names.len() && item.contains(':') {
+            return None;
+        }
+        let name = source_name(item);
         let source = unique(name)?;
         if source.kind != SourceKind::ModuleFile
             || source.package != *owner
@@ -123,12 +145,54 @@ fn ordered(sess: &Session, sources: &[SourceModule], aot: bool, names: &[String]
         {
             return None;
         }
-        peers.push((name.as_str(), &source.parsed));
+        peers.push((name, &source.parsed));
     }
+    let leaves =
+        ryupy_hir::legacy_star::ordered_with_publication(&package.parsed, owner, &peers, member)?;
     Some(Plans {
         instance_edge: true,
+        publication: member.map(|key| Publication {
+            owner: owner.clone(),
+            issuer: peers[peers.len() - 2].0.to_owned(),
+            reader: peers[peers.len() - 1].0.to_owned(),
+            key: key.to_owned(),
+        }),
         users: [owner.clone()].into(),
-        leaves: ryupy_hir::legacy_star::ordered_instance_edges(&package.parsed, owner, &peers)?,
+        leaves,
         denied: Leaves::new(),
     })
+}
+
+pub(crate) fn source_name(item: &str) -> &str {
+    item.split_once(':').map_or(item, |(name, _)| name)
+}
+
+// 只在真实语法、来源、唯一性均通过后产生；链接不能从两个操作数反推授权。
+pub(super) struct Publication {
+    owner: String,
+    issuer: String,
+    reader: String,
+    key: String,
+}
+
+impl Publication {
+    pub(super) fn resolve(
+        &self,
+        program: &ryupy_mir::LinkedProgram,
+    ) -> anyhow::Result<ryupy_mir::OrderedParentRead> {
+        let id = |name: &str| {
+            let mut ids = program.modules.iter().filter(|(_, m)| m.name == name);
+            let Some((id, _)) = ids.next() else {
+                anyhow::bail!("发布端点缺失");
+            };
+            anyhow::ensure!(ids.next().is_none(), "重复发布端点");
+            Ok::<_, anyhow::Error>(id)
+        };
+        Ok(ryupy_mir::OrderedParentRead {
+            owner: id(&self.owner)?,
+            issuer: id(&self.issuer)?,
+            reader: id(&self.reader)?,
+            key: self.key.clone(),
+        })
+    }
 }
