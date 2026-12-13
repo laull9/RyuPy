@@ -39,6 +39,39 @@ C shim 封装静态 C API、槽位和回调边界。
 可选外置调试源码单独管理；默认最终产品只保留必要的签名、位置及调试元数据。
 源码加密、改扩展名、压缩源码或改发 `.pyc` 均保留 Python 执行归属，按胶水或兼容委派实际记录。
 
+### 2026-12-13：先核对执行归属，再看项目整体收益
+
+`wip/real-project-aot-20261212`（文档核对点 `2042839e`）尚未达到“CPython 只提供内部接口”。
+[默认自动环境](compatibility.md)编译本地应用，但随包 CPython 仍执行第三方包和标准库。
+**NativeAOT 是构建方式，OneFile 是分发方式，两者均不能证明包内业务已编译。**
+
+下表只列 Linux x64 已测入口，各链接对应各自提交，不是同一版全量复测。CP 指随包 CPython。
+
+| 验收入口 | 应用 | 第三方 Python | 标准库 | 实测范围 |
+| --- | --- | --- | --- | --- |
+| [固定 20 项原生门](https://github.com/laull9/RyuPy/actions/runs/49073556185) | RyuPy | RyuPy | RyuPy 实现 | `f9271667`，CPython 3.12.13 对照 20/20；原生 JIT、搬迁后 `--native` OneFile 各 14/20 |
+| [Click 8.1.7](https://github.com/laull9/RyuPy/actions/runs/49076571674)、[NetworkX 3.3](https://github.com/laull9/RyuPy/actions/runs/49080700064)、[python-dateutil 2.9.0.post0](https://github.com/laull9/RyuPy/actions/runs/49082407802) 自动环境 | RyuPy 编译入口 | CP（含 dateutil 依赖的 six） | CP | 3.12.13，JIT、搬迁后 OneFile 与对照一致；仅计兼容 |
+| [FastAPI + Uvicorn TCP](https://github.com/laull9/RyuPy/actions/runs/49078145584) | CP（`--cpython-entry` 及本地模块委派） | CP | CP | 3.13.3，目录版与 OneFile 搬迁、TCP 与 SQLite；仅计兼容 |
+
+第一行的归属只指通过的[固定入口](../tests/projects/manifest.tsv)，不代表全部 API 或 C4 闭包已验。
+在 `f9271667` 上，两种形态均有 six、pyparsing、attrs、NetworkX、python-dateutil 五项不支持，Click 运行失败；
+自动环境的三项不能加到 14 上。[后续 JIT](https://github.com/laull9/RyuPy/actions/runs/49077614053)
+仍为 14/20；[后续 OneFile](https://github.com/laull9/RyuPy/actions/runs/49082592025)
+截至 08:00 UTC 已跑完固定入口步骤，未取得 `native` 计数，不据步骤成功推算通过数。
+
+**下一轮准入顺序（不是已实现能力）：**
+
+1. 先按真实项目的共同阻塞点补语言语义、导入、回调和异常路径，禁止按包名特判。
+   对应用、第三方和标准库分别核对构建清单与启动、运行、关闭时的实际执行；未观测记未知。
+   保留显式委派对照，证明审计能识别解释执行；缺依赖、错 ABI 或无法静态确定的 AOT 新代码须明确报错。
+2. 非胶水 Python 闭包归 CIL，原生扩展保留机器码。libpython 仅提供内部 ABI 与必要运行时服务；
+   ADR-0223 例外逐函数、来源、版本、阶段登记次数和成本，禁止整包豁免或静默回退。
+   完整闭包与兼容、性能、平台门均通过后才按 C5 切换默认。
+3. 优化前先用未改入口和真实输入测出项目整体瓶颈。按 §5 及 ADR-0223 §5，固定依赖、工具链与机器，
+   先与同版本 CPython 差分，再交错配对基线与候选。JIT、目录版、OneFile 分列启动与首响应、
+   端到端耗时、稳态吞吐和延迟 p95、关闭、内存及体积；冷解包单列。微基准只定位原因；
+   无项目整体收益证据、覆盖缩水或保护项回退，不晋升。
+
 ## 2. 目标分层与职责
 
 ```text
