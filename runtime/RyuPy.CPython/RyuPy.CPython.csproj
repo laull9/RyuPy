@@ -10,6 +10,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <DefineConstants Condition="'$(RyuPyLocalReductionProbe)' == 'true'">$(DefineConstants);RYUPY_TEST_LOCAL_REDUCTIONS</DefineConstants>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../RyuPy.Runtime/RyuPy.Runtime.csproj" /></ItemGroup>
   <ItemGroup>

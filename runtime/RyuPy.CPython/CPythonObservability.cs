@@ -113,6 +113,15 @@ public sealed partial class CPythonHost
         WriteCallCarrierReport(writer);
         WriteExecutionAudit(writer);
         importPolicy?.Write(writer);
+#if RYUPY_TEST_LOCAL_REDUCTIONS
+        if (localReductionCounts is { } counts)
+        {
+            writer.WriteStartArray("experimental_local_reductions");
+            foreach (long count in counts) writer.WriteNumberValue(count);
+            writer.WriteEndArray();
+            writer.WriteBoolean("experimental_reduction_pins_released", sumOriginal == 0 && lenOriginal == 0);
+        }
+#endif
         WriteInspectReport(writer);
         writer.WriteStartObject("module_paths");
         foreach ((string name, string filename) in loadedModulePaths) writer.WriteString(name, filename);

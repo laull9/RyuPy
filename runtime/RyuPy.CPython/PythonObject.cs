@@ -81,6 +81,10 @@ internal sealed partial class PythonObject : PyNativeObject, IPyForeignObject, I
     });
     public object? Invoke(object?[] args, string[] names, object?[] values) => Host.PythonCall(() =>
     {
+#if RYUPY_TEST_LOCAL_REDUCTIONS
+        // 仍在原 PythonCall 租约、异常、carrier 和同步范围内；不能跳过已逃逸别名。
+        if (Host.TryLocalReduction(this, args, names, values, out object? result)) return result;
+#endif
         nint tuple = Host.MakeTuple(Host.PrepareStockFrameArguments(this, args)), kwargs = 0;
         try
         {

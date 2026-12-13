@@ -19,6 +19,8 @@ native-coroutines = ["ryupy-hir/native-coroutines", "ryupy-mir/native-coroutines
 generator-sum-experiment = ["ryupy-mir/generator-sum-experiment"]
 records-increment-experiment = ["ryupy-mir/records-increment-experiment"]
 records-increment-diagnostics = ["records-increment-experiment"]
+# 仅 CIL 真实项目 A/B 实验构建；还需 schema 2 和运行时显式开启。
+local-reduction-probe = []
 # 仅隔离S2a测试产物；不用于默认项目或发布。
 trace-adapter-test = ["ryupy-mir/trace-adapter-test", "ryupy-codegen-cil/trace-adapter-test"]
 # 隔离JIT候选；尚未通过默认晋升条件，发行构建保持关闭。

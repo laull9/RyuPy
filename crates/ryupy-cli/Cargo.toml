@@ -19,6 +19,8 @@ native-coroutines = ["ryupy-driver/native-coroutines"]
 generator-sum-experiment = ["ryupy-driver/generator-sum-experiment"]
 records-increment-experiment = ["ryupy-driver/records-increment-experiment"]
 records-increment-diagnostics = ["records-increment-experiment", "ryupy-driver/records-increment-diagnostics"]
+# 仅 CIL 真实项目 A/B 实验构建；还需 schema 2 和运行时显式开启。
+local-reduction-probe = ["ryupy-driver/local-reduction-probe"]
 # 仅隔离S2a测试产物；不用于默认项目或发布。
 trace-adapter-test = ["ryupy-driver/trace-adapter-test"]
 # ADR-0241显式实验构建；发行默认保持严格重定位。

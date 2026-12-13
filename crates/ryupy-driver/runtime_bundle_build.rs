@@ -51,6 +51,11 @@ pub(crate) fn build() {
         } else {
             "-p:RecordsGuardDiagnostics=false"
         };
+    let local_reduction = if std::env::var_os("CARGO_FEATURE_LOCAL_REDUCTION_PROBE").is_some() {
+        "-p:RyuPyLocalReductionProbe=true"
+    } else {
+        "-p:RyuPyLocalReductionProbe=false"
+    };
     let result = Command::new(dotnet)
         .arg("build")
         .arg(workspace.join("runtime/RyuPy.CPython/RyuPy.CPython.csproj"))
@@ -66,6 +71,7 @@ pub(crate) fn build() {
         ])
         .arg(&artifacts)
         .arg(records_diagnostics)
+        .arg(local_reduction)
         .env("MSBUILDDISABLENODEREUSE", "1")
         .env("DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER", "1")
         .output()

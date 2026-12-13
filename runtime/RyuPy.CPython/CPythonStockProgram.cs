@@ -95,6 +95,9 @@ public sealed partial class CPythonHost
             using (Lease lease = Enter())
             {
                 if (executionAuditEnabled) Native.rp_execution_audit_phase(2);
+#if RYUPY_TEST_LOCAL_REDUCTIONS
+                ReleaseLocalReductions();
+#endif
                 try { CaptureModulePaths(); } catch (Exception failure) { error ??= failure; }
                 ReleaseClassBridgeResources();
                 if (Native.rp_thin_program_prepare() < 0) ThrowError();

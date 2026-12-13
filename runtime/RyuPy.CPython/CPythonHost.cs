@@ -133,6 +133,9 @@ public sealed partial class CPythonHost : IDisposable, IPyModuleProvider, IPyFor
                 using Lease lease = host.Enter();
                 if (Native.rp_cil_lock_interfaces() == 0)
                     throw new InvalidDataException("cil_import_policy: 无法固定内建接口身份");
+#if RYUPY_TEST_LOCAL_REDUCTIONS
+                host.CaptureLocalReductions();
+#endif
             }
             host.InstallInspectBridge(configuration.NativeInspectProfile);
             host.InstallImports();
@@ -253,6 +256,9 @@ public sealed partial class CPythonHost : IDisposable, IPyModuleProvider, IPyFor
             using Lease lease = Enter();
             TraceShutdown(shutdownTrace, "gil-acquired");
             if (executionAuditEnabled) Native.rp_execution_audit_phase(2);
+#if RYUPY_TEST_LOCAL_REDUCTIONS
+            ReleaseLocalReductions();
+#endif
             try { CaptureModulePaths(); } catch (Exception error) { observationError = error; }
             TraceShutdown(shutdownTrace, "module-collection-returned");
             ReleaseClassBridgeResources();
