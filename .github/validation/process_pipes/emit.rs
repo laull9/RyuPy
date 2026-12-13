@@ -9,7 +9,22 @@ fn private_pipe_shape_50191f() {
     for (name, aot) in [("jit",false),("aot",true),("markdown",false)] {
         if optional != (name=="markdown") {continue;}
         let mut s = Session::default();
+        // 低层 compile_linked 不替调用方打开 JIT 的编译器源码目录。
+        // 对可选原包按 build_with_resources_inner 相同策略交付私有输出根；
+        // 不声明实例、不注入模块、不替换 find_spec 或伪造元数据。
+        if optional {
+            assert!(!aot && optional_sources::enabled(&s, aot));
+            s.default_source_state.output = Some(out.join("jit-catalog"));
+        }
         let (mut p,_,_) = compile_linked(&mut s,&source,&search,aot,None).unwrap();
+        if optional {
+            // 这是对已有认证结果的断言，不以名字签发权限。
+            for module in ["html", "html.parser", "html.entities", "_markupbase"] {
+                let row = s.module_environment_report.iter().find(|r| r.module == module).unwrap();
+                assert!(row.catalog_authenticated && row.candidate && row.compiled, "{row:?}");
+                eprintln!("catalog-receipt {row:?}");
+            }
+        }
         assert!(p.external_provider.is_none() && p.trace_product.is_none());
         let opts = ryupy_codegen_cil::EmitOptions {
             assembly_name: "Guest".into(),
