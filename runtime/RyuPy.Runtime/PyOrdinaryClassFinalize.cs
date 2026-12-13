@@ -8,6 +8,8 @@ public sealed partial class PyClass
     internal void FinalizeOrdinaryConstruction()
     {
         CompleteMultipleInheritance();
+        // 仅授予本次已经验过真实基值的实验类图；旧普通与专用布局仍按原合同处理。
+        if (_publication is { View: true }) ApplyDeclaredSlotLayout();
         if (!IsLexicalFactoryFamily) { FinalizeOrdinaryConstructionCore(); return; }
         // 所有special早返之前验证新族，不能通过旧创建路径洗掉继承的能力身份。
         PyLexicalClassFactory.ValidateDefinition(this);
@@ -139,8 +141,17 @@ public static partial class PyOps
         {
             if (value is not PyClass cls)
                 throw new PyTypeError("ordinary class finalization requires a class");
-        try { cls.FinalizeOrdinaryConstruction(); }
-        catch { PyForeignClassConstruction.Abort(cls); throw; }
+            try
+            {
+                cls.FinalizeOrdinaryConstruction();
+                cls.CommitNativeBase();
+            }
+            catch
+            {
+                cls.AbortNativeBase();
+                PyForeignClassConstruction.Abort(cls);
+                throw;
+            }
         }
         catch (PyBaseException error)
         {

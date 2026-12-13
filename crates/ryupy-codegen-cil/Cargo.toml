@@ -7,6 +7,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
+# 显式实验的 Mapping / Set 视图构造，不改变默认 AOT 准入。
+native-abc-views = ["ryupy-mir/native-abc-views"]
 # 仅隔离S2a测试产物；不用于默认项目或发布。
 trace-adapter-test = ["ryupy-mir/trace-adapter-test"]
 

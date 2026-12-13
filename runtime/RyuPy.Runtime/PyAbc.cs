@@ -24,7 +24,7 @@ public static partial class PyAbc
         {
             if (bases is [PyClass root] && IsAbc(root) && root.Name is "Sequence" or "MutableSequence")
             {
-                (owner.NativeSequenceBases ??= new(ReferenceEqualityComparer.Instance)).Add(cls);
+                cls.StageNativeBase(owner, null, bases);
                 return;
             }
             if (bases is [PyClass parent] && owner.NativeSequenceBases?.Contains(parent) == true) return;

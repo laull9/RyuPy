@@ -13,6 +13,11 @@ fn lexical_class_factory_references_have_exact_clr_signatures() {
     .unwrap();
     let res = Resolution::parse(&bytes, ReadOptions::default()).unwrap();
     for (name, expected) in [
+        #[cfg(feature = "native-abc-views")]
+        (
+            "PrepareNativeViewClass",
+            msig! { static object(string, object[], string) },
+        ),
         (
             "PrepareSiblingClass",
             msig! { static object(string, object[], string) },

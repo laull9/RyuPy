@@ -425,6 +425,10 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         | RuntimeFn::Decorate => {
             ins.push(Instruction::call(runtime_method(*rt_fn, ctx.runtime_refs)))
         }
+        #[cfg(feature = "native-abc-views")]
+        RuntimeFn::PrepareNativeViewClass => {
+            ins.push(Instruction::call(runtime_method(*rt_fn, ctx.runtime_refs)))
+        }
         RuntimeFn::TraceAttach => {
             // M2.2 用 PrepareRaise 合并了「挂栈帧 + 挂上下文」，这里不再单独发射
             ins.push(Instruction::NoOperation);

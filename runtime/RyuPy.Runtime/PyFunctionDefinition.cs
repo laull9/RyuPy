@@ -49,6 +49,13 @@ internal static class PyFunctionDefinition
     internal static CompiledCodeSource? Source(PySignature signature) =>
         Definitions.TryGetValue(signature, out DefinitionInfo? info) ? info.Source : null;
 
+#if CIL_ENTRY_PROBE
+    // 只读编译器登记的不可变词法信息。不能把 Python 可改的 __qualname__ 当成执行证据。
+    internal static (string? Qualname, long FirstLine) ProbeLocation(PySignature signature) =>
+        Definitions.TryGetValue(signature, out DefinitionInfo? info)
+            ? (info.LexicalQualname, info.FirstLine) : default;
+#endif
+
     internal static string GetQualname(PyFunction function)
     {
         if (Qualnames is { } overrides && overrides.TryGetValue(function, out QualnameOverride? value)) return value.Value;

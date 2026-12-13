@@ -34,7 +34,7 @@ public static partial class PyOps
             if (bases is [PyClass { BaseClass.BaseClass: not null }]) throw SiblingError();
             cls = (PyClass)MakeClass(name, bases, null);
         }
-        members.Add(name, cls);
+        cls.StageNativeBase(owner, name, bases);
         return cls;
     }
 

@@ -1,6 +1,8 @@
 //! 普通运行时基类与类命名空间的CLR方法引用；Python能力边界由运行时负责。
 use dotnetdll::prelude::*;
 pub(crate) struct ClassRefs {
+    #[cfg(feature = "native-abc-views")]
+    pub prepare_view: MethodRefIndex,
     pub prepare_sibling: MethodRefIndex,
     pub prepare_ordinary_mi: MethodRefIndex,
     pub prepare_runtime_derived: MethodRefIndex,
@@ -27,6 +29,10 @@ impl ClassRefs {
             res.push_type_reference(type_ref! { RyuPy.Runtime.PyLexicalClassFactory in #runtime });
         let factory: MethodType = BaseType::class(factory).into();
         Self {
+            #[cfg(feature = "native-abc-views")]
+            prepare_view: res.push_method_reference(
+                method_ref! { static object @ops::PrepareNativeViewClass(string, object[], string) },
+            ),
             prepare_sibling: res.push_method_reference(
                 method_ref! { static object @ops::PrepareSiblingClass(string, object[], string) },
             ),

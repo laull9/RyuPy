@@ -256,6 +256,8 @@ pub(crate) fn runtime_method(callee: RuntimeFn, refs: &RuntimeRefs) -> MethodRef
         RuntimeFn::EnumerateCurrentIndex => refs.iteration.enumerate_index,
         RuntimeFn::EnumerateCurrentValue => refs.iteration.enumerate_value,
         RuntimeFn::MakeClass => refs.make_class,
+        #[cfg(feature = "native-abc-views")]
+        RuntimeFn::PrepareNativeViewClass => refs.classes.prepare_view,
         RuntimeFn::PrepareSiblingClass => refs.classes.prepare_sibling,
         RuntimeFn::PrepareOrdinaryMiClass => refs.classes.prepare_ordinary_mi,
         RuntimeFn::PrepareRuntimeDerivedClass => refs.classes.prepare_runtime_derived,

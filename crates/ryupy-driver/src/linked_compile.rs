@@ -223,6 +223,15 @@ pub(super) fn compile_linked_traced(
                 stop_if_errors(sess)?;
             }
         }
+        #[cfg(feature = "native-abc-views")]
+        if !plan.instance_globals()
+            && trace_proof.is_none()
+            && sess.cpython_provider.is_none()
+            && sess.cpython_provider_state.plan.is_none()
+            && native_exceptions.contains(&"collections.abc")
+        {
+            ordinary_mi::select_view_classes(module, &mut program);
+        }
         if aot_locations {
             if !plan.instance_globals()
                 && trace_proof.is_none()

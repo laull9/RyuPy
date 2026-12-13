@@ -7,6 +7,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
+# 显式实验的 Mapping / Set 视图构造，不改变默认 AOT 准入。
+native-abc-views = ["ryupy-driver/native-abc-views"]
 # ADR-0208 C3 显式原生协程候选；默认关闭。
 native-coroutines = ["ryupy-driver/native-coroutines"]
 # 生成器消费融合候选；真实差分与性能验收前默认关闭。

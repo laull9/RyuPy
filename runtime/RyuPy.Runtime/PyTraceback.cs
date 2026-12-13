@@ -140,6 +140,10 @@ public static partial class PyTraceback
         // 避免无意义地打断 CPU 的写缓冲
         if (_depth > 0 && _lines[_depth - 1] != line)
         {
+#if CIL_ENTRY_PROBE
+            // 函数实际到达首个正行号才记录。无帧内联、无位置代码及未知来源都不能据此标为已执行。
+            if (line > 0 && _lines[_depth - 1] == 0) CilEntryProbe.Observe(line);
+#endif
             _lines[_depth - 1] = line;
         }
     }

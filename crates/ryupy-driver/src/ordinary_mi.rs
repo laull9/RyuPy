@@ -81,6 +81,60 @@ pub(crate) fn select_sibling_classes(
     }
 }
 
+/// 视图族独立冷入口。仅改写已经按延迟发布合同降低的模块直属构造；缺项或重复则整图保持拒绝。
+#[cfg(feature = "native-abc-views")]
+pub(crate) fn select_view_classes(
+    source: &crate::modules::SourceModule,
+    program: &mut ryupy_mir::Program,
+) {
+    use ryupy_mir::{Constant, Operand};
+    let mut plan: std::collections::HashMap<_, _> =
+        ryupy_hir::native_view_candidates(&source.parsed.module.body)
+            .into_iter()
+            .map(|(name, arity, key)| (name, (arity, key)))
+            .collect();
+    if plan.is_empty() {
+        return;
+    }
+    let mut selected = Vec::new();
+    for (_, block) in program.functions[program.entry].body.blocks.iter_mut() {
+        for stmt in &mut block.stmts {
+            let Statement::Assign {
+                value:
+                    Rvalue::Call {
+                        callee: Callee::Runtime(op),
+                        args,
+                    },
+                ..
+            } = stmt
+            else {
+                continue;
+            };
+            if *op != RuntimeFn::PrepareOrdinaryMiClass {
+                continue;
+            }
+            let [Operand::Const(Constant::Str(name)), Operand::Array(bases)] = args.as_slice()
+            else {
+                return;
+            };
+            let Some((arity, key)) = plan.remove(name) else {
+                continue;
+            };
+            if arity != bases.len() {
+                return;
+            }
+            selected.push((op, args, key));
+        }
+    }
+    if !plan.is_empty() {
+        return;
+    }
+    for (op, args, key) in selected {
+        *op = RuntimeFn::PrepareNativeViewClass;
+        args.push(Operand::Const(Constant::Str(key)));
+    }
+}
+
 pub(crate) fn reject_emitted_aot(
     session: &mut crate::Session,
     source: &crate::modules::SourceModule,
@@ -192,3 +246,7 @@ pub(crate) fn lexical_dict_markers(module: &ryupy_hir::Module) -> bool {
 #[cfg(test)]
 #[path = "sibling_diamond_tests.rs"]
 mod sibling_diamond_tests;
+
+#[cfg(all(test, feature = "native-abc-views"))]
+#[path = "native_abc_views_tests.rs"]
+mod native_abc_views_tests;

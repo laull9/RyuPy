@@ -429,6 +429,9 @@ pub enum RuntimeFn {
     PrepareOrdinaryMiClass,
     /// NativeAOT静态普通菱形成员；实基按模块令牌和编译期绑定键核对。
     PrepareSiblingClass,
+    /// 由已审计的 ABC 视图来源图选择，运行时再次验证真实基对象。
+    #[cfg(feature = "native-abc-views")]
+    PrepareNativeViewClass,
     /// 动态单基的延后发布准备；真实布局仍由运行时沿原单基规则验证。
     PrepareRuntimeDerivedClass,
     /// `PyOps.SetAttr(object, string, object)`：实例 / 类属性写入。

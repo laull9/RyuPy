@@ -41,6 +41,19 @@ pub(crate) fn definitions(
 /// NativeAOT 首切：模块直属的序列 ABC 定义及其单层单基子类。
 /// 只选准备合同，运行时仍须检查真实基值。排除同名定义、内层作用域和装饰链。
 pub fn aot_abc_candidates(body: &[ast::Stmt]) -> Vec<(String, usize)> {
+    abc_candidates(body, false)
+        .into_iter()
+        .map(|(name, count, _)| (name, count))
+        .collect()
+}
+
+/// 只选择由稳定 from 绑定和同一模块先定义的单基边构成的视图闭图。
+/// 结果记录有序的真实根键，不按用户类名、导入包或文件名选择行为。
+pub fn native_view_candidates(body: &[ast::Stmt]) -> Vec<(String, usize, String)> {
+    abc_candidates(body, true)
+}
+
+fn abc_candidates(body: &[ast::Stmt], views: bool) -> Vec<(String, usize, String)> {
     let direct = crate::exception_imports::collect(body, &["collections.abc"]);
     let compat =
         crate::abc_bases::imports(body, &["collections.abc".to_owned()].into_iter().collect());
@@ -90,6 +103,43 @@ pub fn aot_abc_candidates(body: &[ast::Stmt]) -> Vec<(String, usize)> {
                 .or_else(|| compat.get(&key))?
                 .imported_abc(first_root.unwrap_or(name.range.start()))
         };
+        if views {
+            // 不将兼容 try 中的条件导入或用户命名的同名根提升为真实 ABC。
+            let view_root = |expr: &ast::Expr| {
+                let ast::Expr::Name(name) = expr else {
+                    return None;
+                };
+                let root = direct
+                    .get(&Name::from(name.id.as_str()))?
+                    .imported_abc(first_root.unwrap_or(name.range.start()))?;
+                matches!(root, "Mapping" | "Set").then_some(root)
+            };
+            let key = match args.args.as_ref() {
+                [ast::Expr::Name(parent)] if roots.contains(parent.id.as_str()) => {
+                    format!("local:{}", parent.id)
+                }
+                [base] => {
+                    let Some(root) = view_root(base) else {
+                        continue;
+                    };
+                    format!("abc:{root}")
+                }
+                [left, right] => {
+                    let (Some(a), Some(b)) = (view_root(left), view_root(right)) else {
+                        continue;
+                    };
+                    if a == b {
+                        continue;
+                    }
+                    format!("abc:{a},{b}")
+                }
+                _ => continue,
+            };
+            first_root.get_or_insert(class.range.start());
+            roots.insert(class.name.as_str());
+            result.push((class.name.to_string(), args.args.len(), key));
+            continue;
+        }
         let allowed = match args.args.as_ref() {
             [base] if matches!(imported(base), Some("Sequence" | "MutableSequence")) => {
                 first_root.get_or_insert(class.range.start());
@@ -106,7 +156,7 @@ pub fn aot_abc_candidates(body: &[ast::Stmt]) -> Vec<(String, usize)> {
             _ => false,
         };
         if allowed {
-            result.push((class.name.to_string(), args.args.len()));
+            result.push((class.name.to_string(), args.args.len(), String::new()));
         }
     }
     result
