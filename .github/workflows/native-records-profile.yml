@@ -1,0 +1,80 @@
+# 只量冻结的真实发布物；不改运行时，归因而非提速。
+name: NativeAOT OneFile records attribution
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-records-profile.yml
+      - tests/perf/records_profile/**
+permissions:
+  contents: read
+jobs:
+  records:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      STOCK_REVISION: 1f54fe499e96683227e6f897dbb6cacc5b1f472b
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: trial
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.STOCK_REVISION }}
+          path: baseline
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: 隔离固定 SDK
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/records-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: cp
+        with:
+          python-version-file: baseline/tests/pinned-python.txt
+      - name: Release NativeAOT 同件归因
+        env:
+          CP: ${{ steps.cp.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          test "$(git -C trial rev-parse HEAD)" = "$GITHUB_SHA"
+          cd baseline
+          test "$(git rev-parse HEAD)" = "$STOCK_REVISION"
+          test "$(git rev-parse 'HEAD^{tree}')" = f8d908d5d75413e1270e50cbeecd111807c17140
+          test "$(dotnet --version)" = 10.0.403
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP"; test "$(dotnet --version)" = 10.0.403)
+          "$CP" -IB -c 'import sys; assert sys.version_info[:3] == (3,12,13)'
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils
+          unset RYUPY_RUNTIME_DIR
+          cargo build --locked --release -p ryupy-cli
+          cli="$RUNNER_TEMP/ryupy"
+          cp target/release/ryupy "$cli"
+          lane=tests/perf/records_profile
+          test ! -e "$lane"
+          cp -R "../trial/$lane" "$lane"
+          "$CP" -IB "$lane/test_profile.py"
+          "$CP" -IB tests/general_projects/onnx_cpu/stages/test_stages.py
+          "$CP" -IB "$lane/attribution.py" "$cli" "$RUNNER_TEMP/records-profile.json"
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: records-profile-${{ github.sha }}
+          path: ${{ runner.temp }}/records-profile.json
+          if-no-files-found: error
+          retention-days: 14
