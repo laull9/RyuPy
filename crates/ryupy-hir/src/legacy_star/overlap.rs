@@ -29,10 +29,10 @@ pub(super) fn direct(body: &[ast::Stmt], before: Option<TextRange>) -> Imports {
         };
         for alias in aliases {
             let raw = alias.name.as_str();
-            let key = alias.asname.as_ref().map_or_else(
-                || raw.split('.').next().unwrap_or(raw),
-                |n| n.as_str(),
-            );
+            let key = alias
+                .asname
+                .as_ref()
+                .map_or_else(|| raw.split('.').next().unwrap_or(raw), |n| n.as_str());
             if !seen.insert(key) {
                 plain.remove(key);
             } else if direct

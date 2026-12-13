@@ -245,14 +245,7 @@ fn registration(core: &str, first: &str, last: &str, counts: [usize; 2]) {
     let (mut vars, mut slots) =
         crate::module_vars::collect_module_vars(&parsed, &info, &globals.deleted_names);
     let before = slots.clone();
-    crate::legacy_star::register(
-        &parsed,
-        &info,
-        &leaves,
-        &mut globals,
-        &mut vars,
-        &mut slots,
-    );
+    crate::legacy_star::register(&parsed, &info, &leaves, &mut globals, &mut vars, &mut slots);
     assert_eq!(globals.star_imports.len(), 2);
     for (range, path) in crate::legacy_star::edges(&parsed, &info.package) {
         assert_eq!(globals.star_imports[&range].names, leaves[&path].names);
