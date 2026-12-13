@@ -30,6 +30,7 @@ internal static unsafe partial class Native
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern nint rp_install_imports([MarshalAs(UnmanagedType.LPUTF8Str)] string source);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern nint rp_make_error([MarshalAs(UnmanagedType.LPUTF8Str)] string type, nint args);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rp_scalar_kind(nint value);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rp_user_hash_result(nint value, out long hash);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern nint rp_integer_hex(nint value);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern nint rp_builtin_exception(nint value);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern nint rp_builtin([MarshalAs(UnmanagedType.LPUTF8Str)] string name);

@@ -4,8 +4,21 @@ using RyuPy.Runtime;
 
 namespace RyuPy.CPython;
 
-public sealed partial class CPythonHost
+public sealed partial class CPythonHost : IPyForeignHashResultProvider
 {
+    // 区别于下方对对象本身求哈希：仅本域持有的整数可作结果，不替换代理。
+    // 在租约与 GIL 内取得检查过释放状态的借用指针，PythonCall 保活闭包直到退出。
+    long? IPyForeignHashResultProvider.TryReadHashResult(IPyForeignObject value)
+    {
+        if (value is not PythonObject proxy || !ReferenceEquals(proxy.Host, this)) return null;
+        return PythonCall<long?>(() =>
+        {
+            int status = Native.rp_user_hash_result(proxy.Pointer, out long hash);
+            if (status < 0) ThrowError();
+            return status == 1 ? hash : null;
+        });
+    }
+
     /// <summary>调用者持有GIL与对象引用；只读取精确内建值，绝不按短类型名猜测布局。</summary>
     internal long HashForRuntime(PythonObject value)
     {

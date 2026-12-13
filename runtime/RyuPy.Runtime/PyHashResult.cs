@@ -4,6 +4,13 @@ using System.Runtime.CompilerServices;
 
 namespace RyuPy.Runtime;
 
+/// <summary>仅由当前执行域鉴别其持有的外部整数，不能信任对象自报类型或转换协议。</summary>
+public interface IPyForeignHashResultProvider
+{
+    /// <summary>按平台哈希宽度读取真实整数（含子类）的槽返回值；非整数或非本域对象返回 null。</summary>
+    long? TryReadHashResult(IPyForeignObject value);
+}
+
 public static partial class PyHash
 {
     private const long IntegerHashModulus = (1L << 61) - 1;
@@ -30,6 +37,15 @@ public static partial class PyHash
         BigInteger value when value >= long.MinValue && value <= long.MaxValue =>
             NormalizeHashSentinel((long)value),
         BigInteger value => BigIntegerHash(value),
-        _ => throw (PyBaseException)PyErrors.PrepareRaise(new PyTypeError("__hash__ method should return an integer")),
+        _ => ForeignHashResult(result),
     };
+
+    private static long ForeignHashResult(object? result)
+    {
+        var foreign = result as IPyForeignObject ?? (result as PyInstance)?.ForeignInstance;
+        if (foreign is not null && PyProvider.Current is IPyForeignHashResultProvider provider
+            && provider.TryReadHashResult(foreign) is long hash)
+            return hash;
+        throw (PyBaseException)PyErrors.PrepareRaise(new PyTypeError("__hash__ method should return an integer"));
+    }
 }

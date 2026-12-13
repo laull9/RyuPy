@@ -20,3 +20,20 @@ API int64_t rp_unicode_units(PyObject *value, uint16_t *output, int64_t capacity
     }
     return units;
 }
+
+/* 对齐 slot_tp_hash：仅接受真实整数及子类，超出平台宽度才调用内建整数槽。
+   不能通过 PyObject_Hash 或转换协议再次执行用户代码。 */
+API int rp_user_hash_result(PyObject *value, int64_t *out) {
+    /* 不能将调用前已有的 OverflowError 当成本次溢出清除。 */
+    if (PyErr_Occurred()) return -1;
+    if (!PyLong_Check(value)) return 0;
+    Py_hash_t hash = PyLong_AsSsize_t(value);
+    if (hash == -1 && PyErr_Occurred()) {
+        if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return -1;
+        PyErr_Clear();
+        hash = PyLong_Type.tp_hash(value);
+        if (PyErr_Occurred()) return -1;
+    }
+    *out = hash == -1 ? -2 : (int64_t)hash;
+    return 1;
+}
