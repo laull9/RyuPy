@@ -12,7 +12,7 @@ import traceback
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parents[1])]
 from gate import EXPECTED, arm, check, digest, run, verify_rows
-from application_layout import application_layout
+from application_layout import application_layout, unique_object
 from benchlib.artifact import verified_managed
 from native_evidence import snapshot
 
@@ -55,7 +55,38 @@ def audit_pe(pe, stem, cwd, env):
     return counts
 
 
-def layout(root, stem, runtime):
+def check_plan(path, entry):
+    # source_probe::save writes metadata using serde_json::to_vec_pretty. No
+    # "kind" in this schema. Paths name the *former* input even after the move.
+    expected = {
+        "schema_version": 1, "catalog_version": "cpython-3.12.13-catalog-2",
+        "python_reference": "3.12.13", "complete_stdlib": False,
+        "policy": "catalog-only", "search_roots": [str(entry.parent)],
+        "analysis": "AST 全分支保守闭包；无 Python 执行、无宿主 site-packages、无解释器回退",
+        "compiler_verified": False, "static_closure_complete": True,
+        "dynamic_status": "no_recognized_dynamic_import", "dynamic_analysis_complete": False,
+        "limitations": ["任意间接调用、反射、导入钩子无法用有限静态扫描穷尽",
+                        "源码已选仍须通过正常语义编译与 API 验收",
+                        "runtime_registered 仅确认模块注册，属性覆盖按 API 独立验收"],
+        "modules": {"__main__": {
+            "provider": "user_source", "status": "source_selected", "source": str(entry),
+            "version": None, "catalog": None, "provenance_authorized": False,
+            "reason": "入口目录及 -I 顺序决定的真实用户源码", "registration": "active",
+            "syntax_diagnostics": [], "dependencies": [], "imports": {},
+            "dependency_closure": "closed", "missing_dependencies": [],
+        }},
+        "uncertainties": [],
+    }
+    check(path.stat().st_size <= 4096, "oversized source report")
+    raw = path.read_bytes()
+    actual = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+    # A strict typed comparison (False != 0) and no noncanonical trailing data.
+    check(json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
+          and json.dumps(actual, ensure_ascii=False, indent=2).encode() == raw,
+          "unexpected source report for " + entry.name)
+
+
+def layout(root, stem, runtime, entry):
     app = application_layout(root, require_canonical=True)
     app.check_public_root(root / stem)
     check(app.entry_kind == "apphost", app)
@@ -65,9 +96,12 @@ def layout(root, stem, runtime):
                 "RyuPy.Runtime.dll", "RuntimeDependencies.props", "ThirdPartyNotices.sqlite3.txt",
                 "libe_sqlite3.so", "Microsoft.Data.Sqlite.dll", "SQLitePCLRaw.core.dll",
                 "SQLitePCLRaw.batteries_v2.dll", "SQLitePCLRaw.provider.e_sqlite3.dll"}
+    plan = stem + ".source-plan.json"
+    required.add(plan)
     allowed = {stem} | {"internal/" + name for name in required}
     check(set(files) == allowed, set(files) ^ allowed)
     check(files["internal/RyuPy.Runtime.dll"] == runtime, "different embedded runtime")
+    check_plan(app.dependencies / plan, entry)
     return files, pe
 
 
@@ -135,12 +169,12 @@ def qualify(stem, args, root, evidence, prior, record):
         else:
             check(not result.returncode, result)
         record[label + "_exit"] = result.returncode
-    files, pe = layout(product, stem, prior["runtime"])
+    files, pe = layout(product, stem, prior["runtime"], entry)
     record.update(source=digest(entry), files=files, calls=audit_pe(pe, stem, stage, env))
     target = root / "独立 移位"
     product.rename(target)
     shutil.rmtree(stage)
-    check(not stage.exists() and layout(target, stem, prior["runtime"])[0] == files, "move failed")
+    check(not stage.exists() and layout(target, stem, prior["runtime"], entry)[0] == files, "move failed")
     cwd = root / "blank"
     cwd.mkdir()
     execute(stem, src, truth, target, cwd, evidence, files, case, record)
