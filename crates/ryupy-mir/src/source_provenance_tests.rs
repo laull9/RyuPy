@@ -355,7 +355,7 @@ fn legacy_export_requires_real_reset_and_bound_publication() {
 fn owned_type_binding_is_owned_by_the_real_declaration_after_link() {
     const SOURCE: &str = "class M(type):\n    def __call__(cls):\n        return type.__call__(cls)\nclass N(type):\n    pass\nclass X(metaclass=M):\n    __slots__=()\nclass Y(metaclass=N):\n    __slots__=()\n";
     // Same filename and declarations: a name comparison alone cannot distinguish these.
-    for mutation in 0..16 {
+    for mutation in 0..23 {
         let mut linked = link(
             vec![source_unit("first", SOURCE), source_unit("second", SOURCE)],
             0,
@@ -397,6 +397,64 @@ fn owned_type_binding_is_owned_by_the_real_declaration_after_link() {
             5 => {
                 e.owned_sites.pop();
             }
+            17..=22 => {
+                let body = &mut linked.functions[*init].body;
+                let stmts = &mut body.blocks[body.entry].stmts;
+                let reset = |slot| {
+                    stmts
+                        .iter()
+                        .position(|stmt| {
+                            matches!(stmt,
+                    Statement::SetGlobal{dest,value:Operand::Const(Constant::Null)} if *dest==slot)
+                        })
+                        .unwrap()
+                };
+                let x = reset(first[2].binding);
+                let m = reset(first[0].binding);
+                let marker = stmts
+                    .iter()
+                    .position(|s| {
+                        matches!(
+                            s,
+                            Statement::Assign {
+                                value: Rvalue::Call {
+                                    callee: Callee::Runtime(
+                                        RuntimeFn::ModuleExecutionSourceWithCode
+                                    ),
+                                    ..
+                                },
+                                ..
+                            }
+                        )
+                    })
+                    .unwrap();
+                assert!(x < marker && m < marker);
+                match mutation {
+                    17 => stmts.insert(x, stmts[x].clone()),
+                    18 => stmts.swap(x, m),
+                    19 => {
+                        stmts.remove(x);
+                    }
+                    20 => {
+                        stmts[x] = Statement::SetGlobal {
+                            dest: first[2].binding,
+                            value: Operand::Const(Constant::Bool(false)),
+                        }
+                    }
+                    21 => {
+                        let item = stmts.remove(x);
+                        stmts.insert(marker, item);
+                    }
+                    22 => stmts.insert(
+                        x,
+                        Statement::SetGlobal {
+                            dest: second[2].binding,
+                            value: Operand::Const(Constant::Null),
+                        },
+                    ),
+                    _ => unreachable!(),
+                }
+            }
             13 => e.owned_sites[0].methods = second[0].methods.clone(),
             14 => e.owned_sites[0].methods.clear(),
             15 => {
@@ -424,10 +482,18 @@ fn owned_type_binding_is_owned_by_the_real_declaration_after_link() {
                 let mut changed = false;
                 'scan: for (_, block) in linked.functions[*init].body.blocks.iter_mut() {
                     for stmt in &mut block.stmts {
-                        if mutation == 12
-                            && let Statement::SetGlobal { dest, .. } = stmt
+                        // Keep mutation 12 exactly as observed: first write to X,
+                        // which is the entry reset. Independently mutate the
+                        // publication (a real Finish result, never the reset).
+                        if matches!(mutation, 12 | 16)
+                            && let Statement::SetGlobal { dest, value } = stmt
                             && *dest == first[2].binding
+                            && (mutation == 12 || matches!(value, Operand::Local(_)))
                         {
+                            assert_eq!(
+                                matches!(value, Operand::Const(Constant::Null)),
+                                mutation == 12
+                            );
                             *dest = second[2].binding;
                             changed = true;
                             break 'scan;
@@ -480,10 +546,25 @@ fn owned_type_binding_is_owned_by_the_real_declaration_after_link() {
                 );
             }
         }
-        assert!(
-            source_provenance::require_linked(&linked).is_err(),
-            "mutation {mutation} escaped"
-        );
+        let errors = source_provenance::require_linked(&linked)
+            .err()
+            .unwrap_or_else(|| panic!("mutation {mutation} escaped"));
+        let has = |reason: &str| errors.iter().any(|e| e.contains(reason));
+        match mutation {
+            12 | 17..=21 => assert!(
+                has("元类公开槽重置") && !has("元类签发需入口"),
+                "{mutation}: {errors:?}"
+            ),
+            16 => assert!(
+                !has("元类公开槽重置") && has("元类签发需入口"),
+                "{mutation}: {errors:?}"
+            ),
+            22 => assert!(
+                has("元类来源槽不属于该编译单元") && !has("元类公开槽重置"),
+                "{mutation}: {errors:?}"
+            ),
+            _ => {}
+        }
     }
 }
 

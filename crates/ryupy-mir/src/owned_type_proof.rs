@@ -1,7 +1,7 @@
 //! 复核真实发射程序：只允许本模块顶层类声明持有签发依据，禁止借用其他同名模块。
 //! 声明关系来自不可二写的局部 def-use，非来自源码文本。数组只能携带实际值和同一槽的原声明。
 use crate::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 #[path = "owned_type_flow.rs"]
 mod flow;
@@ -205,6 +205,52 @@ fn edge(
 
 // 只在源码真实 Legacy entry 上消费。每个元类站点按原 HIR 直接声明顺序核对一次。
 // 不能把同名外模块槽、旧代码签名或相邻的另一个有效元类当作当前站点的授权。
+// A retried static module must clear its own public dynamic slots before the
+// first frame push. Use the real entry and source marker, never dump/arena order.
+fn prelude(function: &Function) -> Option<&[Statement]> {
+    let (_, entry) = function
+        .body
+        .blocks
+        .iter()
+        .find(|(id, _)| *id == function.body.entry)?;
+    let marker = entry.stmts.iter().position(|stmt| {
+        matches!(
+            stmt,
+            Statement::Assign {
+                value: Rvalue::Call {
+                    callee: Callee::Runtime(RuntimeFn::ModuleExecutionSourceWithCode),
+                    ..
+                },
+                ..
+            }
+        )
+    })?;
+    Some(&entry.stmts[..marker])
+}
+
+fn resets(function: &Function, sites: &[crate::module_execution::OwnedSite]) -> bool {
+    if sites.is_empty() {
+        return true;
+    }
+    let Some(prefix) = prelude(function) else {
+        return false;
+    };
+    // build.rs allocates ModuleVar globals and writes Null in the very same
+    // hir.vars order. link.rs remaps globals in allocation order. Class order
+    // need not agree: an earlier assignment can have reserved a later slot.
+    let mut expected: Vec<_> = sites.iter().map(|site| site.binding).collect();
+    expected.sort_by_key(|id| id.into_raw().into_u32());
+    let slots: FxHashSet<_> = expected.iter().copied().collect();
+    let mut writes = prefix.iter().filter_map(|stmt| match stmt {
+        Statement::SetGlobal { dest, value } if slots.contains(dest) => Some((*dest, value)),
+        _ => None,
+    });
+    expected.into_iter().all(|slot| {
+        matches!(writes.next(),
+        Some((dest,Operand::Const(Constant::Null))) if dest==slot)
+    }) && writes.next().is_none()
+}
+
 pub(super) fn verify(
     function: &Function,
     source: Option<&LegacySourceEntry>,
@@ -212,6 +258,9 @@ pub(super) fn verify(
     errors: &mut Vec<String>,
 ) {
     let declared = source.map(|e| e.owned_sites.as_slice()).unwrap_or_default();
+    if !resets(function, declared) {
+        errors.push("元类公开槽重置缺失、重复、错序或不是未绑定哨兵".into());
+    }
     let Some(sequence) = flow::check(function, declared, allowed) else {
         errors.push("元类签发需入口唯一正常路径、原异常清理与真实调用点".into());
         return;
@@ -288,6 +337,26 @@ pub(super) fn exports(
     module: &ModuleDef,
     source: &LegacySourceEntry,
 ) -> bool {
+    if source.owned_sites.is_empty() {
+        return true;
+    }
+    // An extra foreign reset must fail even if all legitimate resets remain.
+    let slots: FxHashSet<_> = source.owned_sites.iter().map(|s| s.binding).collect();
+    if program.modules.iter().any(|(_, other)| {
+        other.init != module.init
+            && program
+                .functions
+                .iter()
+                .find(|(id, _)| *id == other.init)
+                .and_then(|(_, f)| prelude(f))
+                .is_some_and(|prefix| {
+                    prefix.iter().any(
+                        |stmt| matches!(stmt,Statement::SetGlobal{dest,..} if slots.contains(dest)),
+                    )
+                })
+    }) {
+        return false;
+    }
     source.owned_sites.iter().all(|s| {
         let mut matches = module
             .exports

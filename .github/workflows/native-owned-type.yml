@@ -5,6 +5,8 @@ on:
     branches: [wip/real-project-aot-20261212]
     paths:
       - .github/workflows/native-owned-type.yml
+      - crates/ryupy-mir/src/owned_type_proof.rs
+      - crates/ryupy-mir/src/source_provenance_tests.rs
 permissions:
   contents: read
 jobs:
