@@ -9,6 +9,8 @@ on:
       - tests/cases/stock_module_namespaces/cil_import_plan/**
       - tests/cpython/stock_module_namespaces.py
       - tests/cpython/compiled_source_contract.py
+      - tests/cpython/ledger_audit_rows.py
+      - tests/cpython/test_ledger_audit_rows.py
       - crates/ryupy-driver/src/cpython_delegation.rs
       - crates/ryupy-driver/src/cpython_deployment.rs
 permissions:
@@ -62,6 +64,7 @@ jobs:
         run: |
           export TMPDIR="$RUNNER_TEMP"
           "$RUNNER_TEMP/env/bin/python" -B tests/cpython/test_elf_audit.py
+          "$RUNNER_TEMP/env/bin/python" -B tests/cpython/test_ledger_audit_rows.py
           cargo test --locked -p ryupy-driver --lib static_import
           cargo test --locked -p ryupy-cli --bin ryupy static_import
           cargo build --locked -p ryupy-cli
@@ -120,10 +123,10 @@ jobs:
           for mode in all onefile; do
             "$RUNNER_TEMP/env/bin/python" -B tests/cpython/stock_module_namespaces.py \
               --cli target/debug/ryupy --python "$RUNNER_TEMP/env/bin/python" \
-              --case cil_import_plan --mode "$mode" --evidence-dir "$RUNNER_TEMP/cil-proof"
+              --case cil_import_plan --mode "$mode" --audit-row-summary --evidence-dir "$RUNNER_TEMP/cil-proof"
             "$RUNNER_TEMP/env/bin/python" -B tests/cpython/stock_module_namespaces.py \
               --cli target/debug/ryupy --python "$RUNNER_TEMP/env/bin/python" \
-              --case cil_import_plan --mode "$mode" --evidence-dir "$RUNNER_TEMP/cil-proof" --omit-compiled-sources
+              --case cil_import_plan --mode "$mode" --audit-row-summary --evidence-dir "$RUNNER_TEMP/cil-proof" --omit-compiled-sources
           done
           cd "$RUNNER_TEMP/cil-proof"
           for mode in jit standalone onefile; do

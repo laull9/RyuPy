@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 from compiled_source_contract import bait_control, check_payload
+from ledger_audit_rows import display_origin, summarize_rows
 from support import (
     ROOT, audit_native_paths, built_product, environment, generated_entry,
     inspect_host_report, provider_data, rid, standalone_layout,
@@ -81,17 +82,23 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def save_evidence(directory, label, proof, host, report, oracle, actual, rejected):
+def save_evidence(directory, label, proof, host, report, oracle, actual, rejected, *, audit_rows=False):
     # 只保留固定样本的聚合观测，不上传本机路径、参数、原始逐帧行或可执行文件。
     audit = host['execution_audit']
+    raw = report.read_bytes()
+    if audit_rows:
+        if json.loads(raw) != host:
+            raise ValueError('ledger audit report changed')
+        proof['audit_row_summary'] = summarize_rows(host)
     origins = {}
     for row in audit['frames']:
         phase = origins.setdefault(row['phase'], {})
-        phase[row['origin']] = phase.get(row['origin'], 0) + row['calls']
+        origin = display_origin(row['origin'])
+        phase[origin] = phase.get(origin, 0) + row['calls']
     proof.update(label=label, state=host['state'], policy=host['cil_import_policy'],
                  audit={k: audit[k] for k in ('complete', 'startup_complete', 'hook_installed', 'finalized',
                                               'dropped_frames', 'coverage_failures')},
-                 calls_by_origin=origins, rejected=rejected, host_sha256=digest(report))
+                 calls_by_origin=origins, rejected=rejected, host_sha256=hashlib.sha256(raw).hexdigest())
     for key, run in (('oracle', oracle), ('relocated', actual)):
         proof[key] = {'exit': run.returncode, 'stdout_sha256': hashlib.sha256(run.stdout).hexdigest(),
                       'stderr_sha256': hashlib.sha256(run.stderr).hexdigest()}
@@ -111,7 +118,10 @@ def main():
                         help='all 保持 JIT/目录 AOT 双形态；OneFile 可单独指定')
     parser.add_argument('--evidence-dir', type=Path, help='仅固定 3.12.13 导入门：逐形态输出无本机路径的摘要')
     parser.add_argument('--omit-compiled-sources', action='store_true', help='固定静态导入门：仅保留已编译模块的位置元数据')
+    parser.add_argument('--audit-row-summary', action='store_true', help='附加固定 ledger 逐函数脱敏观测，不能授予执行资格')
     args = parser.parse_args()
+    if args.audit_row_summary and (not args.evidence_dir or args.case != ['cil_import_plan']):
+        parser.error('--audit-row-summary 需要 --evidence-dir 和单独 --case cil_import_plan')
     if args.omit_compiled_sources and args.case != ['cil_import_plan']:
         parser.error('--omit-compiled-sources 仅适用 --case cil_import_plan')
     args.cli, args.python = args.cli.resolve(), args.python.resolve()
@@ -256,7 +266,8 @@ def main():
                             if args.evidence_dir:
                                 proof['compiled_source_bait'] = bait
                         if args.evidence_dir:
-                            save_evidence(args.evidence_dir, label, proof, observed, report, oracle, actual, rejected)
+                            save_evidence(args.evidence_dir, label, proof, observed, report, oracle, actual,
+                                          rejected, audit_rows=args.audit_row_summary)
                     print('PASS', version, case, mode, flush=True)
                     shutil.rmtree(moved)
             result['status'] = 'passed'
