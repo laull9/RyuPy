@@ -115,6 +115,7 @@ public static partial class PyObject
         PyInstance instance => GetInstanceAttr(instance, name),
         PyClass cls => GetClassAttr(cls, name),
         PySuper super => GetSuperAttr(super, name),
+        bool or int or long or System.Numerics.BigInteger when name == "from_bytes" => PyOps.BindIntFromBytes(TypeOf(obj)),
         PyType type => GetTypeAttr(type, name),
         PyNotImplemented when name == "__class__" => PyType.Get("NotImplementedType"),
         PyBaseException exception => GetExceptionAttr(exception, name),

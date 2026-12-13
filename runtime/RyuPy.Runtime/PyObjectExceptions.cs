@@ -27,6 +27,7 @@ public static partial class PyObject
             "__new__" or "__int__" or "__index__" or "__hash__" when ReferenceEquals(type, PyType.Get("int"))
                 => PyIntSubclass.Unbound(name),
 #endif
+            "from_bytes" when PyOps.IsByteIntegerRoot(type) => PyOps.BindIntFromBytes(type),
             "__init__" when ReferenceEquals(type, PyType.Get("ValueError")) => ValueErrorInitializer.Instance,
             "__class__" => PyType.Get("type"), // PyType载体的真实元类固定点，不扩展实例反射。
             "__name__" or "__qualname__" when type.Name == "zlib.error" => "error",

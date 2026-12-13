@@ -19,6 +19,8 @@ public static partial class PyOps
         object?[] rawValues
     )
     {
+        if (name == "from_bytes" && (PyInt.IsInt(obj) || IsByteIntegerOwner(obj)))
+            return CallValue(PyObject.GetAttr(obj, name), rawArgs, rawNames, rawValues);
 #if NATIVE_INT_SUBCLASS
         if (obj is PyType && ReferenceEquals(obj, PyType.Get("int"))
             && name is ("__new__" or "__int__" or "__index__" or "__hash__"))

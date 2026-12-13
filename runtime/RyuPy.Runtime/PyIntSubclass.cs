@@ -107,6 +107,7 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
         "__doc__" => (object?)doc ?? PyNone.Instance,
         "__qualname__" => name,
         _ when methods.TryGetValue(key, out var method) => method,
+        "from_bytes" => PyOps.BindIntFromBytes(this),
         "__name__" => name, "__class__" => PyType.Get("type"),
         "__base__" => Root, "__bases__" => bases, "__mro__" => mro,
         "__new__" or "__hash__" or "__int__" or "__index__" => Unbound(key),
@@ -153,6 +154,7 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
             if (key == "__dict__") return fields ??= new PyDict();
             if (fields is not null && fields.TryGet(key, out var cached)) return cached;
             if (Layout.methods.TryGetValue(key, out var method)) return new Bound(method, this);
+            if (key == "from_bytes") return PyOps.BindIntFromBytes(Layout);
             if (key is "__hash__" or "__int__" or "__index__") return new Slot(key, this);
             if (key is "__module__" or "__doc__") return Layout.GetAttr(key);
             if (key.StartsWith("__", StringComparison.Ordinal))
