@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/native-exception-call.yml
       - scripts/catch_receiver_pe.py
+      - scripts/catch_frame_identity.py
       - tests/aot/exception_call_gate.py
       - tests/e2e/phase3/exception_call_bindings.py
       - crates/ryupy-mir/src/call_builtins.rs
@@ -87,6 +88,11 @@ jobs:
             tests/validation/foreach_pe_audit/{Program.cs,PeAudit.csproj,audit.py} | tee "$E/receiver-inputs.txt"
           dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$d"
           "$CP" -IBS scripts/catch_receiver_pe.py "$d/PeAudit.dll" | tee "$E/receiver.log"
+      - name: 双 CP 对照搬迁 JIT（激活身份、传播、读尾与截断独立判定）
+        run: |
+          set -euo pipefail
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/older"
+          "$CP" -IBS scripts/catch_frame_identity.py "$RUNNER_TEMP/older/bin/python" | tee "$E/frames.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
