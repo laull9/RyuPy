@@ -87,7 +87,10 @@ fn explicit_raise_orders_binding_before_preparation_without_trace_admission() {
         };
         assert_eq!(error.code, Some("E0305"));
         let (_, module) = hir.functions.iter().next().unwrap();
-        assert_eq!(error.primary.span, ryupy_base::Span::new(file, module.range));
+        assert_eq!(
+            error.primary.span,
+            ryupy_base::Span::new(file, module.range)
+        );
     }
     #[cfg(not(feature = "trace-adapter-test"))]
     {

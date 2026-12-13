@@ -114,7 +114,10 @@ fn explicit_raise_binds_once_before_prepare_and_throw_in_real_pe() {
         let MethodReferenceParent::Type(parent) = &method.parent else {
             panic!("显式传播入口必须属于真实 runtime 类型");
         };
-        assert_eq!(parent.show(&res), format!("[RyuPy.Runtime]RyuPy.Runtime.{owner}"));
+        assert_eq!(
+            parent.show(&res),
+            format!("[RyuPy.Runtime]RyuPy.Runtime.{owner}")
+        );
         assert_eq!(method.signature, signature);
         sequence.push(name);
     }
