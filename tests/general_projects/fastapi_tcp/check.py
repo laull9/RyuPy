@@ -98,7 +98,7 @@ def wait_port(process, cwd, deadline):
 
 
 @contextlib.contextmanager
-def live(command, mode, cwd, env, db, records, *, metrics=None, observe=None, stamps=None):
+def live(command, mode, cwd, env, db, records, *, metrics=None, observe=None, stamps=None, reap=None):
     """每个进程使用独立临时目录。强杀只用于回收失败用例，不算通过。"""
     cwd.mkdir()
     temp = cwd / 'tmp'
@@ -127,7 +127,7 @@ def live(command, mode, cwd, env, db, records, *, metrics=None, observe=None, st
             finished = time.monotonic()
             assert process.poll() is None
             (cwd / 'stop').touch()
-            code = process.wait(timeout=30)
+            code = process.wait(timeout=30) if reap is None else reap(process, metrics)
             if metrics is not None:
                 exited = time.monotonic()
                 if stamps is not None:
@@ -275,13 +275,15 @@ def verify_stripped(data, mode):
     print(mode, 'libpython/别名：', before, '→', actual, '字节（重定位后）', flush=True)
 
 
-def build_products(args, work, entry, venv, env, options, strip_debug, stage=None):
+def build_products(args, work, entry, venv, env, options, strip_debug, stage=None, audit=None):
     products = {}
     build_env = dict(env, VIRTUAL_ENV=str(venv))
     if strip_debug:
         build_env['RYUPY_CPYTHON_STRIP_DEBUG'] = '1'
     for mode in args.mode or ('standalone', 'onefile'):
         output = work / ('build-' + mode)
+        if audit is not None and mode == 'onefile':
+            started = time.monotonic_ns()
         result = invoke([args.ryupy.absolute(), entry, '--mode', mode, '-o', output, *options],
                         work, build_env, timeout=900)
         if strip_debug:
@@ -294,6 +296,8 @@ def build_products(args, work, entry, venv, env, options, strip_debug, stage=Non
             from tcp_stages import prepare
             stage.update(prepare(ROOT, work, provider_data(output, entry.stem, mode),
                                  products[mode], entry))
+        if audit is not None and mode == 'onefile':
+            audit(provider_data(output, entry.stem, mode), products[mode], time.monotonic_ns() - started)
         shutil.rmtree(output)
     return products
 
@@ -309,6 +313,7 @@ def main():
     comparison.add_argument('--strip-debug', action='store_true', help='Linux x64 构建时裁剪 PBS libpython 调试节')
     comparison.add_argument('--compare-strip', type=Path, help='Linux x64 同机对比两份包体与配对首响应，写入仓库外新 JSON')
     parser.add_argument('--expected-rid', choices=['linux-x64', 'osx-arm64', 'win-x64'])
+    parser.add_argument('--release-report', type=Path, help='Linux x64：正式 CLI 裁剪、紧凑报告和压缩档逐步配对')
     parser.add_argument('--stage-report', type=Path, help='Linux x64：对照同压缩流的诊断外壳，须同时 --profile')
     parser.add_argument('--profile', type=Path, help='Linux：原合同结束后另跑六轮独立负载，写入仓库外新 JSON')
     parser.add_argument('--probe-libpython-alias', action='store_true', help='仅在 Linux 裁剪目录副本做加载名三臂诊断')
@@ -331,6 +336,16 @@ def main():
         def copy_entry(target):
             return copy_project(ROOT / 'tests/fixtures/projects/fastapi-restful',
                                 target, 'fastapi_tcp/server')
+
+    if args.release_report:
+        if (not args.profile or not args.ryupy or args.expected_rid != 'linux-x64'
+                or args.stage_report or args.strip_debug or args.compare_strip):
+            parser.error('--release-report 需要 --profile、--ryupy、--expected-rid linux-x64，禁止混用其他诊断')
+        args.release_report = args.release_report.resolve()
+        if (args.release_report == args.profile or args.release_report.is_relative_to(ROOT)
+                or args.release_report.exists() or not args.release_report.parent.is_dir()):
+            parser.error('--release-report 须为仓库外独立新文件')
+        from tcp_release import build_release, measure_release
 
     if args.stage_report:
         if (not args.profile or args.expected_rid != 'linux-x64' or not args.ryupy
@@ -391,6 +406,9 @@ def main():
                 directory.mkdir()
                 variants[name] = build_products(args, directory, entry, venv, env, options,
                                                strip_debug=name == 'trimmed')
+        elif args.release_report:
+            products, release = build_release(args, work, entry, venv, env, options,
+                                              build_products, verify_stripped)
         else:
             stage = {} if args.stage_report else None
             products = build_products(args, work, entry, venv, env, options, args.strip_debug, stage)
@@ -408,6 +426,9 @@ def main():
             if args.profile:
                 run_profile(args.profile, work, python, env, products, polluted, live, copy_entry,
                             contract, args.ryupy, args.strip_debug)
+                if args.release_report:
+                    measure_release(args, work, env, polluted, expected, release,
+                                    live, verify_products, copy_entry)
                 if args.stage_report:
                     from tcp_stages import measure
                     measure(args, work, products, stage, polluted, expected, live, exercise)

@@ -49,7 +49,8 @@ jobs:
       DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
       UseSharedCompilation: 'false'
       PYTHONUTF8: '1'
-      TCP_PROFILE: ${{ matrix.rid == 'linux-x64' && !matrix.strip && (contains(github.event.head_commit.message, '[tcp-profile]') || contains(github.event.head_commit.message, '[tcp-stages]')) }}
+      TCP_PROFILE: ${{ matrix.rid == 'linux-x64' && !matrix.strip && (contains(github.event.head_commit.message, '[tcp-profile]') || contains(github.event.head_commit.message, '[tcp-stages]') || contains(github.event.head_commit.message, '[tcp-release]')) }}
+      TCP_RELEASE: ${{ matrix.rid == 'linux-x64' && !matrix.strip && contains(github.event.head_commit.message, '[tcp-release]') && !contains(github.event.head_commit.message, '[tcp-stages]') }}
       TCP_STAGES: ${{ matrix.rid == 'linux-x64' && !matrix.strip && contains(github.event.head_commit.message, '[tcp-stages]') }}
     steps:
       - uses: actions/checkout@v4
@@ -117,6 +118,9 @@ jobs:
       - name: 验证阶段计时、镜像和字节守恒
         if: env.TCP_STAGES == 'true'
         run: python3 -IB tests/general_projects/onnx_cpu/stages/test_stages.py
+      - name: 验证报告语义、资源计量和试验顺序
+        if: env.TCP_RELEASE == 'true'
+        run: python3 -IB tests/general_projects/fastapi_tcp/test_tcp_release.py
       - name: 搬迁目录与单文件，验证 TCP、持久化与正常退出
         env:
           TMP: ${{ runner.temp }}
@@ -130,6 +134,14 @@ jobs:
           ${{ matrix.strip && format('--compare-strip="{0}/strip-compare.json" --probe-libpython-alias', runner.temp) || '' }}
           ${{ env.TCP_PROFILE == 'true' && format('--profile="{0}/tcp-profile.json"', runner.temp) || '' }}
           ${{ env.TCP_STAGES == 'true' && format('--stage-report="{0}/tcp-stages.json"', runner.temp) || '' }}
+          ${{ env.TCP_RELEASE == 'true' && format('--release-report="{0}/tcp-release.json"', runner.temp) || '' }}
+      - uses: actions/upload-artifact@v4
+        if: env.TCP_RELEASE == 'true'
+        with:
+          name: tcp-release-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tcp-release.json
+          retention-days: 14
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: env.TCP_STAGES == 'true'
         with:

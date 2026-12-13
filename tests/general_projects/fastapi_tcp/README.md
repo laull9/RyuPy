@@ -154,3 +154,28 @@ tcp-stages。此项不改应用、默认发布物或产品启动参数。
   和就绪轮询；validation_tracking_rest 包含校验、跟踪、缓冲和探针开销，不是独立
   全包哈希。解包写入可能在关闭时刷出。after_first 含后续业务和子进程退出；
   cleanup 含对象释放和删树，trace_and_exit 含计时写出和父进程回收。
+
+### 正式 CLI 组合对照（Linux x64，非默认）
+
+触发同一工作流的提交末条消息带 `[tcp-release]`（与 `[tcp-stages]` 同时出现则后者优先）。
+本地按上述固定环境使用 `check.py --python <venv>/bin/python --ryupy target/release/ryupy
+--expected-rid linux-x64 --profile /tmp/profile.json --release-report /tmp/release.json`，
+须为两个新文件，输出目录位于仓库外。仅 WIP Linux stock 增加三次单文件正式构建和配对。
+对照保留 CPython 委派、所有模块和原始来源，不测纯 CIL。P 是 CPython 3.13.3；
+其余均为相同 `ryupy probe.py --mode onefile`、同一组模块参数，按下列顺序累加：
+
+* A：默认。
+* B：加 `--strip-libpython-debug`。仅受支持的 PBS，去掉两个 libpython 副本的 DWARF，
+  需留存未裁剪原件、最终打包后再签名。
+* K：再加 `--compact-provider-report`，仅改变 JSON 排版。
+* C：再加 `--onefile-compression balanced`，构建期使用 Brotli 6；不改变解析格式。
+
+比较 K/B、C/K 只解释前一条件下的增量，不假设无交互或将其他机器的增益相乘。
+清单逐文件核量；B/K/C 审计报告全字段相等，跨 A 仅归一两份 libpython 大小和新增裁剪
+证据。运行文件逐项比较 SHA256；独立链接的 probe、SDK .dbg、外层清单不要求字节相等。
+镜像仅验证完整压缩流唯一、回读和 EOF。只执行 CLI 发布的实际产品，清理构建输入后逐臂
+验证首启/重启和 SQLite，再各预热两次、十轮平衡顺序，每进程同样 576/96 计量。
+仅组合对照的采样使用 1ms 轮询 wait4；相比常规 profile 的 wait(timeout) 降低退出轮询
+量化，禁止跨两表相减。单次构建到搬迁的耗时受缓存和顺序影响，不作构建提速依据。
+cpu_ms 是已等待子树的用户+系统 CPU，peak_kib 是 Linux 最大
+单进程峰值而非同时驻留总和。SDK、CLI、轮子和程序身份由同次原始 profile 摘要关联。
