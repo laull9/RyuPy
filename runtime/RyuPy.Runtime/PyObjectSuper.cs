@@ -8,6 +8,11 @@ public static partial class PyObject
         PyLexicalClassGuard.Receiver(super.Self);
         if (name == "__class__") return PyLexicalSuper.Type;
         if (super.IsForeignBacked) return super.ReadForeign(name);
+#if NATIVE_MODULE_SUBCLASS
+        if (super.Owner.HasModuleLayout && super.Self is PyModule module
+            && ReferenceEquals(PyModuleConstructor.ActualType(module), super.Owner))
+            return PyModuleConstructor.BaseMethod(module, name);
+#endif
         PyClass? actual = super.Self is PyInstance instance ? instance.Class : super.Self as PyClass;
         if (actual is { HasForeignHierarchy: true })
         {

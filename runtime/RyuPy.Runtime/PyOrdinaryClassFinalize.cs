@@ -25,6 +25,9 @@ public sealed partial class PyClass
         if (IsNativeRuntimeClass) PyTypingNamedTupleShell.RejectPending(this);
         if (Attributes.TryGetValue("__qualname__", out object? qualname))
             PyClassNamespaceMetadata.ValidateQualname(this, qualname, typed: false);
+#if NATIVE_MODULE_SUBCLASS
+        if (HasModuleLayout) { FinalizeModuleLayout(); return; }
+#endif
         if (HasStringLayout) { FinalizeStringConstruction(); return; }
         if (HasListLayout) { FinalizeListConstruction(); return; }
         if (HasDictLayout) { FinalizeDictConstruction(); return; }
@@ -96,6 +99,14 @@ public sealed partial class PyClass
     {
         value = null;
         if (NamedTupleLayout is not null) return false;
+#if NATIVE_MODULE_SUBCLASS
+        if (HasModuleLayout)
+        {
+            if (name != "__init__") return false;
+            value = self is PyModule m ? PyModuleConstructor.BaseMethod(m, name) : PyModuleConstructor.TypeAttribute(name);
+            return true;
+        }
+#endif
         if (HasDictLayout && PyDictDescriptors.IsAttribute(name))
         {
             // fromkeys绑定实际访问类；不能在根回退时退回canonical dict。

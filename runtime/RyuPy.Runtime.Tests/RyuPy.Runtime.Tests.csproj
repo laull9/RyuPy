@@ -3,6 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants Condition="'$(NativeModuleSubclass)' == 'true'">$(DefineConstants);NATIVE_MODULE_SUBCLASS</DefineConstants>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <!-- 显式隔离CP oracle构建；默认测试不读取外部oracle也不包含此Fact。 -->

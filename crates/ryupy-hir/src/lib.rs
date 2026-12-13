@@ -61,6 +61,8 @@ mod lower_fn;
 mod lower_stmt_helpers;
 mod named_local;
 mod named_module;
+#[cfg(feature = "native-class-private")]
+mod private_names;
 pub use lexical_class_lower::LexicalBinding;
 pub use lexical_class_registry::LexicalClassDefinition;
 #[cfg(test)]

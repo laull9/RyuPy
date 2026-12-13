@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 
 namespace RyuPy.Runtime;
 
-internal static class PyModuleConstructor
+internal static partial class PyModuleConstructor
 {
     private static readonly ConditionalWeakTable<PyModule, PyDict> Created = new();
     private const string Doc = "Create a module object.\n\nThe name must be a string; the optional doc argument can have any type.";
@@ -64,10 +64,28 @@ internal static class PyModuleConstructor
         if (!Created.TryGetValue(module, out var dict)) return false;
         if (name == "__dict__") value = dict;
         else if (dict.TryGet(name, out value)) return true;
+#if NATIVE_MODULE_SUBCLASS
+        else if (Subtypes.TryGetValue(module, out var type) && type.Attributes.TryGetValue(name, out var member))
+            value = PyObject.Bind(member, type, module);
+#endif
         else if (name == "__annotations__") dict.Set(name, value = new PyDict());
         else if (name == "__doc__") value = Doc;
         else if (name == "__init__") value = new Initializer(module);
         else if (name is "__new__" or "__dir__" or "__repr__") throw Unsupported(name);
+#if NATIVE_MODULE_SUBCLASS
+        else if (Subtypes.TryGetValue(module, out var owner))
+        {
+            if (dict.TryGet("__getattr__", out var callback))
+            {
+                try { value = PyOps.CallValue(callback, [name], [], []); return true; }
+                catch (PyAttributeError) when (owner.Attributes.ContainsKey("__getattr__")) { }
+            }
+            if (owner.Attributes.TryGetValue("__getattr__", out var method))
+                value = PyObject.InvokeBound(method, owner, module, [name], [], []);
+            else throw new PyAttributeError(dict.TryGet("__name__", out var current)
+                ? $"module '{current}' has no attribute '{name}'" : $"module has no attribute '{name}'");
+        }
+#endif
         else if (dict.TryGet("__getattr__", out var hook))
         {
             // 仅独立构造模块的普通缺名；保留类型描述符、缓存别名和外来协议边界。
@@ -89,6 +107,10 @@ internal static class PyModuleConstructor
     internal static string? Display(PyModule module)
     {
         if (!Created.TryGetValue(module, out var dict)) return null;
+#if NATIVE_MODULE_SUBCLASS
+        if (Subtypes.TryGetValue(module, out var owner) && owner.Attributes.ContainsKey("__getattr__"))
+            throw Unsupported("custom module representation");
+#endif
         if ((dict.TryGet("__spec__", out var spec) && spec is not (null or PyNone)) ||
             (dict.TryGet("__loader__", out var loader) && loader is not (null or PyNone)) ||
             dict.TryGet("__getattr__", out _))

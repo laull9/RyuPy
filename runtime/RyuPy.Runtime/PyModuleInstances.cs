@@ -120,6 +120,17 @@ public static partial class PyModuleInstances
     }
 
     // 默认模块创建只分配真实存储与五个基本键，不提前插入builtins或绑定来源代码。
+#if NATIVE_MODULE_SUBCLASS
+    internal static PyModule CreateRawModule()
+    {
+        var state = new PyModuleInstanceState(null);
+        var module = new PyModule("", "", "", () => Execute(state), state.GetAttr,
+            (_, key, value) => state.SetAttr(key, value), instanceGlobals: true);
+        States.Add(module, state);
+        return module;
+    }
+
+#endif
     internal static PyModule CreateEmpty(string name)
     {
         var state = new PyModuleInstanceState(null);

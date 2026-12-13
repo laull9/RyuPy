@@ -417,6 +417,8 @@ pub(crate) fn lower_items(
                 );
                 body.push(ClassItem {
                     kind: ClassItemKind::Method {
+                        binding: (slot.name.as_str() != fn_def.name.as_str())
+                            .then(|| slot.name.clone()),
                         func: slot.func,
                         decorators,
                     },
@@ -468,7 +470,9 @@ pub(crate) fn lower_items(
                 }
             }
             ast::Stmt::FunctionDef(def) => {
-                class_names.insert(Name::from(def.name.as_str()));
+                if let Some(slot) = method_map.get(&def.range) {
+                    class_names.insert(slot.name.clone());
+                }
             }
             _ => {}
         }

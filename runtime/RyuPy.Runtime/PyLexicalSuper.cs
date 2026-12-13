@@ -53,6 +53,11 @@ public static class PyLexicalSuper
                 throw new PyNotImplementedError("super native starting classes are not supported");
             throw new PyRuntimeError($"super(): __class__ is not a type ({PyRepr.TypeName(classValue)})");
         }
+#if NATIVE_MODULE_SUBCLASS
+        if (start.HasModuleLayout && receiver is PyModule module
+            && ReferenceEquals(PyModuleConstructor.ActualType(module), start))
+            return new PySuper(start, receiver);
+#endif
         bool dictReceiver = receiver is PyInstance { Class.HasDictC3Layout: true } or PyClass { HasDictC3Layout: true };
         GuardOrdinaryClass(start, dictReceiver);
         // CP将真实None首参解释为未绑定super；本切不开放未绑定代理。

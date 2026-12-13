@@ -91,7 +91,11 @@ public sealed class PyModule
     public object? GetAttr(string name)
     {
         // 数据描述符先于字典及缺失钩子；外来来源保留真实对象协议。
+#if NATIVE_MODULE_SUBCLASS
+        if (name == "__class__" && NativeClassDescriptor) return PyModuleConstructor.ActualType(this);
+#else
         if (name == "__class__" && NativeClassDescriptor) return PyModuleIdentity.Root;
+#endif
         if (instanceGlobals && Metadata is null && ForeignObject is null
             && PyModuleConstructor.TryAttribute(this, name, out var attr)) return attr;
         if (instanceGlobals) return get(name);
@@ -128,6 +132,13 @@ public sealed class PyModule
     {
         if (name == "__class__" && NativeClassDescriptor)
         {
+#if NATIVE_MODULE_SUBCLASS
+            if (PyModuleConstructor.ActualType(this) is PyClass subtype)
+            {
+                if (ReferenceEquals(subtype, value)) return;
+                throw new PyNotImplementedError("module subclass layout reassignment");
+            }
+#endif
             PyModuleIdentity.Assign(value);
             return;
         }

@@ -53,7 +53,9 @@ pub(crate) fn dump_items(
                 )
                 .unwrap();
             }
-            crate::hir::ClassItemKind::Method { func, decorators } => {
+            crate::hir::ClassItemKind::Method {
+                func, decorators, ..
+            } => {
                 let decorators: Vec<String> = decorators
                     .iter()
                     .map(|d| match d {

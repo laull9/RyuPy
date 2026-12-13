@@ -86,9 +86,13 @@ impl Solver<'_> {
             let mut names = FxHashSet::default();
             for item in &class.body {
                 match &item.kind {
-                    h::ClassItemKind::Method { func, decorators } => {
+                    h::ClassItemKind::Method {
+                        func,
+                        decorators,
+                        binding,
+                    } => {
                         let function = &self.module.functions[*func];
-                        if !names.insert(function.name.clone()) {
+                        if !names.insert(binding.as_ref().unwrap_or(&function.name).clone()) {
                             self.refuse("类命名空间重定义使 descriptor 身份不稳定");
                         }
                         if function.name.as_str().starts_with("__") {

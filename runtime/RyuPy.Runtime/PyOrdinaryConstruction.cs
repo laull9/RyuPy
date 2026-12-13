@@ -57,6 +57,10 @@ public sealed partial class PyClass
 
     internal void RequireOrdinaryAllocation()
     {
+#if NATIVE_MODULE_SUBCLASS
+        if (HasModuleLayout)
+            throw new PyTypeError($"object.__new__({Name}) is not safe, use {Name}.__new__()");
+#endif
         if (NamedTupleLayout is not null)
             throw new PyTypeError($"object.__new__({Name}) is not safe, use {Name}.__new__()");
         if (Construction().Special)

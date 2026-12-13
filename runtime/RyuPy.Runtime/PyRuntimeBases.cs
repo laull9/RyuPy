@@ -24,6 +24,10 @@ public static class PyRuntimeBases
         if (ReferenceEquals(value, PySlice.Type))
             throw PySlice.PublicError(new PyTypeError("type 'slice' is not an acceptable base type"));
         // 只许可真实驻留object，不放开任意内建布局或按名称假冒的类。
+#if NATIVE_MODULE_SUBCLASS
+        if (ReferenceEquals(value, PyModuleIdentity.Root) && PyProvider.Current is null)
+            return PyModuleIdentity.Root;
+#endif
         if (ReferenceEquals(value, PyBaseObject.Type)) return PyBaseObject.Type;
         if (ReferenceEquals(value, PyType.Get("str")) || ReferenceEquals(value, PyType.Get("list"))
             || ReferenceEquals(value, PyType.Get("dict"))) return value!;

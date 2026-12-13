@@ -375,6 +375,9 @@ public sealed partial class PyClass
         RequireTypingGenericReady();
         if (NamedTupleLayout is not null) return PyNamedTupleLayout.Construct(this, args, kwNames, kwValues);
         // 装饰后的布局/祖先late new变化按现版本重新核，必须早于fastplan分配。
+#if NATIVE_MODULE_SUBCLASS
+        if (HasModuleLayout) return PyModuleConstructor.CreateSubclass(this, args, kwNames, kwValues);
+#endif
         if (HasStringLayout) return PyStringLayout.Construct(this, args, kwNames, kwValues);
         if (HasListLayout) return PyListLayout.Construct(this, args, kwNames, kwValues);
         if (HasDictLayout) return PyDictLayout.Construct(this, args, kwNames, kwValues);

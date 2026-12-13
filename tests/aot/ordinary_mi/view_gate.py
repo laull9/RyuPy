@@ -170,7 +170,16 @@ def off_control(cli, entry):
 
 
 def case(mode, cli, archive, stem, destination=None, check_loader=False, disabled=None, *,
-         stage=stage, oracle=oracle, audit_pe=audit_pe, receipts=receipts):
+         stage=stage, oracle=oracle, audit_pe=audit_pe, receipts=receipts, record_calls=True):
+    def collect(path):
+        # 未插桩的同树编译器也收到显式记录请求；生成记录即混用了证据构建。
+        if not record_calls:
+            require(not path.exists(), "unexpected CIL instrumentation")
+            return {"cil_entry_probe": False}, None
+        data = receipts(path, stem, reference)
+        data["entries_sha256"] = sha256(path.read_bytes()).hexdigest()
+        return data, path
+
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)
         root = base / "input"
@@ -220,9 +229,8 @@ def case(mode, cli, archive, stem, destination=None, check_loader=False, disable
                 application = moved / stem
                 directory_result = run([application], moved, dict(env, RYUPY_TEST_CIL_ENTRIES=str(directory_events)))
                 require(directory_result == expected, ("standalone", directory_result, expected))
-                directory_evidence = receipts(directory_events, stem, reference)
+                directory_evidence, directory_events = collect(directory_events)
                 directory_evidence["binary_sha256"] = sha256(application.read_bytes()).hexdigest()
-                directory_evidence["entries_sha256"] = sha256(directory_events.read_bytes()).hexdigest()
                 evidence["standalone"] = directory_evidence
                 directory_loader = verify_clean_loader(application, expected, True) if check_loader else None
                 save_evidence(destination, stem + "-standalone", expected, reference, directory_evidence,
@@ -235,8 +243,8 @@ def case(mode, cli, archive, stem, destination=None, check_loader=False, disable
             if mode == "jit":
                 evidence["runtime_sha256"] = sha256((managed.parent / "RyuPy.Runtime.dll").read_bytes()).hexdigest()
                 managed = managed.read_bytes()
-            evidence["entries_sha256"] = sha256(events.read_bytes()).hexdigest()
-            evidence.update(receipts(events, stem, reference))
+            details, events = collect(events)
+            evidence.update(details)
         save_evidence(destination, stem, expected, reference, evidence, events, managed, loader)
         print(mode, stem, sha256(expected[0]).hexdigest(), len(reference["cp_witnesses"]), evidence, flush=True)
 

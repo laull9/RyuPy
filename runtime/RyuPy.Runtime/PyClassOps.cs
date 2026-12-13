@@ -78,6 +78,9 @@ public static partial class PyOps
                     baseClass.RequireTypingGenericReady();
                     if (baseClass.HasEnumMetadata)
                         throw new PyNotImplementedError("dynamic Enum inheritance requires a compiled Enum factory");
+#if NATIVE_MODULE_SUBCLASS
+                    if (baseClass.HasModuleLayout) throw new PyNotImplementedError("indirect module subclass");
+#endif
                     cls.BaseClass = baseClass;
                     cls.InheritLexicalFactoryFamily(baseClass);
                     if (baseClass.IsTypingGenericFamily)
@@ -88,6 +91,13 @@ public static partial class PyOps
                     if (baseClass.HasDictLayout) baseClass.RequireDictReady();
                     if (baseClass.IsTypingIoFamily) cls.TypingIoKind = PyTypingIoKind.Derived;
                     break;
+#if NATIVE_MODULE_SUBCLASS
+                case PyType type when ReferenceEquals(type, PyModuleIdentity.Root):
+                    if (PyProvider.Current is not null) throw new PyNotImplementedError("foreign module subclass");
+                    cls.HasModuleLayout = true;
+                    cls.IsNativeRuntimeClass = true;
+                    break;
+#endif
                 case PyType type when ReferenceEquals(type, PyType.Get("str")):
                     cls.HasStringLayout = true;
                     break;

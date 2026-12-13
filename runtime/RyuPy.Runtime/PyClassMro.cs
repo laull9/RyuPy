@@ -163,6 +163,9 @@ public sealed partial class PyClass
 
     internal PyTuple DirectBasesTuple() => ForeignClass is { } fc
         ? ToPyTuple(PyObject.GetAttr(fc, "__bases__"))
+#if NATIVE_MODULE_SUBCLASS
+        : HasModuleLayout ? ModuleBases
+#endif
         : _miBasesTuple is { } bases ? bases
         : BaseClass is { } parent ? new PyTuple([parent])
         : ForeignBase is { } foreign ? new PyTuple([foreign])
@@ -172,6 +175,9 @@ public sealed partial class PyClass
     {
         RequireLexicalFactoryReady();
         if (ForeignClass is { } fc) return ToPyTuple(PyObject.GetAttr(fc, "__mro__"));
+#if NATIVE_MODULE_SUBCLASS
+        if (HasModuleLayout) return ModuleMro;
+#endif
         if (!HasOrdinaryLexicalLayout && !HasDictC3Layout) throw new PyNotImplementedError("special-layout MRO reflection");
         return _miMroTuple ?? new PyTuple(FullOrdinaryMro().ToArray());
     }

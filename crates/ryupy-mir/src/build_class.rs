@@ -443,13 +443,17 @@ impl FunctionBuilder<'_> {
                         self.emit_set_attr(class_object.clone(), "__doc__", value);
                     }
                 }
-                ClassItemKind::Method { func, decorators } => {
+                ClassItemKind::Method {
+                    binding,
+                    func,
+                    decorators,
+                } => {
                     // 装饰器先求值，再求默认值/创建原始函数，最后逆序应用。
                     let prepared = self.prepare_decorators(&decorators);
                     let value = self.create_function(func);
                     let value = self.apply_decorators(value, prepared, false);
-                    let method_name = self.hir.functions[func].name.as_str().to_owned();
-                    self.emit_set_attr(class_object.clone(), &method_name, value);
+                    let key = binding.unwrap_or_else(|| self.hir.functions[func].name.clone());
+                    self.emit_set_attr(class_object.clone(), key.as_str(), value);
                 }
             }
         }

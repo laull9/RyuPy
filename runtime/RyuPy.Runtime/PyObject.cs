@@ -70,7 +70,11 @@ public static partial class PyObject
         PyNamedTupleInstance instance => instance.Class,
         PyInstance instance => instance.Class,
         PyModule { ForeignObject: { } foreign } => foreign.ForeignType,
+#if NATIVE_MODULE_SUBCLASS
+        PyModule module => PyModuleConstructor.ActualType(module),
+#else
         PyModule => PyType.Get("module"),
+#endif
         PyClass cls when cls.HasEnumMetadata => PyEnum.MetaType,
         PyClass cls when cls.ForeignClass is not null =>
             PyForeignClassBridge.IsPlainType(cls.ForeignClass.ForeignType)
@@ -407,7 +411,11 @@ public static partial class PyObject
             ? exception.PythonClass.IsSubclassOf(cls)
             : string.Equals(exception.PyTypeName, cls.Name, StringComparison.Ordinal),
         // 原生模块及驻留 module 根不属于任何普通用户类，禁止以后备 CLR 名称认领。
+#if NATIVE_MODULE_SUBCLASS
+        PyModule { NativeClassDescriptor: true } module => ReferenceEquals(PyModuleConstructor.ActualType(module), cls),
+#else
         PyModule { NativeClassDescriptor: true } => false,
+#endif
         PyType type when ReferenceEquals(type, PyModuleIdentity.Root) => false,
         // dataclass 的实例是 codegen 生成的 CLR 类，没有 PyClass 链接，按类型名匹配。
         _ => value is not null
@@ -516,6 +524,9 @@ public static partial class PyObject
             case "__mro__":
                 return cls.MroTuple();
             case "__base__":
+#if NATIVE_MODULE_SUBCLASS
+                if (cls.HasModuleLayout) return PyModuleIdentity.Root;
+#endif
                 return (object?)cls.BaseClass ?? (cls.BuiltinBase is { } baseName
                     ? PyType.Get(baseName) : PyBaseObject.Type);
             case "__dict__":

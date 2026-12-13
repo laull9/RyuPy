@@ -37,7 +37,15 @@ public sealed class PyModuleConstructorTests
     [Fact]
     public void UnsupportedEntryPointsDoNotReinitializeProvidersOrInvokeCustomHooks()
     {
+#if NATIVE_MODULE_SUBCLASS
+        // 只允许直接根身份。未终结的模块子类不能实例化，也不能再作基类。
+        Assert.Same(Root, PyRuntimeBases.Validate(Root));
+        var candidate = Assert.IsType<PyClass>(PyOps.MakeClass("Direct", [Root], null));
+        Assert.Throws<PyNotImplementedError>(() => PyOps.CallValue(candidate, ["pending"], [], []));
+        Assert.Throws<PyNotImplementedError>(() => PyRuntimeBases.Validate(candidate));
+#else
         Assert.Throws<PyNotImplementedError>(() => PyRuntimeBases.Validate(Root));
+#endif
         Assert.Throws<PyNotImplementedError>(() => PyObject.GetAttr(Root, "__new__"));
         int touched = 0;
         var provider = PyProvider.Module("provider", _ => { touched++; return "old"; }, (_, _, _) => touched++);

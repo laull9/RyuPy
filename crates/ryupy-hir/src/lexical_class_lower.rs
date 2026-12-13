@@ -333,7 +333,11 @@ fn lower_items(
                     .map(|decorator| Decorator::Expr(ctx.lower_expr(&decorator.expression)))
                     .collect();
                 lower_method_metadata(def, func, ctx);
-                ClassItemKind::Method { func, decorators }
+                ClassItemKind::Method {
+                    binding: None,
+                    func,
+                    decorators,
+                }
             }
             ast::Stmt::ClassDef(class) => {
                 let Some(id) = lower_definition(

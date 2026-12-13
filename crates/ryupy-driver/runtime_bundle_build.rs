@@ -58,6 +58,11 @@ pub(crate) fn build() {
     };
     let result = Command::new(dotnet)
         .arg("build")
+        .arg(if cfg!(feature = "native-module-subclass") {
+            "-p:NativeModuleSubclass=true"
+        } else {
+            "-p:NativeModuleSubclass=false"
+        })
         .arg(
             if std::env::var_os("CARGO_FEATURE_NATIVE_FORWARD").is_some() {
                 "-p:NativeFrozenForward=true"

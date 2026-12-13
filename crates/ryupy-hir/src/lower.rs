@@ -25,40 +25,17 @@ use crate::hir::{
 use crate::lower_fn::{FnSource, LowerArgs, lower_function_body};
 use crate::scope::{FunctionScope, GlobalScope, Resolution};
 
+#[path = "lower_context.rs"]
+mod context;
+pub(crate) use context::{StmtLowerCtx, lower_default_expr};
 #[path = "lower_entry.rs"]
 mod entry;
-pub use entry::{lower_module, lower_module_with_native_exceptions, lower_module_with_stars};
+pub use entry::{
+    lower_legacy_source, lower_module, lower_module_with_native_exceptions, lower_module_with_stars,
+};
 
-/// 只有 driver 确认同图硬选入的普通 Legacy 包及全部祖先，才允许特定 if 测试。
-pub fn lower_legacy_source(
-    parsed: &ParsedModule,
-    info: &ModuleInfo,
-    source: &str,
-    native_exceptions: &[&str],
-    leaves: &crate::legacy_star::Leaves,
-    package_key_guards: bool,
-) -> (Module, Vec<Diagnostic>) {
-    lower_with_sites(
-        #[cfg(feature = "native-forward")]
-        None,
-        parsed,
-        info,
-        source,
-        native_exceptions,
-        leaves,
-        package_key_guards,
-    )
-}
-
-/// 仅由上层对同一来源逐 AST 验证后传入；不从环境和模块名推断。
 #[cfg(feature = "native-forward")]
-#[derive(Debug)]
-pub struct ForwardSites {
-    pub compile: usize,
-    pub exec: usize,
-    pub merge: usize,
-    pub payload: Vec<String>,
-}
+pub use entry::ForwardSites;
 
 pub fn lower_with_sites(
     #[cfg(feature = "native-forward")] forward_sites: Option<ForwardSites>,
@@ -71,34 +48,23 @@ pub fn lower_with_sites(
 ) -> (Module, Vec<Diagnostic>) {
     #[cfg(feature = "native-forward")]
     let needs_forward_sites = forward_sites.is_some();
-    if info.instance_globals {
-        let diagnostics = if info.stock_thin_functions {
-            crate::stock_thin::validate(parsed)
-        } else if info.instance_capabilities.provider_namespace {
-            crate::provider_namespace::validate_provider_namespace_aot(parsed)
-        } else {
-            crate::instance_globals::validate_profile(
-                &parsed.module.body,
-                parsed.file,
-                info.instance_capabilities,
-                !info.foreign_class_construction && !info.introspection_profile,
-            )
-        };
-        if !diagnostics.is_empty() {
-            // 预检失败不继续降级：保留结构完整的空模块供诊断调用方使用。
-            let mut empty = ParsedModule {
-                file: parsed.file,
-                module: parsed.module.clone(),
-            };
-            empty.module.body.clear();
-            let (module, _) =
-                lower_module_with_native_exceptions(&empty, info, source, native_exceptions);
-            return (module, diagnostics);
-        }
+    if let Some(rejected) = entry::reject_instance_profile(parsed, info, source, native_exceptions)
+    {
+        return rejected;
     }
     let mut diagnostics = crate::lexical_private::validate(parsed.file, &parsed.module.body);
     crate::debug_constant::validate(parsed.file, &parsed.module.body, &mut diagnostics);
     crate::future_imports::validate(&parsed.module.body, parsed.file, &mut diagnostics);
+    #[cfg(feature = "native-class-private")]
+    let private_tree = (!info.instance_globals
+        // Ruff 会先做 NFKC；源码的第二个下划线可以不是 ASCII。
+        && (!source.is_ascii() || source.contains("__"))
+        && crate::module_definitions::definitions(&parsed.module.body)
+            .into_iter()
+            .any(|stmt| matches!(stmt, ast::Stmt::ClassDef(_))))
+    .then(|| crate::private_names::rewrite(parsed, &mut diagnostics));
+    #[cfg(feature = "native-class-private")]
+    let parsed = private_tree.as_ref().unwrap_or(parsed);
     let line_starts = crate::source_lines::line_starts(source);
     let mut functions = Arena::default();
     let mut classes = Arena::default();
@@ -260,6 +226,12 @@ pub fn lower_with_sites(
                         docstring: None,
                         annotation_values: Vec::new(),
                     });
+                    #[cfg(feature = "native-class-private")]
+                    let method_name = if info.instance_globals {
+                        method_name
+                    } else {
+                        crate::private_names::binding(cls_def.name.as_str(), method_name)
+                    };
                     methods.push(crate::class::MethodSlot {
                         name: method_name,
                         func: func_id,
@@ -612,70 +584,4 @@ pub fn lower_with_sites(
     crate::unresolved_globals::resolve(&mut module);
     crate::legacy_star::validate_slots(&module, leaves, &mut diagnostics);
     (module, diagnostics)
-}
-pub(crate) struct StmtLowerCtx<'a> {
-    pub(crate) file: FileId,
-    pub(crate) diagnostics: &'a mut Vec<Diagnostic>,
-    pub(crate) global_scope: &'a GlobalScope,
-    pub(crate) func_scope: &'a mut FunctionScope,
-    /// 模块级变量表：模块作用域里的名字直接落到这里。
-    pub(crate) module_vars: &'a FxHashMap<Name, ModuleVarId>,
-    /// 模块级变量 arena；`x: T = ...` 要在 lowering 时补上标注。
-    pub(crate) vars: &'a mut Arena<ModuleVar>,
-    /// 当前函数直属语句索引；嵌套suite不更新，用于局部导入的结构化支配证明。
-    pub(crate) direct_stmt_index: usize,
-    /// 是否位于模块顶层；函数导入仍在原语句位置执行。
-    pub(crate) module_scope: bool,
-    pub(crate) lexical_owner: crate::lexical_class_lower::Owner,
-    /// 动态局部删除无须暴露 f_locals；同步生成器只开放无闭包的 Legacy 快槽。
-    pub(crate) allow_local_delete: bool,
-    /// 仅普通 Legacy 函数可以删除自己拥有的共享槽，不能删除自由变量。
-    pub(crate) allow_cell_delete: bool,
-    /// 当前模块的 `__package__`，用于把相对导入换算成绝对模块名。
-    pub(crate) package: &'a str,
-    /// 已解析的类（`except` 需要判断用户类是否属于异常家族）。
-    pub(crate) classes: &'a Arena<crate::hir::Class>,
-    /// 嵌套 def / lambda 的 AST 位置 → FuncId（M3.0，见 closures.rs）。
-    pub(crate) nested_funcs: &'a FxHashMap<ryupy_base::TextRange, crate::hir::FuncId>,
-    /// 嵌套函数的默认值：在**外层作用域** def 位置求值，先暂存、循环结束后
-    /// 回填进对应函数的 `Param::default`。
-    pub(crate) nested_defaults: &'a mut crate::definition_metadata::DefinitionMetadata,
-    pub(crate) body: &'a mut Body,
-    pub(crate) loop_depth: usize,
-    /// 当前所处的 `except` 体层数。只有 > 0 时裸 `raise` 才有意义。
-    pub(crate) handler_depth: usize,
-    /// 每一行的起始字节偏移，用于把 `TextRange` 换算成行号。
-    pub(crate) line_starts: &'a [usize],
-}
-
-/// 把参数默认值表达式降级到模块入口函数的 body。
-///
-/// 默认值在模块作用域求值，因此这里用空函数作用域 + 模块变量表解析名字；
-/// 默认值里若还有 lambda（带参数默认值），同样登记进 `nested_defaults`。
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn lower_default_expr(
-    class_names: Option<&crate::class_scope::ClassScope>,
-    file: FileId,
-    global_scope: &GlobalScope,
-    module_vars: &FxHashMap<Name, ModuleVarId>,
-    nested_funcs: &FxHashMap<ryupy_base::TextRange, crate::hir::FuncId>,
-    nested_defaults: &mut crate::definition_metadata::DefinitionMetadata,
-    body: &mut Body,
-    diagnostics: &mut Vec<Diagnostic>,
-    expr: &ast::Expr,
-) -> ExprId {
-    let scope = FunctionScope::default();
-    let mut ctx = ExprLowerCtx {
-        class_names,
-        allow_yield: false,
-        file,
-        global_scope,
-        func_scope: &scope,
-        module_vars,
-        nested_funcs,
-        nested_defaults,
-        body,
-        diagnostics,
-    };
-    ctx.lower_expr(expr)
 }

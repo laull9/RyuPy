@@ -107,8 +107,15 @@ impl Solver<'_> {
                         return Values::unknown();
                     };
                     let getter = self.module.classes[class].body.iter().find_map(|item| {
-                        if let h::ClassItemKind::Method { func, decorators } = &item.kind
-                            && self.module.functions[*func].name == name
+                        if let h::ClassItemKind::Method {
+                            func,
+                            decorators,
+                            binding,
+                        } = &item.kind
+                            && binding
+                                .as_ref()
+                                .unwrap_or(&self.module.functions[*func].name)
+                                == &name
                             && decorators.as_slice() == [h::Decorator::Property]
                         {
                             Some(*func)

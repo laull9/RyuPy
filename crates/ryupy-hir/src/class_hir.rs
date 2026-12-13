@@ -119,6 +119,8 @@ pub enum ClassItemKind {
     },
     /// 方法定义；`@property` / `@staticmethod` / `@classmethod` 在运行时应用。
     Method {
+        /// 类命名空间使用的绑定键；反射和源码位置仍属于原函数。
+        binding: Option<Name>,
         func: FuncId,
         decorators: Vec<Decorator>,
     },

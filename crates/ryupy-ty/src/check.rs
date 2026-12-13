@@ -367,7 +367,9 @@ impl FunctionChecker<'_> {
                     self.check_expr(*value);
                     self.check_expr(*target);
                 }
-                ryupy_hir::ClassItemKind::Method { func, decorators } => {
+                ryupy_hir::ClassItemKind::Method {
+                    func, decorators, ..
+                } => {
                     for parameter in &self.module.functions[*func].params {
                         if let Some(value) = parameter.default {
                             self.check_expr(value);
