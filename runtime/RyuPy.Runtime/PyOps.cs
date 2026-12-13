@@ -289,6 +289,7 @@ public static partial class PyOps
     /// <summary>比较运算：返回 Python <c>bool</c>。NaN 下所有排序比较为假，相等为假、不等为真。</summary>
     public static bool Compare(int op, object a, object b)
     {
+        if (a is string sa && b is string sb) return CompareStrings(op, sa, sb);
         if (a is IPyForeignObject leftForeign) return leftForeign.Compare(op, b, false);
         if (a is PyInstance { ForeignInstance: { } leftDerived }) return leftDerived.Compare(op, b, false);
         if (b is IPyForeignObject rightForeign) return rightForeign.Compare(op, a, true);
@@ -312,10 +313,6 @@ public static partial class PyOps
                 Ge => dx >= dy,
                 _ => throw new PyRuntimeError($"unknown compare opcode {op}"),
             };
-        }
-        if (a is string sa && b is string sb)
-        {
-            return CompareOrdered(op, Math.Sign(PyUnicodePoints.Compare(sa, sb)));
         }
         if ((a is PyStringInstance || b is PyStringInstance)
             && PyStringLayout.TryGet(a, out string subleft) && PyStringLayout.TryGet(b, out string subright))
@@ -363,6 +360,14 @@ public static partial class PyOps
             _ => throw new PyRuntimeError($"unknown compare opcode {op}"),
         };
     }
+
+    // 相等无需计算首个不同码点；仍由码点层区分 UTF-16 相同的显式代理对与单码点。
+    private static bool CompareStrings(int op, string left, string right) => op switch
+    {
+        Eq => PyUnicodePoints.Equal(left, right),
+        Ne => !PyUnicodePoints.Equal(left, right),
+        _ => CompareOrdered(op, Math.Sign(PyUnicodePoints.Compare(left, right))),
+    };
 
     /// <summary>把三路比较结果（负 / 零 / 正）换算成指定比较运算的布尔值。</summary>
     private static bool CompareOrdered(int op, int order) => op switch
