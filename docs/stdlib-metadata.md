@@ -83,7 +83,7 @@
 | `Any`、`TYPE_CHECKING` | 稳定元数据对象；运行时 `TYPE_CHECKING=False` | 不执行静态检查器 |
 | `List/Dict/Tuple/Set/FrozenSet` | 类型参数、`get_origin/get_args`、结构相等与哈希；Tuple原始缓存及有限尾Ellipsis见ADR0115 | 不允许通过这些 typing 别名构造容器；完整动态参数协议仍pending |
 | `Optional/Union` | None 归一化、嵌套展平、重复项合并、Union 相等不依赖参数顺序 | 仅元数据；参数化别名用于 `isinstance/issubclass` 明确拒绝，包括尚未实现的 Union 特例 |
-| `Callable[参数表达式, 返回类型]` | exact list/tuple及有限scalar参数转换、独立原始缓存与真实alias父关系见ADR0116；`get_args` 返回新参数列表与返回类型 | `Callable[..., T]`、ParamSpec、动态helper与完整派生协议未支持 |
+| `Callable[参数表达式, 返回类型]` | exact list/tuple及有限scalar参数转换、独立原始缓存与真实alias父关系见ADR0116；`Callable[..., T]` 与 `Callable[[...], T]` 保留不同缓存键但规范化后相等，`get_args` 返回原 `__args__`，普通参数仍还原为新列表 | 混合省略号参数、ParamSpec、动态helper与完整派生协议未支持 |
 | `Iterable/Iterator/Sequence/Mapping/MutableMapping/Collection/Container` | 参数元数据，origin 使用实际 `collections.abc` 对象 | 不借此增加泛型继承与 ABC 注册能力 |
 | `get_origin/get_args/cast` | 未参数化形式无 args；cast 原样返回对象保留身份 | 不解析字符串前向引用，不执行类型转换 |
 | `list[T]/dict[K,V]` 等原生容器别名 | 元数据与调用底层构造器 | 不验证所装元素类型；完整 GenericAlias 反射接口未实现 |

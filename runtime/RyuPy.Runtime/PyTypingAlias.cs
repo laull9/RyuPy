@@ -80,10 +80,18 @@ public sealed class PyTypingAlias(string name, object origin, object?[] argument
         _ => throw Missing(name),
     };
 
-    /// <summary>get_args的Callable形式把参数前缀还原为list，避免伪造普通tuple形状。</summary>
+    // 只识别真实省略号；字符串、ForwardRef、空参数及普通单参数仍还原为列表。
+    private bool EllipsisParameters()
+    {
+        if (Arguments is not [PyEllipsis, _]) return false;
+        PyTyping.GuardHelper("_is_param_expr");
+        return true;
+    }
+
+    /// <summary>Callable 省略号保留原 __args__ 身份，其余参数前缀还原为新列表。</summary>
     public PyTuple PublicArguments()
     {
-        if (Name != "Callable") return ArgumentTuple;
+        if (Name != "Callable" || EllipsisParameters()) return ArgumentTuple;
         var parameters = new object?[Arguments.Length - 1];
         Array.Copy(Arguments, parameters, parameters.Length);
         return new PyTuple([new PyList(parameters), Arguments[^1]]);
@@ -168,7 +176,7 @@ public sealed class PyTypingAlias(string name, object origin, object?[] argument
             int none = Arguments[0] is PyType { Name: "NoneType" } ? 0 : Arguments[1] is PyType { Name: "NoneType" } ? 1 : -1;
             if (none >= 0) return "typing.Optional[" + parts[1 - none] + "]";
         }
-        if (Name == "Callable")
+        if (Name == "Callable" && !EllipsisParameters())
             return "typing.Callable[[" + string.Join(", ", parts.GetRange(0, parts.Count - 1)) + "], " + parts[^1] + "]";
         if (Name == "IO" && Origin is PyClass io) return PyTypingIo.Display(io) + "[" + parts[0] + "]";
         string prefix = char.IsLower(Name[0]) ? "" : "typing.";

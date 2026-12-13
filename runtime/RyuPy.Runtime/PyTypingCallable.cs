@@ -35,12 +35,25 @@ public static partial class PyTyping
         object?[] pair = ((PyTuple)parameter!).Items;
         object result = SpecialTypeArgument(pair[1], "Callable[args, result]: result must be a type.");
         object? arguments = pair[0];
+        object?[] flattened;
+        // CP 的标量 ... 在 copy_with 前即读取 sentinel；[...] 仍走 _type_convert。
+        // 二者的原始缓存键不同，直到此处才产生相同的参数形状。
         if (ReferenceEquals(arguments, PyEllipsis.Instance))
-            throw new PyNotImplementedError("typing.Callable Ellipsis parameter expressions are not supported");
-        object?[] values = arguments is PyTuple tuple ? tuple.Items : [arguments];
-        var flattened = new object?[values.Length + 1];
-        for (int i = 0; i < values.Length; i++) flattened[i] = CallableTypeConvert(values[i]);
-        flattened[^1] = result;
+        {
+            GuardHelper("Ellipsis");
+            GuardHelper("_TypingEllipsis");
+            flattened = [PyEllipsis.Instance, result];
+        }
+        else if (arguments is PyTuple { Items: [PyEllipsis] })
+            flattened = [ConvertAliasArgument(PyEllipsis.Instance), result];
+        else
+        {
+            // 多参数中夹杂 ... 时各 CP 版本的 get_args 不一致；保留原转换拒绝。
+            object?[] values = arguments is PyTuple tuple ? tuple.Items : [arguments];
+            flattened = new object?[values.Length + 1];
+            for (int i = 0; i < values.Length; i++) flattened[i] = CallableTypeConvert(values[i]);
+            flattened[^1] = result;
+        }
         // _CallableType.copy_with 真实消费专用构造器；不读取 _check_generic 或公开根导出。
         GuardHelper("_CallableGenericAlias");
         // 即使没有参数，flattened 仍包含 result，因此构造阶段总会读取此 sentinel。

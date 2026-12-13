@@ -73,7 +73,7 @@ NotImplementedError。这是明确能力守卫，**不声称支持任意元类�
 普通其它整数变量不因这一规则降级。显式用户值（包括 None）优先于内建回退。
 
 `typing.Tuple[T, ...]` 的参数元数据保留 Ellipsis 身份，显示为 `typing.Tuple[T, ...]`；
-不因此开放 `Callable[..., T]` 等尚未实现形式。源码 literal 不读取用户同名绑定。
+`Callable[..., T]` 单独处理参数省略号，详见标准库元数据表。源码 literal 不读取用户同名绑定。
 验收为 `m3_7_ellipsis.py`、`m3_7_ellipsis_integer_shadow.py`、对应 runtime 与 ty 专测。
 
 ## 功能式调用来源候选（未验收）

@@ -361,10 +361,67 @@ public sealed class PyTypingCallableCacheTests : IDisposable
     }
 
     [Fact]
-    public void ForwardCallsEllipsisNestedTupleAndGenericCollectorStayPending()
+    public void EllipsisUsesRawKeysButPublicArgumentsKeepTheOriginalTuple()
+    {
+        var e = PyEllipsis.Instance;
+        object? t = Fresh(), a = Apply(e, t), b = Apply(new PyList([e]), t);
+        Assert.NotSame(a, b);
+        Assert.Same(a, Apply(e, t));
+        Assert.Same(b, Apply(new PyTuple([e]), t));
+        Assert.True(PyHash.Equal(a, b));
+        Assert.Equal(PyHash.Of(a), PyHash.Of(b));
+        foreach (object? alias in new[] { a, b })
+        {
+            Assert.Equal(new object?[] { e, t }, Arguments(alias).Items);
+            Assert.Same(Arguments(alias), Call(Form("get_args"), alias));
+            Assert.Equal(new[] { t }, Assert.IsType<PyTuple>(Get(alias, "__parameters__")).Items);
+            Assert.Equal("typing.Callable[..., ~F1cCallable]", PyRepr.Repr(alias));
+        }
+        object? bound = Apply(e, Form("Any"));
+        object? f = PyOps.CallValue(Form("TypeVar"), ["F"], ["bound"], [bound]);
+        Assert.Same(bound, Get(f, "__bound__"));
+        Assert.Equal("typing.Callable[..., typing.Any]", PyRepr.Repr(bound));
+        Assert.Equal("typing.Callable[..., ForwardRef('Node')]", PyRepr.Repr(Apply(e, "Node")));
+        Assert.Equal("typing.Callable[[ForwardRef('Node')], NoneType]",
+            PyRepr.Repr(Apply(new PyList(["Node"]), PyNone.Instance)));
+        foreach (string text in new[] { "'Node'", "...", "t.Callable[..., V]" })
+        {
+            object? alias = Apply(e, text);
+            Assert.Equal(text, Get(Arguments(alias).Items[1], "__forward_arg__"));
+            Assert.Same(Arguments(alias), Call(Form("get_args"), alias));
+        }
+        Assert.Equal("typing.Callable[[ForwardRef('...')], int]", PyRepr.Repr(Apply("...", PyType.Get("int"))));
+        Assert.Throws<PyNotImplementedError>(() => Apply(e, "ForwardResult()"));
+        Assert.Throws<PyNotImplementedError>(() => Apply(new PyInstance(new PyClass("ParamSpec")), t));
+        WithChanged("_is_param_expr", PyNone.Instance, () =>
+        {
+            Assert.Throws<PyNotImplementedError>(() => Call(Form("get_args"), a));
+            Assert.Throws<PyNotImplementedError>(() => PyRepr.Repr(a));
+        });
+    }
+
+    [Fact]
+    public void EllipsisColdSentinelPrecedesConstructionAndNeverPoisonsRawKeys()
+    {
+        var e = PyEllipsis.Instance;
+        object? t = Fresh(), warm = Apply(e, t), cold = Fresh();
+        WithChanged("_TypingEllipsis", PyNone.Instance, () =>
+            WithChanged("_CallableGenericAlias", PyNone.Instance, () =>
+            {
+                Assert.Same(warm, Apply(e, t));
+                Assert.Throws<PyTypeError>(() => Apply(e, new PyTuple([])));
+                Assert.Contains("_TypingEllipsis", Assert.Throws<PyNotImplementedError>(() => Apply(e, cold)).Message);
+                Assert.Contains("_CallableGenericAlias", Assert.Throws<PyNotImplementedError>(
+                    () => Apply(new PyList([e]), cold)).Message);
+            }));
+        Assert.Same(Apply(e, cold), Apply(e, cold));
+    }
+
+    [Fact]
+    public void ForwardCallsMixedEllipsisNestedTupleAndGenericCollectorStayPending()
     {
         object? t = Fresh(), generic = Subscribe(t);
-        foreach (object? args in new object?[] { PyEllipsis.Instance, new PyList([PyEllipsis.Instance]),
+        foreach (object? args in new object?[] { new PyList([PyEllipsis.Instance, t]), new PyList([t, PyEllipsis.Instance]),
             "ForwardName()", new PyList(["ForwardName()"]), new PyList([new PyTuple([t])]),
             new PyList([generic]), new PyList([new PyList([t])]), new PyList([new PyDict()]) })
             Assert.Throws<PyNotImplementedError>(() => Apply(args, t));
@@ -374,7 +431,7 @@ public sealed class PyTypingCallableCacheTests : IDisposable
             Assert.Contains("_CallableGenericAlias", Assert.Throws<PyNotImplementedError>(() => Apply(new PyList([generic]), t)).Message));
     }
 
-    // 仅ClassVar部分迁为准确错误；上面的调用表达式/Ellipsis/嵌套tuple/Generic collector保持NI。
+    // 仅ClassVar部分迁为准确错误；上面的调用表达式/混合Ellipsis/嵌套tuple/Generic collector保持NI。
     [Fact]
     public void ClassVarListExportPreservesWarmArgsButColdResultHasExactError()
     {
