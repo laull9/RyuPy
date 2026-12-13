@@ -13,6 +13,7 @@ pub(crate) struct InstanceRefs {
     pub execution_source: MethodRefIndex,
     pub import_guard: MethodRefIndex,
     pub import_star: Option<MethodRefIndex>,
+    pub import_stable_star: Option<MethodRefIndex>,
     pub import_name: MethodRefIndex,
     pub import_attribute: MethodRefIndex,
     pub relative_import: MethodRefIndex,
@@ -48,6 +49,7 @@ impl InstanceRefs {
             import_name: res.push_method_reference(method_ref! { static object @instances::ImportName(object, string, long, object, bool) }),
             import_attribute: res.push_method_reference(method_ref! { static object @instances::ImportAttribute(object, object, string) }),
             import_star: None,
+            import_stable_star: None,
             import_guard: res.push_method_reference(method_ref! { static void @instances::ImportGuard(object) }),
             execute_ctor: res.push_method_reference(method_ref! { void @execute::.ctor(object, nint) }),
             register: res.push_method_reference(method_ref! { static void @modules::RegisterInstanceSourceLocated(string, string, string, long, string, bool, @execute) }),
@@ -121,6 +123,11 @@ pub(crate) fn for_program(
                 let instances = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleInstances in #runtime });
                 let instances: MethodType = BaseType::class(instances).into();
                 refs.import_star = Some(res.push_method_reference(method_ref! { static void @instances::ImportInstanceStar(object, string, string) }));
+            }
+            if program.modules.iter().any(|(_, m)| m.instance_capabilities.stable_star == ryupy_base::StableStarRole::Owner) {
+                let instances = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleInstances in #runtime });
+                let instances: MethodType = BaseType::class(instances).into();
+                refs.import_stable_star = Some(res.push_method_reference(method_ref! { static void @instances::ImportInstanceStarWithStableOverlap(object, string, string) }));
             }
             refs
         })

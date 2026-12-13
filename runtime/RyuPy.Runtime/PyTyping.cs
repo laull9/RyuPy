@@ -61,6 +61,10 @@ public static partial class PyTyping
         return Forms[name];
     }
 
+    // 仅读取已发布的私有驻留表；既不触发 Lazy 初始化，也不借公开模块的当前值证明身份。
+    internal static bool IsCanonicalStarForm(PyTypingForm form) =>
+        Attributes.IsValueCreated && Forms.TryGetValue(form.Name, out var original) && ReferenceEquals(form, original);
+
     internal static object Origin(string name) => name switch
     {
         "Union" => Forms["Union"], "Literal" => Forms["Literal"], "Optional" or "Any" => PyNone.Instance,

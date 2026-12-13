@@ -278,3 +278,88 @@ fn package_globals_do_not_admit_entry_module_aot_or_lazy_frame() {
         assert!(session.render_diagnostics(false).contains("E0100"));
     }
 }
+
+#[test]
+fn stable_star_link_requires_both_actual_endpoints_and_one_fixed_op() {
+    use ryupy_mir::validate::validate_linked_exports;
+    use ryupy_mir::{Callee, Constant, Operand, RuntimeFn, Rvalue, Statement};
+    let t = Tree::new();
+    std::fs::create_dir(t.0.join("post")).unwrap();
+    t.write("main.py", "import post\nprint(post.head)\n");
+    t.write("post/__init__.py", "head=1\nfrom .sheet import *\n");
+    t.write("post/sheet.py", "head=12\n");
+    let mut session = Session {
+        instance_modules: vec!["post".into()],
+        experimental_package_globals: true,
+        experimental_instance_star_source: Some("post.sheet".into()),
+        experimental_instance_star_overlap: true,
+        ..Default::default()
+    };
+    let (mut program, _, _) =
+        compile_linked(&mut session, &t.0.join("main.py"), &[], false, None).unwrap();
+    validate_linked_exports(&program).unwrap();
+    let (leaf, target) = program
+        .modules
+        .iter()
+        .find(|(_, m)| m.name == "post.sheet")
+        .unwrap();
+    let init = target.init;
+    let caps = target.instance_capabilities;
+    assert_eq!(caps.stable_star, ryupy_base::StableStarRole::Leaf);
+    program.modules[leaf].instance_capabilities.stable_star = Default::default();
+    program.functions[init].instance_capabilities.stable_star = Default::default();
+    assert!(validate_linked_exports(&program).is_err());
+    program.modules[leaf].instance_capabilities = caps;
+    program.functions[init].instance_capabilities = caps;
+    let (_, owner) = program
+        .modules
+        .iter()
+        .find(|(_, m)| m.name == "post")
+        .unwrap();
+    assert_eq!(
+        owner.instance_capabilities.stable_star,
+        ryupy_base::StableStarRole::Owner
+    );
+    let entry = owner.init;
+    let (bb, index) = program.functions[entry]
+        .body
+        .blocks
+        .iter()
+        .find_map(|(b, block)| {
+            block
+                .stmts
+                .iter()
+                .position(|stmt| {
+                    matches!(
+                        stmt,
+                        Statement::Eval(Rvalue::Call {
+                            callee: Callee::Runtime(RuntimeFn::InstanceImportStableStar),
+                            ..
+                        })
+                    )
+                })
+                .map(|i| (b, i))
+        })
+        .unwrap();
+    let original = program.functions[entry].body.blocks[bb].stmts[index].clone();
+    for i in 0..4 {
+        let mut forged = original.clone();
+        let Statement::Eval(Rvalue::Call { callee, args }) = &mut forged else {
+            panic!()
+        };
+        match i {
+            0 => *callee = Callee::Runtime(RuntimeFn::InstanceImportStar),
+            1 => args[0] = Operand::Const(Constant::Null),
+            2 => args[2] = Operand::Const(Constant::Str("post.other".into())),
+            _ => args.push(Operand::Const(Constant::Bool(true))),
+        }
+        program.functions[entry].body.blocks[bb].stmts[index] = forged;
+        assert!(validate_linked_exports(&program).is_err());
+    }
+    program.functions[entry].body.blocks[bb].stmts[index] = original.clone();
+    validate_linked_exports(&program).unwrap();
+    program.functions[entry].body.blocks[bb]
+        .stmts
+        .push(original);
+    assert!(validate_linked_exports(&program).is_err());
+}

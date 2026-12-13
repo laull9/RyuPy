@@ -120,6 +120,7 @@ fn allowed_context<'a>(value: &'a Rvalue, contexts: &FxHashSet<LocalId>) -> Opti
                     | RuntimeFn::InstanceMakeClass
                     | RuntimeFn::InstanceImportGuard
                     | RuntimeFn::InstanceImportStar
+                    | RuntimeFn::InstanceImportStableStar
                     | RuntimeFn::InstanceImportName
                     | RuntimeFn::InstanceImportAttribute
                     | RuntimeFn::InstanceRelativeImport

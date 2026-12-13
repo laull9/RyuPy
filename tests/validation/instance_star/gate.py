@@ -23,7 +23,7 @@ def require(ok, why):
         raise RuntimeError(why)
 
 
-def build(work, label, entry, args, error=None, paths=()):
+def build(work, label, entry, args, error=None, paths=(), *, expected_exit=1):
     out = work / label
     out.mkdir()
     cmd = [CLI, "--native", *args, "build", entry, "-o", out, *paths]
@@ -31,15 +31,21 @@ def build(work, label, entry, args, error=None, paths=()):
     err = r.stderr.decode()
     if error is not None:
         first = err.split("[E0100]", 2)[1] if "[E0100]" in err else err
-        require(r.returncode in (1, 2) and all(k in err for k in error)
+        require(r.returncode == expected_exit and all(k in err for k in error)
                 and (label != "one-edge" or "tz/_factories.py:8:20" in first)
                 and not (out / entry.stem).exists(), (label, r.returncode, err[:600]))
-        print(label, "refused:", *error)
+        print(label, "refused:", r.returncode, *error)
         return
     require(r.returncode == 0, (label, err[:600]))
     moved = work / ("搬迁 空格 " + label)
     out.rename(moved)
     require(not any(p.suffix in (".py", ".pyc") for p in moved.rglob("*")), label)
+    if label in ("positive", "stable-values"):
+        # 仅核入口 PE 新旧 helper 符号隔离。实际绑定和拒绝仍由搬迁后的执行确认。
+        pe = (moved / "internal" / (entry.stem + ".dll")).read_bytes()
+        expected = (b"ImportInstanceStar\0", b"ImportInstanceStarWithStableOverlap\0")
+        require(tuple(x in pe for x in expected) == (label == "positive", label == "stable-values"),
+                (label, "unexpected instance star method references"))
     return moved / entry.stem
 
 
@@ -75,7 +81,7 @@ def visible():
     args = [*BASE, "cards", STAR, "cards.sheet"]
     build(work, "package-only", entry, args[:3], ["E0100", "from ... import *"])
     build(work, "wrong", entry, [*args[:-1], "cards.bad"], ["E0100", "cards.bad"])
-    build(work, "duplicate", entry, [*args, *args[-2:]], [STAR])
+    build(work, "duplicate", entry, [*args, *args[-2:]], [STAR, "multiple times"], expected_exit=2)
     build(work, "split", entry, args, ["标志不可重复"], [BASE[0], STAR, "cards.other"])
     build(work, "aot", entry, args, ["原生 JIT"], ["--aot"])
     build(work, "no-package", entry, args[-2:], ["E0100", "cards.sheet"])
@@ -103,6 +109,72 @@ def visible():
     print("source-removed moved native JIT", hashlib.sha256(cp.stdout).hexdigest())
 
 
+
+def stable_overlap(work):
+    """独立单边；拒绝的无写入只由 Runtime 保留目标字典验证。"""
+    # TODO：真实依赖还要单独证明运行期导入、同包多条有序边及读取初始化中父包的已发布绑定。
+    # 此处只测试无副作用字面量前序，不授予这些能力，也不预填任何导出。
+    pkg = work / "overlap-src" / "parcel"
+    pkg.mkdir(parents=True)
+    entry = pkg.parent / "demo.py"
+    entry.write_text("""import parcel
+print(parcel.item is parcel.sheet.item, parcel.invoice is parcel.sheet.Invoice, parcel.marker is None)
+print(parcel.order())
+parcel.sheet.item = 11
+print(parcel.item is parcel.sheet.item, parcel.item.value())
+""")
+    leaf = pkg / "sheet.py"
+    leaf.write_text("""head = 1
+class Invoice:
+    def value(self):
+        return 17
+    def __eq__(self, other):
+        raise ValueError('unexpected equality')
+marker = None
+invoice = Invoice
+item = Invoice()
+tail = 2
+""")
+    init = pkg / "__init__.py"
+    prelude = "item=4\nmarker=None\ninvoice='before'\n"
+    star = "from .sheet import *\n"
+    body = "def order():\n    return [k for k in globals() if not k.startswith('_')]\n"
+    init.write_text(prelude + star + body)
+    cp = sp.run([PY, "-BS", entry], capture_output=True, env=ENV, check=True, timeout=20)
+    require(not cp.stderr and cp.stdout == (
+        b"True True True\n['item', 'marker', 'invoice', 'sheet', 'head', 'Invoice', 'tail', 'order']\nFalse 17\n"
+    ), ("overlap reference", cp.stderr, cp.stdout))
+    mode = "--experimental-instance-star-overlap"
+    args = [*BASE, "parcel", STAR, "parcel.sheet", mode]
+    build(work, "old-api", entry, args[:-1], ["E0100", "parcel.sheet"])
+    build(work, "no-edge", entry, [*args[:3], mode], ["标志不可重复"])
+    build(work, "no-edge-after", entry, args[:3], [STAR, "required arguments"], [mode], expected_exit=2)
+    build(work, "repeat-mode", entry, [*args, mode], [mode, "multiple times"], expected_exit=2)
+    build(work, "split-mode", entry, args, ["标志不可重复"], [BASE[0], *args[-3:]])
+    build(work, "overlap-aot", entry, args, ["原生 JIT"], ["--aot"])
+    positive = build(work, "stable-values", entry, args)
+    init.write_text(prelude.replace("item=4", "item=[]") + star + body)
+    refused = build(work, "unsafe-old", entry, args)
+    for case, code in [
+        ("no-prelude", ""), ("duplicate-key", "x=1\nx=2\n"), ("call", "x=globals()\n"),
+        ("import", "import sys\n"), ("reserved", "__all__=[]\n"), ("child-name", "sheet=1\n"),
+        ("chain", "x=1\nfrom .sheet import *\n"),
+    ]:
+        init.write_text(code + star)
+        build(work, "prelude-" + case, entry, args, ["E0100", "parcel.sheet"])
+    init.write_text(prelude + star + body)
+    leaf.write_text("from . import marker\n")
+    build(work, "overlap-parent", entry, args, ["E0100", "parcel.sheet"])
+    shutil.rmtree(pkg.parent)
+    r = run_product(positive)
+    require(r.returncode == 0 and not r.stderr and r.stdout == cp.stdout, ("overlap JIT", r.stderr, r.stdout))
+    r = run_product(refused)
+    require(r.returncode == 1 and not r.stdout and
+            "NotImplementedError: instance star: unsafe old binding" in r.stderr.decode(),
+            ("unsafe old", r.returncode, r.stderr))
+    print("single stable overwrite, source-removed moved native JIT", hashlib.sha256(cp.stdout).hexdigest())
+
+
 def project(work):
     """只取锁定归档的 .py 文件，不借用宿主包。整包的当前失败不作晋升。"""
     src = work / "locked"
@@ -116,6 +188,7 @@ def project(work):
         raw = sp.check_output(["curl", "--proto", "=https", "-fsSL", "--retry", "3", url],
                               timeout=100)
         require(hashlib.sha256(raw).hexdigest() == digest, archive)
+        print("archive verified", archive, digest)
         prefix = f"{name}-{version}/" + ("src/" if name == "python-dateutil" else "")
         with tarfile.open(fileobj=io.BytesIO(raw)) as files:
             for item in files:
@@ -143,6 +216,10 @@ def project(work):
 
 if __name__ == "__main__":
     require(sys.version_info[:3] in ((3, 9, 25), (3, 12, 13)), "pinned CPython only")
+    require(sys.argv[2:] in ([], ["strict"], ["overlap"]), "mode")
     with tempfile.TemporaryDirectory(prefix="single-star-") as tmp:
-        independent(Path(tmp))
-        project(Path(tmp))
+        if sys.argv[2:] != ["overlap"]:
+            independent(Path(tmp))
+            project(Path(tmp))
+        if sys.argv[2:] != ["strict"]:
+            stable_overlap(Path(tmp))

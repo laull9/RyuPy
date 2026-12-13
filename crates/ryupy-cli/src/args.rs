@@ -69,6 +69,14 @@ pub(super) struct Cli {
         requires = "experimental_package_globals"
     )]
     pub(super) experimental_instance_star_source: Option<String>,
+    /// 隔离实验：同一包边的纯字面量前序及安全覆盖。仍仅限原生 JIT。
+    #[arg(
+        long,
+        global = true,
+        hide = true,
+        requires = "experimental_instance_star_source"
+    )]
+    pub(super) experimental_instance_star_overlap: bool,
     /// 单一顶层源码包的静态 NativeAOT，必须具备完整显式资源锚点。
     #[arg(long, global = true, hide = true)]
     pub(super) native_aot_package: bool,
@@ -399,19 +407,28 @@ impl Cli {
         } else if self.experimental_package_globals {
             // clap 合并子命令两侧的 global 参数时可能覆盖整组值，包括重复/空值。
             // 不二次绑定参数，只对照实际出现次数，发生丢失即拒绝，避免选择错误的包。
-            let mut counts = [0usize; 4];
+            let mut counts = [0usize; 5];
             for arg in argv.into_iter().take_while(|arg| arg != "--") {
                 match arg.to_str().and_then(|s| s.split('=').next()) {
                     Some("--experimental-package-globals") => counts[0] += 1,
                     Some("--native") => counts[1] += 1,
                     Some("--instance-module") => counts[2] += 1,
                     Some("--experimental-instance-star-source") => counts[3] += 1,
+                    Some("--experimental-instance-star-overlap") => counts[4] += 1,
                     _ => {}
                 }
             }
             let star = usize::from(self.experimental_instance_star_source.is_some());
             anyhow::ensure!(
-                counts == [1, 1, self.instance_modules.len(), star],
+                counts
+                    == [
+                        1,
+                        1,
+                        self.instance_modules.len(),
+                        star,
+                        usize::from(self.experimental_instance_star_overlap)
+                    ]
+                    && (!self.experimental_instance_star_overlap || star == 1),
                 "实验包模式要求显式 --native，标志不可重复，全部 --instance-module 请放在子命令同一侧"
             );
             anyhow::ensure!(

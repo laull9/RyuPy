@@ -126,11 +126,26 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                     validate_frame_write(function, value, block_id, statement_index, errors);
                     crate::provider_import::validate(function, value, errors);
                     if let Rvalue::Call {
-                        callee: Callee::Runtime(RuntimeFn::InstanceImportStar),
+                        callee:
+                            Callee::Runtime(
+                                op @ (RuntimeFn::InstanceImportStar
+                                | RuntimeFn::InstanceImportStableStar),
+                            ),
                         args,
                     } = value
                         && (id != program.entry
                             || !caps.package_globals
+                            || !matches!(stmt, Statement::Eval(_))
+                            || !matches!(
+                                (op, caps.stable_star),
+                                (
+                                    RuntimeFn::InstanceImportStar,
+                                    ryupy_base::StableStarRole::None
+                                ) | (
+                                    RuntimeFn::InstanceImportStableStar,
+                                    ryupy_base::StableStarRole::Owner
+                                )
+                            )
                             || !matches!(
                                 args.as_slice(),
                                 [Operand::Local(_), Operand::Const(Constant::Str(owner)), Operand::Const(Constant::Str(source))]
@@ -174,6 +189,7 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                                 | RuntimeFn::InstanceRelativeImportAttr
                                 | RuntimeFn::InstanceImportGuard
                                 | RuntimeFn::InstanceImportStar
+                                | RuntimeFn::InstanceImportStableStar
                                 | RuntimeFn::InstanceImportName
                                 | RuntimeFn::InstanceImportAttribute
                                 | RuntimeFn::InstanceDirectGlobals

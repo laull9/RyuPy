@@ -147,7 +147,15 @@ impl FunctionBuilder<'_> {
                 if let Some(explicit) = star_explicit {
                     if let Some(state) = self.module_state {
                         self.push_stmt(Statement::Eval(Rvalue::Call {
-                            callee: Callee::Runtime(RuntimeFn::InstanceImportStar),
+                            callee: Callee::Runtime(
+                                if self.hir.info.instance_capabilities.stable_star
+                                    == ryupy_base::StableStarRole::Owner
+                                {
+                                    RuntimeFn::InstanceImportStableStar
+                                } else {
+                                    RuntimeFn::InstanceImportStar
+                                },
+                            ),
                             args: vec![
                                 Operand::Local(state),
                                 Operand::Const(Constant::Str(self.hir.info.name.clone())),

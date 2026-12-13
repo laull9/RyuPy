@@ -1,6 +1,6 @@
 //! 只为原生 Legacy 普通源码叶子规划星号导入；真实值与模块初始化一律留到语句执行时。
 mod instance;
-pub use instance::instance_edge;
+pub use instance::{instance_edge, stable_instance_edge};
 mod overlap;
 mod self_read;
 
@@ -19,7 +19,7 @@ use ryupy_syntax::ast::{
 
 #[derive(Debug, Clone)]
 pub struct StarExports {
-    instance: Option<(String, TextRange)>,
+    instance: Option<(String, TextRange, ryupy_base::StableStarRole)>,
     direct: overlap::Imports,
     pub(crate) facade: bool,
     pub(crate) explicit: bool,

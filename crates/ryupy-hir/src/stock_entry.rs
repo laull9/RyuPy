@@ -6,6 +6,7 @@ use ryupy_syntax::{ParsedModule, ast};
 
 pub fn stock_entry_capabilities() -> InstanceCapabilities {
     InstanceCapabilities {
+        stable_star: Default::default(),
         package_globals: false,
         provider_namespace: false,
         entry_namespace: true,

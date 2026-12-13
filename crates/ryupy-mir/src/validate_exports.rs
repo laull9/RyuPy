@@ -4,6 +4,7 @@ use crate::{ExportGuard, LinkedProgram, MirType};
 /// 验证导出槽与绑定守卫。错误由 driver 在阶段边界报告，不留给后端索引 panic。
 pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
+    validate_stable_star(program, &mut errors);
     crate::validate_generic_cores::validate(&program.functions, &program.globals, &mut errors);
     crate::source_provenance::validate_linked(program, &mut errors);
     crate::source_handler_contract::validate_functions(&program.functions, &mut errors);
@@ -114,5 +115,89 @@ pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String
         Ok(())
     } else {
         Err(errors)
+    }
+}
+
+// 只有同一次最终链接中的两个明确角色，才能组合为唯一的实例安全覆盖。
+fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) {
+    use crate::{
+        Callee, Constant, InstanceStateSource, ModuleExecutionKind, Operand, RuntimeFn, Rvalue,
+        Statement,
+    };
+    use ryupy_base::StableStarRole as Role;
+    let mut owners = program
+        .modules
+        .iter()
+        .filter(|(_, m)| m.instance_capabilities.stable_star == Role::Owner);
+    let mut leaves = program
+        .modules
+        .iter()
+        .filter(|(_, m)| m.instance_capabilities.stable_star == Role::Leaf);
+    let pair = (owners.next(), leaves.next());
+    let mut calls = 0;
+    for (id, f) in program.functions.iter() {
+        for (_, b) in f.body.blocks.iter() {
+            for s in &b.stmts {
+                let (Statement::Eval(v) | Statement::Assign { value: v, .. }) = s else {
+                    continue;
+                };
+                let Rvalue::Call {
+                    callee: Callee::Runtime(RuntimeFn::InstanceImportStableStar),
+                    args,
+                } = v
+                else {
+                    continue;
+                };
+                calls += 1;
+                let (Some((_, dst)), Some((_, src))) = pair else {
+                    errors.push("实例安全覆盖缺少两端".into());
+                    continue;
+                };
+                if id != dst.init
+                    || dst.init == src.init
+                    || !dst.is_package
+                    || src.is_package
+                    || dst.name != dst.package
+                    || src.package != dst.name
+                    || !dst.instance_capabilities.package_globals
+                    || src.instance_capabilities.package_globals
+                    || f.instance_capabilities != dst.instance_capabilities
+                    || !matches!(s, Statement::Eval(_))
+                    || !matches!(
+                        f.module_state_source,
+                        Some(InstanceStateSource::ModuleEntryParameter)
+                    )
+                    || !matches!(args.as_slice(),[Operand::Local(state),Operand::Const(Constant::Str(owner)),Operand::Const(Constant::Str(name))]
+                        if Some(*state)==f.module_state && *owner==dst.name && *name==src.name
+                        && name.rsplit_once('.').is_some_and(|(p,n)| p==owner && !n.is_empty()))
+                    || [dst, src].iter().any(|m| {
+                        let caps = m.instance_capabilities;
+                        m.execution != ModuleExecutionKind::InstanceGlobals
+                            || caps.provider_namespace
+                            || caps.entry_namespace
+                            || caps.aot_class_guards
+                            || !caps.relative_from_import
+                            || !caps.ordinary_name_handlers
+                            || program.candidate_modules.contains(&m.name)
+                            || program
+                                .modules
+                                .iter()
+                                .filter(|(_, other)| other.name == m.name)
+                                .count()
+                                != 1
+                    })
+                {
+                    errors.push("实例安全覆盖与实际链接模块或入口不一致".into());
+                }
+            }
+        }
+    }
+    if (calls != 0 || pair.0.is_some() || pair.1.is_some())
+        && (calls != 1
+            || owners.next().is_some()
+            || leaves.next().is_some()
+            || program.external_provider.is_some())
+    {
+        errors.push("实例安全覆盖只允许一个原生有向边".into());
     }
 }

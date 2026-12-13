@@ -7,6 +7,13 @@ public static partial class PyModuleInstances
 {
     /// <summary>包的真实初始化上下文及编译器解析的绝对来源；拒绝覆盖、循环及自定义导出。</summary>
     public static void ImportInstanceStar(object context, string owner, string source)
+        => ImportStarCore(context, owner, source, stableOverlap: false);
+
+    /// <summary>显式原生 JIT 单边实验的独立 ABI。旧入口继续拒绝任何覆盖。</summary>
+    public static void ImportInstanceStarWithStableOverlap(object context, string owner, string source)
+        => ImportStarCore(context, owner, source, stableOverlap: true);
+
+    private static void ImportStarCore(object context, string owner, string source, bool stableOverlap)
     {
         var execution = Context(context);
         if (PyProvider.Current is not null || !ReferenceEquals(execution.Builtins, PyModuleBuiltins.Default)
@@ -19,6 +26,9 @@ public static partial class PyModuleInstances
         ImportGuard(context);
         if (RelativePackage(execution.State) != owner) throw RefuseStar("changed package");
         PyModules.TryCached(source, out var before);
+        if (stableOverlap && dst.TryGet(source[(owner.Length + 1)..], out var priorChild)
+            && (before is null || !ReferenceEquals(before, priorChild)))
+            throw RefuseStar("existing parent binding");
         var loaded = PyModules.Import(source);
         // 导入本身会运行用户代码，必须重新核对两端注册、缓存对象、父挂接与唯一实例字典。
         if (PyProvider.Current is not null || !ReferenceEquals(dst, StarGlobals(dstCode, execution.State))
@@ -37,15 +47,51 @@ public static partial class PyModuleInstances
         {
             if (item is not string key) throw RefuseStar("non-string key");
             if (key.StartsWith('_')) continue;
-            if (dst.TryGet(key, out _)) throw RefuseStar("existing destination key");
+            if (dst.TryGet(key, out var old))
+            {
+                if (!stableOverlap) throw RefuseStar("existing destination key");
+                if (!src.TryGet(key, out var value)) throw RefuseStar("source changed");
+                NeedsStarWrite(old, value);
+            }
             names.Add(key);
         }
         foreach (string key in names)
         {
-            if (dst.TryGet(key, out _)) throw RefuseStar("destination changed");
-            dst.Set(key, loaded.GetAttr(key));
+            if (!stableOverlap)
+            {
+                if (dst.TryGet(key, out _)) throw RefuseStar("destination changed");
+                dst.Set(key, loaded.GetAttr(key));
+                continue;
+            }
+            // 名单按插入顺序快照，值从已验证的普通字典逐项活读。不能用结构版本推断值未变。
+            var value = loaded.GetAttr(key);
+            if (dst.TryGet(key, out var old) && !NeedsStarWrite(old, value)) continue;
+            dst.Set(key, value);
         }
     }
+
+    // 源字典已强持有新值，不触发值协议。只有失去旧绑定才可能同步析构或通知弱引用。
+    private static bool NeedsStarWrite(object? old, object? value)
+    {
+        if (ReferenceEquals(old, value)) return false;
+        if (StableStarAtom(old)) return true;
+        if (old is PyTuple tuple && tuple.GetType() == typeof(PyTuple))
+        {
+            foreach (object? item in tuple.Items)
+                if (!StableStarAtom(item)) throw RefuseStar("unsafe old tuple member");
+            return true;
+        }
+        throw RefuseStar("unsafe old binding");
+    }
+
+    // 仅不可弱引用的精确值，或受私有表永久强持有的原生对象。不按名称、用户属性或相等值推断。
+    private static bool StableStarAtom(object? value) => value switch
+    {
+        bool or int or long or System.Numerics.BigInteger or double or string or PyNone or PyBytes or PyType => true,
+        PyClass cls => PyAbc.IsAbc(cls),
+        PyTypingForm form => PyTyping.IsCanonicalStarForm(form),
+        _ => false,
+    };
 
     private static PyDict StarGlobals(PyCompiledModuleCode expected, PyModuleInstanceState? active)
     {

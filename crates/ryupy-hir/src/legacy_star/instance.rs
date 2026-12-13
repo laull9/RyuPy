@@ -9,6 +9,38 @@ pub fn instance_edge(
     leaf: &ParsedModule,
     source: &str,
 ) -> Option<StarExports> {
+    check(
+        package,
+        owner,
+        leaf,
+        source,
+        ryupy_base::StableStarRole::None,
+    )
+}
+
+/// 单条显式边可有纯前序。只消费原语句，不合成任何导出或旧值。
+pub fn stable_instance_edge(
+    package: &ParsedModule,
+    owner: &str,
+    leaf: &ParsedModule,
+    source: &str,
+) -> Option<StarExports> {
+    check(
+        package,
+        owner,
+        leaf,
+        source,
+        ryupy_base::StableStarRole::Owner,
+    )
+}
+
+fn check(
+    package: &ParsedModule,
+    owner: &str,
+    leaf: &ParsedModule,
+    source: &str,
+    role: ryupy_base::StableStarRole,
+) -> Option<StarExports> {
     let (parent, child) = source.rsplit_once('.')?;
     if parent != owner || child.is_empty() || edges(leaf, owner).next().is_some() {
         return None;
@@ -25,6 +57,32 @@ pub fn instance_edge(
     if matches!(first, ast::Stmt::Expr(e) if matches!(&*e.value, ast::Expr::StringLiteral(_))) {
         first = body.next()?;
     }
+    if role == ryupy_base::StableStarRole::Owner {
+        let mut seen = std::collections::BTreeSet::new();
+        while let ast::Stmt::Assign(a) = first {
+            let [ast::Expr::Name(target)] = &a.targets[..] else {
+                return None;
+            };
+            let key = target.id.as_str();
+            if key.starts_with('_')
+                || !super::allowed(key)
+                || key == child
+                || !seen.insert(key)
+                || !(matches!(
+                    &*a.value,
+                    ast::Expr::NumberLiteral(_)
+                        | ast::Expr::StringLiteral(_)
+                        | ast::Expr::NoneLiteral(_)
+                ) || matches!(&*a.value, ast::Expr::List(list) if list.elts.is_empty()))
+            {
+                return None;
+            }
+            first = body.next()?;
+        }
+        if seen.is_empty() {
+            return None;
+        }
+    }
     let ast::Stmt::ImportFrom(from) = first else {
         return None;
     };
@@ -36,7 +94,7 @@ pub fn instance_edge(
         return None;
     }
     Some(StarExports {
-        instance: Some((owner.to_owned(), from.range)),
+        instance: Some((owner.to_owned(), from.range, role)),
         direct: Default::default(),
         facade: false,
         explicit: false,
@@ -49,7 +107,8 @@ pub(super) fn register(info: &ModuleInfo, leaves: &Leaves, globals: &mut GlobalS
         return;
     }
     for plan in leaves.values() {
-        if let Some((owner, range)) = &plan.instance
+        if let Some((owner, range, role)) = &plan.instance
+            && *role == info.instance_capabilities.stable_star
             && owner == &info.name
         {
             globals.star_imports.insert(*range, plan.clone());
@@ -66,6 +125,33 @@ mod tests {
         let (m, errors) = ryupy_syntax::parse(file, src);
         assert!(errors.is_empty());
         m
+    }
+
+    #[test]
+    fn stable_edge_requires_a_pure_unique_prelude() {
+        let leaf = parse("a=1");
+        let check = |src: &str| stable_instance_edge(&parse(src), "box", &leaf, "box.catalog");
+        let edge = "from .catalog import *";
+        assert!(check(&format!("'doc'\na=3\nb=None\nc=[]\nd='ok'\n{edge}")).is_some());
+        for pre in [
+            "",
+            "a=b",
+            "a=work()",
+            "a=1\na=2",
+            "a=b=1",
+            "a,b=1,2",
+            "a=[1]",
+            "import sys",
+            "from .other import x",
+            "from .other import *",
+            "__all__=[]",
+            "catalog=1",
+            "x.y=4",
+            "str=1",
+            "if True:\n    a=2",
+        ] {
+            assert!(check(&format!("{pre}\n{edge}")).is_none(), "{pre}");
+        }
     }
 
     #[test]

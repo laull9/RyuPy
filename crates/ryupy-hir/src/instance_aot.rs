@@ -32,6 +32,7 @@ fn validate_profile(
         &parsed.module.body,
         parsed.file,
         ryupy_base::InstanceCapabilities {
+            stable_star: Default::default(),
             package_globals: false,
             provider_namespace: false,
             entry_namespace: false,

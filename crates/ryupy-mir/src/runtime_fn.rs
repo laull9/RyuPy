@@ -102,6 +102,8 @@ pub enum RuntimeFn {
     InstanceImportGuard,
     /// 单条受控的实例包星号边；只接受初始化入口的 context。
     InstanceImportStar,
+    /// 单条显式实验边；没有运行时可替换的授权参数。
+    InstanceImportStableStar,
     /// 真实捕获builtins中活读hook；模块D/D，普通函数D/None，返回任意Python值。
     InstanceImportName,
     /// 原生IMPORT_FROM：属性访问、权威sys.modules缓存回退及ImportError字段。

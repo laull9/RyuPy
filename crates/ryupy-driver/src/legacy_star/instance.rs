@@ -10,6 +10,9 @@ pub(crate) fn validate(
     aot: bool,
 ) -> anyhow::Result<Option<Plans>> {
     let Some(name) = sess.experimental_instance_star_source.as_deref() else {
+        if sess.experimental_instance_star_overlap {
+            anyhow::bail!("实例覆盖需要显式星号来源");
+        }
         return Ok(None);
     };
     let accepted = || {
@@ -38,8 +41,16 @@ pub(crate) fn validate(
         {
             return None;
         }
-        let leaf =
-            ryupy_hir::legacy_star::instance_edge(&parent.parsed, owner, &child.parsed, name)?;
+        let leaf = if sess.experimental_instance_star_overlap {
+            ryupy_hir::legacy_star::stable_instance_edge(
+                &parent.parsed,
+                owner,
+                &child.parsed,
+                name,
+            )?
+        } else {
+            ryupy_hir::legacy_star::instance_edge(&parent.parsed, owner, &child.parsed, name)?
+        };
         Some(Plans {
             instance_edge: true,
             users: [owner.to_owned()].into(),

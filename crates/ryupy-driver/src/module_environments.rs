@@ -114,6 +114,22 @@ pub(crate) fn plan_validated(
         let ordinary = source.kind == SourceKind::ModuleFile && !session.fixed_binding_build;
         return ModuleEnvironmentPlan {
             capabilities: ryupy_base::InstanceCapabilities {
+                stable_star: if !session.experimental_instance_star_overlap {
+                    ryupy_base::StableStarRole::None
+                } else if star_child {
+                    ryupy_base::StableStarRole::Leaf
+                } else if package_globals
+                    && !aot
+                    && session
+                        .experimental_instance_star_source
+                        .as_deref()
+                        .and_then(|name| name.rsplit_once('.'))
+                        .is_some_and(|(p, _)| p == source.name)
+                {
+                    ryupy_base::StableStarRole::Owner
+                } else {
+                    ryupy_base::StableStarRole::None
+                },
                 package_globals,
                 provider_namespace: false,
                 entry_namespace: false,
@@ -137,6 +153,7 @@ pub(crate) fn plan_validated(
     }
     // 令牌只证明来源；角色与完整Instance AST能力分别准入，不catch后重编或授新协议。
     let catalog_capabilities = ryupy_base::InstanceCapabilities {
+        stable_star: Default::default(),
         package_globals: false,
         provider_namespace: false,
         entry_namespace: false,
