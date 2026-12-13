@@ -6,6 +6,8 @@ on:
     paths:
       - .github/workflows/catalog-default-jit.yml
       - crates/ryupy-driver/src/catalog_default_tests.rs
+      - crates/ryupy-driver/src/lib.rs
+      - crates/ryupy-driver/src/source_catalog.rs
       - runtime/RyuPy.Runtime/PyJitCatalog.cs
 permissions:
   contents: read

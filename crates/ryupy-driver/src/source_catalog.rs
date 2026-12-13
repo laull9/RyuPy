@@ -77,7 +77,9 @@ impl Token {
         let entry = &ENTRIES[self.index];
         let member = format!("compiler-sources/{VERSION}/{}", entry.path);
         anyhow::ensure!(
-            name == entry.name && kind == entry.kind && self.deployed == absolute(out)?.join(&member),
+            name == entry.name
+                && kind == entry.kind
+                && self.deployed == absolute(out)?.join(&member),
             "JIT catalog 位置与本次部署身份不符"
         );
         Ok(member)

@@ -422,7 +422,9 @@ fn build_with_resources_inner(
             && sess.cpython_provider.is_none()
             && sess.cpython_provider_state.plan.is_none()
         {
-            sess.default_source_state.plan.bind_jit_catalog(&mut linked)?;
+            sess.default_source_state
+                .plan
+                .bind_jit_catalog(&mut linked)?;
         }
         linked
     };
