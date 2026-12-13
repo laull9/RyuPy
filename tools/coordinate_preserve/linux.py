@@ -63,6 +63,25 @@ def arm_data(e, arm, projects):
     return run, rows, dll.read_bytes()
 
 
+def refusal(d, project, row):
+    # cpython_jit.rs::retain_reports 只给本进程的首次失败写 build-<pid>-1/attempt；
+    # current 在验收前搬到 A 或 B。仅接受该臂唯一实际目录的完整包装行，保留原始字节。
+    pid = project["id"]
+    build, = d.glob("jit-product.build-*")
+    assert re.fullmatch(r"jit-product\.build-[1-9][0-9]*-1", build.name)
+    attempt = build / "attempt"
+    plan = attempt / (Path(project["entry"]).stem + ".source-plan.json")
+    assert build.is_dir() and attempt.is_dir() and plan.is_file() and plan.read_bytes()
+    assert all(not p.is_symlink() for p in (build, attempt, plan))
+    recorded, = [key for key in row["evidence"] if key.endswith(".source-plan.json")]
+    assert recorded == f"{pid}/native/{pid}/{build.name}/attempt/{plan.name}"
+    original = Path(os.environ["RUNNER_TEMP"]) / "current" / pid / "native" / pid
+    prefix = f"JIT失败诊断目录：{original}/".encode()
+    suffix = "/attempt: 编译失败，存在错误".encode()
+    assert (d / "compile.error.txt").read_bytes() == prefix + build.name.encode() + suffix
+    return prefix + b"jit-product.build-<pid>-1" + suffix
+
+
 def pair(e, project, both):
     pid = project["id"]
     values = {}
@@ -79,8 +98,8 @@ def pair(e, project, both):
         pe = None
         if pid in BLOCKED:
             assert row["status"] == "unsupported" and row["detail"].startswith("[E0100] Error:")
-            raw["compile.error.txt"] = (d / "compile.error.txt").read_bytes()
-            assert raw["compile.error.txt"] and row["detail"].encode() in raw["compile.diagnostics.txt"]
+            raw["compile.error.txt"] = refusal(d, project, row)
+            assert row["detail"].encode() == raw["compile.diagnostics.txt"].splitlines()[0]
         else:
             raw.update({key: (d / key).read_bytes() for key in ("jit.stdout", "jit.stderr")})
             if pid == "click":
