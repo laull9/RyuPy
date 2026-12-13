@@ -39,7 +39,7 @@ public partial class PyTraceStateArtifactTests
         }
     }
 
-    private record OrderedCall(int Receiver, int Operand, int Method, int Delegate, int Literal, EntryOffsets Entry);
+    private record OrderedCall(int Receiver, int Operand, int Method, int Delegate, int Literal, int Parent, EntryOffsets Entry);
     private static void Need(bool ok, string reason)
     {
         if (!ok) throw new InvalidDataException(reason);
@@ -91,6 +91,18 @@ public partial class PyTraceStateArtifactTests
         return new EntryOffsets(Data(method.Signature, signature) + 3, Data(framework.PublicKeyOrToken, token));
     }
 
+    // driver/modules.rs 先插入口，其余按 BTreeMap 键序登记。这里不是 Python 正文调用序。
+    private static void CheckRegistration(bool control, List<(string Name, string Parent, string File, bool Package)> actual)
+    {
+        (string Name, string Parent, string File, bool Package)[] expected = [
+            ("__main__", "", "main.py", false), ("pkg", "pkg", "__init__.py", true),
+            ("pkg.core", "pkg", "core.py", false), ("pkg.last", "pkg", "last.py", false),
+            ("pkg.left", "pkg", "left.py", false)
+        ];
+        Need(actual.SequenceEqual(control ? expected[..2] : expected),
+            "模块登记或包身份错误: " + string.Join("; ", actual));
+    }
+
     private static List<OrderedCall> AuditOrdered(byte[] image, string scenario, TextWriter? evidence = null)
     {
         using var stream = new MemoryStream(image, writable: false);
@@ -119,7 +131,9 @@ public partial class PyTraceStateArtifactTests
             evidence?.WriteLine($"helper=0x{target:X8} {Resolve(r, refs[0], names)} sig={Convert.ToHexString(r.GetBlobBytes(member.Signature))}");
         }
 
-        var registered = new Dictionary<int, (string Module, int Position, EntryOffsets Entry)>();
+        var registered = new Dictionary<int, (string Module, int Position, int Parent, EntryOffsets Entry)>();
+        var registry = new List<(string Name, string Parent, string File, bool Package)>();
+        string? sourceRoot = null;
         var observed = new List<(int Owner, int Receiver, int Operand, int Method, int Literal, string Member)>();
         foreach (var handle in r.MethodDefinitions)
         {
@@ -140,26 +154,42 @@ public partial class PyTraceStateArtifactTests
                 Need((token >> 24) == 0x70, "无效用户字符串 token");
                 return r.GetUserString(MetadataTokens.UserStringHandle(token & 0xffffff));
             }
+            bool Flag(int index) => ops[index].Op switch
+            {
+                "ldc.i4.0" => false, "ldc.i4.1" => true,
+                "ldc.i4" or "ldc.i4.s" when ops[index].Integer is 0 or 1 => ops[index].Integer == 1,
+                _ => throw new InvalidDataException("包标记不是精确的布尔常量"),
+            };
             for (int i = 0; i < ops.Length; i++)
             {
                 var op = ops[i];
                 string resolved = op.Target ?? "";
-                if (resolved.StartsWith(RegisterTarget, StringComparison.Ordinal))
+                if (resolved.StartsWith("RyuPy.Runtime.PyModules::Register", StringComparison.Ordinal))
                 {
-                    Need(i >= 9 && op.Op == "call" && ops[i - 1].Op == "newobj" && ops[i - 2].Op == "ldftn"
-                        && ops[i - 3].Op == "ldnull", "实例注册形态");
-                    string origin = Literal(i - 5);
-                    Need(Path.IsPathFullyQualified(origin) && Path.GetFileName(origin) == Literal(i - 7)
+                    bool legacy = resolved.StartsWith("RyuPy.Runtime.PyModules::RegisterSourceLocated[", StringComparison.Ordinal);
+                    Need(legacy || resolved.StartsWith(RegisterTarget, StringComparison.Ordinal), "意外的注册入口");
+                    int at = i - (legacy ? 16 : 9);
+                    Need(at >= 0 && op.Op == "call" && ops[i - 1].Op == "newobj" && ops[i - 2].Op == "ldftn"
+                        && ops[i - 3].Op == "ldnull", "模块注册形态");
+                    string module = Literal(at), parentName = Literal(at + 1), file = Literal(at + 2), origin = Literal(at + 4);
+                    bool package = Flag(at + (legacy ? 6 : 5));
+                    evidence?.WriteLine($"source {module} parent={parentName} file={file} package={package} legacy={legacy} path={origin}");
+                    Need(legacy == (registry.Count == 0) && (!legacy || Flag(at + 5)), "仅入口使用旧槽且文件由全局提供");
+                    if (legacy) sourceRoot = Path.GetDirectoryName(origin);
+                    Need(ops[at + 3].Op == "ldc.i8" && ops[at + 3].Integer == 1
+                        && sourceRoot is not null && Path.IsPathFullyQualified(origin)
+                        && origin == Path.Combine(legacy ? sourceRoot : Path.Combine(sourceRoot, "pkg"), file)
                         && !File.Exists(origin) && !Directory.Exists(Path.GetDirectoryName(origin)),
-                        "受测位置不是已删除的真实源码");
+                        "受测位置不是已删除的同根真实源码");
+                    registry.Add((module, parentName, file, package));
+                    if (legacy) continue;
                     int pos = ops[i - 2].Offset + 2;
                     int token = BitConverter.ToInt32(il, pos);
-                    string module = Literal(i - 9);
                     evidence?.WriteLine($"register {module} -> 0x{token:X8}");
                     Need((token >> 24) == 6 && (token & 0xffffff) is > 0
                         && (token & 0xffffff) <= r.MethodDefinitions.Count, "注册方法必须是有效 MethodDef");
                     var entry = AuditEntry(pe, image, r, (MethodDefinitionHandle)MetadataTokens.EntityHandle(token), names, evidence);
-                    Need(registered.TryAdd(token, (module, code + pos, entry)), "注册方法复用");
+                    Need(registered.TryAdd(token, (module, code + pos, code + ops[at + 1].Offset + 1, entry)), "注册方法复用");
                 }
                 Need(!resolved.Contains("::ImportStar[", StringComparison.Ordinal), "意外的 Legacy 调用");
                 if (!resolved.Contains("::" + OrderedName, StringComparison.Ordinal)) continue;
@@ -182,13 +212,12 @@ public partial class PyTraceStateArtifactTests
         string[] want = control ? [] : scenario == "repeat"
             ? ["pkg:core", "pkg.core:left", "pkg.core:last", "pkg.core:left"]
             : ["pkg:core", "pkg.core:left", "pkg.core:last"];
-        string[] modules = control ? ["pkg"] : ["pkg", "pkg.core", "pkg.left", "pkg.last"];
-        Need(registered.Values.Select(v => v.Module).Order(StringComparer.Ordinal).SequenceEqual(modules),
-            "实例注册模块集合");
+        CheckRegistration(control, registry);
+        // 下面按真实 MethodDef 和 IL 顺序核对。绝不排序：left 必须先于 last。
         Need(observed.All(o => registered.ContainsKey(o.Owner)) && observed
             .Select(o => registered[o.Owner].Module + ":" + o.Member).SequenceEqual(want), "实际调用者、成员或次序");
         return observed.Select(o => new OrderedCall(o.Receiver, o.Operand, o.Method,
-            registered[o.Owner].Position, o.Literal, registered[o.Owner].Entry)).ToList();
+            registered[o.Owner].Position, o.Literal, registered[o.Owner].Parent, registered[o.Owner].Entry)).ToList();
     }
 
     [Fact]
@@ -215,6 +244,7 @@ public partial class PyTraceStateArtifactTests
             Reject(edges[0].Receiver, [0x14], "实参不是规范接收者或成员"); // ldnull 替换 ldarg.0
             Reject(edges[0].Operand, BitConverter.GetBytes(edges[1].Literal), "实际调用者、成员或次序");
             Reject(edges[1].Method - 1, [0x6f], "非直接真实调用"); // callvirt 不允许
+            Reject(edges[0].Parent, BitConverter.GetBytes(edges[1].Literal), "模块登记或包身份错误");
             Reject(edges[0].Delegate, image.AsSpan(edges[1].Delegate, 4).ToArray(), "注册方法复用");
             Reject(edges[0].Entry.ParameterKind, [0x11], "模块委托参数"); // 同名 TypeRef 的 valuetype
             Reject(edges[0].Entry.FrameworkToken, [0xb1], "框架身份"); // 同名错误公钥
