@@ -3,7 +3,7 @@
 - 日期：2026-11-16
 - 决策：[ADR-0208](adr/0208-cil-execution-libpython-kernel.md)，内核与胶水边界由 [ADR-0223](adr/0223-stock-libpython-bounded-glue.md) 修订
 - 状态：C0 完成；C1–C3 已有定向验证子合同，C1–C5 整阶段继续开发；stock 胶水路线已接受，产品清单与性能待验
-- 本次授权：在独立分支完整开发；Gemini 4 已停止使用，后续子代理改由 GPT-6.1 Sol 承担
+- 开发分支：`wip/real-project-aot-20261212`；完成门通过前不切换默认运行模式
 
 2026-11-16 用户接受少量必要 Python 胶水。主线改为原版 libpython 正常初始化、静态 shim
 与现有原生 finder/loader，保留必要上游 importlib/codec；自定义内核转为可选严格研究。
@@ -41,7 +41,7 @@ C shim 封装静态 C API、槽位和回调边界。
 
 ### 2026-12-13：先核对执行归属，再看项目整体收益
 
-`wip/real-project-aot-20261212`（文档核对点 `2042839e`）尚未达到“CPython 只提供内部接口”。
+`wip/real-project-aot-20261212` 尚未达到“CPython 只提供内部接口”。
 [默认自动环境](compatibility.md)编译本地应用，但随包 CPython 仍执行第三方包和标准库。
 **NativeAOT 是构建方式，OneFile 是分发方式，两者均不能证明包内业务已编译。**
 
@@ -51,13 +51,22 @@ C shim 封装静态 C API、槽位和回调边界。
 | --- | --- | --- | --- | --- |
 | [固定 20 项原生门](https://github.com/laull9/RyuPy/actions/runs/49073556185) | RyuPy | RyuPy | RyuPy 实现 | `f9271667`，CPython 3.12.13 对照 20/20；原生 JIT、搬迁后 `--native` OneFile 各 14/20 |
 | [Click 8.1.7](https://github.com/laull9/RyuPy/actions/runs/49076571674)、[NetworkX 3.3](https://github.com/laull9/RyuPy/actions/runs/49080700064)、[python-dateutil 2.9.0.post0](https://github.com/laull9/RyuPy/actions/runs/49082407802) 自动环境 | RyuPy 编译入口 | CP（含 dateutil 依赖的 six） | CP | 3.12.13，JIT、搬迁后 OneFile 与对照一致；仅计兼容 |
-| [FastAPI + Uvicorn TCP](https://github.com/laull9/RyuPy/actions/runs/49078145584) | CP（`--cpython-entry` 及本地模块委派） | CP | CP | 3.13.3，目录版与 OneFile 搬迁、TCP 与 SQLite；仅计兼容 |
+| [FastAPI + Uvicorn TCP](https://github.com/laull9/RyuPy/actions/runs/49089719442) | CP（`--cpython-entry` 及本地模块委派） | CP | CP | 3.13.3，目录版与 OneFile 搬迁、TCP 与 SQLite；仅计兼容 |
 
 第一行的归属只指通过的[固定入口](../tests/projects/manifest.tsv)，不代表全部 API 或 C4 闭包已验。
 在 `f9271667` 上，两种形态均有 six、pyparsing、attrs、NetworkX、python-dateutil 五项不支持，Click 运行失败；
-自动环境的三项不能加到 14 上。[后续 JIT](https://github.com/laull9/RyuPy/actions/runs/49077614053)
-仍为 14/20；[后续 OneFile](https://github.com/laull9/RyuPy/actions/runs/49082592025)
-截至 08:00 UTC 已跑完固定入口步骤，未取得 `native` 计数，不据步骤成功推算通过数。
+自动环境的三项不能加到 14 上。[后续固定矩阵复测](https://github.com/laull9/RyuPy/actions/runs/49086034420)
+仍为 14/20；对同一批已通过原入口，单文件总体耗时中位数是 CPython 的 1.46 倍，9 项慢、5 项快。
+这不是其他平台、未通过的 6 项、或复杂项目整体性能的结论。
+
+静态[导入门](https://github.com/laull9/RyuPy/actions/runs/49089719380)已在三种形态验证，
+能拒绝未编译业务依赖。运行期候选在实验开关下由编译器发出版本化的模块归属表，
+宿主在编译导入与受限 finder 上校验它。[正式 Linux CI](https://github.com/laull9/RyuPy/actions/runs/49091462732)
+验证 JIT、目录 NativeAOT 和 OneFile 搬迁均通过；删除业务依赖或内建接口授权时，
+JIT 与目录版均明确拒绝，不改由 CPython 执行。普通兼容模式不变。
+CPython 初始化，以及原生扩展直接调用 C API 命中已有缓存等路径仍不在完整覆盖范围；
+不能把未观测到的执行等同于没有执行。候选产物仍可包含已编译模块的源码副本；
+删除外部源码后的可搬迁性，不代表包内源码已经退出。
 
 **下一轮准入顺序（不是已实现能力）：**
 
