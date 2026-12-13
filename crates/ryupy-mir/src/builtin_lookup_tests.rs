@@ -245,3 +245,39 @@ fn closed_import_builtin_keeps_real_lookup_for_calls_aliases_and_suspension() {
     let suspended = compile("def f():\n    yield __import__((yield 'name'))\n", false);
     assert_eq!(lookups(&suspended), 1);
 }
+
+#[test]
+fn ordinary_exception_calls_bind_every_operand_and_keep_typed_targets() {
+    let mut program = compile(
+        "a = LookupError(print('first'), print('second'))\nb = ValueError(1,2,3,4)\nc = LookupError\n",
+        false,
+    );
+    for pass in 0..2 {
+        if pass > 0 {
+            passes::run_pipeline(&mut program, &passes::default_pipeline()).unwrap();
+        }
+        let dump = pretty::dump(&program);
+        assert_eq!(lookups(&program), 0);
+        assert!(!dump.contains("MakeException"));
+        let target = dump.find("TypeObject(const \"LookupError\"").unwrap();
+        let first = dump.find("const \"first\"").unwrap();
+        let second = dump.find("const \"second\"").unwrap();
+        assert!(target < first && first < second, "{dump}");
+        assert!(
+            program
+                .functions
+                .iter()
+                .any(|(_, f)| f.body.blocks.iter().any(|(_, b)| {
+                    b.stmts.iter().any(|stmt| {
+                        matches!(stmt, Statement::Assign {
+                    value: Rvalue::Call { callee: Callee::Runtime(RuntimeFn::CallValue), args }, ..
+                } if matches!(&args[1], Operand::Array(values) if values.len() == 4))
+                    })
+                }))
+        );
+        assert!(validate::validate(&program).is_ok());
+    }
+    let instance = compile("a = LookupError(1, 2)\nb = RuntimeError\n", true);
+    assert_eq!(lookups(&instance), 0);
+    assert!(pretty::dump(&instance).contains("InstanceLoadName"));
+}

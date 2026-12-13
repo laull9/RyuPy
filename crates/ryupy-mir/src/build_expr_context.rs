@@ -6,6 +6,9 @@ impl FunctionBuilder<'_> {
     pub(crate) fn expr_builder(&mut self) -> ExprBuilder<'_> {
         ExprBuilder {
             direct_globals_contracts: &mut self.direct_globals_contracts,
+            // 仅固定证明的生成器和 trace adapter 使用旧异常消息 ABI。
+            trace_exception_abi: self.trace_product
+                || (cfg!(feature = "trace-adapter-test") && self.trace_expressions.is_some()),
             trace_expressions: self.trace_expressions.as_mut(),
             module_state: self.module_state,
             hir: self.hir,

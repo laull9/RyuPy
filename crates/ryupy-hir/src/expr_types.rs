@@ -222,7 +222,7 @@ pub enum Builtin {
     Str,
     /// `type(x)`：返回类型对象（最小实现，只有 `__name__`）。
     Type,
-    /// Python 异常类（`ValueError` 等）。构造调用走运行时的 `PyOps.MakeException`。
+    /// Python 异常类（`ValueError` 等）。普通调用与保存的别名共享真实类型构造器。
     Exception(&'static str),
     /// 走运行时统一入口的内建函数（`len` / `sorted` / `list` …）。
     ///

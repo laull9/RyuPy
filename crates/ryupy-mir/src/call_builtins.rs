@@ -110,6 +110,17 @@ impl ExprBuilder<'_> {
                 let callable = self.default_builtin_value("StopAsyncIteration");
                 self.call_value(callable, args)
             }
+            // 与保存别名的既有类型对象走同一调用 ABI。先取得目标，再完整求值，
+            // 保留对象身份、空参数与显式 None 的区别；不能降成单个消息字符串。
+            Builtin::Exception(name) if !self.trace_exception_abi => {
+                let callable = self.runtime_call(
+                    RuntimeFn::TypeObject,
+                    vec![Operand::Const(Constant::Str(name.to_owned()))],
+                    MirType::Dynamic,
+                );
+                self.call_value(callable, args)
+            }
+            // 仅旧 trace 域使用经其专有 HIR 能力证明的消息 ABI。
             Builtin::Exception(name) => {
                 let mut args_ops = vec![Operand::Const(Constant::Str(name.to_owned()))];
                 if let Some(arg) = args.first() {

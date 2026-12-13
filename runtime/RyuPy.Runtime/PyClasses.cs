@@ -380,22 +380,8 @@ public sealed partial class PyClass
         if (HasDictLayout) return PyDictLayout.Construct(this, args, kwNames, kwValues);
         ConstructionSlots slots = GuardSpecialNew();
         if (HasEnumMetadata) return PyEnum.Construct(this, args, kwNames, kwValues);
-        if (ExceptionFactory is not null)
-        {
-            // 用户异常：CLR 工厂已经根据 args 构造了异常对象；如果用户写了 `__init__`
-            // 仍按 Python 规则调用（参数就是构造实参）。
-            object? created = ExceptionFactory(this, args);
-            if (created is PyBaseException exception)
-            {
-                exception.BindPythonClass(this);
-            }
-            if (TryLookup("__init__", out PyClass owner, out object? init))
-            {
-                PyObject.InvokeBound(init, owner, created, args, kwNames, kwValues);
-            }
-            return created;
-        }
-
+        if (ExceptionFactory is { } factory)
+            return PyExceptionConstructors.CreateUser(this, factory, args, kwNames, kwValues);
         if (TryConstructDataclass(args, kwNames, out PyInstance? fastInstance)) return fastInstance;
 
         try { return slots.Special ? ConstructLegacySpecial(slots, args, kwNames, kwValues)

@@ -30,7 +30,7 @@ fn snapshot_catch_restores_current_frame() {
     assert!(restore < pop && pop < enter);
     assert!(
         caught.find("RuntimeFn::HandlerLeave").unwrap()
-            < caught.find("MakeException(const \"RuntimeError\"").unwrap()
+            < caught.find("TypeObject(const \"RuntimeError\"").unwrap()
     );
     assert!(caught.contains("RuntimeFn::TracePopTo(_1)"));
 }
