@@ -411,6 +411,21 @@ fn build_with_resources_inner(
     sess.default_source_state.report_output = previous_report;
     sess.default_source_state.aot_request = false;
     let (linked, sources, resource_plan) = compiled?;
+    // 只有本次目录 JIT 的 apphost 会把已部署的 catalog 成员随程序集整体迁移。
+    #[cfg(target_os = "linux")]
+    let linked = {
+        let mut linked = linked;
+        if !opts.aot
+            && !sess.legacy_onefile_layout
+            && !sess.omit_compiled_sources
+            && !sess.fixed_binding_build
+            && sess.cpython_provider.is_none()
+            && sess.cpython_provider_state.plan.is_none()
+        {
+            sess.default_source_state.plan.bind_jit_catalog(&mut linked)?;
+        }
+        linked
+    };
     // 先用完整的原生路径解析与签发普通类；接口计划绝不参与源码归属或改成模块委派。
     #[cfg(feature = "native-text-abi")]
     let linked = if sess.experimental_native_text_abi {

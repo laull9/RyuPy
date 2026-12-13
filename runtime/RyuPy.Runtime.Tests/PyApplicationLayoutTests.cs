@@ -105,4 +105,41 @@ public sealed class PyApplicationLayoutTests : IDisposable
         Assert.Throws<PyRuntimeError>(() => PyApplicationLayout.ResolveForDirectory(root));
     }
 
+    [Fact]
+    public void JitCatalogRootNeverSearchesForAnotherInstallation()
+    {
+        string dependencies = WriteMarker("apphost");
+        Assert.Equal(dependencies, PyApplicationLayout.JitCatalogRoot(dependencies));
+        Assert.Throws<PyRuntimeError>(() => PyApplicationLayout.JitCatalogRoot(root));
+        WriteMarker("native_aot");
+        Assert.Throws<PyRuntimeError>(() => PyApplicationLayout.JitCatalogRoot(dependencies));
+        File.Delete(Path.Combine(dependencies, PyApplicationLayout.Marker));
+        Assert.Equal(dependencies, PyApplicationLayout.JitCatalogRoot(dependencies));
+        Assert.Throws<PyRuntimeError>(() => PyApplicationLayout.JitCatalogRoot("internal"));
+        WriteMarker("apphost");
+        WriteMarkerUnderChild(dependencies);
+        Assert.Throws<PyRuntimeError>(() => PyApplicationLayout.JitCatalogRoot(dependencies));
+
+        static void WriteMarkerUnderChild(string directory)
+        {
+            var nested = Directory.CreateDirectory(Path.Combine(directory, "internal"));
+            File.Copy(Path.Combine(directory, PyApplicationLayout.Marker), Path.Combine(nested.FullName, PyApplicationLayout.Marker));
+        }
+    }
+    [Fact]
+    public void CatalogRelativePathCannotReplaceTheRegisteredMember()
+    {
+        const string key = "compiler-sources/fixture-7/catalog/pkg/__init__.py";
+        string Resolve(string relative, string anchor)
+        {
+            using var document = JsonDocument.Parse(JsonSerializer.Serialize(relative));
+            return PyModules.JitCatalogMember(document.RootElement, "__init__.py", true, anchor);
+        }
+        Assert.Equal(key, Resolve(key, "/old/" + key));
+        // 只有 catalog 相对路径被替换；同文件名、同角色、合法目录也不行。
+        Assert.Throws<PyValueError>(() => Resolve(key.Replace("pkg", "other"), "/old/" + key));
+        foreach (string path in new[] { key.Replace("pkg", ".."), key.Replace("pkg", ""),
+            key.Replace("pkg", "alias\\x"), key.Replace("fixture-7", ".."), key.Replace("compiler-sources", "user") })
+            Assert.Throws<PyValueError>(() => Resolve(path, "/old/" + path));
+    }
 }

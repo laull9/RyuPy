@@ -11,7 +11,7 @@ namespace RyuPy.Runtime;
 public static partial class PyApplicationLayout
 {
     internal const string Marker = ".ryupy-layout.json";
-    internal sealed record Layout(string DependencyRoot, bool Canonical);
+    internal sealed record Layout(string DependencyRoot, bool Canonical, bool AppHost = false);
     private static readonly Lazy<Layout> Current = new(() => ResolveForDirectory(AppContext.BaseDirectory));
     /// <summary>有有效marker时返回同一应用的internal目录，否则返回原AppContext目录。</summary>
     public static string DependencyRoot => Current.Value.DependencyRoot;
@@ -25,6 +25,18 @@ public static partial class PyApplicationLayout
         if (relative == "_internal") return "";
         return relative.StartsWith("_internal/", StringComparison.Ordinal) ? relative[10..] : relative;
     }
+    // SDK apphost 的目标始终是 internal/入口.dll。既有 marker 缺失时也不另找部署根。
+    internal static string JitCatalogRoot(string directory)
+    {
+        var layout = ResolveForDirectory(directory);
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        if (Path.GetFileName(root) != "internal" || layout.DependencyRoot != root
+            || (layout.Canonical && !layout.AppHost)
+            || (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
+            throw new PyRuntimeError("catalog deployment requires the JIT application internal directory");
+        return root;
+    }
+
     internal static Layout ResolveForDirectory(string directory)
     {
         if (!Path.IsPathFullyQualified(directory)) throw new PyRuntimeError("application base directory is not absolute");
@@ -66,7 +78,7 @@ public static partial class PyApplicationLayout
             string executable = Path.Combine(application, entry);
             if (!File.Exists(executable) || (File.GetAttributes(executable) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
                 throw new PyRuntimeError("application layout entry is missing or is not a regular root file");
-            return new(dependency, true);
+            return new(dependency, true, value.GetProperty("entry_kind").GetString() == "apphost");
         }
         catch (JsonException error) { throw new PyRuntimeError("invalid application layout marker: " + error.Message); }
         catch (InvalidOperationException) { throw InvalidMarker(); }

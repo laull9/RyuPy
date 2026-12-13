@@ -222,3 +222,57 @@ fn catalog_only_does_not_scan_for_local_importlib_or_unrelated_distribution() {
         assert!(!linked.modules.iter().any(|(_, m)| m.name == "extra"));
     }
 }
+
+// 只证实普通 JIT 发射载荷；低层 compile 与落盘来源报告仍保留原始诊断来源。
+#[cfg(target_os = "linux")]
+#[test]
+fn catalog_jit_deployment_anchors_require_same_plan_and_issued_candidates() {
+    let tree = Tree::new();
+    tree.write("entry.py", "import html.parser\n");
+    let mut session = tree.session();
+    session.module_environment_policy = ModuleEnvironmentPolicy::CatalogOnly;
+    let mut linked = tree.compile(&mut session).unwrap();
+    let plan = &session.default_source_state.plan;
+    let original = linked.optional_sources.clone().unwrap();
+    let candidates = std::mem::take(&mut linked.candidate_modules);
+    assert!(plan.bind_jit_catalog(&mut linked).is_err());
+    linked.candidate_modules = candidates;
+    linked.optional_sources = Some("{}".into());
+    assert!(plan.bind_jit_catalog(&mut linked).is_err());
+    linked.optional_sources = Some(original.clone());
+    plan.bind_jit_catalog(&mut linked).unwrap();
+    let wire: serde_json::Value =
+        serde_json::from_str(linked.optional_sources.as_ref().unwrap()).unwrap();
+    assert_eq!(wire["schema_version"], 4);
+    let old: serde_json::Value = serde_json::from_str(&original).unwrap();
+    assert_eq!(wire["plan"], old);
+    assert_eq!(plan.runtime_payload().unwrap(), Some(original));
+    assert_eq!(wire["catalog"].as_object().unwrap().len(), 4);
+    for (name, file) in [
+        ("html", "html/__init__.py"),
+        ("html.entities", "html/entities.py"),
+        ("html.parser", "html/parser.py"),
+        ("_markupbase", "_markupbase.py"),
+    ] {
+        let path = format!("compiler-sources/{}/{file}", source_catalog::VERSION);
+        assert_eq!(wire["catalog"][name], path);
+        let local = tree.0.join("out").join(path);
+        assert_eq!(old["locations"][name]["path"], local.to_str().unwrap());
+        tree.write(file, &std::fs::read_to_string(local).unwrap());
+    }
+    // 同次 session、同名同字节，现在都是用户文件，不能重用上一次的签发结果。
+    let mut user = tree.compile(&mut session).unwrap();
+    let before = user.optional_sources.clone();
+    session
+        .default_source_state
+        .plan
+        .bind_jit_catalog(&mut user)
+        .unwrap();
+    assert_eq!(before, user.optional_sources);
+    assert!(
+        session
+            .module_environment_report
+            .iter()
+            .all(|r| !r.catalog_authenticated)
+    );
+}

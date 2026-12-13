@@ -53,8 +53,43 @@ pub(crate) struct Plan {
     pub outside: BTreeSet<String>,
     pub protected: Vec<String>,
     pub locations: BTreeMap<String, serde_json::Value>,
+    #[cfg(target_os = "linux")]
+    jit_catalog: BTreeMap<String, String>,
 }
 impl Plan {
+    /// 仅标准目录 JIT 的生成代码带部署锚；保留 v1/v2 的诊断绝对位置和权限边界。
+    #[cfg(target_os = "linux")]
+    pub(crate) fn bind_jit_catalog(&self, linked: &mut ryupy_mir::LinkedProgram) -> Result<()> {
+        if self.jit_catalog.is_empty() {
+            return Ok(());
+        }
+        let mut catalog = self.jit_catalog.clone();
+        catalog.retain(|name, _| !self.deferred.contains_key(name));
+        if catalog.is_empty() {
+            return Ok(());
+        }
+        let payload = linked
+            .optional_sources
+            .as_mut()
+            .context("JIT catalog 缺少候选计划")?;
+        ensure!(
+            self.runtime_payload()?.as_deref() == Some(payload.as_str())
+                && catalog
+                    .keys()
+                    .all(|name| linked.candidate_modules.contains(name)),
+            "JIT catalog 不属于本次候选图"
+        );
+        let plan: serde_json::Value = serde_json::from_str(payload)?;
+        ensure!(
+            matches!(plan["schema_version"].as_u64(), Some(1 | 2)),
+            "JIT catalog 需要普通候选计划"
+        );
+        *payload = serde_json::to_string(&serde_json::json!({
+            "schema_version": 4, "plan": plan, "catalog": catalog,
+        }))?;
+        Ok(())
+    }
+
     pub(crate) fn runtime_payload(&self) -> Result<Option<String>> {
         if let Some(payload) = &self.generated_payload {
             return Ok(Some(payload.clone()));
@@ -210,6 +245,11 @@ pub(crate) fn extend(
         bytes += raw.len();
         if let Some(token) = &catalog {
             ensure!(token.authenticates(&path, &raw), "catalog最终来源认证失败");
+            #[cfg(target_os = "linux")]
+            if !aot && !sess.fixed_binding_build {
+                let member = token.jit_member(&out, &name, kind)?;
+                plan.jit_catalog.insert(name.clone(), member);
+            }
         }
         let text = String::from_utf8(raw).context("候选源码不是UTF-8")?;
         let resolved = if path.is_absolute() {

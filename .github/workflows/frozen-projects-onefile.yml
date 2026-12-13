@@ -12,6 +12,7 @@ on:
     paths:
       - .github/workflows/frozen-projects-onefile.yml
       - runtime/RyuPy.Runtime/PyTee.cs
+      - runtime/RyuPy.Runtime/PyJitCatalog.cs
       - runtime/RyuPy.Runtime/PyItertools.cs
       - runtime/RyuPy.Runtime/PyCopy.cs
       - runtime/RyuPy.Runtime/PyListInsertIndex.cs

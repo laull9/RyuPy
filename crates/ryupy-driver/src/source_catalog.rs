@@ -71,6 +71,18 @@ pub(crate) struct Token {
     deployed: PathBuf,
 }
 impl Token {
+    // 调用者刚以同一个 token 核过实际字节；部署身份还须属于本次输出根和模块角色。
+    #[cfg(target_os = "linux")]
+    pub(crate) fn jit_member(&self, out: &Path, name: &str, kind: SourceKind) -> Result<String> {
+        let entry = &ENTRIES[self.index];
+        let member = format!("compiler-sources/{VERSION}/{}", entry.path);
+        anyhow::ensure!(
+            name == entry.name && kind == entry.kind && self.deployed == absolute(out)?.join(&member),
+            "JIT catalog 位置与本次部署身份不符"
+        );
+        Ok(member)
+    }
+
     pub(crate) fn authenticates(&self, path: &Path, bytes: &[u8]) -> bool {
         path == self.deployed && source(ENTRIES[self.index].name).ok().flatten() == Some(bytes)
     }

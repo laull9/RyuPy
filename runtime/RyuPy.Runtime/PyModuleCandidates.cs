@@ -56,6 +56,16 @@ public static partial class PyModules
             throw new PyValueError("missing optional source field");
         int version = schema.GetInt32();
         if (version == 3) { ConfigureDefaultSources(root, payload); return; }
+        JsonElement catalog = default;
+        if (version == 4)
+        {
+            RequireCandidateFields(root, "schema_version", "plan", "catalog");
+            catalog = root.GetProperty("catalog");
+            root = root.GetProperty("plan");
+            if (!root.TryGetProperty("schema_version", out var inner))
+                throw new PyValueError("missing JIT source plan");
+            version = inner.GetInt32(); // 只允许旧 JIT v1/v2，不可包装 v3 或递归。
+        }
         foreach (var code in CandidateCode.Values)
             if (code.ResourceLocation is not { Kind: 1 }) throw new PyValueError("old candidate plans require kind1");
         string[] closed = [];
@@ -92,6 +102,7 @@ public static partial class PyModules
             if (!CandidateCode.ContainsKey(name) && !errors.ContainsKey(name)) throw new PyValueError("source identity lacks code or failure");
         foreach (string name in CandidateCode.Keys)
             if (!locations.ContainsKey(name)) throw new PyValueError("candidate code lacks source identity");
+        if (catalog.ValueKind != JsonValueKind.Undefined) BindJitCatalog(catalog, locations, errors);
         foreach (var pair in dependencies) CandidateDependencies.Add(pair.Key, pair.Value);
         foreach (var pair in locations) CandidateLocations.Add(pair.Key, pair.Value);
         foreach (var pair in errors) CandidateErrors.Add(pair.Key, pair.Value);

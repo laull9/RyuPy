@@ -1,0 +1,76 @@
+# 实际默认产品验证；不包含坐标性能试验或单文件结果判定。
+name: Catalog default JIT regression
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/catalog-default-jit.yml
+      - crates/ryupy-driver/src/catalog_default_tests.rs
+      - runtime/RyuPy.Runtime/PyJitCatalog.cs
+permissions:
+  contents: read
+jobs:
+  default-catalog:
+    if: github.repository == 'laull9/RyuPy' && startsWith(github.event.head_commit.message, '[fix:catalog-jit] ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 42
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/catalog-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 原三路、双 CP 和真实产品搬迁
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD:tests/projects)" = 76e4cfe166173968b5b984af597725b7fe38376b
+          t="$RUNNER_TEMP"
+          mkdir "$t/origin-receipts"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$t/cp"
+          uv venv --managed-python --python 3.9.25 "$t/limit39"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          cargo build --locked -p ryupy-cli
+          echo '4f74a494f1619ee0610a9257664b012e1d1375a446ff957e80697b69a906fe18  tools/coordinate_preserve/catalog_origins.py' | sha256sum -c -
+          "$t/cp/bin/python" -IBS tools/coordinate_preserve/catalog_origins.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: catalog-product-${{ github.sha }}
+          path: ${{ runner.temp }}/origin-receipts/*.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: 正式源码检查与全量运行时、Rust 及差分回归
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          export PYTHON="$RUNNER_TEMP/cp/bin/python"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          test -x "$PYTHON"
+          make check
