@@ -103,6 +103,9 @@ public static partial class PyObject
             "__cause__" => (object?)exception.Cause ?? PyNone.Instance,
             "__context__" => (object?)exception.Context ?? PyNone.Instance,
             "__class__" => (object?)exception.PythonClass ?? PyType.Get(exception.PyTypeName),
+#if RYUPY_NATIVE_CODEC_FILE
+            _ when exception is PyCodecFile.BadInput or PyCodecFile.BadOutput => PyCodecFile.Field(exception, name),
+#endif
             _ when exception is PySyntaxError syntax => syntax.Field(name),
             _ when exception is PyGetoptError getopt => getopt.Field(name),
             _ when exception is PyOptParseError error => error.Field(name),

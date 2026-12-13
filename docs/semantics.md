@@ -1051,6 +1051,16 @@ math显式适配域/溢出/NaN和数值协议，宿主libm有限结果按容差�
 JSON保留大整数/插入顺序/hook，dump按块读取当前write，编码失败保留已写前缀；
 源码码点错误位置与真实ValueError子类分开于宿主UTF16位置。自定义cls/真值flag与bytes surrogatepass
 仍有明确拒绝及独立pending；深度256与默认4300位十进制转换是公开容量边界。
+仅以 MSBuild 显式设置 RyuPyNativeCodecFile=true 的独立 Runtime 实验增加原生 codecs.open；
+默认仍只有 BOM 常量，未开启 Rust 发布或任意 Python、环境变量运行期切换。不同于 CP，
+未知编码和所有未认证参数先拒绝，不能先创建或截断目标。仅支持原生标准绑定下的精确字符串
+文件名，r/rb/w/wb、默认缓冲、显式 UTF-8/utf8/utf_8/u8（大小写不敏感）和 strict，写另支持
+xmlcharrefreplace；保留 CR/LF。read() 沿用底层一次读取全部剩余内容的内存限制，显式正 size 上限 1 MiB，
+按码点返回，可多次请求同样的字节上限，跨调用保留未完成序列与多余字符。编码失败前不
+提交该项，底层 I/O 失败不提供回滚。stream 是可直接 seek 的原二进制流，不重置解码余量；
+关闭后 __enter__ 仍返回包装器。拒绝模块动态覆盖和非标准绑定，未实现原生模块 __dict__。
+包装器 seek、迭代、混合模式、注册表、读写器反射及通用
+操作系统错误文字不在合同内；不代表完整 codecs 或标准输出流支持。
 re只接收经过Python子集解析的模式，Unicode分类固定3.12.13/Unicode15，不采用.NET默认分类/组编号。
 模块和普通 Pattern 的文本匹配、查找、拆分及替换允许以原生 str 子类作 subject。
 按真实布局读载体，不调用用户 __str__；Match.string（包括替换回调）保留原对象，命中组、

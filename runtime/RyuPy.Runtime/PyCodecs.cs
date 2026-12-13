@@ -9,7 +9,14 @@ namespace RyuPy.Runtime;
 public static class PyCodecs
 {
     /// <summary>模块注册冷路创建常量；端序与 sys.byteorder 使用同一个运行时事实。</summary>
-    public static Dictionary<string, object?> CreateAttributes() => CreateAttributes(BitConverter.IsLittleEndian);
+    public static Dictionary<string, object?> CreateAttributes()
+    {
+        var result = CreateAttributes(BitConverter.IsLittleEndian);
+#if RYUPY_NATIVE_CODEC_FILE
+        result["open"] = PyCodecFile.Open(result);
+#endif
+        return result;
+    }
 
     /// <summary>纯端序工厂，供两种架构分支验收；参数不会成为 Python 模块属性。</summary>
     /// <param name="littleEndian">目标运行机器是否为小端序。</param>

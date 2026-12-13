@@ -1,6 +1,7 @@
 """Serial native sys limit; unchanged Markdown diagnostics are not project scores."""
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -23,18 +24,57 @@ def checked(args, **kwargs):
     return p.stdout
 
 
-def build(root, source, entry):
+def verify_payload(root, catalog):
+    files = {}
+    for path in sorted(root.rglob("*")):
+        assert not path.is_symlink(), path
+        if not path.is_file():
+            continue
+        name = path.name.lower()
+        if path.suffix.lower() in (".py", ".pyc", ".pyo") or name.startswith(
+                ("libpython", "libryupy_cpython")) or name in (
+                "ryupy-cpython.json", "cpython-provider.json", "ryupy.cpython.dll"):
+            key = path.relative_to(root).as_posix()
+            files[key] = path.read_bytes()
+            role = "source" if path.suffix == ".py" else "unexpected-provider-or-bytecode"
+            print("payload", role, key, sha(files[key]), flush=True)
+    if not files:
+        return
+    assert catalog and all(key.endswith(".py") for key in files), sorted(files)
+    # These are compiler inputs deployed with the product, not a provider or proof of execution.
+    directory = Path("crates/ryupy-driver/catalog")
+    manifest = (directory / "facts-v2.json").read_bytes()
+    prefix = "internal/compiler-sources/" + json.loads(manifest)["catalog_version"] + "/"
+    with tarfile.open(directory / "cpython-sources.tar") as tar:
+        assert (root / prefix / "manifest.json").read_bytes() == manifest
+        for local, member in (("legacy-manifest.json", "manifest.json"), ("LICENSE.txt", "LICENSE.txt")):
+            assert (root / prefix / local).read_bytes() == tar.extractfile(member).read()
+        sources = {prefix + m.name: tar.extractfile(m).read() for m in tar
+                   if m.isfile() and m.name.endswith(".py")}
+    report = (root / "internal/module-environment.json").read_bytes()
+    print("compiler decisions", sha(report), "catalog", sha(manifest), flush=True)
+    rows = json.loads(report)["modules"]
+    for key, data in files.items():
+        assert key in sources and data == sources[key], key
+        module = key.removeprefix(prefix).removesuffix(".py").removesuffix("/__init__").replace("/", ".")
+        row, = [r for r in rows if r["module"] == module]
+        print("catalog", key, module, row["execution"], "candidate", row["candidate"],
+              "compiled", row["compiled"], "authenticated", row["catalog_authenticated"], flush=True)
+        assert row["catalog_authenticated"] is True, key
+
+
+def build(root, source, entry, *, catalog=False):
     out = root / "product"
     out.mkdir()
-    sp.run([CLI, "--native", "build", entry, "-I", source, "-o", out],
+    diagnostics = ["--diagnostic-stages"] if catalog else []
+    sp.run([CLI, "--native", "build", entry, "-I", source, "-o", out, *diagnostics],
            cwd=root, env=ENV, check=True, timeout=120)
     moved = root / ("移动 " + entry.stem)
     out.rename(moved)
-    assert not any(p.suffix in (".py", ".pyc") or p.name.startswith("libpython") or
-                   p.name in ("cpython-provider.json", "RyuPy.CPython.dll") for p in moved.rglob("*"))
     print(entry.stem, "entry", sha(entry.read_bytes()),
           "PE", sha((moved / "internal" / (entry.stem + ".dll")).read_bytes()),
           "runtime", sha((moved / "internal/RyuPy.Runtime.dll").read_bytes()), flush=True)
+    verify_payload(moved, catalog)
     shutil.rmtree(source)
     return moved / entry.stem
 
@@ -86,7 +126,7 @@ def markdown(root):
                         input=data, cwd=root) for cp in CP]
         assert a and a == b, name
         refs[name] = a
-    exe = build(root, source, entry)
+    exe = build(root, source, entry, catalog=True)
     unknown = []
     for name, data in docs.items():
         p = sp.run([exe, *flags], env=CHILD, input=data, cwd=root, capture_output=True, timeout=40)

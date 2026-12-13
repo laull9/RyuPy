@@ -60,6 +60,11 @@ on:
       - runtime/RyuPy.Runtime.Tests/PyRegexTextSubjectTests.cs
       - crates/ryupy-driver/tests/str_subclass.rs
       - tests/fixtures/str_subclass/regex_subject.py
+      - runtime/RyuPy.Runtime/PyCodecFile.cs
+      - runtime/RyuPy.Runtime/PyCodecs.cs
+      - runtime/RyuPy.Runtime.Tests/PyCodecFileTests.cs
+      - tests/fixtures/codecs_bom/utf8_file.py
+      - tests/validation/native_codec_file/**
 permissions:
   contents: read
 
@@ -350,3 +355,8 @@ jobs:
           export PYTHON="$RUNNER_TEMP/cp/bin/python"
           dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyTracebackDepthTests|FullyQualifiedName~PySystemTests|FullyQualifiedName~PyFunctionOriginTests|FullyQualifiedName~PyNativeTracebackTests|FullyQualifiedName~PyCompiledStartupAbiTests'
           "$PYTHON" -IBS tests/validation/recursion_limit/gate.py target/debug/ryupy "$RUNNER_TEMP/limit39/bin/python"
+      - name: 显式 UTF-8 文件编解码与原版 Markdown 文件输出
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/cp/bin/python" -BS tests/validation/native_codec_file/probe.py
