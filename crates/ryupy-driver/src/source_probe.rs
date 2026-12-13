@@ -69,24 +69,20 @@ pub(crate) fn analyze(
             && detected_user.is_none()
             && name.contains('.')
             && crate::modules::resolve_in(roots, top).is_some();
-        let delegated_entry = name == "__main__"
-            && sess
-                .cpython_provider_state
-                .plan
-                .as_ref()
-                .is_some_and(|plan| plan.delegation.entry_script.is_some());
+        let plan = sess.cpython_provider_state.plan.as_ref();
+        let delegated_entry =
+            name == "__main__" && plan.is_some_and(|plan| plan.delegation.entry_script.is_some());
         let cpython = delegated_entry || crate::cpython_provider::selected(sess, &name);
         let mut record = if cpython {
+            // 解释执行版本取自本次冻结计划，与内嵌源码 catalog 的版本无关。
+            let plan = plan.context("CPython 已选但缺少冻结计划")?;
             let reason = if delegated_entry {
                 "explicit_cpython_entry"
             } else {
-                sess.cpython_provider_state
-                    .plan
-                    .as_ref()
-                    .map(|plan| crate::cpython_inventory::reason(plan, &name))
-                    .unwrap_or("explicit_dependency_family")
+                crate::cpython_inventory::reason(plan, &name)
             };
-            json!({"provider": "cpython", "status": "provider_selected", "version": "3.12.13", "reason": reason, "dependencies": [], "dependency_coverage": "完整基础发行及显式包载荷"})
+            json!({"provider": "cpython", "status": "provider_selected", "version": plan.version.to_string(),
+                "reason": reason, "dependencies": [], "dependency_coverage": "完整基础发行及显式包载荷"})
         } else if let Some(source) = loaded.get(name.as_str()) {
             let catalog = source.catalog.is_some();
             json!({

@@ -78,6 +78,31 @@ fn cpython_dependency_family_bypasses_rust_parse_and_preserves_compiled_entry() 
     crate::modules::load_build_graph(&mut sess, &root.0.join("entry.py"), &[], false).unwrap();
     assert!(sess.diagnostics.has_errors());
 }
+
+#[test]
+fn source_probe_cpython_version_uses_frozen_plan_only() {
+    let root = root();
+    let entry = root.0.join("entry.py");
+    std::fs::write(&entry, "import dependency\n").unwrap();
+    let mut sess = session(&root.0);
+    let (modules, _) = crate::modules::load_build_graph(&mut sess, &entry, &[], false).unwrap();
+    let roots = [root.0.clone()];
+    for version in ["3.12.13", "3.13.3"] {
+        let plan = sess.cpython_provider_state.plan.as_mut().unwrap();
+        plan.version = version::PythonVersion::parse(version).unwrap();
+        let report = crate::source_probe::analyze(&sess, &modules, &roots).unwrap();
+        let rows = &report["modules"];
+        assert_eq!(rows["dependency"]["provider"], "cpython");
+        assert_eq!(rows["dependency"]["version"], version);
+        assert_eq!(rows["__main__"]["provider"], "user_source");
+        assert!(rows["__main__"]["version"].is_null());
+    }
+    let report = crate::source_probe::analyze(&Session::default(), &modules, &roots).unwrap();
+    let row = &report["modules"]["dependency"];
+    assert_eq!(row["status"], "dependency_missing");
+    assert!(row["version"].is_null());
+}
+
 #[test]
 fn provider_paths_reject_escape_absolute_and_ambiguous_components() {
     for path in [
