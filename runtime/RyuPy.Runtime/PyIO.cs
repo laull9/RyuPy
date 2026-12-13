@@ -151,6 +151,7 @@ public static class PyIO
     public static PyBaseException FileSystemError(Exception error) => error switch
     {
         PyBaseException python => python,
+        PyTextFileWriter.EncodingFailure failure => failure.Map(),
         EncoderFallbackException => new PyUnicodeEncodeError("encoding failed in strict mode"),
         DecoderFallbackException => new PyUnicodeDecodeError("decoding failed in strict mode"),
         FileNotFoundException or DirectoryNotFoundException => new PyFileNotFoundError(error.Message),

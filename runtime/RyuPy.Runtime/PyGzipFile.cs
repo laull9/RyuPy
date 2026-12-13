@@ -148,13 +148,8 @@ internal sealed class PyGzipFile : PyIOStream
     {
         if (codec is null) { byte[] bytes = PyCompression.Bytes(value); stream.Write(bytes); position += bytes.Length; return bytes.Length; }
         string text = PyIO.Text(value);
-        string translated = newline switch
-        {
-            null => text.Replace("\n", Environment.NewLine),
-            "\r" or "\r\n" => text.Replace("\n", newline),
-            _ => text,
-        };
-        stream.Write(codec.GetBytes(translated)); long count = PyText.Length(text); position += count; return count;
+        stream.Write(PyTextFileWriter.Encode(text, newline, codec, out long count));
+        position += count; return count;
     }
     /// <inheritdoc/>
     protected override long SeekCore(long offset, long whence) => throw new PyUnsupportedOperation("gzip seek is not supported");

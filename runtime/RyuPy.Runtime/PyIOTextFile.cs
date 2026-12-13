@@ -92,17 +92,11 @@ public sealed class PyIOTextFile : PyIOStream
     protected override long WriteCore(object? value)
     {
         string text = PyIO.Text(value);
-        string translated = _newline switch
-        {
-            null => text.Replace("\n", Environment.NewLine),
-            "\r" or "\r\n" => text.Replace("\n", _newline),
-            _ => text,
-        };
-        byte[] bytes = _codec.GetBytes(translated);
+        byte[] bytes = PyTextFileWriter.Encode(text, _newline, _codec, out long count);
         if (_append) _stream.Seek(0, SeekOrigin.End);
         _stream.Write(bytes);
         if (_lineBuffering && (text.Contains('\n') || text.Contains('\r'))) _stream.Flush();
-        return PyText.Length(text);
+        return count;
     }
     /// <inheritdoc/>
     protected override long SeekCore(long offset, long whence)

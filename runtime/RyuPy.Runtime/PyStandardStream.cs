@@ -55,39 +55,9 @@ public sealed class PyStandardStream : PyNativeObject, IPyIterator
         }
         CheckOpen();
         if (_writer is null) throw new PyUnsupportedOperation("not writable");
-        long count = StrictLength(item!, text);
+        long count = PyTextFileWriter.StrictLength(item!, text);
         Write(text);
         return count;
-    }
-
-    // 在换行转换或交给宿主之前检查整个写入项，避免替换、半写和相邻独立代理项合并。
-    private static long StrictLength(object item, string text)
-    {
-        int offset = text.AsSpan().IndexOfAnyInRange((char)0xd800, (char)0xdfff);
-        if (offset < 0) return text.Length;
-        int count = offset;
-        for (; offset < text.Length; count++)
-        {
-            int width = PyText.CodePointWidth(text, offset);
-            if (width == 1 && char.IsSurrogate(text[offset]))
-            {
-                int end = offset + 1;
-                while (end < text.Length && char.IsSurrogate(text[end]) && PyText.CodePointWidth(text, end) == 1)
-                    end++;
-                throw new InvalidText(item, count, count + (end - offset), text[offset]);
-            }
-            offset += width;
-        }
-        return count;
-    }
-
-    private sealed class InvalidText(object item, int start, int end, char invalid)
-        : PyUnicodeEncodeError("UnicodeEncodeError", "",
-            ["utf-8", item, (long)start, (long)end, "surrogates not allowed"])
-    {
-        public override string PyMessage => end == start + 1
-            ? FormattableString.Invariant($"'utf-8' codec can't encode character '\\u{(int)invalid:x4}' in position {start}: surrogates not allowed")
-            : FormattableString.Invariant($"'utf-8' codec can't encode characters in position {start}-{end - 1}: surrogates not allowed");
     }
 
     private PyFunction BindWriter(string name)
