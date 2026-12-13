@@ -1,0 +1,97 @@
+// 只测原始请求窗口与完整 __main__ 帧的托管分配，不在探针上推断时间。
+#if !BATCH_BODY_DIAG || !EXPERIMENTAL_TEXT_COORDINATES
+#error private staged build only
+#endif
+using System;
+using System.IO;
+using System.Text.Json;
+
+namespace RyuPy.Runtime;
+
+internal static class Allocation
+{
+    private static readonly bool Root = Environment.GetEnvironmentVariable("RYUPY_SITE_SCOPE") == "main";
+    private static readonly string? Target = Root ? Environment.GetEnvironmentVariable("RYUPY_SITE_TRACE")
+        : Environment.GetEnvironmentVariable("RYUPY_BATCH_OPS") == "0" &&
+          Environment.GetEnvironmentVariable("RYUPY_BATCH_TRACE") is string trace ? trace + ".alloc" : null;
+    private static readonly int Thread = Environment.CurrentManagedThreadId;
+    private struct Row { internal long ProcessBytes, ThreadBytes, Text, Ends; }
+    private static readonly Row[] Rows = new Row[73];
+    private static int count;
+    private static bool active, invalid;
+
+    static Allocation()
+    {
+        if (Target is not null) AppDomain.CurrentDomain.ProcessExit += (_, _) => Dump();
+    }
+
+    internal static void Push(int depth, object? origin)
+    {
+        if (!Root || Target is null || depth != 1) return;
+        if (origin is not ModuleExecutionSource { Source.InitialName: "__main__" }) invalid = true;
+        Start(0);
+    }
+    internal static void Pop(int kept)
+    {
+        if (Root && kept == 0) End(0);
+    }
+
+    internal static void Start(int ordinal)
+    {
+        if (Target is null) return;
+        if (ordinal != count || count >= Rows.Length || active || Environment.CurrentManagedThreadId != Thread)
+        { invalid = true; return; }
+        active = true;
+        Rows[count].ProcessBytes = GC.GetTotalAllocatedBytes(precise: true);
+        Rows[count].ThreadBytes = GC.GetAllocatedBytesForCurrentThread();
+    }
+
+    internal static void Hit(PyNativeObject owner)
+    {
+        if (!active) return;
+        if (Thread != Environment.CurrentManagedThreadId) invalid = true;
+        else if (owner is PyRegexPattern) Rows[count].Text++;
+        else if (owner is PyDeque) Rows[count].Ends++;
+        else invalid = true;
+    }
+
+    internal static void End(int ordinal)
+    {
+        if (Target is null) return;
+        if (ordinal != count || count >= Rows.Length || !active || Thread != Environment.CurrentManagedThreadId)
+        { invalid = true; return; }
+        Rows[count].ThreadBytes = GC.GetAllocatedBytesForCurrentThread() - Rows[count].ThreadBytes;
+        Rows[count].ProcessBytes = GC.GetTotalAllocatedBytes(precise: true) - Rows[count].ProcessBytes;
+        active = false;
+        count++;
+    }
+
+    private static void Dump()
+    {
+        using var file = new FileStream(Target!, FileMode.CreateNew);
+        using var writer = new Utf8JsonWriter(file);
+        writer.WriteStartObject();
+        writer.WriteBoolean("invalid", invalid || active || count != (Root ? 1 : 73));
+        writer.WriteString("nonce", Environment.GetEnvironmentVariable("RYUPY_BATCH_NONCE"));
+        writer.WriteNumber("pid", Environment.ProcessId);
+        writer.WriteNumber("thread", Thread);
+#if RYUPY_EXPERIMENTAL_SEALED_RECIPES
+        writer.WriteString("arm", "B");
+#else
+        writer.WriteString("arm", "A");
+#endif
+        writer.WriteStartArray("process_thread_pattern_deque");
+        for (int i = 0; i < count; i++)
+        {
+            ref var r = ref Rows[i];
+            writer.WriteStartArray();
+            writer.WriteNumberValue(r.ProcessBytes);
+            writer.WriteNumberValue(r.ThreadBytes);
+            writer.WriteNumberValue(r.Text);
+            writer.WriteNumberValue(r.Ends);
+            writer.WriteEndArray();
+        }
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+    }
+}

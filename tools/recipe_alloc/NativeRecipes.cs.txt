@@ -1,0 +1,78 @@
+#if RYUPY_EXPERIMENTAL_SEALED_RECIPES
+using System;
+using System.Collections.Generic;
+
+namespace RyuPy.Runtime;
+
+// 实验只用于已求值、未捕获、固定位置参数的调用。公开 GetAttr 的函数、默认值、
+// 签名和闭包仍逐次独立构造。禁止把此私有声明发给 Python、桥或通用回调。
+internal static class NativeRecipes
+{
+    internal static bool TryCall(object? receiver, string name, object?[] args, out object? result)
+    {
+        result = null;
+        if (name is null) return false;
+        return receiver switch
+        {
+            PyRegexPattern { BytePattern: null, ScannerPlan: null } pattern =>
+                Pattern.Text.Call(pattern, name, args, out result),
+            PyDeque deque => PyDeque.Ends.Insertion.Call(deque, name, args, out result),
+            _ => false
+        };
+    }
+
+    private static class Pattern
+    {
+        // 超出已有 Number 的无异常值域也留在原通用路径。
+        private static bool Position(object? value) => value is long n && n >= int.MinValue && n <= int.MaxValue;
+
+        // PyRegexPattern.GetAttr 的同一文本臂；主体仍走 Subject、Number 和 Apply。
+        internal static readonly Family<PyRegexPattern> Text = new(
+            ["match", "search", "fullmatch", "findall", "finditer"],
+            ["string", "pos", "endpos"], ["pos", "pos", "pos"], [null, 0L, (long)int.MaxValue], 1,
+            static a => a[0] is string && (a.Length < 2 || Position(a[1])) && (a.Length < 3 || Position(a[2])),
+            static (p, op, b) => p.Apply(op, PyRegex.Subject(b[0]), PyRegex.Number(b[1]), PyRegex.Number(b[2])),
+            prepareBindingError: true);
+    }
+
+    // 声明限经过审计的 sealed 载体。仅同步消费位置值；不得保留参数数组、重入读取
+    // scratch 或暴露共享的缺省对象。绑定后无重试，不能重复执行用户可见副作用。
+    internal sealed class Family<T> where T : PyNativeObject
+    {
+        private readonly Dictionary<string, PySignature> _methods = new(StringComparer.Ordinal);
+        private readonly object?[] _defaults;
+        private readonly Func<object?[], bool> _plain;
+        private readonly Func<T, string, object?[], object?> _invoke;
+        private readonly bool _prepareBindingError;
+
+        internal Family(string[] operations, string[] parameters, string[] kinds,
+            object?[] defaults, int required, Func<object?[], bool> plain,
+            Func<T, string, object?[], object?> invoke, bool prepareBindingError)
+        {
+            _defaults = (object?[])defaults.Clone();
+            _plain = plain;
+            _invoke = invoke;
+            _prepareBindingError = prepareBindingError;
+            string[] flags = new string[parameters.Length];
+            for (int i = 0; i < flags.Length; i++) flags[i] = i < required ? "0" : "1";
+            foreach (var op in operations)
+                _methods.Add(op, PySignature.Create(op, (string[])parameters.Clone(), kinds, flags));
+        }
+
+        internal bool Call(T owner, string name, object?[] args, out object? result)
+        {
+            result = null;
+            if (!_methods.TryGetValue(name, out var signature) ||
+                args.Length < signature.RequiredCount || args.Length > signature.Names.Length ||
+                !_plain(args)) return false;
+            foreach (var arg in args)
+                if (PyOps.IsStarredArgument(arg)) return false;
+            object?[] bound;
+            try { bound = PyBinder.Bind(signature, args, [], [], _defaults); }
+            catch (PyTypeError error) when (_prepareBindingError) { PyErrors.PrepareRaise(error); throw; }
+            result = _invoke(owner, signature.Name, bound) ?? PyNone.Instance;
+            return true;
+        }
+    }
+}
+#endif
