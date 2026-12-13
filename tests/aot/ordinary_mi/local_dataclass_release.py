@@ -48,7 +48,7 @@ def check(cli, work, case, lines):
     assert cp.returncode == 0 and not cp.stderr and len(cp.stdout.splitlines()) == lines, cp
     if case == "io_text_identity":
         assert not any(cp_cwd.iterdir())
-    if case == "m3_6_explicit_raise_order":
+    if case in ("m3_6_explicit_raise_order", "m3_6_condition_lines"):
         # 强制原生 JIT；不让中间产物进入后续 OneFile 的源码目录。
         with tempfile.TemporaryDirectory(dir=work) as location:
             script = Path(location) / entry.name
@@ -82,6 +82,7 @@ if __name__ == "__main__":
                             ("operator_attrgetter", 31),
                             ("types_traceback_type", 17),
                             ("m3_6_explicit_raise_order", 6),
+                            ("m3_6_condition_lines", 39),
                             ("m3_7_stat", 105),
                             ("functools_cached_property", 18),
                             ("m3_11_class_doc_copy", 7),

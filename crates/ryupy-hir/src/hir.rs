@@ -225,6 +225,8 @@ pub enum TypeRef {
 
 #[derive(Debug, Default)]
 pub struct Body {
+    /// 仅真实 if/elif 中跨到其他行的单行叶：求值行与成功后恢复的语句行。
+    pub condition_lines: rustc_hash::FxHashMap<ExprId, (u32, u32)>,
     /// 仅本函数实际拥有、由推导写入的局部槽；只对急切读取恢复本地未绑定语义。
     pub eager_named_cells: Vec<LocalId>,
     /// AST零参直接Name globals调用的源码事实；MIR仍须独立能力/context。

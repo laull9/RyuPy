@@ -21,12 +21,14 @@ impl StmtLowerCtx<'_> {
         let cond = self
             .package_key_guard(&if_stmt.test)
             .unwrap_or_else(|| self.lower_expr(&if_stmt.test));
+        let line = self.line_of(if_stmt.range.start().to_usize());
+        self.record_condition_lines(cond, line);
         let then_ = self.lower_suite(&if_stmt.body);
         let else_ = self.lower_elif_else(&if_stmt.elif_else_clauses);
         self.body.stmts.alloc(Stmt {
             kind: StmtKind::If { cond, then_, else_ },
             range: if_stmt.range,
-            line: self.line_of(if_stmt.range.start().to_usize()),
+            line,
         })
     }
 
@@ -40,12 +42,14 @@ impl StmtLowerCtx<'_> {
         match &first.test {
             Some(test_expr) => {
                 let cond = self.lower_expr(test_expr);
+                let line = self.line_of(first.range.start().to_usize());
+                self.record_condition_lines(cond, line);
                 let then_ = self.lower_suite(&first.body);
                 let else_ = self.lower_elif_else(rest);
                 let nested_if = self.body.stmts.alloc(Stmt {
                     kind: StmtKind::If { cond, then_, else_ },
                     range: first.range,
-                    line: self.line_of(first.range.start().to_usize()),
+                    line,
                 });
                 vec![nested_if]
             }

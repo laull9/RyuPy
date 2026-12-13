@@ -112,6 +112,16 @@ impl<'a> ExprBuilder<'a> {
     }
 
     pub fn build_expr(&mut self, expr_id: ExprId) -> Operand {
+        // 标记随当前叶进入实际执行的块，绝不在分支前预写未求值的右侧位置。
+        let function = &self.hir.functions[self.current_hir_fn];
+        let position = if function.is_generator || function.is_comprehension {
+            None
+        } else {
+            function.body.condition_lines.get(&expr_id).copied()
+        };
+        if let Some((line, _)) = position {
+            self.push_stmt(Statement::Line(line));
+        }
         let result = self.build_expr_inner(expr_id);
         if let Some(origins) = self.trace_expressions.as_deref_mut() {
             origins.push(crate::trace_lowering::ExpressionOrigin {
@@ -120,6 +130,10 @@ impl<'a> ExprBuilder<'a> {
                 source_statement_cursor: self.blocks[*self.current_bb].stmts.len(),
                 result: result.clone(),
             });
+        }
+        // 求值失败不会执行恢复；成功则在真值转换之前回到原语句，不污染后续传播。
+        if let Some((_, header)) = position {
+            self.push_stmt(Statement::Line(header));
         }
         result
     }
