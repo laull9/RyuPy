@@ -348,17 +348,13 @@ public static partial class PyOps
     {
         RejectUnknownKeywords(name, names);
         bool wantAny = name == "any";
-        foreach (object? item in ToSequence(Single(name, args)))
+        // all/any 与 for 一样逐项消费。不提前耗尽、关闭借来的迭代器，也不读取长度提示。
+        // 真值判断必须发生在下一次 MoveNext 之前，用户异常和容器改动均可见。
+        object? source = Single(name, args);
+        var iterator = PyIter.Create(source is object?[] buffer ? new PyTuple(buffer) : source);
+        while (iterator.MoveNext())
         {
-            bool truthy = Truthy(item);
-            if (wantAny && truthy)
-            {
-                return true;
-            }
-            if (!wantAny && !truthy)
-            {
-                return false;
-            }
+            if (Truthy(iterator.Current()) == wantAny) return wantAny;
         }
         return !wantAny;
     }
