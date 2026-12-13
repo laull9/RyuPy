@@ -1,0 +1,230 @@
+diff --git a/runtime/RyuPy.Runtime.Tests/PyTextStreamAncestorsTests.cs b/runtime/RyuPy.Runtime.Tests/PyTextStreamAncestorsTests.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e2804c67646ed10b12f4738446d58e59e8ff69e5
+--- /dev/null
++++ b/runtime/RyuPy.Runtime.Tests/PyTextStreamAncestorsTests.cs
+@@ -0,0 +1,74 @@
++using RyuPy.Runtime;
++
++namespace RyuPy.Runtime.Tests;
++
++[Collection("生成器帧栈")]
++public class PyTextStreamAncestorsTests
++{
++    private static object[] Roots()
++    {
++        PyNativeModules.Register();
++        object Io(string key) => PyModules.ImportAttr("io", key)!;
++        object Base(object item) => PyObject.GetAttr(item, "__base__")!;
++        var text = Io("TextIOWrapper");
++        return [text, Io("StringIO"), Io("BytesIO"), Base(text), Base(Io("BytesIO")), Base(Base(text)),
++                Io("TextIOBase"), Io("BufferedIOBase"), Io("IOBase"), PyType.Get("object")];
++    }
++
++    private static string Bits(string name, object? item, object[] bases) =>
++        string.Concat(bases.Select(cls => (bool)PyOps.CallBuiltin(name, [item, cls], [], [])! ? "1" : "0"));
++
++    [Fact]
++    public void PhysicalAndVirtualBasesAreDistinctAndStable()
++    {
++        object[] roots = Roots();
++        string[] expected = ["1001011011", "0101011011", "0010110111", "0001010001", "0000110001",
++                             "0000010001", "0001011011", "0000110111", "0000010011", "0000000001"];
++        string[] order = ["0359", "1359", "2459", "359", "459", "59", "63859", "74859", "859"];
++        for (int i=0; i<roots.Length; i++)
++        {
++            object cls = roots[i];
++            Assert.Equal(expected[i], Bits("issubclass", cls, roots));
++            if (i == 9) continue;
++            var mro = Assert.IsType<PyTuple>(PyObject.GetAttr(cls, "__mro__"));
++            Assert.Same(mro, PyObject.GetAttr(cls, "__mro__"));
++            Assert.Equal(order[i].Length, mro.Length);
++            for (int j=0; j<mro.Length; j++) Assert.Same(roots[order[i][j]-'0'], mro.Items[j]);
++            var bases = Assert.IsType<PyTuple>(PyObject.GetAttr(cls, "__bases__"));
++            Assert.Same(bases, PyObject.GetAttr(cls, "__bases__"));
++            Assert.Same(bases.Items[0], mro.Items[1]);
++            Assert.Equal(i is 6 or 7 ? 2 : 1, bases.Length);
++            if (bases.Length == 2) Assert.Same(roots[8], bases.Items[1]);
++            var fresh = PyOps.CallMethod(cls, "mro", [], [], []);
++            Assert.IsType<PyList>(fresh);
++            Assert.NotSame(fresh, PyOps.CallMethod(cls, "mro", [], [], []));
++            Assert.Throws<PyNotImplementedError>(() => PyRuntimeBases.Validate(cls));
++        }
++        object[] values = [new PyStandardStream("x", null, TextWriter.Null),
++            PyIO.CreateStringIO([], [], []), PyIO.CreateBytesIO([], [], []), PyNone.Instance];
++        for (int i=0; i<values.Length; i++)
++        {
++            Assert.Equal(expected[i == 3 ? 9 : i], Bits("isinstance", values[i], roots));
++            if (i < 3) Assert.Same(roots[i], PyObject.TypeOf(values[i]));
++        }
++    }
++
++    [Fact]
++    public void ClassNameAndRebindingCannotAuthorizeAnAncestor()
++    {
++        object[] classes = Roots();
++        var stream = Assert.IsType<PyNativeType>(classes[0]);
++        var io = PyModules.Import("io");
++        var copy = new PyNativeType("TextIOBase", "io", static _ => true);
++        try
++        {
++            io.SetAttr("TextIOBase", copy);
++            Assert.False(stream.IsSubclassOf(copy));
++            Assert.True(stream.IsSubclassOf((PyNativeType)classes[6]));
++            Assert.False(stream.Accepts(new PyInstance(new PyClass("TextIOWrapper"))));
++            Assert.Throws<PyNotImplementedError>(() => PyRuntimeBases.Validate(stream));
++            Assert.Throws<PyNotImplementedError>(() => stream.Invoke([], [], []));
++        }
++        finally { io.SetAttr("TextIOBase", classes[6]); }
++    }
++}
+diff --git a/runtime/RyuPy.Runtime/PyBuiltinTypes.cs b/runtime/RyuPy.Runtime/PyBuiltinTypes.cs
+index 1308bac1658140584d71031fa991af939f025b45..4ced5242fb2b1d294681642626eb37e5963c2ba4 100644
+--- a/runtime/RyuPy.Runtime/PyBuiltinTypes.cs
++++ b/runtime/RyuPy.Runtime/PyBuiltinTypes.cs
+@@ -183,0 +184 @@ public static partial class PyOps
++        (PyType, PyNativeType { HasNativeAncestors: true }) => false,
+diff --git a/runtime/RyuPy.Runtime/PyNativeModules.cs b/runtime/RyuPy.Runtime/PyNativeModules.cs
+index 41977f3af3baa886003fded167cc6a66ed523206..7734e0ff024287d745169930c7124c903e90c218 100644
+--- a/runtime/RyuPy.Runtime/PyNativeModules.cs
++++ b/runtime/RyuPy.Runtime/PyNativeModules.cs
+@@ -50,9 +50,5 @@ public static class PyNativeModules
+-            ["StringIO"] = new PyNativeType("StringIO", "_io", PyIO.CreateStringIO,
+-                value => value is PyIOTextMemory, "TextIOBase", "IOBase"),
+-            ["BytesIO"] = new PyNativeType("BytesIO", "_io", PyIO.CreateBytesIO,
+-                value => value is PyIOBinary binary && binary.TypeName == "BytesIO", "BufferedIOBase", "IOBase"),
+-            ["IOBase"] = new PyNativeType("IOBase", "io", null, value => value is PyIOStream or PyStandardStream),
+-            ["TextIOBase"] = new PyNativeType("TextIOBase", "io", null,
+-                value => value is PyIOTextMemory || PyTextStreamIdentity.Accepts(value), "IOBase"),
+-            ["BufferedIOBase"] = new PyNativeType("BufferedIOBase", "io", null,
+-                value => value is PyIOBinary binary && binary.TypeName != "FileIO", "IOBase"),
++            ["StringIO"] = PyTextStreamIdentity.Strings,
++            ["BytesIO"] = PyTextStreamIdentity.Bytes,
++            ["IOBase"] = PyTextStreamIdentity.Io,
++            ["TextIOBase"] = PyTextStreamIdentity.Text,
++            ["BufferedIOBase"] = PyTextStreamIdentity.Buffered,
+diff --git a/runtime/RyuPy.Runtime/PyNativeType.cs b/runtime/RyuPy.Runtime/PyNativeType.cs
+index 49aa94ecc87f35b2486b034b6837196de5603a6e..c392d9b9ea6f066ff5581696d9cf174c745f6cb1 100644
+--- a/runtime/RyuPy.Runtime/PyNativeType.cs
++++ b/runtime/RyuPy.Runtime/PyNativeType.cs
+@@ -28,0 +29,15 @@ public sealed class PyNativeType
++    // 实现基类不登记短名；已登记的原生家族可选择只按祖先对象身份判断。
++    internal PyNativeType(string name, string module, Func<object?, bool> accepts)
++    {
++        Name = name; Module = module; _accepts = accepts; _bases = new(StringComparer.Ordinal);
++    }
++
++    private PyNativeType[]? nativeAncestors;
++    internal bool HasNativeAncestors => nativeAncestors is not null;
++    internal void ConfigureNativeAncestors(PyNativeType[] ancestors)
++    {
++        if (nativeAncestors != null || _bases.Count != 0)
++            throw new System.InvalidOperationException("native ancestors already configured");
++        nativeAncestors = ancestors;
++    }
++
+@@ -46 +61,8 @@ public sealed class PyNativeType
+-    public bool IsSubclassOf(PyNativeType other) => ReferenceEquals(this, other) || _bases.Contains(other.Name);
++    public bool IsSubclassOf(PyNativeType other)
++    {
++        if (ReferenceEquals(this, other)) return true;
++        if (nativeAncestors is null) return _bases.Contains(other.Name);
++        foreach (var ancestor in nativeAncestors)
++            if (ReferenceEquals(ancestor, other)) return true;
++        return false;
++    }
+@@ -52,0 +75,10 @@ public sealed class PyNativeType
++    internal PyTypeError ImmutableIo(string name) =>
++        new($"cannot set '{name}' attribute of immutable type '{Module}.{Name}'");
++    private static object NativeMro(object self, string name, object?[] args, string[] names, object?[] values)
++    {
++        var type = (PyNativeType)self;
++        if (names.Length != 0) throw new PyTypeError($"{type.Name}.mro() takes no keyword arguments");
++        if (args.Length != 0) throw new PyTypeError($"{type.Name}.mro() takes no arguments ({args.Length} given)");
++        var tuple = (PyTuple)type._attributes["__mro__"]!;
++        return new PyList([.. tuple.Items]);
++    }
+@@ -55,0 +88 @@ public sealed class PyNativeType
++        "mro" when HasNativeAncestors => new PyBuiltinMethod(this, "mro", NativeMro),
+diff --git a/runtime/RyuPy.Runtime/PyObject.cs b/runtime/RyuPy.Runtime/PyObject.cs
+index 88f2f9e56a8e0d5d3772cc6c2f52ec2bc0564006..0710b3fab01028244ab6e12701d769fe6f7e5984 100644
+--- a/runtime/RyuPy.Runtime/PyObject.cs
++++ b/runtime/RyuPy.Runtime/PyObject.cs
+@@ -90,0 +91,4 @@ public static partial class PyObject
++        if (name == "StringIO")
++            return native is PyIOTextMemory ? PyTextStreamIdentity.Strings : PyType.Get(name);
++        if (name == "BytesIO")
++            return native is PyIOBinary ? PyTextStreamIdentity.Bytes : PyType.Get(name);
+@@ -153,0 +158,2 @@ public static partial class PyObject
++            case PyNativeType { HasNativeAncestors: true, Module: "_io" } nativeIo:
++                throw nativeIo.ImmutableIo(name);
+diff --git a/runtime/RyuPy.Runtime/PyObjectAttributeDeletion.cs b/runtime/RyuPy.Runtime/PyObjectAttributeDeletion.cs
+index 8ee86cb64729ca8886c838b5556e071a0a844af0..5ed676fb5b31834953a6f7f1428c34bdc8ad76b1 100644
+--- a/runtime/RyuPy.Runtime/PyObjectAttributeDeletion.cs
++++ b/runtime/RyuPy.Runtime/PyObjectAttributeDeletion.cs
+@@ -29,0 +30,2 @@ public static partial class PyObject
++            case PyNativeType { HasNativeAncestors: true, Module: "_io" } nativeIo:
++                throw nativeIo.ImmutableIo(name);
+diff --git a/runtime/RyuPy.Runtime/PyPreparedMethods.cs b/runtime/RyuPy.Runtime/PyPreparedMethods.cs
+index 607fd8d39d75c4a35e0eabcc687b78df41cdda24..0c9d770838047687d7d0414333d8f424dd2279ad 100644
+--- a/runtime/RyuPy.Runtime/PyPreparedMethods.cs
++++ b/runtime/RyuPy.Runtime/PyPreparedMethods.cs
+@@ -28,0 +29,2 @@ public sealed class PyBuiltinMethod
++        "__qualname__" when _receiver is PyNativeType { HasNativeAncestors: true } n && _name == "mro" => n.Name + ".mro",
++        "__class__" when _receiver is PyNativeType { HasNativeAncestors: true } && _name == "mro" => PyType.Get("builtin_function_or_method"),
+@@ -83,0 +86 @@ public sealed class PyBuiltinMethod
++        if (_receiver is PyNativeType { HasNativeAncestors: true } && _name == "mro") return _call(_receiver, _name, args, names, values);
+diff --git a/runtime/RyuPy.Runtime/PyTextStreamIdentity.cs b/runtime/RyuPy.Runtime/PyTextStreamIdentity.cs
+index 4be6b4cfe150b539dafee32bf5deb8e9dad97c51..b86cc3e25300df5074d47b75b330238c5384d37a 100644
+--- a/runtime/RyuPy.Runtime/PyTextStreamIdentity.cs
++++ b/runtime/RyuPy.Runtime/PyTextStreamIdentity.cs
+@@ -1,2 +1,4 @@
+-// 仅归一既有文本流；不按后缀、可写模块属性或第三方自报的类型名授权。
+-// 不新增 Python 构造器、继承或析构协议。关闭不改变对象身份。
++// _io 的实现祖先与 io 的公开 ABC 不同；虚拟归属不写入物理 MRO。
++// 这里只描述已有原生布局，不开放分配、析构或跨执行域继承。
++using System;
++
+@@ -10,2 +12,40 @@ internal static class PyTextStreamIdentity
+-    internal static readonly PyNativeType Type =
+-        new("TextIOWrapper", "_io", null, Accepts, "TextIOBase", "IOBase");
++    private static bool IsStream(object? value) => value is PyIOStream or PyStandardStream;
++    private static bool IsText(object? value) => value is PyIOTextMemory || Accepts(value);
++    private static bool IsBuffered(object? value) => value is PyIOBinary binary && binary.TypeName != "FileIO";
++
++    // 不把实现细节加入按短名查找的宿主注册表。
++    private static readonly PyNativeType Root = new("_IOBase", "_io", IsStream);
++    private static readonly PyNativeType TextRoot = new("_TextIOBase", "_io", IsText);
++    private static readonly PyNativeType BufferRoot = new("_BufferedIOBase", "_io", IsBuffered);
++    internal static readonly PyNativeType Io = new("IOBase", "io", null, IsStream);
++    internal static readonly PyNativeType Text = new("TextIOBase", "io", null, IsText);
++    internal static readonly PyNativeType Buffered = new("BufferedIOBase", "io", null, IsBuffered);
++    internal static readonly PyNativeType Type = new("TextIOWrapper", "_io", null, Accepts);
++    internal static readonly PyNativeType Strings =
++        new("StringIO", "_io", PyIO.CreateStringIO, static value => value is PyIOTextMemory);
++    internal static readonly PyNativeType Bytes =
++        new("BytesIO", "_io", PyIO.CreateBytesIO, static value => value is PyIOBinary { TypeName: "BytesIO" });
++
++    static PyTextStreamIdentity()
++    {
++        var obj = PyBaseObject.Type;
++        Define(Root, [obj], [], []);
++        Define(TextRoot, [Root], [Root], []);
++        Define(BufferRoot, [Root], [Root], []);
++        Define(Io, [Root], [Root], []);
++        Define(Text, [TextRoot, Io], [TextRoot, Io, Root], []);
++        Define(Buffered, [BufferRoot, Io], [BufferRoot, Io, Root], []);
++        Define(Type, [TextRoot], [TextRoot, Root], [Text, Io]);
++        Define(Strings, [TextRoot], [TextRoot, Root], [Text, Io]);
++        Define(Bytes, [BufferRoot], [BufferRoot, Root], [Buffered, Io]);
++    }
++
++    private static void Define(PyNativeType cls, object[] bases, PyNativeType[] physical, PyNativeType[] registered)
++    {
++        cls.ConfigureNativeAncestors([.. physical, .. registered]);
++        cls.SetAttr("__base__", bases[0]);
++        cls.SetAttr("__bases__", new PyTuple(bases));
++        var mro = new PyTuple([cls, .. physical, PyBaseObject.Type]);
++        cls.SetAttr("__mro__", mro);
++        if (cls.Module == "_io") cls.SetAttr("__class__", PyType.Get("type"));
++    }

@@ -1,0 +1,5 @@
+__base__ AttributeError
+__bases__ AttributeError
+__mro__ AttributeError
+mro AttributeError
+__class__ AttributeError
