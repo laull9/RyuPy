@@ -271,3 +271,239 @@ fn reject_linked_cross_module_resume_swap() {
     }
     source_provenance::require_linked(&p).expect_err("foreign resume survived link");
 }
+
+// Use production delayed splitting, not only the separate trace_lowering audit route.
+fn delayed(source: &str) -> (Program, FnId, FnId) {
+    let mut db = ryupy_base::SourceDb::default();
+    let file = db.add("pair.py", source);
+    let (parsed, errors) = ryupy_syntax::parse(file, source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (hir, errors) = ryupy_hir::lower_module(&parsed, &module_info(), source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (types, errors) = ryupy_ty::check_module(&hir);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (mut p, _, errors) = build_program(&hir, &types);
+    assert!(errors.is_empty(), "{errors:?}");
+    source_provenance::require_program(&p).unwrap();
+    passes::run_pipeline(&mut p, &passes::default_pipeline()).unwrap();
+    source_provenance::require_program(&p).unwrap();
+    let mut edges = vec![];
+    for (id, f) in p.functions.iter() {
+        for (_, block) in f.body.blocks.iter() {
+            for s in &block.stmts {
+                if let Statement::Assign { value: Rvalue::MakeGenerator { resume, .. }, .. } = s {
+                    assert!(matches!(p.functions[*resume].core, FunctionCore::InstanceResume(_)));
+                    edges.push((id, *resume));
+                }
+            }
+        }
+    }
+    let [(factory, resume)] = edges[..] else { panic!("unexpected edges: {edges:?}") };
+    (p, factory, resume)
+}
+
+const PLAIN: &str = "def g(x):\n    yield x\n";
+const METHOD: &str = "class C:\n    async def f(receiver, other):\n        await other\n        receiver = other\n        return super()\n";
+
+#[test]
+fn delayed_generator_and_class_cell_control() {
+    for (source, wrapped) in [(PLAIN, false), (METHOD, true)] {
+        let (p, factory, _) = delayed(source);
+        let f = &p.functions[factory];
+        let found = f.body.blocks[f.body.entry].stmts.iter().any(|s| matches!(s,
+            Statement::Assign { value: Rvalue::Call { callee: Callee::Runtime(RuntimeFn::CoroutineCreate), .. }, .. }));
+        assert_eq!(found, wrapped);
+        assert_eq!(pretty::dump(&p).contains("instance.zero_call"), wrapped);
+    }
+}
+
+fn rejected_role(errors: Result<(), Vec<String>>) {
+    let errors = errors.expect_err("forged role or publication was accepted");
+    assert!(errors.iter().any(|e| e.contains("实例恢复") || e.contains("实例工厂")), "{errors:?}");
+}
+
+#[test]
+fn reject_lost_stolen_and_swapped_roles() {
+    for mode in ["erase", "copy", "concerted"] {
+        let (mut p, _, [(a, ra), (b, rb)]) = pair("pair");
+        let first = p.functions[ra].core;
+        let second = p.functions[rb].core;
+        assert_ne!(first, second);
+        p.functions[ra].core = if mode == "erase" { FunctionCore::Ordinary } else { second };
+        if mode == "concerted" {
+            p.functions[rb].core = first;
+            for (factory, target) in [(a, rb), (b, ra)] {
+                let Rvalue::MakeGenerator { resume, .. } = creation(&mut p, factory)
+                else { unreachable!() };
+                *resume = target;
+            }
+        }
+        rejected_role(source_provenance::require_program(&p));
+    }
+    let (mut linked, [(a, _), (b, _)]) = remap();
+    let sa = linked.functions[a].signature_global;
+    let sb = linked.functions[b].signature_global;
+    assert_ne!(sa, sb);
+    linked.functions[a].signature_global = sb;
+    linked.functions[b].signature_global = sa;
+    rejected_role(source_provenance::require_linked(&linked));
+}
+
+#[test]
+fn reject_wrong_or_unused_wrapper_and_generator_upgrade() {
+    for mode in ["wrong", "decoy", "upgrade"] {
+        let (mut p, factory, _) = delayed(if mode == "upgrade" { PLAIN } else { METHOD });
+        let body = &mut p.functions[factory].body;
+        let block = &mut body.blocks[body.entry];
+        if mode == "upgrade" {
+            let Terminator::Return(Some(raw)) = &block.terminator else { unreachable!() };
+            let dest = body.locals.alloc(LocalDecl { ty: MirType::Dynamic, name: None, is_cell: false });
+            block.stmts.push(Statement::Assign {
+                dest,
+                value: Rvalue::Call {
+                    callee: Callee::Runtime(RuntimeFn::CoroutineCreate),
+                    args: vec![raw.clone()],
+                },
+            });
+            block.terminator = Terminator::Return(Some(Operand::Local(dest)));
+        } else {
+            let Some(Statement::Assign {
+                value: Rvalue::Call { callee: Callee::Runtime(op), args }, ..
+            }) = block.stmts.last_mut() else { unreachable!() };
+            assert_eq!(*op, RuntimeFn::CoroutineCreate);
+            if mode == "wrong" {
+                *op = RuntimeFn::AsyncGeneratorCreate;
+            } else {
+                block.terminator = Terminator::Return(Some(args[0].clone()));
+            }
+        }
+        rejected_role(source_provenance::require_program(&p));
+    }
+}
+
+#[test]
+fn instance_async_generators_remain_rejected() {
+    let source = "class C:\n    async def stream(self):\n        yield self\n";
+    let mut db = ryupy_base::SourceDb::default();
+    let file = db.add("pair.py", source);
+    let (parsed, errors) = ryupy_syntax::parse(file, source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (_, errors) = ryupy_hir::lower_module(&parsed, &module_info(), source);
+    assert!(errors.iter().any(|e| e.code == Some("E0100")
+        && e.message == "异步生成器尚未接入原生协程候选"), "{errors:?}");
+}
+
+#[test]
+fn reject_linked_alternate_callers_and_double_erasure() {
+    for mode in ["erase-both", "erase-all", "ordinary-call", "make-function"] {
+        let (mut p, [(factory, resume), _]) = remap();
+        if mode.starts_with("erase") {
+            let f = &mut p.functions[resume];
+            f.core = FunctionCore::Ordinary;
+            f.module_state_source = None;
+            f.module_state = None;
+            if mode == "erase-all" {
+                p.functions[factory].module_state = None;
+                p.functions[factory].module_state_source = None;
+            }
+        } else {
+            let init = p.modules[p.entry].init;
+            let body = &mut p.functions[init].body;
+            let dest = body.locals.alloc(LocalDecl { name: None, ty: MirType::Dynamic, is_cell: false });
+            let value = if mode == "ordinary-call" {
+                Rvalue::Call {
+                    callee: Callee::Fn(resume),
+                    args: vec![Operand::Const(Constant::None)],
+                }
+            } else {
+                Rvalue::MakeFunction {
+                    func: resume,
+                    env: vec![],
+                    instance_context: None,
+                    defaults: vec![],
+                }
+            };
+            body.blocks[body.entry].stmts.push(Statement::Assign { dest, value });
+        }
+        assert_ne!(factory, resume);
+        rejected_role(source_provenance::require_linked(&p));
+    }
+}
+
+#[test]
+fn reject_linked_slot_rewrites_and_header_drift() {
+    for mode in ["position", "joint", "owner-type", "state-type", "slot", "restore", "pc", "pc-type", "input", "throws", "pending"] {
+        let (mut p, [(id, resume), _]) = remap();
+        let f = &mut p.functions[id];
+        let owner = f.dynamic_origin.unwrap().owner;
+        let state = f.module_state.unwrap();
+        match mode {
+            "position" => f.params.swap(0, 1),
+            "joint" => {
+                let n = f.params.len();
+                f.params.swap(n - 2, n - 1);
+                f.module_state = Some(owner);
+                f.dynamic_origin.as_mut().unwrap().owner = state;
+                let Rvalue::MakeGenerator { origin, .. } = creation_in(f) else { unreachable!() };
+                *origin = Some(Operand::Local(state));
+                let r = &mut p.functions[resume];
+                r.module_state = Some(owner);
+                let Some(InstanceStateSource::GeneratorFrame { slot, .. }) = &mut r.module_state_source
+                else { unreachable!() };
+                *slot = owner.into_raw().into_u32() as usize + 4;
+            }
+            "owner-type" => f.body.locals[owner].ty = MirType::I64,
+            "state-type" => p.functions[resume].body.locals[state].ty = MirType::I64,
+            "slot" => {
+                let Some(InstanceStateSource::GeneratorFrame { slot, .. }) =
+                    &mut p.functions[resume].module_state_source else { unreachable!() };
+                *slot += 1;
+            }
+            "restore" => {
+                let body = &mut p.functions[resume].body;
+                let mut changed = 0;
+                for s in &mut body.blocks[body.entry].stmts {
+                    if let Statement::Assign {
+                        dest, value: Rvalue::Call { callee: Callee::Runtime(RuntimeFn::ArrayGet), args }
+                    } = s && *dest == owner {
+                        args[1] = Operand::Const(Constant::I64(0));
+                        changed += 1;
+                    }
+                }
+                assert_eq!(changed, 1);
+            }
+            "pc" | "pc-type" => {
+                let Rvalue::MakeGenerator { frame, .. } = creation_in(f) else { unreachable!() };
+                let Operand::Local(pc) = frame[0].clone() else { unreachable!() };
+                if mode == "pc-type" {
+                    f.body.locals[pc].ty = MirType::I64;
+                    rejected_role(source_provenance::require_linked(&p));
+                    continue;
+                }
+                let mut changed = 0;
+                for s in &mut f.body.blocks[f.body.entry].stmts {
+                    if let Statement::Assign { dest, value: Rvalue::Box { value, .. } } = s
+                        && *dest == pc
+                    {
+                        *value = Operand::Const(Constant::I64(-1));
+                        changed += 1;
+                    }
+                }
+                assert_eq!(changed, 1);
+            }
+            _ => {
+                let Rvalue::MakeGenerator { frame, .. } = creation_in(f) else { unreachable!() };
+                let slot = match mode { "input" => 1, "throws" => 2, "pending" => 3, _ => unreachable!() };
+                frame[slot] = Operand::Local(owner);
+            }
+        }
+        rejected_role(source_provenance::require_linked(&p));
+    }
+    let (mut p, id, _) = delayed(METHOD);
+    let f = &mut p.functions[id];
+    assert!(f.env.is_some());
+    let arg = f.params[0];
+    f.env = Some(arg);
+    f.params[f.param_meta.len()] = arg;
+    rejected_role(source_provenance::require_program(&p));
+}
