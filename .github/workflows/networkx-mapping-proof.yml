@@ -1,0 +1,145 @@
+name: Frozen NetworkX Mapping layout evidence
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/networkx-mapping-proof.yml
+      - tests/projects/probes/nx_mapping/**
+
+permissions:
+  contents: read
+
+jobs:
+  mapping-evidence:
+    if: github.ref == 'refs/heads/wip/real-project-aot-20261212' && github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      BASE: 18290fd7d30780aa84a8c2e8e5dde16bcee63767
+      TREE: 8c0cf371d1d78a5b5f0124dfe231499d4e73df80
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      UseSharedCompilation: 'false'
+      NO_COLOR: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: submitted
+      - name: Set evidence directory
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/evidence"
+          {
+            echo "E=$RUNNER_TEMP/evidence"
+            echo "CP=$RUNNER_TEMP/cp/bin/python"
+            echo "LAB=$GITHUB_WORKSPACE/submitted/tests/projects/probes/nx_mapping"
+            echo "SDIST=$RUNNER_TEMP/networkx-3.3.tar.gz"
+            echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk"
+          } >> "$GITHUB_ENV"
+          git -C submitted rev-parse HEAD > "$RUNNER_TEMP/evidence/submitted.txt"
+          test "$(git -C submitted rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/checkout@v4
+        with:
+          ref: 18290fd7d30780aa84a8c2e8e5dde16bcee63767
+          persist-credentials: false
+          path: frozen
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Verify frozen Git tree, toolchain and both source locks
+        id: inputs
+        working-directory: frozen
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD 'HEAD^{tree}' | tee "$E/git.txt"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test -z "$(git status --porcelain)"
+          test "$(uname -m)" = x86_64
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          for place in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
+            dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$place"
+          done
+          test "$(dotnet --version)" = 10.0.404
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
+          { rustc -Vv; dotnet --version; "$CP" -V; sha256sum Cargo.lock tests/fetch_projects.py tests/projects/lock.tsv tests/aot/wcwidth_ci/project-source-recovery.json "$LAB"/*; } > "$E/input.txt"
+          "$CP" -IBS - <<'PY' 2>&1 | tee "$E/sdist.log"
+          import hashlib, json, os, sys, tarfile
+          from pathlib import Path
+          assert sys.version_info[:3] == (3,12,13)
+          sys.path.insert(0, str(Path("tests").resolve()))
+          import fetch_projects as f
+          [r] = [x for x in json.loads(Path("tests/aot/wcwidth_ci/project-source-recovery.json").read_text())["packages"] if x["package"]=="networkx"]
+          [locked] = [s.split("\t") for s in f.LOCK.read_text().splitlines() if s.startswith("networkx\t")]
+          sha = "0c127d8b2f4865f59ae9cb8aafcd60b5c70f3241ebd66f7defad7c4ab90126c9"
+          assert locked == [r[k] for k in ("package","version","filename","sha256","url")]
+          assert locked[:4] == ["networkx","3.3","networkx-3.3.tar.gz",sha]
+          assert r["url"].startswith("https://files.pythonhosted.org/packages/")
+          sd = Path(os.environ["SDIST"])
+          assert f.download(r["url"], sd) == sha
+          with tarfile.open(sd, "r:gz") as ar:
+              m = ar.getmember("networkx-3.3/networkx/classes/coreviews.py")
+              assert m.isfile() and m.size == 12414
+              content = ar.extractfile(m).read()
+          digest = hashlib.sha256(content).hexdigest()
+          assert digest == "42eea4ba93955415ca3941419173a1fb861012e3cbe9de953f22446990b96de1"
+          folder = sd.parent/"original"
+          folder.mkdir()
+          (folder/"coreviews.py").write_bytes(content)
+          (folder/"main.py").write_text("import coreviews\nprint(coreviews.AtlasView)\n")
+          print(sha, digest, len(content.splitlines()))
+          PY
+      - name: Untouched product CLI must reject both native layouts at the real C3 guard
+        working-directory: frozen
+        run: |
+          set -euo pipefail
+          cargo build --locked -p ryupy-cli 2>&1 | tee "$E/build.log"
+          cli="$PWD/target/debug/ryupy"
+          sha256sum "$cli" > "$E/cli.sha256"
+          git diff --exit-code
+          cd "$RUNNER_TEMP/original"
+          for mode in aot onefile; do
+            status=0
+            timeout 180 "$cli" --native build main.py "--$mode" -o "$mode" >"$E/$mode.stdout" 2>"$E/$mode.stderr" || status=$?
+            echo "$status" > "$E/$mode.exit"
+          done
+          for mode in aot onefile; do
+            test "$(cat "$E/$mode.exit")" = 1
+            grep -F '[E0100] Error: 普通多继承C3当前仅支持Legacy JIT；NativeAOT尚未验证' "$E/$mode.stderr"
+            grep -F 'coreviews.py:1:1' "$E/$mode.stderr"
+            test ! -e "$mode/main.dist/main"
+            test ! -e "$mode/main.onefile/main"
+          done
+          sha256sum -c "$E/cli.sha256"
+      - name: CPython A/B, test-only CLR layout and real optimized compiler witness
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+        working-directory: frozen
+        run: |
+          set -euo pipefail
+          export TMPDIR="$RUNNER_TEMP"
+          "$CP" -IBS -u "$LAB/run.py" "$PWD" "$SDIST" --rust 2>&1 | tee "$E/comparison.log"
+          grep -F 'Audited files: 878' "$E/comparison.log"
+          grep -F 'rejected controls: 24' "$E/comparison.log"
+          grep -F 'Passed: 5' "$E/comparison.log"
+          grep -Fx 'test mapping_layout_probe::frozen_mapping_shape_product_mir ... ok' "$E/comparison.log"
+          grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$E/comparison.log"
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: networkx-layout-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: error
+          retention-days: 14
