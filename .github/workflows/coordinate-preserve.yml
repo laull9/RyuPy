@@ -7,6 +7,7 @@ on:
       - .github/workflows/coordinate-preserve.yml
       - tools/coordinate_preserve/linux.py
       - tools/coordinate_preserve/jit_paths.py
+      - tools/coordinate_preserve/catalog_origins.py
 permissions:
   contents: read
 jobs:
@@ -160,5 +161,65 @@ jobs:
         with:
           name: coordinate-paths-${{ github.sha }}
           path: ${{ runner.temp }}/path-receipts/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # 默认 JIT 公开路径；独立于保留门和 PE 分类，不改变任何源代码策略。
+  catalog-origins:
+    if: github.repository == 'laull9/RyuPy' && github.run_attempt == '1' && startsWith(github.event.head_commit.message, '[diagnose:catalog-origins] ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/check-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 原 Markdown 与同 catalog 独立观察入口；双 CP 校验字段关系
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code HEAD^ HEAD -- . ':(exclude)tools/coordinate_preserve/catalog_origins.py' ':(exclude).github/workflows/coordinate-preserve.yml'
+          test "$(git rev-parse HEAD:runtime)" = a0dad09dd5dbeb09e39f9f644c3a9b7fb9da2bd9
+          test "$(git rev-parse HEAD:crates)" = 7cd2d39c66887ee35cc727351f325d213a459ed7
+          test "$(git rev-parse HEAD:tools/batch_sites)" = 27c7521047ce10e4b620bbced686a63559e73b01
+          test "$(git rev-parse HEAD:tools/batch_body)" = c59baa63cc96beed8c63565e86bf97621c72eeb6
+          t="$RUNNER_TEMP"; e="$t/origin-receipts"
+          mkdir "$e"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          uv venv --managed-python --python "$(cat tests/pinned-python.txt)" "$t/cp"
+          p="$t/cp/bin/python"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          uv venv --managed-python --python 3.9.25 "$t/limit39"
+          cargo build --locked -p ryupy-cli
+          test -z "$(git status --porcelain)"
+          "$p" -IBS tools/coordinate_preserve/catalog_origins.py
+          test -z "$(git status --porcelain)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalog-origins-${{ github.sha }}
+          path: ${{ runner.temp }}/origin-receipts/*.json
           if-no-files-found: error
           retention-days: 7
