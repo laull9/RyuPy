@@ -49,7 +49,7 @@ public sealed class PyBuiltinMethod
         if (_receiver is string titleText && _name == "title") return PyTextProviderMethods.Title(titleText, args, names, values);
         if (_receiver is string && _name == "translate") return PyTextTranslate.Invoke(_receiver, args, names);
         if (_receiver is string splitText && _name == "split") return PyTextSplit.Invoke(splitText, args, names, values);
-        if (_receiver is string spaceText && _name is "isspace" or "isalnum") return PyUnicodeWhitespace.Invoke(spaceText, args, names, _name);
+        if (_receiver is string predicateText && PyTextPredicates.Has(_name)) return PyTextPredicates.Invoke(predicateText, args, names, _name);
         if (_receiver is string searchText && PyTextSearch.Has(_name))
             return PyTextSearch.Invoke(searchText, _name, args, names);
         // expandtabs独立绑定须先于通用arity与keyword拒绝。
@@ -145,10 +145,11 @@ public static partial class PyOps
             PyBytes when name is "decode" or "hex" or "startswith" or "endswith" or "translate" => PreparedBytes,
             PyByteArray when PyBinaryClassification.Has(name) => PreparedByteArray,
             PyBytes when PyBinaryClassification.Has(name) => PreparedBytes,
+            string when PyTextPredicates.Has(name) => PreparedText,
             string when name is "encode" or "upper" or "lower" or "strip" or "lstrip"
                 or "rstrip" or "split" or "splitlines" or "join" or "replace" or "find" or "rfind"
                 or "index" or "rindex" or "count" or "startswith" or "endswith" or "format"
-                or "partition" or "rpartition" or "expandtabs" or "isspace" or "isalnum" or "translate" => PreparedText,
+                or "partition" or "rpartition" or "expandtabs" or "translate" => PreparedText,
             PyGenerator when name is "__iter__" or "__next__" or "send" or "throw" or "close"
                 => PreparedGenerator,
             _ => null,
@@ -181,7 +182,8 @@ public static partial class PyOps
             (PyBytes, "hex") => (0, 0),
             (string, "format") => (0, int.MaxValue),
             (string, "title") => (0, int.MaxValue),
-            (string, "upper" or "lower" or "isspace" or "isalnum") => (0, 0),
+            (string, "upper" or "lower") => (0, 0),
+            (string, _) when PyTextPredicates.Has(name) => (0, 0),
             (string, "encode" or "strip" or "lstrip" or "rstrip" or "splitlines") => (0, 1),
             (string, "split") => (0, 2),
             (string, "join") => (1, 1),

@@ -22,3 +22,14 @@
 `gettext._expand_lang` 比对，包括顺序。此处只支持默认别名表，不处理被改写的 Python 字典、
 非字符串对象和主动拆分相邻高低代理码元的 Python 字符串元数据。不注册这两个模块，
 也不决定默认目录、环境变量优先级、文件探测、目录缓存或翻译回退。
+
+### 原生字符串标识符判定
+
+`PyIdentifierData.cs` 由 CPython 3.12.13（Unicode 15.0.0）的公开
+`str.isidentifier` 对所有码点逐一判断起首和续接生成。
+`python -IS tests/generate_identifier_data.py --check` 可用该版本复核；
+去掉 `--check` 可再生成。数据许可另见 `third_party/unicode/15.0.0`。
+
+这是原生运行时固定的表，不随打包的 Python 版本切换，也不依赖系统 ICU。
+相较 CPython 3.9.25（Unicode 13.0.0），新增 4863 个起首兼续接码点、
+185 个仅续接码点，无移除；不能据此宣称与 3.9 的全量 Unicode 一致。
