@@ -490,6 +490,9 @@ mod instance_class_aot_tests;
 #[cfg(test)]
 mod instance_module_tests;
 
+#[cfg(all(test, target_os = "linux"))]
+mod original_sites_tests;
+
 #[cfg(test)]
 mod ordinary_dynamic_tests;
 

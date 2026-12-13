@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/native-instance-star.yml
       - tests/validation/instance_star/**
+      - crates/ryupy-driver/src/original_sites_tests.rs
       - crates/ryupy-driver/src/legacy_star/instance.rs
       - crates/ryupy-hir/src/legacy_star/instance.rs
       - runtime/RyuPy.Runtime/PyInstanceStar.cs
@@ -82,3 +83,15 @@ jobs:
           for v in 3.9.25 3.12.13; do
             "$RUNNER_TEMP/cp-$v/bin/python" -IBS tests/validation/instance_star/publication.py target/debug/ryupy
           done
+      - name: 原始发行包逐站点诊断、真实冷暖状态和独立反例（不授予编译许可）
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/cp-3.12.13/bin/python" -IBS tests/validation/instance_star/source_receipt.py \
+            target/debug/ryupy "$RUNNER_TEMP/cp-3.9.25/bin/python"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: source-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-source-receipts/*.json
+          if-no-files-found: warn
+          retention-days: 7
