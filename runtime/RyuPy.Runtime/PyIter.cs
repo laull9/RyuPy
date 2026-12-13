@@ -143,6 +143,8 @@ public sealed class PyIter : IPyIterator
                 _cursor++;
                 return true;
             case PyDict dict:
+                // 交付末项后仍须检查修改；真正返回 false 后才永久耗尽，不能因活视图增删而复活或报错。
+                if (_cursor < 0) return false;
                 CheckVersion(dict.Version);
                 while (_cursor < dict.SlotCount)
                 {
@@ -153,6 +155,7 @@ public sealed class PyIter : IPyIterator
                         return true;
                     }
                 }
+                _cursor = -1;
                 return false;
             case string text:
                 if (_charOffset >= text.Length)
