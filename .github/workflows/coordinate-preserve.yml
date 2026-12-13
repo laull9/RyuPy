@@ -1,0 +1,95 @@
+# 原冻结 JIT 二十项：A 为当前默认，B 仅替换运行时构建属性；不重跑计时与单文件。
+name: 码点坐标保留门（全运行时测试及原 JIT 二十项）
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/coordinate-preserve.yml
+      - tools/coordinate_preserve/linux.py
+permissions:
+  contents: read
+jobs:
+  preserve:
+    if: github.repository == 'laull9/RyuPy' && github.run_attempt == '1' && startsWith(github.event.head_commit.message, '[check:coordinate-preserve] ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/check-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定同一 SDK、CP、项目源和 projects 运行器
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code HEAD^ HEAD -- . ':(exclude)tools/coordinate_preserve/linux.py' ':(exclude).github/workflows/coordinate-preserve.yml'
+          test "$(git rev-parse HEAD:runtime)" = a0dad09dd5dbeb09e39f9f644c3a9b7fb9da2bd9
+          test "$(git rev-parse HEAD:crates)" = 7cd2d39c66887ee35cc727351f325d213a459ed7
+          test "$(git rev-parse HEAD:tests/projects)" = 76e4cfe166173968b5b984af597725b7fe38376b
+          t="$RUNNER_TEMP"; e="$t/evidence"
+          mkdir "$e"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          uv venv --managed-python --python "$(cat tests/pinned-python.txt)" "$t/cp"
+          p="$t/cp/bin/python"
+          { git rev-parse HEAD HEAD^{tree} HEAD:runtime HEAD:crates HEAD:tests/projects; dotnet --info; rustc -Vv; "$p" -VV; } > "$e/versions.txt"
+          "$p" -B tests/fetch_projects.py
+          "$p" -B tests/test_project_gate.py
+          cargo build --locked -p ryupy-e2e --bin projects
+          test -z "$(git status --porcelain)"
+          sha256sum target/debug/projects "$(readlink -f "$p")" "$DOTNET_INSTALL_DIR/dotnet" > "$e/tools.sha256"
+      - name: 同一测试集、独立 Runtime、同一默认 JIT 门；B 不是默认发行结果
+        run: |
+          set -euo pipefail
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          t="$RUNNER_TEMP"; e="$t/evidence"; p="$t/cp/bin/python"
+          for arm in A B; do
+            opts=(); enabled=false
+            if [[ "$arm" == B ]]; then opts+=(-p:ExperimentalTextCoordinates=true); enabled=true; fi
+            a="$t/runtime-$arm"
+            mkdir "$a"; ln -s "$GITHUB_WORKSPACE/tests" "$a/tests"
+            PYTHON="$p" RYUPY_COORDINATES_EXPECTED="$enabled" \
+              dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release -m:1 \
+              --artifacts-path "$a" "${opts[@]}" --logger "trx;LogFileName=$arm.trx" --results-directory "$e"
+            runtime="$a/bin/RyuPy.Runtime/release/RyuPy.Runtime.dll"
+            cmp "$runtime" "$a/bin/RyuPy.Runtime.Tests/release/RyuPy.Runtime.dll"
+            cp "$runtime" "$e/$arm.dll"
+            sha256sum -c "$e/tools.sha256"
+            test ! -e "$t/current"
+            PYTHON="$p" "$p" -B tests/run_projects_gate.py --gate preserve --runner target/debug/projects \
+              --python "$p" --runtime "$runtime" --output "$t/current"
+            mv "$t/current" "$e/$arm"
+          done
+          sha256sum -c "$e/tools.sha256"
+          "$p" -IBS tools/coordinate_preserve/linux.py "$e"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coordinate-preserve-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/evidence
+            !${{ runner.temp }}/evidence/*/*/native/*/jit-product/**
+            ${{ runner.temp }}/current/*.json
+          if-no-files-found: error
+          retention-days: 7
