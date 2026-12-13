@@ -38,7 +38,10 @@ fn subclass_cell_requires_unique_matching_finish_after_finalize() {
             _ => {
                 body[at] = Statement::Eval(Rvalue::Call {
                     callee: Callee::Runtime(RuntimeFn::CellSet),
-                    args: vec![Operand::Local(cell.cell), Operand::Local(cell.original_class)],
+                    args: vec![
+                        Operand::Local(cell.cell),
+                        Operand::Local(cell.original_class),
+                    ],
                 });
             }
         }

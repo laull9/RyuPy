@@ -251,7 +251,10 @@ fn validate_definition(
                 callee: Callee::Runtime(op),
                 args,
             }) = statement
-                && matches!(op, RuntimeFn::CellSet | RuntimeFn::InstanceFinishSubclassCell)
+                && matches!(
+                    op,
+                    RuntimeFn::CellSet | RuntimeFn::InstanceFinishSubclassCell
+                )
                 && matches!(args.first(), Some(Operand::Local(local)) if *local == cell.cell)
             {
                 let previous = index.checked_sub(1).and_then(|i| body.stmts.get(i));
@@ -261,7 +264,8 @@ fn validate_definition(
                 let valid = block == cell.completion
                     && matches!(args.as_slice(), [_, Operand::Local(value)] if *value == cell.original_class)
                     && *op == expected
-                    && (subclass_cell || matches!(previous, Some(Statement::Eval(Rvalue::Call { callee: Callee::Runtime(RuntimeFn::InstanceClassCellGuard), args })) if matches!(args.as_slice(), [Operand::Local(value)] if *value == cell.original_class)))
+                    && (subclass_cell
+                        || matches!(previous, Some(Statement::Eval(Rvalue::Call { callee: Callee::Runtime(RuntimeFn::InstanceClassCellGuard), args })) if matches!(args.as_slice(), [Operand::Local(value)] if *value == cell.original_class)))
                     && if cell.lexical.is_some() {
                         matches!(finalized, Some(Statement::Assign { dest, value: Rvalue::Call { callee: Callee::Runtime(RuntimeFn::LexicalClassFinish), .. } }) if *dest == cell.original_class)
                     } else {
@@ -338,8 +342,10 @@ fn validate_definition_flow(
                 Statement::Eval(Rvalue::Call {
                     callee: Callee::Runtime(op),
                     args,
-                }) if matches!(op, RuntimeFn::CellSet | RuntimeFn::InstanceFinishSubclassCell)
-                    && matches!(args.first(), Some(Operand::Local(local)) if *local == cell.cell) =>
+                }) if matches!(
+                    op,
+                    RuntimeFn::CellSet | RuntimeFn::InstanceFinishSubclassCell
+                ) && matches!(args.first(), Some(Operand::Local(local)) if *local == cell.cell) =>
                 {
                     if state != 1 {
                         errors.push("类 cell 只能在本次空 cell 上填充一次".into());
