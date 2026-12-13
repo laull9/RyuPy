@@ -22,12 +22,23 @@ class LoadControls(unittest.TestCase):
     def test_paired_ratios_not_ratios_of_medians(self):
         def item(ms):
             sample = dict(latency_ns=[1], elapsed_ns=ms * 1_000_000)
-            return dict(startup_ms=ms, read=sample, write=sample)
+            return dict(startup_ms=ms, work_ms=2*ms, stop_ms=ms, process_ms=4*ms,
+                        read=sample, write=sample)
         rows = [dict(oracle=item(a), standalone=item(b)) for a, b in [(1, 2), (2, 6), (6, 3)]]
         result = load.summarize(rows)['standalone']
         self.assertEqual(result['paired_startup_ratio'], 2)
+        self.assertEqual(result['paired_process_ratio'], 2)
         self.assertEqual(result['paired_read_rps_ratio'], 0.5)
         self.assertEqual(result['paired_write_rps_ratio'], 0.5)
+
+    def test_full_process_includes_verified_shutdown(self):
+        record = dict(startup_ms=100, work_ms=20, stop_ms=4, process_ms=124,
+                      exit_code=0, combined_log_sha256='ok')
+        load.check_process(record, 'ok')
+        for change in (dict(process_ms=120), dict(exit_code=1), dict(combined_log_sha256='bad'),
+                       dict(stop_ms=0, process_ms=120)):
+            with self.assertRaises(AssertionError):
+                load.check_process(dict(record, **change), 'ok')
 
     def test_batch_rejects_cache_reconnect_and_errors(self):
         conn = Mock()

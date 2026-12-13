@@ -136,15 +136,18 @@ def summarize(rows):
     summary = {}
     for mode in rows[0]:
         measures = [row[mode] for row in rows]
-        values = {'startup_ms': [item['startup_ms'] for item in measures]}
+        values = {key: [item[key] for item in measures]
+                  for key in ('startup_ms', 'work_ms', 'stop_ms', 'process_ms')}
         for phase in ('read', 'write'):
             batches = [stats(item[phase]) for item in measures]
             for key in ('rps', 'p50_ms', 'p95_ms'):
                 values[phase + '_' + key] = [b[key] for b in batches]
         summary[mode] = {k: round(statistics.median(v), 3) for k, v in values.items()}
         if mode != 'oracle':
-            summary[mode]['paired_startup_ratio'] = round(statistics.median(
-                row[mode]['startup_ms'] / row['oracle']['startup_ms'] for row in rows), 4)
+            for phase in ('startup', 'work', 'stop', 'process'):
+                key = phase + '_ms'
+                summary[mode]['paired_' + phase + '_ratio'] = round(statistics.median(
+                    row[mode][key] / row['oracle'][key] for row in rows), 4)
             for phase in ('read', 'write'):
                 summary[mode]['paired_' + phase + '_rps_ratio'] = round(statistics.median(
                     stats(row[mode][phase])['rps'] / stats(row['oracle'][phase])['rps']
@@ -152,13 +155,26 @@ def summarize(rows):
     return summary
 
 
-def run_profile(output, work, python, env, products, polluted, live, copy_entry):
+def check_process(record, log):
+    assert record['exit_code'] == 0 and record['combined_log_sha256'] == log
+    phases = [record[k] for k in ('startup_ms', 'work_ms', 'stop_ms')]
+    assert min(phases) > 0 and math.isclose(sum(phases), record['process_ms'], abs_tol=1e-6)
+
+
+def run_profile(output, work, python, env, products, polluted, live, copy_entry,
+                contract, cli=None, strip_debug=False):
     versions = verify_versions(python, env, work)
     if products:
         assert set(products) == {'standalone', 'onefile'}
         orders = list(itertools.permutations(('oracle', 'standalone', 'onefile')))
     else:
         orders = [('oracle',)] * 6
+    assert set(contract) == set(orders[0])
+    log = contract['oracle']['first']['combined_log_sha256']
+    for item in contract.values():
+        assert item['http_sha256'] == contract['oracle']['http_sha256']
+        for key in ('first', 'restart'):
+            check_process(item[key], log)
     rows = []
     for i, order in enumerate(orders):
         row = {}
@@ -179,9 +195,15 @@ def run_profile(output, work, python, env, products, polluted, live, copy_entry)
                 with live(command, mode, directory / 'run', child, db, [], metrics=metrics) as port:
                     expected, read, write = load(port)
             check_db(db, expected)
+            check_process(metrics, log)
+            assert len(read['latency_ns']) == READS and len(write['latency_ns']) == PLAYERS
             row[mode] = dict(metrics, read=read, write=write)
         rows.append(row)
-    report = {'schema': 1, 'scope': 'loopback-h11-sequential-keepalive',
+    report = {'schema': 2, 'scope': 'loopback-h11-sequential-keepalive',
+              'contract': contract, 'strip_debug': strip_debug, 'delegated_entry': bool(products),
+              'python_sha256': sha256(python.read_bytes()).hexdigest(),
+              'cli_sha256': sha256(cli.read_bytes()).hexdigest() if cli else None,
+              'entry_sha256': sha256((HERE / 'server_probe.py').read_bytes()).hexdigest(),
               'python': '3.13.3', 'versions': versions,
               'products': {name: sha256(path.read_bytes()).hexdigest() for name, path in products.items()},
               'orders': orders, 'samples': rows, 'summary': summarize(rows)}

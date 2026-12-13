@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import filecmp
+from hashlib import sha256
 import http.client
 import json
 from pathlib import Path
@@ -127,6 +128,10 @@ def live(command, mode, cwd, env, db, records, *, metrics=None, observe=None):
             assert process.poll() is None
             (cwd / 'stop').touch()
             code = process.wait(timeout=30)
+            if metrics is not None:
+                exited = time.monotonic()
+                metrics.update(work_ms=1000 * (finished - ready), stop_ms=1000 * (exited - finished),
+                               process_ms=1000 * (exited - started), exit_code=code)
             assert code == 0, (mode, cwd.name, code, f'0x{code & 0xffffffff:08X}')
             print(mode, cwd.name, '启动至首次健康响应 ms', round(1000 * (ready - started), 2),
                   '后续请求合计 ms', round(1000 * (finished - ready), 2), flush=True)
@@ -147,6 +152,8 @@ def live(command, mode, cwd, env, db, records, *, metrics=None, observe=None):
     assert observed == ['stop-observed', 'uvicorn-returned', 'dispose-started',
                         'dispose-finished', 'event-loop-closed', 'python-atexit'], observed
     assert log.read_bytes().splitlines() == [b'lifespan closed; database disposed'], log.read_bytes()
+    if metrics is not None:
+        metrics['combined_log_sha256'] = sha256(log.read_bytes()).hexdigest()
     with socket.socket() as sock:
         sock.settimeout(2)
         assert sock.connect_ex(('127.0.0.1', port)) != 0, '退出后仍在监听'
@@ -188,14 +195,16 @@ def check_db(db, expected):
         assert rows == expected, rows
 
 
-def exercise(command, mode, work, env, *, observe=None):
+def exercise(command, mode, work, env, *, observe=None, contract=None):
+    timings = {'first': {}, 'restart': {}} if contract is not None else None
     records = []
     data = work / ('持久 数据 ' + mode)
     data.mkdir()
     db = data / 'players.db'
     player = dict(firstName='兼容', lastName='测试', squadNumber=91, position='Forward')
     squad = '/players/squadnumber/91'
-    with live(command, mode, data / 'first', env, db, records, observe=observe) as port:
+    with live(command, mode, data / 'first', env, db, records, observe=observe,
+              metrics=timings and timings['first']) as port:
         schema = request(port, records, 'GET', '/openapi.json', 200)
         assert '/players/' in schema['paths']
         request(port, records, 'POST', '/players/', 422, {})
@@ -210,7 +219,8 @@ def exercise(command, mode, work, env, *, observe=None):
         player['firstName'] = '更新'
         request(port, records, 'PUT', squad, 204, player)
     check_db(db, [(identity, '更新', 91)])
-    with live(command, mode, data / 'restart', env, db, records, observe=observe) as port:
+    with live(command, mode, data / 'restart', env, db, records, observe=observe,
+              metrics=timings and timings['restart']) as port:
         restored = request(port, records, 'GET', squad, 200)
         assert restored['id'] == identity and restored['firstName'] == '更新'
         request(port, records, 'DELETE', squad, 204)
@@ -218,10 +228,13 @@ def exercise(command, mode, work, env, *, observe=None):
         assert request(port, records, 'GET', '/players/', 200) == []
     check_db(db, [])
     # 仅替换已跨进程验证的同一随机主键，所有响应体含 OpenAPI 均按原文比较。
-    return json.dumps(records, ensure_ascii=False).replace(identity, '<uuid>')
+    trace = json.dumps(records, ensure_ascii=False).replace(identity, '<uuid>')
+    if contract is not None:
+        contract[mode] = dict(timings, http_sha256=sha256(trace.encode('utf-8')).hexdigest())
+    return trace
 
 
-def verify_products(products, work, env, expected):
+def verify_products(products, work, env, expected, contract=None):
     failures = []
     for mode, exe in products.items():
         # 已构建和搬迁的模式独立验收。一项失败不跳过另一项，但整次验证仍失败。
@@ -232,7 +245,7 @@ def verify_products(products, work, env, expected):
                 failures.append((mode, label))
                 traceback.print_exc()
         try:
-            actual = exercise([exe], mode, work, env)
+            actual = exercise([exe], mode, work, env, contract=contract)
             assert actual == expected, mode + ' 与 CPython HTTP 记录不一致'
             print(mode, '搬迁后 TCP、跨进程持久化和关闭合同通过', flush=True)
         except Exception:
@@ -343,10 +356,11 @@ def main():
         oracle = [private, '-B', entry]
         verify_plain_return(oracle, 'oracle', work, env)
         verify_sigint(oracle, 'oracle', work, env)
-        expected = exercise(oracle, 'oracle', work, env)
+        contract = {} if args.profile else None
+        expected = exercise(oracle, 'oracle', work, env, contract=contract)
         if not args.ryupy:
             if args.profile:
-                run_profile(args.profile, work, python, env, {}, None, live, copy_entry)
+                run_profile(args.profile, work, python, env, {}, None, live, copy_entry, contract)
             print('仅 CPython TCP 合同通过')
             return
         options = ['--cpython-entry']
@@ -373,9 +387,10 @@ def main():
                 verify_products(group, work / name, polluted, expected)
             run_comparison(args.compare_strip, variants, work, polluted, live)
         else:
-            verify_products(products, work, polluted, expected)
+            verify_products(products, work, polluted, expected, contract)
             if args.profile:
-                run_profile(args.profile, work, python, env, products, polluted, live, copy_entry)
+                run_profile(args.profile, work, python, env, products, polluted, live, copy_entry,
+                            contract, args.ryupy, args.strip_debug)
         if args.probe_libpython_alias:
             trimmed = variants['trimmed'] if args.compare_strip else products
             run_probe(trimmed['standalone'], work, polluted, expected, exercise)
