@@ -76,6 +76,8 @@ jobs:
           assert data["python_version"] == "3.12.13" and data["source"]["build_id"] == "20260807"
           assert "click" in data["package_inventory"]
           assert "cil_import_plan" not in data["dependency_collection"]
+          config = json.loads((report.parent / "ryupy-cpython.json").read_text())
+          assert config["schema"] == 1 and "cil_import_policy" not in config
           PY
           if "$cli" "$app/main.py" --mode jit -o "$app/guarded" \
               --experimental-stock-module-namespaces --require-cil-import-plan 2>"$app/refused.log"; then
@@ -84,11 +86,41 @@ jobs:
           fi
           cat "$app/refused.log"
           grep -F '静态导入门：__main__ → click' "$app/refused.log"
+          # 同一解释器真正的内建模块不等于已核准的内部接口。
+          "$app/.venv/bin/python" -IBS -c 'from importlib.machinery import BuiltinImporter as B; assert B.find_spec("time").loader is B'
+          printf 'import time\n' > "$app/clock.py"
+          if "$cli" "$app/clock.py" --mode jit -o "$app/clock" \
+              --experimental-stock-module-namespaces --require-cil-import-plan 2>"$app/clock.log"; then
+            echo "静态门错误授权未核验的内建接口" >&2
+            exit 1
+          fi
+          grep -F '静态导入门：__main__ → time：缺少运行时内建对象身份核验' "$app/clock.log"
+          printf 'import sys as s; loader = __import__\n' > "$app/alias.py"
+          printf 'import sys as s; print(getattr(s, "__import__"))\n' > "$app/attr.py"
+          for sample in alias attr; do
+            if "$cli" "$app/$sample.py" --mode jit -o "$app/$sample" \
+                --experimental-stock-module-namespaces --require-cil-import-plan 2>"$app/$sample.log"; then
+              echo "静态门错误接受动态入口：$sample" >&2
+              exit 1
+            fi
+            grep -F '静态导入门：__main__ → __import__' "$app/$sample.log"
+          done
       - name: 同版 CPython 即时差分、静态证据与源码移除后搬迁
         run: |
           export TMPDIR="$RUNNER_TEMP"
           for mode in all onefile; do
             "$RUNNER_TEMP/env/bin/python" -B tests/cpython/stock_module_namespaces.py \
               --cli target/debug/ryupy --python "$RUNNER_TEMP/env/bin/python" \
-              --case cil_import_plan --mode "$mode"
+              --case cil_import_plan --mode "$mode" --evidence-dir "$RUNNER_TEMP/cil-proof"
           done
+          cd "$RUNNER_TEMP/cil-proof"
+          for mode in jit standalone onefile; do
+            sha256sum -c "cil_import_plan-$mode.sha256"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cil-import-plan-${{ github.sha }}
+          path: ${{ runner.temp }}/cil-proof/
+          if-no-files-found: error
+          retention-days: 14

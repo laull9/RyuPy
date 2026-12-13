@@ -58,15 +58,16 @@ Name/tuple/属性目标重绑、as局部删除、getter异常越过同级、嵌�
 搬迁、取消、定义点状态和精确反射的边界见
 [ADR-0245](../../docs/adr/0245-stock-cil-coroutine-task-bridge.md)。
 
-## 可选静态导入门（待三形态验收）
+## 可选静态导入门与运行时归属表（待三形态验收）
 
 `--require-cil-import-plan` 只给 `--experimental-stock-module-namespaces` 和自动
-provider 增加准入检查，不是新的运行模式，不改变默认构建。旧 `build/run` 子命令需
+provider 增加准入检查和运行时导入限制，不改变默认构建。旧 `build/run` 子命令需
 显式加 `--cpython-provider auto`。从实际解析的入口和 `-I` 源码出发，静态导入目标
 必须在同次 CIL 链接中，或同时具备目标发行的标准库库存、同版本隔离解释器的
 `sys.builtin_module_names` 和 `BuiltinImporter` 身份。基础发行仍随包，禁止委派入口、
 本地包或安装包；不收集 wheel，未证明的扩展、可选导入、命名空间包和星号导入保守拒绝。
-源码需按普通包布局显式供给；这不是 wheel 自动转 CIL。
+源码需按普通包布局显式供给，使用完整 ASCII 模块名；这不是 wheel 自动转 CIL。
+有静态内建证明仍不足以授权；当前仅支持具备运行时对象身份核验的 `sys` 和 `builtins`。
 
 `cpython-provider.json` 的 `dependency_collection.cil_import_plan` 只记录链接和静态导入，
 不是函数执行证据。拒绝直接可见的动态入口及部分字面属性；未证明别名、计算属性、反射、
@@ -77,7 +78,13 @@ provider 增加准入检查，不是新的运行模式，不改变默认构建�
 JIT/目录 AOT 与单文件 AOT；同一份外部包源码以 CPython 即时结果为准，移除源树、虚拟环境
 和构建目录后再启动，并检查三份源码身份及内建 `sys`。
 
-首切的 `source_modules` 与 `builtin_imports` 是两组互斥的完整模块名；父包不为任意子模块
-授权。它们目前只出现在诊断报告，**没有**约束现有运行时的顶层族匹配。后续需从链接证明
-单独序列化带版本的精确归属表到运行配置，由宿主注册、导入、finder 和反向调用共用，
-缺项、重复、冲突拒绝；不得从诊断报告、路径或运行时可变模块名反推权限。
+已链接的两组精确模块名独立生成运行配置 `ryupy-cpython.json`（顶层 schema 2、内层
+`cil_import_policy` schema 1），不从可变诊断报告恢复权限；未启用时仍为 schema 1 且不含策略。
+旧桥不认识 schema 2，不能静默忽略。完整父包不为任意子模块授权，旧 `modules` 库存也不扩权。
+对 JIT 与目录 AOT 的一次性搬迁副本分别移除 `sys` 或 `ledger.rollup`，要求冷启动明确拒绝。
+固定 3.12.13 时另外检查逐帧采集状态；不以路径授予权限，也不因未观察到样本源码帧就推断
+完整执行覆盖。生效路径与盲区见[运行时导入校验说明](cil_import_policy/README.md)。
+
+固定 3.12.13 的单独样本可加 `--evidence-dir DIR`，每种通过的形态输出 JSON 与
+SHA-256，含源码/产品指纹、逐阶段 origin 计数、声明与登记、正反例退出状态。
+单文件未改写嵌入配置，反例字段为 null。原始路径、逐帧记录和产物不随 CI 摘要上传。

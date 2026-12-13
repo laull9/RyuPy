@@ -42,12 +42,21 @@ pub(crate) fn validate_request(sess: &Session) -> Result<()> {
     Ok(())
 }
 
+/// 只从已通过链接的静态证明构造；不能从部署报告反序列化得到权限。
+#[derive(serde::Serialize)]
+pub(crate) struct RuntimePolicy {
+    schema: u32,
+    compiled_modules: BTreeSet<String>,
+    builtin_interfaces: BTreeSet<String>,
+}
+
 #[derive(Default)]
 pub(crate) struct Checked {
     builtins: BTreeSet<String>,
 }
 
 pub(crate) fn check(sess: &mut Session, sources: &[SourceModule]) -> Result<Option<Checked>> {
+    sess.cpython_provider_state.runtime_policy = None;
     if !sess.require_cil_import_plan {
         return Ok(None);
     }
@@ -90,6 +99,15 @@ pub(crate) fn check(sess: &mut Session, sources: &[SourceModule]) -> Result<Opti
         names.len() == sources.len() && names.contains("__main__"),
         "静态导入门：编译图身份重复或缺少入口"
     );
+    for name in &names {
+        ensure!(
+            crate::module_hints::valid_name(name)
+                && crate::modules::package_prefixes(name)
+                    .iter()
+                    .all(|p| names.contains(p.as_str())),
+            "静态导入门：运行时首切要求完整的 ASCII 包身份：{name}"
+        );
+    }
     let mut checked = Checked::default();
     for source in sources {
         ensure!(
@@ -145,6 +163,11 @@ impl Scan<'_> {
             return;
         }
         if self.stdlib.contains(module) && self.inventory.names.contains(module) {
+            // 内建身份是必要条件；目前只有这两个接口具备原生模块对象核验。
+            if !matches!(module, "sys" | "builtins") {
+                self.reject(statement, module, "缺少运行时内建对象身份核验");
+                return;
+            }
             self.checked.builtins.insert(module.to_owned());
             return;
         }
@@ -248,6 +271,11 @@ impl Checked {
             "schema": 1, "coverage": "static_imports_only", "runtime_complete": false,
             "dynamic_execution": "unverified", "builtin_imports": self.builtins,
             "source_modules": sources.iter().map(|s| &s.name).collect::<Vec<_>>(),
+        });
+        sess.cpython_provider_state.runtime_policy = Some(RuntimePolicy {
+            schema: 1,
+            compiled_modules: sources.iter().map(|s| s.name.clone()).collect(),
+            builtin_interfaces: self.builtins,
         });
         Ok(())
     }

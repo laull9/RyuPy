@@ -112,6 +112,7 @@ public sealed partial class CPythonHost
         WriteStockProgramReport(writer);
         WriteCallCarrierReport(writer);
         WriteExecutionAudit(writer);
+        importPolicy?.Write(writer);
         WriteInspectReport(writer);
         writer.WriteStartObject("module_paths");
         foreach ((string name, string filename) in loadedModulePaths) writer.WriteString(name, filename);

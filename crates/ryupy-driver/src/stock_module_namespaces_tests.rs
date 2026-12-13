@@ -185,7 +185,31 @@ fn static_import_plan_links_external_package_and_exact_builtin_in_both_layouts()
         );
         assert_eq!(audit["builtin_imports"], serde_json::json!(["sys"]));
         assert_eq!(audit["runtime_complete"], false);
+        assert_eq!(
+            serde_json::to_value(&sess.cpython_provider_state.runtime_policy).unwrap(),
+            serde_json::json!({"schema": 1, "compiled_modules": ["__main__", "ledger", "ledger.rollup"], "builtin_interfaces": ["sys"]})
+        );
     }
+}
+
+#[test]
+fn static_import_plan_rejects_verified_but_unchecked_runtime_interface() {
+    let root = tree();
+    std::fs::write(root.join("entry.py"), "import time\n").unwrap();
+    let mut sess = guarded(&root);
+    let state = &mut sess.cpython_provider_state;
+    let plan = state.plan.as_mut().unwrap();
+    plan.modules.push("time".into());
+    plan.stdlib.insert("time".into());
+    state.builtins.as_mut().unwrap().names.insert("time".into());
+    assert!(compile_linked(&mut sess, &root.join("entry.py"), &[], false, None).is_err());
+    let message = sess.render_diagnostics(false);
+    assert!(
+        message.contains("__main__ → time：缺少运行时内建对象身份核验"),
+        "{message}"
+    );
+    assert!(sess.cpython_provider_state.runtime_policy.is_none());
+    assert!(sess.module_environment_report.is_empty());
 }
 
 #[test]

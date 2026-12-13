@@ -4,8 +4,17 @@ using RyuPy.Runtime;
 
 namespace RyuPy.CPython;
 
-public sealed partial class CPythonHost : IPyCompiledImportProvider
+public sealed partial class CPythonHost : IPyCompiledImportProvider, IPyCompiledImportAdmission
 {
+    bool IPyCompiledImportAdmission.CheckCompiledImports => importPolicy is not null;
+
+    void IPyCompiledImportAdmission.CheckImportName(object? callerToken, string caller, string? package,
+        object? importer, string name, long level, object? fromlist)
+    {
+        using Lease lease = Enter();
+        importPolicy?.CheckImportName(this, callerToken, caller, package, importer, name, level, fromlist);
+    }
+
     /// <inheritdoc />
     public object? ImportAttribute(object? imported, string name) => PythonCall(() =>
     {

@@ -45,6 +45,7 @@ public sealed partial class CPythonHost
             if (identity == -1)
             {
                 string moduleName = host.ReadText(a);
+                host.importPolicy?.CheckReverse(moduleName, op);
                 object importResult = op switch
                 {
                     20 => host.compiled.Contains(moduleName),

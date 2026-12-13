@@ -148,6 +148,21 @@ pub(super) fn stage(plan: &Plan, output: &Path, sess: &crate::Session) -> Result
     if let Some(entry_rel) = &entry_script {
         config["entry_script"] = json!(entry_rel);
     }
+    if sess.require_cil_import_plan {
+        let policy = sess
+            .cpython_provider_state
+            .runtime_policy
+            .as_ref()
+            .context("静态导入门：链接后缺少运行时归属表")?;
+        // 旧宿主不识别 schema 2，不允许忽略归属表后按兼容模式启动。
+        config["schema"] = json!(2);
+        config["cil_import_policy"] = serde_json::to_value(policy)?;
+    } else {
+        ensure!(
+            sess.cpython_provider_state.runtime_policy.is_none(),
+            "运行时归属表与构建请求不一致"
+        );
+    }
     std::fs::write(output.join(CONFIG), serde_json::to_vec_pretty(&config)?)?;
     let delegated_entry = entry_script.is_some();
     let mut report = json!({

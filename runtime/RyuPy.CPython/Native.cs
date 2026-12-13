@@ -16,6 +16,10 @@ internal static unsafe partial class Native
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern nint rp_super_type();
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern nint rp_native_method(nint target, nint name, nint qualname);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern nint rp_native_static_method(nint target, nint name, nint qualname);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rp_cil_lock_interfaces();
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern nint rp_cil_interface(int kind);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rp_cil_cached([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rp_cil_cache_matches([MarshalAs(UnmanagedType.LPUTF8Str)] string name, nint expected);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rp_execution_audit_start();
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void rp_execution_audit_phase(int phase);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern long rp_execution_audit_count(int phase);

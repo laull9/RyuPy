@@ -7,6 +7,32 @@ typedef struct {
 static PyTypeObject *native_finder_type, *native_loader_type;
 static PyObject *native_installed_finder;
 
+/* 仅实验导入策略启用；在应用开始前持有两个已初始化的真实内建模块，禁止从磁盘重新解析。
+ * 只按固定名字读取解释器缓存，不查询模块公开属性、ModuleSpec 或执行载荷上的声明。 */
+static PyObject *cil_interfaces[2];
+API int rp_cil_lock_interfaces(void) {
+    PyObject *modules = PyImport_GetModuleDict();
+    PyObject *system = PyDict_GetItemString(modules, "sys");
+    PyObject *builtins = PyDict_GetItemString(modules, "builtins");
+    if (cil_interfaces[0] || !system || !builtins ||
+        !PyModule_CheckExact(system) || !PyModule_CheckExact(builtins)) return 0;
+    cil_interfaces[0] = Py_NewRef(system);
+    cil_interfaces[1] = Py_NewRef(builtins);
+    return 1;
+}
+API PyObject *rp_cil_interface(int kind) {
+    if (kind < 0 || kind > 1 || !cil_interfaces[kind]) return NULL;
+    PyObject *current = PyDict_GetItemString(PyImport_GetModuleDict(), kind ? "builtins" : "sys");
+    return current == cil_interfaces[kind] ? Py_NewRef(current) : NULL;
+}
+API int rp_cil_cached(const char *name) {
+    return PyDict_GetItemString(PyImport_GetModuleDict(), name) != NULL;
+}
+
+API int rp_cil_cache_matches(const char *name, PyObject *expected) {
+    return PyDict_GetItemString(PyImport_GetModuleDict(), name) == expected;
+}
+
 static int import_hook_traverse(NativeImportHook *self, visitproc visit, void *arg) {
     Py_VISIT(Py_TYPE(self)); Py_VISIT(self->bootstrap); Py_VISIT(self->loader_type); return 0;
 }
@@ -142,5 +168,6 @@ API PyObject *rp_descriptor_type(int kind) {
     }
 }
 static void native_import_hooks_clear(void) {
+    Py_CLEAR(cil_interfaces[0]); Py_CLEAR(cil_interfaces[1]);
     Py_CLEAR(native_installed_finder); Py_CLEAR(native_finder_type); Py_CLEAR(native_loader_type);
 }

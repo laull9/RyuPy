@@ -8,6 +8,7 @@ public sealed partial class CPythonHost
     /// <inheritdoc />
     public PyModule Import(string name) => PythonCall(() =>
     {
+        if (importPolicy is not null) return ModuleFromOwned(importPolicy.Acquire(name), name);
         if (name == "__main__" && entryScript is not null && !entryStarted)
         {
             entryStarted = true;
@@ -53,7 +54,11 @@ public sealed partial class CPythonHost
         return module;
     }
     /// <inheritdoc />
-    public void Registered(string name) { using Lease lease = Enter(); if (!Owns(name)) compiled.Add(name); }
+    public void Registered(string name)
+    {
+        using Lease lease = Enter();
+        if (importPolicy?.Register(name) ?? !Owns(name)) compiled.Add(name);
+    }
     private readonly HashSet<string> compiled = new(StringComparer.Ordinal);
     /// <inheritdoc />
     public void Initializing(PyModule module)

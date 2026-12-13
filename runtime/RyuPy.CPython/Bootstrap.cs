@@ -89,15 +89,21 @@ public static class Bootstrap
     }
 }
 
-internal sealed record HostConfiguration(string Home, string Library, string Shim, string[] SearchPaths, string[] Modules, bool SynchronizeContainers, string[] NativeSearchPaths, string ExpectedVersion, string? EntryScript = null, bool NativeInspectProfile = false)
+internal sealed record HostConfiguration(string Home, string Library, string Shim, string[] SearchPaths, string[] Modules, bool SynchronizeContainers, string[] NativeSearchPaths, string ExpectedVersion, string? EntryScript = null, bool NativeInspectProfile = false, CilImportPolicy? ImportPolicy = null)
 {
     internal static HostConfiguration Read(string filename)
     {
         filename = Path.GetFullPath(filename, PyApplicationLayout.DependencyRoot);
         using JsonDocument document = JsonDocument.Parse(File.ReadAllText(filename));
         JsonElement root = document.RootElement;
-        if (root.GetProperty("schema").GetInt32() != 1)
-            throw new InvalidDataException("CPython配置要求schema=1");
+        // 旧桥只接受 schema=1；要求不同的外层版本，防止被旧宿主静默忽略后运行兼容源码。
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("schema", out JsonElement version) ||
+            version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out int schema) ||
+            root.EnumerateObject().Count(p => p.NameEquals("schema")) != 1)
+            throw new InvalidDataException("cil_import_policy: CPython 配置版本缺失、重复或无效");
+        CilImportPolicy? policy = CilImportPolicy.Read(root);
+        if (schema != (policy is null ? 1 : 2))
+            throw new InvalidDataException("cil_import_policy: 仅 schema=2 必须且允许声明导入策略");
         string expectedVersion = root.GetProperty("python_version").GetString()!;
         string[] versionParts = (expectedVersion ?? "").Split('.');
         if (versionParts.Length != 3 || versionParts.Any(p => p.Length == 0 || p.Any(c => c < '0' || c > '9'))
@@ -151,6 +157,6 @@ internal sealed record HostConfiguration(string Home, string Library, string Shi
                 ? nativePaths.EnumerateArray().Select(p => ResolveValue(p.GetString()!)).ToArray() : [],
             expectedVersion,
             entryScript,
-            root.TryGetProperty("native_inspect_profile", out JsonElement inspectProfile) && inspectProfile.GetBoolean());
+            root.TryGetProperty("native_inspect_profile", out JsonElement inspectProfile) && inspectProfile.GetBoolean(), policy);
     }
 }

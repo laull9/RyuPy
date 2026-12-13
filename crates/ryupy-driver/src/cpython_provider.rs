@@ -31,6 +31,7 @@ pub(crate) const REPORT: &str = "cpython-provider.json";
 pub struct CPythonProviderState {
     pub(crate) plan: Option<Plan>,
     pub(crate) builtins: Option<crate::cil_import_plan::BuiltinInventory>,
+    pub(crate) runtime_policy: Option<crate::cil_import_plan::RuntimePolicy>,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

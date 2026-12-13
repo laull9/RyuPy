@@ -10,6 +10,16 @@ public interface IPyCompiledImportProvider
     object? ImportAttribute(object? imported, string name);
 }
 
+/// <summary>编译 IMPORT_NAME 可选前置门；在执行 __import__ 或命中解释器缓存之前验证来源。</summary>
+public interface IPyCompiledImportAdmission
+{
+    /// <summary>兼容 profile 不额外读取 globals 或干预替换的 importer。</summary>
+    bool CheckCompiledImports { get; }
+    /// <summary>callerToken 来自当前执行上下文的不可变登记；相对导入的 package 必须与当前字典相符。</summary>
+    void CheckImportName(object? callerToken, string caller, string? package, object? importer,
+        string name, long level, object? fromlist);
+}
+
 public static partial class PyModuleInstances
 {
     /// <summary>执行一次IMPORT_NAME；fromlist为None或冻结的名称数组，level保原语法层级。</summary>
@@ -20,6 +30,14 @@ public static partial class PyModuleInstances
             throw new PyNotImplementedError("provider import requires a real module dictionary");
         if (!execution.TryBuiltin("__import__", out object? importer))
             throw new PyImportError("__import__ not found");
+        if (PyProvider.Current is IPyCompiledImportAdmission { CheckCompiledImports: true } guard)
+        {
+            var code = execution.State.Code;
+            string? package = code?.Package;
+            if (level > 0 && (!execution.State.TryGet("__package__", out object? live) ||
+                live is not string current || current != package)) package = null;
+            guard.CheckImportName(code, code?.Name ?? "", package, importer, name, level, fromlist);
+        }
         object globals = execution.State.View;
         object? names = fromlist is object?[] array ? new PyTuple(array) : fromlist;
         // 此profile拒绝locals()及class体import；未物化f_locals的普通函数准确传None。

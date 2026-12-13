@@ -17,6 +17,7 @@ public sealed partial class CPythonHost : IDisposable, IPyModuleProvider, IPyFor
     private readonly object gate = new();
     private readonly int ownerThread = Environment.CurrentManagedThreadId;
     private readonly HashSet<string> modules;
+    private readonly CilImportPolicy? importPolicy;
     private readonly string? entryScript;
     private bool entryStarted;
     private readonly Dictionary<nint, WeakReference<object>> objects = new();
@@ -69,6 +70,7 @@ public sealed partial class CPythonHost : IDisposable, IPyModuleProvider, IPyFor
     {
         modules = new(configuration.Modules, StringComparer.Ordinal);
         entryScript = configuration.EntryScript;
+        importPolicy = configuration.ImportPolicy;
         synchronizeContainers = configuration.SynchronizeContainers;
     }
 
@@ -125,6 +127,12 @@ public sealed partial class CPythonHost : IDisposable, IPyModuleProvider, IPyFor
             {
                 using Lease lease = host.Enter();
                 if (Native.rp_adopt_command_sigint() < 0) host.ThrowError();
+            }
+            if (host.importPolicy is not null)
+            {
+                using Lease lease = host.Enter();
+                if (Native.rp_cil_lock_interfaces() == 0)
+                    throw new InvalidDataException("cil_import_policy: 无法固定内建接口身份");
             }
             host.InstallInspectBridge(configuration.NativeInspectProfile);
             host.InstallImports();
@@ -280,14 +288,14 @@ public sealed partial class CPythonHost : IDisposable, IPyModuleProvider, IPyFor
     /// <inheritdoc />
     public object? SystemAttribute(string name) => PythonCall(() =>
     {
-        nint system = Check(Native.rp_op(1, s: "sys"));
+        nint system = importPolicy?.Acquire("sys", systemStream: true) ?? Check(Native.rp_op(1, s: "sys"));
         try { return FromOwned(Native.rp_op(2, system, s: name)); } finally { Native.rp_decref(system); }
     });
     /// <inheritdoc />
-    public bool Owns(string name) =>
+    public bool Owns(string name) => importPolicy?.Owns(name) ?? (
         (entryScript is not null && name == "__main__")
         || modules.Contains(name)
-        || modules.Any(m => name.StartsWith(m + ".", StringComparison.Ordinal));
+        || modules.Any(m => name.StartsWith(m + ".", StringComparison.Ordinal)));
     /// <summary>确定释放一个opaque对象；调用者应保证后续不再使用其任何别名。</summary>
     public void ReleaseObject(object value)
     {
