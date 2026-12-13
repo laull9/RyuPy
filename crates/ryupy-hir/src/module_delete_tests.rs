@@ -407,3 +407,79 @@ fn generator_fast_delete_does_not_open_nested_or_instance_owners() {
         );
     }
 }
+
+fn ordinary_handler_info() -> ModuleInfo {
+    ModuleInfo {
+        instance_globals: true,
+        instance_capabilities: ryupy_base::InstanceCapabilities {
+            ordinary_name_handlers: true,
+            relative_from_import: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn handler_tree(text: &str) -> ryupy_syntax::ParsedModule {
+    let mut db = ryupy_base::SourceDb::default();
+    let (parsed, diagnostics) = ryupy_syntax::parse(db.add("subject.py", text), text);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    parsed
+}
+
+#[test]
+fn handler_slot_only_explicit_ordinary_local() {
+    let text = "tb = 19\ndef f(action):\n    try: action()\n    except TypeError as te:\n        tb = te.__traceback__\n        del tb\n        return te\n";
+    let parsed = handler_tree(text);
+    let info = ordinary_handler_info();
+    let (m, diagnostics) = lower_module(&parsed, &info, text);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(validate_instance_aot(&parsed).is_empty());
+    assert!(!instance_ast_supported(&parsed, info.instance_capabilities));
+    assert!(!validate_instance_aot_direct_globals(&parsed, true).is_empty());
+    assert!(!validate_instance_aot_inspect_profile(&parsed, false).is_empty());
+    let (_, f) = m.functions.iter().find(|(_, f)| f.name.as_str() == "f").unwrap();
+    let targets = f.body.stmts.iter().find_map(|(_, s)| match &s.kind {
+        StmtKind::Delete(targets) => Some(targets),
+        _ => None,
+    }).unwrap();
+    assert_eq!(targets.len(), 1);
+    assert!(matches!(f.body.exprs[targets[0]].kind,
+        ExprKind::Local(id) if f.body.locals[id].name.as_str() == "tb"));
+    assert!(m.vars.iter().all(|(_, v)| v.name.as_str() != "tb" || !v.may_delete));
+    for mode in 0..6 {
+        let mut profile = info.clone();
+        match mode {
+            0 => profile.foreign_class_construction = true,
+            1 => profile.instance_capabilities.entry_namespace = true,
+            2 => profile.instance_capabilities.package_globals = true,
+            3 => profile.instance_capabilities.direct_globals = true,
+            4 => profile.introspection_profile = true,
+            _ => profile.instance_capabilities.relative_from_import = false,
+        }
+        assert!(!lower_module(&parsed, &profile, text).1.is_empty());
+    }
+}
+
+#[test]
+fn handler_slot_owner_alias_and_delete_boundaries() {
+    for body in [
+        "del te", "del x, y", "del x[0]", "del x.attr", "yield 1\n        del x",
+        "def other(): del x", "class C: del x",
+        "try: action()\n        except KeyError as ke: del x",
+        "held = lambda: x\n        del x",
+    ] {
+        let text = format!("def f(x, y, action):\n    try: action()\n    except TypeError as te:\n        {body}\n");
+        let (_, diagnostics) = lower_module(&handler_tree(&text), &ordinary_handler_info(), &text);
+        assert!(diagnostics.iter().any(|d| d.code == Some("E0100")), "{body}");
+    }
+    for text in [
+        "def f(x):\n    try: pass\n    except TypeError: del x\n",
+        "def f(x):\n    try: pass\n    except: del x\n",
+        "def f(x):\n    try: pass\n    except TypeError as e: pass\n    del x\n",
+        "def outer(x):\n    def f():\n        nonlocal x\n        try: pass\n        except TypeError as e: del x\n",
+    ] {
+        let (_, diagnostics) = lower_module(&handler_tree(text), &ordinary_handler_info(), text);
+        assert!(diagnostics.iter().any(|d| d.code == Some("E0100")), "{text}");
+    }
+}

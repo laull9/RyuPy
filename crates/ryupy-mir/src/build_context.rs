@@ -52,7 +52,12 @@ impl<'a> FunctionBuilder<'a> {
             local_map: FxHashMap::default(),
             function_locals_cache: None,
             assigned_locals: FxHashSet::default(),
-            checked_read_slots: checked_read_slots(&hir.functions[current_hir_fn]),
+            checked_read_slots: checked_read_slots(
+                &hir.functions[current_hir_fn],
+                hir.info.instance_globals
+                    && hir.info.instance_capabilities.ordinary_name_handlers
+                    && !hir.info.instance_capabilities.provider_namespace,
+            ),
             reported_unbound: FxHashSet::default(),
             loop_stack: Vec::new(),
             diagnostics: Vec::new(),
@@ -105,7 +110,10 @@ impl FunctionBuilder<'_> {
     }
 }
 
-fn checked_read_slots(function: &ryupy_hir::Function) -> FxHashSet<ryupy_hir::LocalId> {
+fn checked_read_slots(
+    function: &ryupy_hir::Function,
+    instance: bool,
+) -> FxHashSet<ryupy_hir::LocalId> {
     // 所有会被赋值表达式改写的槽都在读点取快照；不能将先前操作数保留为活动槽。
     let mut checked = FxHashSet::default();
     for (_, expr) in function.body.exprs.iter() {
@@ -113,7 +121,8 @@ fn checked_read_slots(function: &ryupy_hir::Function) -> FxHashSet<ryupy_hir::Lo
             checked.insert(target);
         }
     }
-    if function.is_generator && !function.is_coroutine {
+    // 实例普通函数的 handler 可能经异常、回边或 finally 越过重绑，不能复用“已赋值”。
+    if (function.is_generator || instance) && !function.is_coroutine {
         // 只看本帧的语句 arena，不按名字扫描其它函数或闭包。
         for (_, stmt) in function.body.stmts.iter() {
             if let ryupy_hir::StmtKind::Delete(targets) = &stmt.kind {

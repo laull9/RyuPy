@@ -20,7 +20,7 @@ pub(crate) fn validate_profile(
     ordinary: bool,
 ) -> Vec<Diagnostic> {
     let mut check = Check {
-        local_annotations: ordinary
+        ordinary_locals: ordinary
             && capabilities.relative_from_import
             && capabilities.ordinary_name_handlers
             && !capabilities.package_globals
@@ -28,6 +28,7 @@ pub(crate) fn validate_profile(
             && !capabilities.provider_namespace
             && !capabilities.direct_globals,
         nonlocals: Vec::new(),
+        handler: Handler::Outside,
         requirements: Vec::new(),
         scope: Default::default(),
         generator: false,
@@ -69,8 +70,17 @@ enum Requirement {
     Unsupported(String),
 }
 
+#[derive(Default)]
+enum Handler {
+    #[default]
+    Outside,
+    Named(crate::Name),
+    Other,
+}
+
 struct Check {
-    local_annotations: bool,
+    handler: Handler,
+    ordinary_locals: bool,
     nonlocals: Vec<crate::Name>,
     requirements: Vec<(TextRange, Requirement)>,
     scope: crate::module_deletions::DeleteScope,
@@ -87,17 +97,30 @@ impl Check {
             .push((range, Requirement::Unsupported(feature.to_owned())));
     }
 
-    // 仅非生成器 def 的简单局部裸名。不消费环境名字、生成器、类或复杂目标资格。
+    fn ordinary_local(&self, target: &str) -> bool {
+        self.ordinary_locals
+            && !self.generator
+            && matches!(self.scope, crate::module_deletions::DeleteScope::Function(_))
+            && !self.scope.owns_module_name(target)
+            && !self.nonlocals.iter().any(|n| n.as_str() == target)
+    }
+
+    // 仅普通具名处理器单目标；捕获槽仍须经过实际词法解析的 allow_cell_delete 检查。
+    fn handler_delete(&self, targets: &[ast::Expr]) -> bool {
+        let (Handler::Named(alias), [ast::Expr::Name(target)]) =
+            (&self.handler, targets)
+        else {
+            return false;
+        };
+        alias.as_str() != target.id.as_str() && self.ordinary_local(target.id.as_str())
+    }
+
     fn local_annotation(&self, annotation: &ast::StmtAnnAssign) -> bool {
         let ast::Expr::Name(target) = annotation.target.as_ref() else {
             return false;
         };
-        self.local_annotations
-            && annotation.simple
-            && !self.generator
-            && matches!(self.scope, crate::module_deletions::DeleteScope::Function(_))
-            && !self.scope.owns_module_name(target.id.as_str())
-            && !self.nonlocals.iter().any(|n| n.as_str() == target.id.as_str())
+        annotation.simple
+            && self.ordinary_local(target.id.as_str())
             // future 只查直接作用域；隐藏海象仍可改变外层符号。局部准入宁可拒绝独立 lambda。
             && !crate::annotation_stmts::contains_named_expression(&annotation.annotation)
             && crate::annotation_stmts::invalid_postponed_annotation(&annotation.annotation).is_none()
@@ -127,7 +150,7 @@ impl<'a> Visitor<'a> for Check {
     fn visit_stmt(&mut self, statement: &'a ast::Stmt) {
         let previous_generator = self.generator;
         let previous_nonlocals = match statement {
-            ast::Stmt::FunctionDef(def) if self.local_annotations => Some(std::mem::replace(
+            ast::Stmt::FunctionDef(def) if self.ordinary_locals => Some(std::mem::replace(
                 &mut self.nonlocals,
                 crate::closures_find::collect_nonlocal_names(&def.body),
             )),
@@ -142,6 +165,7 @@ impl<'a> Visitor<'a> for Check {
         }
         let saved = crate::module_deletions::DeleteScope::enter(statement)
             .map(|scope| std::mem::replace(&mut self.scope, scope));
+        let outer_handler = saved.as_ref().map(|_| std::mem::take(&mut self.handler));
         match statement {
             ast::Stmt::FunctionDef(def)
                 if def.is_async
@@ -163,6 +187,7 @@ impl<'a> Visitor<'a> for Check {
             ast::Stmt::AnnAssign(_) | ast::Stmt::TypeAlias(_) => {
                 self.reject(statement.range(), "注解与类型别名")
             }
+            ast::Stmt::Delete(delete) if self.handler_delete(&delete.targets) => {}
             ast::Stmt::Delete(delete) => {
                 for target in &delete.targets {
                     if !matches!(target, ast::Expr::Name(name) if self.scope.owns_module_name(name.id.as_str()))
@@ -211,6 +236,9 @@ impl<'a> Visitor<'a> for Check {
         self.generator = previous_generator;
         if let Some(names) = previous_nonlocals {
             self.nonlocals = names;
+        }
+        if let Some(handler) = outer_handler {
+            self.handler = handler;
         }
         if let Some(scope) = saved {
             self.scope = scope;
@@ -284,7 +312,17 @@ impl<'a> Visitor<'a> for Check {
             self.requirements
                 .push((handler.range(), Requirement::OrdinaryNameHandler));
         }
+        let next = match (&self.handler, except.type_.as_deref(), &except.name) {
+            (Handler::Outside, Some(ast::Expr::Name(_)), Some(alias))
+                if self.ordinary_local(alias.as_str()) =>
+            {
+                Handler::Named(crate::Name::from(alias.as_str()))
+            }
+            _ => Handler::Other,
+        };
+        let outer = std::mem::replace(&mut self.handler, next);
         walk_except_handler(self, handler);
+        self.handler = outer;
     }
 
     fn visit_parameter(&mut self, parameter: &'a ast::Parameter) {
