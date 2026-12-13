@@ -1,0 +1,120 @@
+# 只对已冻结产品做原生实例导入顺序 A/B，不修改提交树和默认矩阵。
+name: Native module dictionary order diagnostic
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-module-order-proof.yml
+      - tests/projects/probes/module_order/**
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [before, after]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PHASE: ${{ matrix.phase }}
+      PIN: 18290fd7d30780aa84a8c2e8e5dde16bcee63767
+      TREE: 8c0cf371d1d78a5b5f0124dfe231499d4e73df80
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: submitted
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: frozen
+          ref: ${{ env.PIN }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: 隔离 SDK
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/order-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 检查来源、CPython 先验与单文件变更
+        working-directory: frozen
+        run: |
+          set -euo pipefail
+          E="$RUNNER_TEMP/order-evidence"
+          mkdir "$E"
+          LAB="$GITHUB_WORKSPACE/submitted/tests/projects/probes/module_order"
+          test "$(git -C ../submitted rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$PIN"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          git diff --exit-code
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
+          CP="$RUNNER_TEMP/cp/bin/python"
+          {
+            echo "E=$E"
+            echo "LAB=$LAB"
+            echo "CP=$CP"
+          } >> "$GITHUB_ENV"
+          {
+            echo "$PHASE $PIN $TREE $GITHUB_SHA"
+            rustc -Vv
+            dotnet --version
+            "$CP" -IBS -c 'import sys; print(sys.version); sys.exit(sys.version_info[:3] != (3,12,13))'
+            sha256sum Cargo.lock "$LAB"/*.py
+          } | tee "$E/inputs.log"
+          "$CP" -IBS -u "$LAB/check.py" oracle 2>&1 | tee "$E/oracle.log"
+          grep -Fx 'PASS oracle' "$E/oracle.log"
+          "$CP" -IBS "$LAB/prepare.py" "$PHASE" | tee "$E/source.log"
+          if [ "$PHASE" = before ]; then
+            git diff --exit-code
+          else
+            test "$(git diff --name-only)" = runtime/RyuPy.Runtime/PyModuleInstances.cs
+          fi
+          git diff --check
+          git diff --binary | sha256sum > "$E/changes.sha256"
+      - name: 冷构建嵌入式运行时与 CLI
+        working-directory: frozen
+        run: |
+          set -euo pipefail
+          test -z "${RYUPY_RUNTIME_DIR+x}"
+          cargo build --locked -p ryupy-cli 2>&1 | tee "$E/build.log"
+          sha256sum target/debug/ryupy | tee "$E/cli.sha256"
+          git diff --binary | sha256sum | cmp - "$E/changes.sha256"
+      - name: 公开实例 JIT、普通模块双布局搬迁与包 AOT 负例
+        working-directory: frozen
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          "$CP" -IBS -u "$LAB/check.py" "$PHASE" "$PWD/target/debug/ryupy" 2>&1 | tee "$E/comparison.log"
+          grep -Fx "PASS $PHASE" "$E/comparison.log"
+          sha256sum -c "$E/cli.sha256"
+          git diff --binary | sha256sum | cmp - "$E/changes.sha256"
+          git -C ../submitted diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-module-order-${{ matrix.phase }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/order-evidence
+          if-no-files-found: error
+          retention-days: 7
