@@ -1,0 +1,78 @@
+--- a/runtime/RyuPy.Runtime/PyText.cs
++++ b/runtime/RyuPy.Runtime/PyText.cs
+@@ -38,7 +38,7 @@
+     /// <param name="text">字符串。</param>
+     public static long Length(string text)
+     {
+-#if EXPERIMENTAL_TEXT_COORDINATES
++#if EXPERIMENTAL_TEXT_COORDINATES || EXPERIMENTAL_STRING_COORDINATES
+         if (IsUnitIndexed(text)) return text.Length;
+ #endif
+         long count = 0;
+@@ -56,7 +56,7 @@
+     /// <param name="index">码点下标（调用方已处理负数）。</param>
+     public static int OffsetOf(string text, long index)
+     {
+-#if EXPERIMENTAL_TEXT_COORDINATES
++#if EXPERIMENTAL_TEXT_COORDINATES || EXPERIMENTAL_STRING_COORDINATES
+         if (index < 0 || index > text.Length)
+         {
+             return -1;
+@@ -87,7 +87,7 @@
+     /// <param name="index">码点下标（支持负数）。</param>
+     public static string At(string text, long index)
+     {
+-#if EXPERIMENTAL_TEXT_COORDINATES
++#if EXPERIMENTAL_TEXT_COORDINATES || EXPERIMENTAL_STRING_COORDINATES
+         // 正下标无需预先遍历全部文本，尾后位置能作为切片边界但不是可读字符。
+         int offset = OffsetOf(text, index < 0 ? index + Length(text) : index);
+         if (offset < 0 || offset == text.Length)
+--- a/runtime/RyuPy.Runtime/PyRegexUnicode.cs
++++ b/runtime/RyuPy.Runtime/PyRegexUnicode.cs
+@@ -96,7 +96,7 @@
+     // 共享一次原对象引用，不向每个 Match 增加字段；扫描只取不可变字符载体。
+     internal object Source { get; }
+     internal string Text => PyStringLayout.RequireRaw(Source);
+-#if EXPERIMENTAL_TEXT_COORDINATES
++#if EXPERIMENTAL_TEXT_COORDINATES || EXPERIMENTAL_REGEX_TEXT_MAP
+     // 只在公开文本确实逐码点等于 UTF-16 单元时省去边界数组。
+     // 保留原来含代理项的分支及数组边界检查，不根据模式、位置或库名猜测。
+     private readonly int[]? _offsets;
+@@ -112,7 +112,7 @@
+     {
+         Source = source;
+         string text = Text;
+-#if EXPERIMENTAL_TEXT_COORDINATES
++#if EXPERIMENTAL_TEXT_COORDINATES || EXPERIMENTAL_REGEX_TEXT_MAP
+         if (PyText.IsUnitIndexed(text)) return;
+ #endif
+         var offsets = new List<int>();
+@@ -122,7 +122,7 @@
+             index += char.IsHighSurrogate(text[index]) && index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]) ? 2 : 1;
+         }
+         offsets.Add(text.Length);
+-#if EXPERIMENTAL_TEXT_COORDINATES
++#if EXPERIMENTAL_TEXT_COORDINATES || EXPERIMENTAL_REGEX_TEXT_MAP
+         _offsets = offsets.ToArray();
+ #else
+         Offsets = offsets.ToArray();
+@@ -130,7 +130,7 @@
+     }
+     internal int Point(int offset)
+     {
+-#if EXPERIMENTAL_TEXT_COORDINATES
++#if EXPERIMENTAL_TEXT_COORDINATES || EXPERIMENTAL_REGEX_TEXT_MAP
+         int point = _offsets is not null ? Array.BinarySearch(_offsets, offset)
+             : offset <= Text.Length ? offset : -1;
+ #else
+--- a/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
++++ b/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
+@@ -22,6 +22,8 @@
+     <!-- 专用测试构建必须显式开启；生产没有此类型、字段和调用。 -->
+     <DefineConstants Condition="'$(NativeUuidValues)' == 'true'">$(DefineConstants);NATIVE_UUID_VALUES</DefineConstants>
+     <DefineConstants Condition="'$(ExperimentalTextCoordinates)' == 'true'">$(DefineConstants);EXPERIMENTAL_TEXT_COORDINATES</DefineConstants>
++    <DefineConstants Condition="'$(ExperimentalRegexTextMap)' == 'true'">$(DefineConstants);EXPERIMENTAL_REGEX_TEXT_MAP</DefineConstants>
++    <DefineConstants Condition="'$(ExperimentalStringCoordinates)' == 'true'">$(DefineConstants);EXPERIMENTAL_STRING_COORDINATES</DefineConstants>
+     <DefineConstants Condition="'$(RecordsGuardDiagnostics)' == 'true'">$(DefineConstants);RECORDS_GUARD_DIAGNOSTICS</DefineConstants>
+     <DefineConstants Condition="'$(RyuPyNativeAsyncGenerators)' == 'true'">$(DefineConstants);NATIVE_ASYNC_GENERATORS</DefineConstants>
+     <DefineConstants Condition="'$(NativeFrozenForward)' == 'true'">$(DefineConstants);NATIVE_FROZEN_FORWARD</DefineConstants>
