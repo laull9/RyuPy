@@ -5,6 +5,10 @@ namespace RyuPy.Runtime;
 
 public sealed partial class PyClass
 {
+    internal bool SupportsOrdinaryEqualityValue => HasOrdinaryHashSlots && !HasForeignHierarchy
+        && !IsTypingGenericFamily && !IsTypingIoFamily && Template is null
+        && NamedTupleLayout is null;
+
     internal void FinalizeOrdinaryConstruction()
     {
         CompleteMultipleInheritance();
@@ -124,10 +128,14 @@ public sealed partial class PyClass
             value = self is null ? PyStringDescriptors.Unbound(name) : PyStringDescriptors.Bind(self, name);
             return true;
         }
-        // dataclass装饰前已经完成普通类；之后Special布局标记不撤销hash根资格。
-        if (name == "__hash__" && HasOrdinaryHashSlots)
+        // Only after normal MRO lookup and layout-specific descriptors miss.
+        // An in-place dataclass does not revoke ordinary finalization.
+        if (HasOrdinaryHashSlots && (name == "__hash__" ||
+            name == "__eq__" && !IsTypingGenericFamily && !IsTypingIoFamily && Template is null))
         {
-            value = self is null ? PyBaseObjectMethods.Unbound(name)
+            // A class receiver of super() reads the descriptor, not a bound wrapper.
+            value = self is null || (name == "__eq__" && self is PyClass)
+                ? PyBaseObjectMethods.Unbound(name)
                 : PyBaseObjectMethods.BindConstruction(self, name);
             return true;
         }

@@ -78,6 +78,8 @@ public static partial class PyHash
         PyBytes bytes => BytesHash(bytes),
         PyBuiltinMethod method => method.IdentityHash(),
         PySliceMembers.Method method => method.IdentityHash(),
+        PyNativeObject native when PyBaseObjectMethods.BoundEqualityOwner(native) is { } eqOwner =>
+            System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(eqOwner),
         PyInstance member when PyEnum.IsMember(member) => PyEnum.MemberHash(member),
         PyList => throw Unhashable("list"),
         PyListInstance list => throw PyListLayout.Own(new PyTypeError($"unhashable type: '{list.Class.Name}'")),
@@ -178,6 +180,11 @@ public static partial class PyHash
         PySlice.GuardMixedComparison(a, b);
         if (a is PySliceMembers.Method sliceMethod && b is PySliceMembers.Method otherSliceMethod)
             return sliceMethod.SameMethod(otherSliceMethod);
+        // Compare only two bound object.__eq__ wrappers. Do not call the receivers.
+        if (a is PyNativeObject && b is PyNativeObject
+            && PyBaseObjectMethods.BoundEqualityOwner(a) is { } leftOwner
+            && PyBaseObjectMethods.BoundEqualityOwner(b) is { } rightOwner)
+            return ReferenceEquals(leftOwner, rightOwner);
         // 用户 `__eq__`：先试左侧，再试右侧（与 CPython 的富比较顺序一致）。
         if (PyObject.TryMethod1(a, "__eq__", b, out object? leftResult)
             && leftResult is not PyNotImplemented)

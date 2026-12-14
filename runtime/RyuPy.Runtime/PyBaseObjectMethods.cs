@@ -16,18 +16,29 @@ internal static class PyBaseObjectMethods
         : Methods.GetOrAdd(name, static n => new Method(n, null));
     internal static object Bind(PyBaseObject value, string name) => new Method(name, value);
     internal static object BindConstruction(object value, string name) => new Method(name, value);
+    internal static object? BoundEqualityOwner(object? value) =>
+        value is Method method ? method.EqualityOwner : null;
     internal static bool IsRootNew(object? value) => ReferenceEquals(value, Unbound("__new__"));
     internal static bool IsRootInit(object? value) => ReferenceEquals(value, Unbound("__init__"));
     internal static bool IsRootHash(object? value) =>
         value is Method && ReferenceEquals(value, Unbound("__hash__"));
 
-    // 只给已核object hash描述符绑定self，不把其它native callable泛化为描述符。
-    internal static object? BindRootHash(object? value, object? self) =>
-        self is not null && IsRootHash(value) ? BindConstruction(self, "__hash__") : value;
+    // A class may also explicitly store the exact object.__eq__ wrapper.
+    // Do not treat an arbitrary callable or an already bound method as a descriptor.
+    internal static object? BindRootHash(object? value, object? self)
+    {
+        if (self is null || value is not Method) return value;
+        if (IsRootHash(value)) return BindConstruction(self, "__hash__");
+        return self is PyInstance instance && instance.Class.HasOrdinaryHashSlots
+            && ReferenceEquals(value, Unbound("__eq__")) ? BindConstruction(self, "__eq__") : value;
+    }
 
     // 独立原生可调用槽，不冒 PyFunction，也不走普通方法 PIC 的可变实例字典。
     private sealed class Method(string name, object? receiver) : PyNativeObject, IPyNativeCallable
     {
+        // No new per-wrapper field or interning. Unbound and non-ordinary owners stay opaque.
+        internal object? EqualityOwner => name == "__eq__" && receiver is PyInstance { ForeignInstance: null } i
+            && i.Class.SupportsOrdinaryEqualityValue ? i : null;
         public override string TypeName => receiver is not null ? "method-wrapper"
             : name == "__new__" ? "builtin_function_or_method" : "wrapper_descriptor";
         public override object? GetAttr(string attribute) => attribute switch
@@ -96,10 +107,15 @@ internal static class PyBaseObjectMethods
                 PyObject.DeleteObjectAttribute(self, attrName, true);
                 return PyNone.Instance;
             }
-            int required = name is "__eq__" or "__ne__" ? 1 : 0;
+            if (name == "__eq__")
+            {
+                if (names.Length != 0) throw new PyTypeError("wrapper __eq__() takes no keyword arguments");
+                if (extra != 1) throw new PyTypeError($"expected 1 argument, got {extra}");
+                return ReferenceEquals(self, args[offset]) ? true : PyNotImplemented.Instance;
+            }
+            int required = name == "__ne__" ? 1 : 0;
             if (extra != required || names.Length != 0)
                 throw new PyTypeError($"object.{name}() requires {required + 1} positional arguments");
-            if (name == "__eq__") return ReferenceEquals(self, args[offset]) ? true : PyNotImplemented.Instance;
             if (name == "__ne__")
             {
                 // 直接 object.__ne__ 仍尊重 self 的真实 __eq__，NI 不得提前变 True。
