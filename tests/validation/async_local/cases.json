@@ -1,0 +1,23 @@
+{
+  "cases": {
+    "wait_for": [
+      "from __future__ import annotations\n\nevents = []\nresult = \"module\"\nproblem = ValueError(\"held\")\n\nclass Pulse:\n    def __await__(self):\n        events.append(\"pause\")\n        yield 7\n        events.append(\"resume\")\n\nclass Condition:\n    async def wait(self):\n        await Pulse()\n\n    async def wait_for(self, predicate: Callable[[], T]) -> T:\n        \"\"\"\n        Wait until a predicate becomes true.\n\n        :param predicate: a callable that returns a truthy value when the condition is\n            met\n        :return: the result of the predicate\n\n        .. versionadded:: 4.11.0\n\n        \"\"\"\n        while not (result := predicate()):\n            await self.wait()\n\n        return result\n\nclass Decision:\n    def __init__(self, code):\n        self.code = code\n\n    def __bool__(self):\n        events.append(self.code)\n        if self.code == 2:\n            raise problem\n        return self.code == 1\n\nfinal = Decision(1)\nsteps = [Decision(0), Decision(0), final]\n\ndef predicate():\n    events.append(\"read\")\n    return steps.pop(0)\n\ndef broken():\n    events.append(\"broken\")\n    raise problem\n\ndef invalid():\n    return Decision(2)\n\ndef finish(c):\n    try:\n        c.send(None)\n    except StopIteration as end:\n        print(\"finish\",end.value is final,result)\n\nc = Condition().wait_for(predicate)\nprint(c.send(None))\nprint(c.send(None))\nfinish(c)\nfor fn in [broken, invalid]:\n    try:\n        Condition().wait_for(fn).send(None)\n    except ValueError as error:\n        print(error is problem)\nprint(events)\nfirst = Decision(0)\nattempts = [first]\ndef later():\n    if attempts:\n        return attempts.pop()\n    raise problem\n\nbad = Condition().wait_for(later)\nprint(bad.send(None))\ntry:\n    bad.send(None)\nexcept ValueError as raised:\n    print(\"failed\", raised is problem, result)\ntry:\n    bad.send(None)\nexcept RuntimeError:\n    print(\"closed\")\n",
+      "7\n7\nfinish True module\nTrue\nTrue\n['read', 0, 'pause', 'resume', 'read', 0, 'pause', 'resume', 'read', 1, 'broken', 2]\n7\nfailed True module\nclosed\n"
+    ],
+    "reuse": [
+      "events = []\nfailure = ValueError(\"stop\")\nitem = \"module\"\nclass Tick:\n    def __await__(self):\n        yield \"tick\"\nclass Value:\n    def __init__(self, ok):\n        self.ok = ok\n    def __bool__(self):\n        events.append(\"truth\")\n        return self.ok\nfirst = Value(False)\nlast = Value(True)\ndef next_item():\n    events.append(\"fetch\")\n    if len(events) == 1:\n        return first\n    return last\nclass Reader:\n    async def poll(self, fetch):\n        while not (item := fetch()):\n            await Tick()\n            events.append(item is first)\n            await Tick()\n            events.append(item is first)\n        await Tick()\n        events.append(item is last)\n        return item\nreader = Reader()\nc = reader.poll(next_item)\nfor index in range(3):\n    print(c.send(None))\ntry:\n    c.send(None)\nexcept StopIteration as stop:\n    print(stop.value is last, item)\nprint(events)\n",
+      "tick\ntick\ntick\nTrue module\n['fetch', 'truth', True, True, 'fetch', 'truth', True]\n"
+    ]
+  },
+  "negative": {
+    "capture": "async def f(p):\n    def inner(): return x\n    while not (x := p()): pass\n    return inner\n",
+    "module": "async def f(p):\n    global x\n    while not (x := p()): pass\n    return x\n",
+    "nested": "def g():\n    async def f(p):\n        while not (x := p()): pass\n        return x\n    return f\n",
+    "suspend": "async def f(p):\n    while not (x := await p()): pass\n    return x\n",
+    "generator": "async def f(p):\n    while not (x := p()): yield 0\n    return\n",
+    "reflection": "async def f(p):\n    while not (x := p()): pass\n    return locals()['x']\n",
+    "param": "async def f(p,x):\n    while not (x := p()): pass\n    return x\n",
+    "nonlocal": "def owner():\n    x = None\n    async def f(p):\n        nonlocal x\n        while not (x := p()): pass\n        return x\n    return f\n"
+  },
+  "original": "['predicate', ('bool', False), 'notify', 'predicate', ('bool', True)]\nTrue True\n['predicate', ('bool', False), 'notify', 'predicate', ('bool', True)]\nTrue True\n"
+}
