@@ -1,0 +1,34 @@
+{
+  "wrapper": {
+    "text": "class Plain:\n    pass\n\nclass Alias:\n    __eq__ = object.__eq__\n\nclass Trap:\n    same = object.__eq__\n    def __eq__(self, other):\n        raise ValueError('called owner equality')\n    def __hash__(self):\n        raise ValueError('called owner hash')\n\nfor cls in (Plain, Alias):\n    x, y = cls(), cls()\n    a, b, c = x.__eq__, x.__eq__, y.__eq__\n    print(cls.__name__, a is b, a == b, a != b, a == c, hash(a) == hash(b), len({a,b,c}), {a: 3}.get(b))\n    print(a(x), a(y) is NotImplemented, a.__objclass__ is object, a.__self__ is x)\nt = Trap()\nf, g = t.same, t.same\nprint('trap', f is g, f == g, hash(f) == hash(g), f(t), f(Trap()) is NotImplemented)\nprint('cache', Plain.__eq__ is object.__eq__, Alias.__eq__ is object.__eq__, t.same == t.same, f != t.__hash__, t.same != object.__eq__)\n",
+    "cp": "Plain False True False False True 2 3\nTrue True True True\nAlias False True False False True 2 3\nTrue True True True\ntrap False True True True True\ncache True True True True True\n"
+  },
+  "supzero": {
+    "text": "class Parent:\n    pass\n\nclass Child(Parent):\n    @classmethod\n    def get_eq(cls):\n        return super().__eq__\n\n    def get_value(self):\n        return super().__eq__\n\nx = Child()\nprint('zero', Child.get_eq() is object.__eq__, x.get_value().__self__ is x, x.get_value()(x))\n",
+    "cp": "zero True True True\n"
+  },
+  "supins": {
+    "text": "class Parent:\n    pass\n\nclass Child(Parent):\n    pass\n\nclass Alias:\n    __eq__ = object.__eq__\n    same = object.__eq__\n\nclass Leaf(Alias):\n    pass\n\nclass Descriptor:\n    @property\n    def __eq__(self):\n        return 'property'\n\nclass Sub(Descriptor):\n    pass\n\nb = Child()\nf = super(Child, b).__eq__\nprint('instance', f.__self__ is b, f(b), f(Parent()) is NotImplemented)\nl = Leaf()\ng = super(Leaf, l).__eq__\nprint('alias', g.__self__ is l, g(l), Alias.__eq__(l, b) is NotImplemented, Alias.__hash__ is None)\nprint('renamed', l.same.__self__ is l, l.same(l), l.same(b) is NotImplemented)\nprint('property', super(Sub, Sub()).__eq__, Sub().__eq__)\n",
+    "cp": "instance True True True\nalias True True True True\nrenamed True True True\nproperty property property\n"
+  },
+  "rebind": {
+    "text": "class Base:\n    pass\n\nclass Child(Base):\n    pass\n\nclass Stored:\n    pass\n\nx, y = Child(), Child()\nheld = x.__eq__\nBase.__eq__ = lambda self, other: 'hook'\nprint(x.__eq__(y), held(x), held(y) is NotImplemented, Child.__hash__ is object.__hash__)\nBase.__eq__ = object.__eq__\nprint(x.__eq__.__self__ is x, x.__eq__(y) is NotImplemented)\nStored.alias = held\nprint(Stored().alias is held, Stored().alias.__self__ is x)\nChild.__eq__ = None\nprint(x.__eq__ is None, Child.__eq__ is None)\ndel Child.__eq__\ndel Base.__eq__\nprint(x.__eq__.__self__ is x, Child.__eq__ is object.__eq__)\n",
+    "cp": "hook True True True\nTrue True\nTrue True\nTrue True\nTrue True\n"
+  },
+  "aliasstate": {
+    "text": "class Bag:\n    same = object.__eq__\n    __hash__ = None\n\n    def __eq__(self, other):\n        raise ValueError('receiver eq')\n\nu, v = Bag(), Bag()\nfirst, second, third = u.same, u.same, v.same\nindex = {first: 1, third: 2}\nindex[second] = 3\nprint('index', len(index), index[first], index[third], u.same in index, v.same in index)\nprint('set', len({first, second, third}), second in {first}, first == third)\nprint('tuple', (first,) == (second,), hash((first,)) == hash((second,)), { (first,): 8 }.get((second,)))\nBag.same = None\nprint('held', u.same is None, index[first], first(u), first(v) is NotImplemented)\nBag.same = object.__eq__\nprint('again', u.same is first, u.same == first, hash(u.same) == hash(first), index.get(u.same), Bag.same is object.__eq__)\n",
+    "cp": "index 2 3 2 True True\nset 2 True False\ntuple True True 8\nheld True 3 True True\nagain False True True 3 True\n"
+  },
+  "normal": {
+    "text": "class Box:\n    same = object.__eq__\n\nx,y = Box(),Box()\na,b = x.same,x.same\nprint('identity', Box.same is object.__eq__, a is object.__eq__, a is b, a == b, hash(a)==hash(b))\ntry:\n    print('bound',a(x) is True,a(y) is NotImplemented)\nexcept TypeError:\n    print('unbound',a(x,x) is True,a(x,y) is NotImplemented)\n",
+    "cp": "identity True False False True True\nbound True True\n"
+  },
+  "generic": {
+    "text": "from typing import Generic, TypeVar\nT = TypeVar('T')\nclass Box(Generic[T]):\n    same = object.__eq__\n\nx,y = Box(),Box()\na,b = x.same,x.same\nprint('identity', Box.same is object.__eq__, a is object.__eq__, a is b, a == b, hash(a)==hash(b))\ntry:\n    print('bound',a(x) is True,a(y) is NotImplemented)\nexcept TypeError:\n    print('unbound',a(x,x) is True,a(x,y) is NotImplemented)\n",
+    "cp": "identity True False False True True\nbound True True\n"
+  },
+  "io": {
+    "text": "from typing import TextIO\nclass Box(TextIO):\n    same = object.__eq__\n\nx,y = Box(),Box()\na,b = x.same,x.same\nprint('identity', Box.same is object.__eq__, a is object.__eq__, a is b, a == b, hash(a)==hash(b))\ntry:\n    print('bound',a(x) is True,a(y) is NotImplemented)\nexcept TypeError:\n    print('unbound',a(x,x) is True,a(x,y) is NotImplemented)\n",
+    "cp": "identity True False False True True\nbound True True\n"
+  }
+}

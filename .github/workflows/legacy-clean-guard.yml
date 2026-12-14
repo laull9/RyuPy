@@ -1,0 +1,100 @@
+name: Legacy equality · clean guard AOT
+on:
+  push:
+    branches: [wip/legacy-eq-clean-guard-20261214]
+    paths: [.github/workflows/legacy-clean-guard.yml, 'tests/validation/legacy_clean_guard/**', 'runtime/RyuPy.Runtime/PyBaseObjectMethods.cs']
+permissions:
+  contents: read
+jobs:
+  linux:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      BASE: 0d4f1318def0d1957ccb9b645fe4b13328dd5eef
+      CARRIER: 70afa12c042b2abe1b4cacd8288e49e2d2e8a065
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Clean guard and pristine stock, no matrix or bridge changes
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/clean-alias"
+          d="$w/receipt"
+          mkdir -p "$d"
+          exec > >(tee "$d/driver.log") 2>&1
+          prior=bdbc8c057bf582d84366575e75e8adee16a78b54
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$prior"
+          test "$(git rev-parse "$prior^{tree}")" = 45e0d0041d4c56811e8e6a363f31b55de594e7fa
+          test "$(git rev-parse "$prior^^")" = "$BASE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git diff --check "$prior" HEAD
+          git diff --name-status "$prior" HEAD | tee "$d/files.txt"
+          diff -u - "$d/files.txt" <<'EOF'
+          A	.github/workflows/legacy-clean-guard.yml
+          M	runtime/RyuPy.Runtime/PyBaseObjectMethods.cs
+          A	tests/validation/legacy_clean_guard/cases.json
+          A	tests/validation/legacy_clean_guard/run.py
+          EOF
+          git diff "$prior" HEAD -- runtime > "$d/guard.diff"
+          test "$(git hash-object runtime/RyuPy.Runtime/PyBaseObjectMethods.cs)" = de57dcbd1e7bca39c4cc37b685851d9c05647907
+          git show "$CARRIER:tests/validation/native_async_context_aot/run.py" > "$w/helper.py"
+          echo "628fb4230dcb703f944bcaaf527cf4ca4954fc6b8292cdcdfc3880f8089da1fb  $w/helper.py" | sha256sum -c -
+          git worktree add --detach "$w/stock" "$BASE"
+          git worktree add --detach "$w/guard" "$GITHUB_SHA"
+          cd "$w"
+          sudo apt-get update
+          sudo apt-get install -y strace clang zlib1g-dev binutils
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable
+          uv venv --managed-python --python 3.9.25 "$w/cp9"
+          uv venv --managed-python --python 3.12.13 "$w/cp12"
+          unset RYUPY_RUNTIME_DIR
+          cp12="$w/cp12/bin/python"
+          gate="$w/guard/tests/validation/legacy_clean_guard/run.py"
+          sha256sum "$cp12" "$w/cp9/bin/python" "$gate"
+          "$cp12" -IBS "$w/helper.py" --selftest
+          a=0; b=0; c=0
+          for arm in stock guard; do
+            cd "$w/$arm"
+            test "$(dotnet --version)" = 10.0.404
+            git log -1 --format='%H %T'
+            test -z "$(git status --porcelain --untracked-files=all)"
+            export CARGO_TARGET_DIR="$w/target-$arm"
+            cargo build --locked -q -p ryupy-cli
+            if [ "$arm" = stock ]; then
+              "$cp12" -IBS "$gate" "$w" stock typed || a=$?
+            else
+              "$cp12" -IBS "$gate" "$w" guard ordinary || b=$?
+              "$cp12" -IBS "$gate" "$w" guard typed || c=$?
+            fi
+            test -z "$(git status --porcelain --untracked-files=all)"
+          done
+          echo "stock_typed=$a guard_ordinary=$b guard_typed=$c typing=stock-only promotion=false" | tee "$d/status.txt"
+          test "$a:$b:$c" = 0:0:0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: legacy-clean-guard
+          path: |
+            ${{ runner.temp }}/clean-alias/receipt
+            !${{ runner.temp }}/clean-alias/receipt/*/trial/**
+            !${{ runner.temp }}/clean-alias/receipt/*/*/原样 搬迁/**
+          if-no-files-found: error
+          retention-days: 5

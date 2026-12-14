@@ -29,7 +29,7 @@ internal static class PyBaseObjectMethods
     {
         if (self is null || value is not Method) return value;
         if (IsRootHash(value)) return BindConstruction(self, "__hash__");
-        return self is PyInstance instance && instance.Class.HasOrdinaryHashSlots
+        return self is PyInstance instance && instance.Class.SupportsOrdinaryEqualityValue
             && ReferenceEquals(value, Unbound("__eq__")) ? BindConstruction(self, "__eq__") : value;
     }
 
