@@ -4,6 +4,7 @@ on:
   push:
     branches: [wip/real-project-aot-20261212]
     paths:
+      - crates/ryupy-codegen-cil/src/assembly.rs
       - .github/workflows/frozen-projects-jit.yml
       - runtime/RyuPy.Runtime/PyObjectInstanceWrites.cs
       - runtime/RyuPy.Runtime/PyPicAttrs.cs
