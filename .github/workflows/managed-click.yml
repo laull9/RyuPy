@@ -1,0 +1,53 @@
+# 只构建固定原版和它的独立可丢弃投影；产品检出不接受额外接口。
+name: Click 8.1.7 · 托管声明与 UTF-8 原入口三形态验证
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/managed-click.yml
+      - tests/validation/managed_click/**
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      BASE: ee8526a2901e6c11b17b4c73fa0dca901062dc64
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/click-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev binutils patchelf
+      - name: 原始入口 JIT / 独立目录 / OneFile，包装器构造拒绝另测
+        run: bash tests/validation/managed_click/run.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: click-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/click-evidence
+          if-no-files-found: warn
+          retention-days: 5
