@@ -1,0 +1,88 @@
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace RyuPy.Runtime.Tests;
+
+public sealed class StringOnlyProofTests
+{
+    private static string Hex(string s) => string.Concat(s.Select(c => ((int)c).ToString("x4")));
+    private static string[] Points(string s) => PyText.Items(s).Cast<string>().Select(Hex).ToArray();
+    private static string Get(string s, long index)
+    {
+        try { return Hex(PyText.At(s, index)); }
+        catch (PyIndexError) { return "IndexError"; }
+    }
+
+    private static long Allocation(string s, int count)
+    {
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        long sum = 0;
+        for (int i = 0; i < count; i++)
+        {
+            sum += PyText.Length(s) + PyText.OffsetOf(s, 518);
+            sum += PyText.At(s, 518).Length + PyText.At(s, -1).Length;
+        }
+        long delta = GC.GetAllocatedBytesForCurrentThread() - start;
+        GC.KeepAlive(sum);
+        return delta;
+    }
+
+    [Fact]
+    public void SerializedPointsAndMethodBodies()
+    {
+        bool enabled = bool.Parse(Environment.GetEnvironmentVariable("STRING_ONLY_ENABLED")!);
+        Assert.Null(typeof(PyRegexText).GetField("_offsets", BindingFlags.Instance | BindingFlags.NonPublic));
+        Assert.IsType<int[]>(new PyRegexText("汉\0").Offsets);
+        int token = typeof(PyText).GetMethod("IsUnitIndexed", BindingFlags.Static | BindingFlags.NonPublic)!.MetadataToken;
+        var methods = new Dictionary<string, string>();
+        foreach (string name in new[] { "Length", "OffsetOf", "At" })
+        {
+            byte[] il = typeof(PyText).GetMethod(name)!.GetMethodBody()!.GetILAsByteArray()!;
+            methods[name] = Convert.ToHexString(SHA256.HashData(il));
+            // Count a direct call opcode followed by the local MethodDef token.
+            if (name != "At")
+                Assert.Equal(enabled, Enumerable.Range(0, il.Length - 4).Any(i =>
+                    il[i] == 0x28 && BitConverter.ToInt32(il, i + 1) == token));
+        }
+
+        string split = PyUnicodePoints.Concat("\ud83d", "\ude00");
+        string mixed = PyUnicodePoints.Concat("x😀", PyUnicodePoints.Concat(split, "\0\udfff"));
+        var inputs = new Dictionary<string, string> {
+            ["empty"] = "", ["bmp"] = "汉\0e\u0301\ud7ff\ue000", ["pair"] = "😀",
+            ["lone"] = "\ud800A\udfff", ["split"] = split, ["mixed"] = mixed,
+            ["reverseBoundary"] = "\ude00\ud83d", ["last"] = new string('x', 63) + "😀\0",
+            ["wide"] = PyUnicodePoints.Concat(new string('汉', 31), split)
+        };
+        var proof = new Dictionary<string, object>();
+        foreach (var (key, s) in inputs)
+        {
+            bool marked = PyUnicodePoints.Has(s);
+            if (key is "split" or "mixed" or "wide") Assert.True(marked);
+            var keys = new[] { long.MinValue, -4294967296L }
+                .Concat(Enumerable.Range(-s.Length - 1, 2 * s.Length + 3).Select(n => (long)n))
+                .Concat(new[] { 4294967296L, long.MaxValue }).ToArray();
+            proof[key] = new {
+                length = PyText.Length(s), keys,
+                offsets = keys.Select(i => PyText.OffsetOf(s, i)).ToArray(),
+                at = keys.Select(i => Get(s, i)).ToArray(),
+                forward = Points(PyText.Slice(s, new PySlice(null, null, 1L))),
+                reverse = Points(PyText.Slice(s, new PySlice(null, null, -1L))),
+                middle = Points(PyText.Slice(s, new PySlice(1L, -1L, 1L))),
+                step = Points(PyText.Slice(s, new PySlice(null, null, 2L)))
+            };
+            Assert.Equal(marked, PyUnicodePoints.Has(s));
+        }
+        var allocated = new Dictionary<string, long[]>();
+        foreach (var (name, item) in new Dictionary<string, string> {
+            ["ascii"] = new string('a', 525), ["bmp"] = new string('汉', 525),
+            ["pair"] = new string('a', 523) + "😀", ["lone"] = new string('a', 524) + "\udfff",
+            ["split"] = PyUnicodePoints.Concat(new string('a', 523), split) })
+        {
+            Allocation(item, 1024);
+            allocated[name] = Enumerable.Range(0, 5).Select(i => Allocation(item, 256)).ToArray();
+        }
+        File.WriteAllText(Environment.GetEnvironmentVariable("STRING_ONLY_RECEIPT")!,
+            JsonSerializer.Serialize(new { proof, methods, allocated }));
+    }
+}
