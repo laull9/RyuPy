@@ -1,0 +1,42 @@
+name: Synthetic CPU leaf capability only
+on:
+  push:
+    branches: ['perf/cpu-profile-preflight-0d4f-v1']
+    paths: ['tools/cpu_preflight/**', '.github/workflows/cpu-leaf.yml']
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/cpu_preflight/
+      - name: Self only IP and wait4 gate
+        shell: bash
+        run: |
+          set -eu
+          cd tools/cpu_preflight
+          sha256sum probe.py contract.txt
+          grep -m1 '^model name' /proc/cpuinfo || :
+          uname -srm
+          command -v perf || echo no-perf-cli
+          cat contract.txt
+          timeout -s KILL 8s python3 -IBS probe.py > "$RUNNER_TEMP/self.json"
+          python3 -IBS - "$RUNNER_TEMP/self.json" <<'PY'
+          import base64, gzip, hashlib, sys, json, pathlib
+          data = pathlib.Path(sys.argv[1]).read_bytes()
+          print("PROBE_RESULT", hashlib.sha256(data).hexdigest())
+          encoded = base64.b64encode(gzip.compress(data,mtime=0)).decode()
+          for i in range(0,len(encoded),512):
+              print("PROBE_PAYLOAD", i, encoded[i:i+512])
+          rec = json.loads(data)
+          for row in rec.pop("rows"):
+              print("SAMPLE", row['mode'], row['exit'], row['user'], row.get('n'), row.get('hits'), row['raw'][-1])
+          print("GATES", rec)
+          sys.exit(0 if rec.get("valid") is True else 1)
+          PY
