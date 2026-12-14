@@ -1,0 +1,88 @@
+name: NetworkX 3.3 · original package frozen forwarding (not promotion)
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-nx-frozen-forward.yml
+      - tests/validation/native_nx_frozen_forward/run.py
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      BASE: 0d4f1318def0d1957ccb9b645fe4b13328dd5eef
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: Pin isolated SDK location
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/nx-sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Audit original sdist, run CPython and observe instrumented NativeAOT and controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          gate="$GITHUB_WORKSPACE/tests/validation/native_nx_frozen_forward/run.py"
+          echo "454ea0d24e86f121b39fc1974e4cc67143313b157b79411a53c01029f3db80a3  $gate" | sha256sum -c -
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
+          root="$RUNNER_TEMP/nx-forward"
+          mkdir "$root"
+          git worktree add --detach "$root/base" "$BASE"
+          cd "$root/base"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test -z "$(git status --porcelain)"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils strace
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$root"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$root/cp"
+          archive="$root/networkx-3.3.tar.gz"
+          curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -o "$archive" \
+            https://files.pythonhosted.org/packages/04/e6/b164f94c869d6b2c605b5128b7b0cfe912795a87fc90e78533920001f3ec/networkx-3.3.tar.gz
+          echo "0c127d8b2f4865f59ae9cb8aafcd60b5c70f3241ebd66f7defad7c4ab90126c9  $archive" | sha256sum -c -
+          uv venv --managed-python --python 3.13.5 "$root/cp13"
+          export NX_CP13="$root/cp13/bin/python"
+          unset RYUPY_RUNTIME_DIR
+          export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+          export CARGO_TARGET_DIR="$root/target"
+          cargo build --locked -p ryupy-cli --features native-linked-diamond,native-dataclass-templates,native-forward \
+            --message-format=json-render-diagnostics > "$root/cargo.jsonl"
+          export NX_CLI="$CARGO_TARGET_DIR/debug/ryupy"
+          dotnet build runtime/RyuPy.Runtime -c Release -p:CilEntryProbe=true -p:NativeFrozenForward=true \
+            -p:Platform=AnyCPU -p:UseSharedCompilation=false
+          export RYUPY_RUNTIME_DIR="$PWD/runtime/RyuPy.Runtime/bin/Release/net10.0"
+          test -f "$RYUPY_RUNTIME_DIR/RyuPy.Runtime.dll"
+          test -x "$NX_CLI"
+          test -z "$(git status --porcelain)"
+          "$root/cp/bin/python" -ISB "$gate" "$PWD" "$archive" "$root/results"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: networkx-frozen-forward
+          path: |
+            ${{ runner.temp }}/nx-forward/cargo.jsonl
+            ${{ runner.temp }}/nx-forward/results/**
+            !${{ runner.temp }}/nx-forward/results/inputs/**
+            !${{ runner.temp }}/nx-forward/results/**/*.dll
+          if-no-files-found: error
+          retention-days: 5
