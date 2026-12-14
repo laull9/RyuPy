@@ -41,7 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           gate="$GITHUB_WORKSPACE/tests/validation/positional_dispatch_screen/run.py"
-          echo "ad941fa0de2893a41e4073a5431bfc57a66ee5351cbc0e6bd4c8941d3840c2b1  $gate" | sha256sum -c -
+          echo "cd0cad53ccfc40ab4c13d3bf8d2292da76dace820237092452f7695ad05529c2  $gate" | sha256sum -c -
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
           root="$RUNNER_TEMP/positional-dispatch-screen"

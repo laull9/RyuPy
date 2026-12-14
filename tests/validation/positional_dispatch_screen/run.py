@@ -232,7 +232,7 @@ def bundle(arm):
     blob=dll.read_bytes()
     assert b"PyModules\x00" in blob and b"ImportStar\x00" in blob
     assert blob in cli.read_bytes()
-    report.update(runtime_sha256=digest(blob),runtime_payload_sha256=sha(payload),cli_sha256=sha(cli),cargo_log_sha256=sha(log))
+    report.update(runtime_sha256=hashlib.sha256(blob).hexdigest(),runtime_payload_sha256=sha(payload),cli_sha256=sha(cli),cargo_log_sha256=sha(log))
     assert git("rev-parse","HEAD")==REV and git("status","--porcelain")==("M "+PATH if arm=="trial" else "")
     report[arm]={k:report[k] for k in ("cli_sha256","runtime_sha256","runtime_payload_sha256","cargo_log_sha256","cli_features","driver_features")}
     if arm=="trial":
