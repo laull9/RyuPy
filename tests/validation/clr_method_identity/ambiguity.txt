@@ -1,0 +1,51 @@
+diff --git a/crates/ryupy-codegen-cil/src/instance_pe_roundtrip_tests.rs b/crates/ryupy-codegen-cil/src/instance_pe_roundtrip_tests.rs
+index 97a0c9d..62d169c 100644
+--- a/crates/ryupy-codegen-cil/src/instance_pe_roundtrip_tests.rs
++++ b/crates/ryupy-codegen-cil/src/instance_pe_roundtrip_tests.rs
+@@ -103,7 +103,10 @@ fn example() -> (Vec<u8>, Expected) {
+         .collect();
+     assert_eq!(owners.len(), 2);
+     assert_ne!(owners[0].core.slot, owners[1].core.slot);
+-    assert_eq!(owners[0].core.name, owners[1].core.name);
++    assert_ne!(owners[0].core.name, owners[1].core.name);
++    for owner in &owners {
++        assert_eq!(owner.core.name, format!("same_lambda$cil${}", owner.core.slot));
++    }
+     assert_eq!(owners[0].core.signature, owners[1].core.signature);
+     assert!(
+         owners
+@@ -125,7 +128,33 @@ fn example() -> (Vec<u8>, Expected) {
+ 
+ #[test]
+ fn instance_pe_duplicate_core_roundtrip_and_wrong_targets() {
+-    let (bytes, expected) = example();
++    let (unique, expected) = example();
++    verify(&unique, &expected).unwrap();
++    let mut wrong = expected.clone();
++    wrong.owners[0].core = wrong.owners[1].core.clone();
++    assert!(verify(&unique, &wrong).is_err(), "wrong distinct core");
++
++    // Exercise the old duplicate-name adversary independently of the emitter.
++    // Only MethodDef names and corresponding expected labels change; slots,
++    // bodies, signatures and delegate target tokens must still decide identity.
++    let mut expected = expected;
++    let mut ambiguous = Resolution::parse(&unique, ReadOptions::default()).unwrap();
++    let owner = ambiguous
++        .enumerate_type_definitions()
++        .find(|(_, ty)| ty.namespace.as_deref() == Some("RyuPy.Generated") && ty.name == "Module")
++        .unwrap()
++        .0;
++    for item in &mut expected.owners {
++        let i = ambiguous.method_index(owner, item.core.slot as usize).unwrap();
++        ambiguous[i].name = "same_lambda".into();
++        item.core.name = "same_lambda".into();
++    }
++    let bytes = ambiguous
++        .write(WriteOptions {
++            is_32_bit: true,
++            is_executable: false,
++        })
++        .unwrap();
+     verify(&bytes, &expected).unwrap();
+     let mut wrong = expected.clone();
+     wrong.owners[0].core.slot = wrong.owners[1].core.slot;

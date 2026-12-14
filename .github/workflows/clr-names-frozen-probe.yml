@@ -3,7 +3,7 @@ name: CLR method identity · frozen project probe
 on:
   push:
     branches: [wip/real-project-aot-20261212]
-    paths: [.github/workflows/clr-names-frozen-probe.yml]
+    paths: [.github/workflows/clr-names-frozen-probe.yml, tests/validation/clr_method_identity/**]
 permissions:
   contents: read
 jobs:
@@ -38,7 +38,7 @@ jobs:
         with:
           version: '0.13.4'
           enable-cache: false
-      - name: Create a detached, locally committed candidate with one changed file
+      - name: Create a detached, locally committed candidate with one codegen change and a separate verifier test
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -47,6 +47,8 @@ jobs:
           mkdir "$RUNNER_TEMP/name-evidence"
           patch="$GITHUB_WORKSPACE/tests/validation/managed_click/unique.txt"
           echo "19481db2876f7f5ec1b9dd8cb1b5adf84f96c37be1eff41611e52e75f741c86d  $patch" | sha256sum -c -
+          verifier_patch="$GITHUB_WORKSPACE/tests/validation/clr_method_identity/ambiguity.txt"
+          echo "eca86535c6ba98633a6d30da468858d3b5c7a7e3f45100e9e0e905a4570f0160  $verifier_patch" | sha256sum -c -
           git worktree add --detach "$RUNNER_TEMP/name-candidate" "$BASE"
           cd "$RUNNER_TEMP/name-candidate"
           source=crates/ryupy-codegen-cil/src/assembly.rs
@@ -54,6 +56,10 @@ jobs:
           git apply --index --check --whitespace=error-all "$patch"
           git apply --index --whitespace=error-all "$patch"
           test "$(git diff --cached --name-only)" = "$source"
+          verifier=crates/ryupy-codegen-cil/src/instance_pe_roundtrip_tests.rs
+          git apply --index --check --whitespace=error-all "$verifier_patch"
+          git apply --index --whitespace=error-all "$verifier_patch"
+          test "$(git diff --cached --name-only)" = "$(printf '%s\n%s' "$source" "$verifier")"
           git diff --cached --check
           GIT_AUTHOR_DATE=2026-12-14T03:00:00Z GIT_COMMITTER_DATE=2026-12-14T03:00:00Z \
             git -c user.name='RyuPy qualification' -c user.email='qualification@invalid.example' -c commit.gpgsign=false \
@@ -61,7 +67,7 @@ jobs:
           test "$(git rev-parse HEAD^)" = "$BASE"
           test -z "$(git status --porcelain)"
           git show -s --format='%H %T %P' HEAD | tee "$RUNNER_TEMP/name-evidence/candidate.txt"
-          sha256sum "$source" "$patch" tests/projects/{manifest.tsv,lock.tsv,protected.json} tests/projects/entries/*.py > "$RUNNER_TEMP/name-evidence/inputs.txt"
+          sha256sum "$source" "$patch" "$verifier" "$verifier_patch" tests/projects/{manifest.tsv,lock.tsv,protected.json} tests/projects/entries/*.py > "$RUNNER_TEMP/name-evidence/inputs.txt"
       - name: Install the same SDK, CPython and frozen projects
         run: |
           set -euo pipefail
@@ -87,11 +93,16 @@ jobs:
           cd "$RUNNER_TEMP/name-candidate"
           cargo test --locked -p ryupy-codegen-cil --lib | tee "$RUNNER_TEMP/name-evidence/cil-tests.txt"
           grep -F 'disambiguate_cores_avoids_original_and_generated_aliases ... ok' "$RUNNER_TEMP/name-evidence/cil-tests.txt"
+          grep -F 'instance_pe_duplicate_core_roundtrip_and_wrong_targets ... ok' "$RUNNER_TEMP/name-evidence/cil-tests.txt"
       - name: Frozen default JIT
         if: matrix.mode == 'jit'
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/name-candidate"
+          # Link the harness to the disclosed detached candidate, not the workflow-only commit.
+          export GITHUB_SHA="$(git rev-parse HEAD)"
+          test "$(cut -d' ' -f1 "$RUNNER_TEMP/name-evidence/candidate.txt")" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
           "$PYTHON" -B tests/test_project_gate.py
           make projects-preserve CARGO_FEATURE_ARGS=--locked PYTHON="$PYTHON" PROJECTS_OUTPUT="$RUNNER_TEMP/name-results"
       - name: Frozen source-free NativeAOT OneFile relocation
@@ -99,6 +110,10 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/name-candidate"
+          # Link the harness to the disclosed detached candidate, not the workflow-only commit.
+          export GITHUB_SHA="$(git rev-parse HEAD)"
+          test "$(cut -d' ' -f1 "$RUNNER_TEMP/name-evidence/candidate.txt")" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
           "$PYTHON" -B tests/test_projects_onefile.py
           cargo build --locked --release -p ryupy-cli
           "$PYTHON" -B tests/run_projects_onefile.py --cli target/release/ryupy --output "$RUNNER_TEMP/name-results"
