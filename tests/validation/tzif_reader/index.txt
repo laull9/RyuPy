@@ -1,0 +1,398 @@
+diff --git a/crates/ryupy-base/Cargo.toml b/crates/ryupy-base/Cargo.toml
+index 64c00b3..195119d 100644
+--- a/crates/ryupy-base/Cargo.toml
++++ b/crates/ryupy-base/Cargo.toml
+@@ -6,6 +6,9 @@ edition.workspace = true
+ rust-version.workspace = true
+ publish.workspace = true
+
++[features]
++native-leaf-index = []
++
+ [dependencies]
+ la-arena.workspace = true
+ ruff_text_size.workspace = true
+diff --git a/crates/ryupy-base/src/instance_capabilities.rs b/crates/ryupy-base/src/instance_capabilities.rs
+index 2200123..5d74baa 100644
+--- a/crates/ryupy-base/src/instance_capabilities.rs
++++ b/crates/ryupy-base/src/instance_capabilities.rs
+@@ -1,6 +1,8 @@
+ //! 编译会话的实例语义能力；默认集合保留旧自动试点边界，不依赖模块名称。
+ #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+ pub struct InstanceCapabilities {
++    #[cfg(feature = "native-leaf-index")]
++    pub signed_leaf_index: bool,
+     /// 受控实例星号角色；旧操作不能借用另一种角色。
+     pub stable_star: StableStarRole,
+     /// 显式原生JIT包：PEP709急切推导式必须继承正在执行的实例环境。
+@@ -64,3 +66,12 @@ pub fn ordered_private_member(key: &str) -> bool {
+                 | "__initializing__"
+         )
+ }
++
++impl InstanceCapabilities {
++    pub fn inherits_leaf_index(self) -> bool {
++        #[cfg(feature = "native-leaf-index")]
++        { self.signed_leaf_index }
++        #[cfg(not(feature = "native-leaf-index"))]
++        { false }
++    }
++}
+diff --git a/crates/ryupy-cli/Cargo.toml b/crates/ryupy-cli/Cargo.toml
+index 4d2810b..ece0e35 100644
+--- a/crates/ryupy-cli/Cargo.toml
++++ b/crates/ryupy-cli/Cargo.toml
+@@ -7,6 +7,7 @@ rust-version.workspace = true
+ publish.workspace = true
+
+ [features]
++native-leaf-index = ["ryupy-driver/native-leaf-index"]
+ # 只签发真实 module 直接派生布局，与编译期私名机制独立。
+ native-module-subclass = ["ryupy-driver/native-module-subclass"]
+ # 整数派生布局使用独立的冷发布入口，默认关闭。
+diff --git a/crates/ryupy-driver/Cargo.toml b/crates/ryupy-driver/Cargo.toml
+index b8a219f..d24ae52 100644
+--- a/crates/ryupy-driver/Cargo.toml
++++ b/crates/ryupy-driver/Cargo.toml
+@@ -7,6 +7,7 @@ rust-version.workspace = true
+ publish.workspace = true
+
+ [features]
++native-leaf-index = ["native-leaf-tuple", "ryupy-base/native-leaf-index", "ryupy-mir/native-leaf-index", "ryupy-hir/native-leaf-index"]
+ # 只签发真实 module 直接派生布局，与编译期私名机制独立。
+ native-module-subclass = []
+ # 整数派生布局使用独立的冷发布入口，默认关闭。
+diff --git a/crates/ryupy-driver/src/catalog_environment_tests.rs b/crates/ryupy-driver/src/catalog_environment_tests.rs
+index c16e1ed..152eb85 100644
+--- a/crates/ryupy-driver/src/catalog_environment_tests.rs
++++ b/crates/ryupy-driver/src/catalog_environment_tests.rs
+@@ -167,6 +167,8 @@ fn default_source_catalog_identity_does_not_grant_user_class_abi() {
+ fn default_source_shared_instance_validator_keeps_attribute_and_environment_boundaries() {
+     let mut sources = ryupy_base::SourceDb::default();
+     let capabilities = ryupy_base::InstanceCapabilities {
++        #[cfg(feature = "native-leaf-index")]
++        signed_leaf_index: false,
+         stable_star: Default::default(),
+         package_globals: false,
+         provider_namespace: false,
+diff --git a/crates/ryupy-driver/src/default_aot.rs b/crates/ryupy-driver/src/default_aot.rs
+index c2aa1a2..af54c52 100644
+--- a/crates/ryupy-driver/src/default_aot.rs
++++ b/crates/ryupy-driver/src/default_aot.rs
+@@ -48,6 +48,8 @@ pub(crate) fn selected(sess: &Session, sources: &[SourceModule]) -> Result<Vec<u
+             "默认AOT catalog身份变化"
+         );
+         let capabilities = ryupy_base::InstanceCapabilities {
++            #[cfg(feature = "native-leaf-index")]
++            signed_leaf_index: false,
+             stable_star: Default::default(),
+             package_globals: false,
+             provider_namespace: false,
+diff --git a/crates/ryupy-driver/src/linked_compile.rs b/crates/ryupy-driver/src/linked_compile.rs
+index e7074bb..867e69c 100644
+--- a/crates/ryupy-driver/src/linked_compile.rs
++++ b/crates/ryupy-driver/src/linked_compile.rs
+@@ -191,6 +191,8 @@ pub(super) fn compile_linked_traced(
+         };
+         #[cfg(not(feature = "native-instance-factory"))]
+         let direct = None;
++        #[cfg(feature = "native-leaf-index")]
++        let mut plan = plan;
+         #[cfg(feature = "native-leaf-tuple")]
+         let leaf = if sess.experimental_instance_star_source.as_ref() == Some(&module.name)
+             && sess.experimental_package_globals && !aot_locations && !automatic
+@@ -209,6 +211,8 @@ pub(super) fn compile_linked_traced(
+         {
+             anyhow::ensure!(signed_leaf.is_none() && signed_leaf_source(module, &sources, &roots),
+                 "ordinary tuple leaf requires unique canonical hard source");
++            #[cfg(feature = "native-leaf-index")]
++            { plan.capabilities.signed_leaf_index = true; }
+             signed_leaf = Some((units.len(), module, plan.capabilities));
+             Some(module)
+         } else { None };
+@@ -479,6 +483,31 @@ pub(super) fn compile_linked_traced(
+             && init.module_state_source == Some(ryupy_mir::InstanceStateSource::ModuleEntryParameter)
+             && ryupy_mir::source_provenance::for_function(&linked.globals, m.init).is_some(),
+             "signed leaf registration mismatch");
++        #[cfg(feature = "native-leaf-index")]
++        {
++            use ryupy_mir::{Operand, Rvalue, Statement, InstanceStateSource};
++            let origin = |f| ryupy_mir::source_provenance::for_function(&linked.globals, f);
++            for (id, nested) in linked.functions.iter().filter(|(_, f)|
++                f.is_comprehension && f.instance_capabilities.inherits_leaf_index()) {
++                let mut sites = 0;
++                for (caller, parent) in linked.functions.iter() {
++                    for statement in parent.body.blocks.iter().flat_map(|(_, b)| &b.stmts) {
++                        if let Statement::Assign {value: Rvalue::MakeFunction {func,instance_context,..},..} = statement
++                            && *func == id {
++                            sites += 1;
++                            anyhow::ensure!(origin(id)==origin(m.init) && origin(caller)==origin(m.init)
++                                && nested.instance_capabilities == caps && parent.instance_capabilities == caps
++                                && nested.module_state_source == Some(InstanceStateSource::FunctionParameter)
++                                && parent.module_state_source == Some(InstanceStateSource::FunctionParameter)
++                                && !parent.is_comprehension && parent.module_state.is_some()
++                                && instance_context == &parent.module_state.map(Operand::Local),
++                                "invalid inherited source/module instance");
++                        }
++                    }
++                }
++                anyhow::ensure!(sites==1, "comprehension ownership site missing or duplicated");
++            }
++        }
+     }
+     trace.mark("end", "link", "-");
+     trace.mark("begin", "export-check", "-");
+diff --git a/crates/ryupy-driver/src/module_environments.rs b/crates/ryupy-driver/src/module_environments.rs
+index 058826f..87602ab 100644
+--- a/crates/ryupy-driver/src/module_environments.rs
++++ b/crates/ryupy-driver/src/module_environments.rs
+@@ -121,6 +121,8 @@ pub(crate) fn plan_validated(
+         let ordinary = source.kind == SourceKind::ModuleFile && !session.fixed_binding_build;
+         return ModuleEnvironmentPlan {
+             capabilities: ryupy_base::InstanceCapabilities {
++                #[cfg(feature = "native-leaf-index")]
++                signed_leaf_index: false,
+                 stable_star: if let Some(names) = ordered {
+                     if let Some(index) = ordinal {
+                         ryupy_base::StableStarRole::OrderedLeaf(index)
+@@ -168,6 +170,8 @@ pub(crate) fn plan_validated(
+     }
+     // 令牌只证明来源；角色与完整Instance AST能力分别准入，不catch后重编或授新协议。
+     let catalog_capabilities = ryupy_base::InstanceCapabilities {
++        #[cfg(feature = "native-leaf-index")]
++        signed_leaf_index: false,
+         stable_star: Default::default(),
+         package_globals: false,
+         provider_namespace: false,
+diff --git a/crates/ryupy-driver/src/stock_namespace_probe_tests.rs b/crates/ryupy-driver/src/stock_namespace_probe_tests.rs
+index 1db945c..57ab0dd 100644
+--- a/crates/ryupy-driver/src/stock_namespace_probe_tests.rs
++++ b/crates/ryupy-driver/src/stock_namespace_probe_tests.rs
+@@ -38,6 +38,8 @@ fn audit_external_instance_graph() {
+         modules::load_build_graph(&mut sess, &request.entry, &request.search_paths, true).unwrap();
+     stop_if_errors(&sess).unwrap();
+     let capabilities = ryupy_base::InstanceCapabilities {
++        #[cfg(feature = "native-leaf-index")]
++        signed_leaf_index: false,
+         stable_star: Default::default(),
+         package_globals: false,
+         provider_namespace: false,
+diff --git a/crates/ryupy-hir/Cargo.toml b/crates/ryupy-hir/Cargo.toml
+index 7ff2ff7..e5cb869 100644
+--- a/crates/ryupy-hir/Cargo.toml
++++ b/crates/ryupy-hir/Cargo.toml
+@@ -7,6 +7,7 @@ rust-version.workspace = true
+ publish.workspace = true
+
+ [features]
++native-leaf-index = ["native-leaf-tuple", "ryupy-base/native-leaf-index"]
+ # 整数派生布局使用独立的冷发布入口，默认关闭。
+ native-leaf-tuple = []
+ native-instance-class-read = []
+diff --git a/crates/ryupy-hir/src/instance_aot.rs b/crates/ryupy-hir/src/instance_aot.rs
+index bec4d14..5807059 100644
+--- a/crates/ryupy-hir/src/instance_aot.rs
++++ b/crates/ryupy-hir/src/instance_aot.rs
+@@ -42,6 +42,8 @@ fn validate_profile(
+         &parsed.module.body,
+         parsed.file,
+         ryupy_base::InstanceCapabilities {
++            #[cfg(feature = "native-leaf-index")]
++            signed_leaf_index: false,
+             stable_star: Default::default(),
+             package_globals: false,
+             provider_namespace: false,
+diff --git a/crates/ryupy-hir/src/instance_globals.rs b/crates/ryupy-hir/src/instance_globals.rs
+index 7751d20..c8de781 100644
+--- a/crates/ryupy-hir/src/instance_globals.rs
++++ b/crates/ryupy-hir/src/instance_globals.rs
+@@ -54,10 +54,14 @@ pub(crate) fn validate_profile(
+             && !capabilities.aot_class_guards,
+         #[cfg(feature = "native-leaf-tuple")]
+         signed_tuple: leaf && ordinary && direct.is_none() && capabilities == ryupy_base::InstanceCapabilities {
++            #[cfg(feature = "native-leaf-index")]
++            signed_leaf_index: capabilities.signed_leaf_index,
+             ordinary_name_handlers: true, relative_from_import: true, ..Default::default()
+         },
+         #[cfg(not(feature = "native-leaf-tuple"))]
+         signed_tuple: false,
++        leaf_index: capabilities.inherits_leaf_index(),
++        index_ranges: Vec::new(),
+         class_receiver: None,
+         async_receiver: None,
+         ordinary_locals: ordinary
+@@ -121,6 +125,8 @@ enum Handler {
+ struct Check<'s> {
+     direct: Option<crate::instance_factory::Site<'s>>,
+     class_reads: bool,
++    leaf_index: bool,
++    index_ranges: Vec<TextRange>,
+     signed_tuple: bool,
+     class_receiver: Option<(crate::Name, TextRange)>,
+     native_coroutines: bool,
+@@ -223,6 +229,17 @@ impl<'a> Visitor<'a> for Check<'_> {
+             ast::Stmt::ClassDef(_) if self.class_reads => Some(self.class_receiver.take()),
+             _ => None,
+         };
++        let prior_indexes = match statement {
++            ast::Stmt::FunctionDef(def) if self.signed_tuple && self.leaf_index => {
++                let ranges = if !def.is_async && matches!(self.scope,
++                    crate::module_deletions::DeleteScope::Class) {
++                    index_assignments(def)
++                } else { Vec::new() };
++                Some(std::mem::replace(&mut self.index_ranges, ranges))
++            }
++            ast::Stmt::ClassDef(_) if self.leaf_index => Some(std::mem::take(&mut self.index_ranges)),
++            _ => None,
++        };
+         let previous_generator = self.generator;
+         let previous_receiver = match statement {
+             ast::Stmt::FunctionDef(def) => Some(std::mem::replace(
+@@ -332,6 +349,7 @@ impl<'a> Visitor<'a> for Check<'_> {
+         // 即使整个语句被拒绝，仍扫描所有子节点，统一报告隐藏的非法结构。
+         walk_stmt(self, statement);
+         self.generator = previous_generator;
++        if let Some(ranges) = prior_indexes { self.index_ranges = ranges; }
+         if let Some(receiver) = prior_class_receiver {
+             self.class_receiver = receiver;
+         }
+@@ -366,7 +384,10 @@ impl<'a> Visitor<'a> for Check<'_> {
+                 if self.direct_globals
+                     && name.id.as_str() == "globals"
+                     && !matches!(name.ctx, ast::ExprContext::Load) => {}
+-            // 只有能证明急切推导式继承当前frame builtins的两条路径可准入。
++            ast::Expr::ListComp(c)
++                if !self.generator && self.signed_tuple && self.leaf_index
++                    && self.index_ranges.contains(&c.range) => {}
++            // 只有能证明急切推导式继承当前frame builtins的路径可准入。
+             ast::Expr::ListComp(_) | ast::Expr::SetComp(_) | ast::Expr::DictComp(_)
+                 if !self.provider_namespace && !self.package_globals =>
+             {
+@@ -476,3 +497,36 @@ impl<'a> Visitor<'a> for Check<'_> {
+         }
+     }
+ }
++
++// Direct synchronous method-local indexed gather. No free names, calls,
++// filters, walrus, late enclosing bindings, comprehensions in class bodies,
++// repeated generators or magic symbol routing. Keep the AST unmodified.
++fn index_assignments(def: &ast::StmtFunctionDef) -> Vec<TextRange> {
++    let mut bound: Vec<_> = def.parameters.iter().map(|p| p.name().as_str()).collect();
++    let globals = crate::scope::collect_global_names(&def.body);
++    let nonlocals = crate::closures_find::collect_nonlocal_names(&def.body);
++    let mut ranges = Vec::new();
++    for statement in &def.body {
++        let ast::Stmt::Assign(stmt) = statement else {continue};
++        let [target] = stmt.targets.as_slice() else {continue};
++        if let ast::Expr::Name(v) = target { bound.push(v.id.as_str()); continue; }
++        let ast::Expr::Attribute(store) = target else {continue};
++        let ast::Expr::ListComp(c) = stmt.value.as_ref() else {continue};
++        let [g] = c.generators.as_slice() else {continue};
++        let ast::Expr::Name(local) = &g.target else {continue};
++        let ast::Expr::Attribute(iter) = &g.iter else {continue};
++        let ast::Expr::Subscript(sub) = c.elt.as_ref() else {continue};
++        let ast::Expr::Attribute(table) = sub.value.as_ref() else {continue};
++        let ast::Expr::Name(index) = sub.slice.as_ref() else {continue};
++        let ast::Expr::Name(obj) = iter.value.as_ref() else {continue};
++        let key = obj.id.as_str();
++        if !g.is_async && g.ifs.is_empty() && bound.contains(&key)
++            && !globals.iter().chain(nonlocals.iter()).any(|n| n.as_str()==key)
++            && key != local.id.as_str() && local.id.as_str()==index.id.as_str()
++            && [store,iter,table].iter().all(|a| !a.attr.as_str().starts_with("__")
++                && matches!(a.value.as_ref(), ast::Expr::Name(receiver) if receiver.id.as_str()==key)) {
++            ranges.push(c.range);
++        }
++    }
++    ranges
++}
+diff --git a/crates/ryupy-hir/src/provider_namespace.rs b/crates/ryupy-hir/src/provider_namespace.rs
+index b72a06a..ebecc0e 100644
+--- a/crates/ryupy-hir/src/provider_namespace.rs
++++ b/crates/ryupy-hir/src/provider_namespace.rs
+@@ -4,6 +4,8 @@ use ryupy_syntax::ParsedModule;
+
+ pub fn provider_namespace_capabilities() -> InstanceCapabilities {
+     InstanceCapabilities {
++        #[cfg(feature = "native-leaf-index")]
++        signed_leaf_index: false,
+         stable_star: Default::default(),
+         package_globals: false,
+         provider_namespace: true,
+diff --git a/crates/ryupy-hir/src/stock_entry.rs b/crates/ryupy-hir/src/stock_entry.rs
+index 4f2e51e..8f8d08d 100644
+--- a/crates/ryupy-hir/src/stock_entry.rs
++++ b/crates/ryupy-hir/src/stock_entry.rs
+@@ -6,6 +6,8 @@ use ryupy_syntax::{ParsedModule, ast};
+
+ pub fn stock_entry_capabilities() -> InstanceCapabilities {
+     InstanceCapabilities {
++        #[cfg(feature = "native-leaf-index")]
++        signed_leaf_index: false,
+         stable_star: Default::default(),
+         package_globals: false,
+         provider_namespace: false,
+diff --git a/crates/ryupy-mir/Cargo.toml b/crates/ryupy-mir/Cargo.toml
+index 228e1fc..fbccb5a 100644
+--- a/crates/ryupy-mir/Cargo.toml
++++ b/crates/ryupy-mir/Cargo.toml
+@@ -7,6 +7,7 @@ rust-version.workspace = true
+ publish.workspace = true
+
+ [features]
++native-leaf-index = ["ryupy-hir/native-leaf-index", "ryupy-base/native-leaf-index"]
+ # 整数派生布局使用独立的冷发布入口，默认关闭。
+ native-type-factory = ["ryupy-hir/native-type-factory"]
+ native-int-subclass = ["ryupy-hir/native-int-subclass"]
+diff --git a/crates/ryupy-mir/src/expr_builder.rs b/crates/ryupy-mir/src/expr_builder.rs
+index 8950eec..fa76b48 100644
+--- a/crates/ryupy-mir/src/expr_builder.rs
++++ b/crates/ryupy-mir/src/expr_builder.rs
+@@ -466,7 +466,8 @@ impl<'a> ExprBuilder<'a> {
+                 // PEP709急切推导式继承执行frame，不按普通def重读已重绑的__builtins__。
+                 let target = &self.hir.functions[*func_id];
+                 let instance_context = if (self.hir.info.instance_capabilities.provider_namespace
+-                    || self.hir.info.instance_capabilities.package_globals)
++                    || self.hir.info.instance_capabilities.package_globals
++                    || self.hir.info.instance_capabilities.inherits_leaf_index())
+                     && target.is_comprehension
+                     && !target.is_generator
+                 {
+diff --git a/crates/ryupy-mir/src/relative_import_tests.rs b/crates/ryupy-mir/src/relative_import_tests.rs
+index e99b9cc..095f5ce 100644
+--- a/crates/ryupy-mir/src/relative_import_tests.rs
++++ b/crates/ryupy-mir/src/relative_import_tests.rs
+@@ -88,6 +88,8 @@ fn relative_capability_does_not_admit_class_body_imports_or_handlers() {
+         let info = ryupy_hir::ModuleInfo {
+             instance_globals: true,
+             instance_capabilities: ryupy_base::InstanceCapabilities {
++                #[cfg(feature = "native-leaf-index")]
++                signed_leaf_index: false,
+                 stable_star: Default::default(),
+                 package_globals: false,
+                 provider_namespace: false,
+diff --git a/crates/ryupy-mir/src/validate_instance_module.rs b/crates/ryupy-mir/src/validate_instance_module.rs
+index a0af5ad..40da530 100644
+--- a/crates/ryupy-mir/src/validate_instance_module.rs
++++ b/crates/ryupy-mir/src/validate_instance_module.rs
+@@ -278,7 +278,11 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
+                     } = value
+                     {
+                         // 急切推导式是PEP709当前frame的内部降级，不是新的普通def环境捕获点。
+-                        let inherited = (caps.provider_namespace || caps.package_globals)
++                        let leaf = caps.inherits_leaf_index() && !function.is_comprehension
++                            && function.module_state_source == Some(InstanceStateSource::FunctionParameter)
++                            && program.functions[*target].instance_capabilities == caps
++                            && program.functions[*target].module_state_source == Some(InstanceStateSource::FunctionParameter);
++                        let inherited = (caps.provider_namespace || caps.package_globals || leaf)
+                             && program.functions[*target].is_comprehension
+                             && matches!(context,Operand::Local(state) if Some(*state)==function.module_state
+                                 && context_dominates(function,*state,block_id,statement_index));
+@@ -301,7 +305,7 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
+                         };
+                         if !inherited
+                             && (!produced
+-                                || (caps.package_globals
++                                || ((caps.package_globals || caps.inherits_leaf_index())
+                                     && program.functions[*target].is_comprehension))
+                         {
+                             errors.push(format!(

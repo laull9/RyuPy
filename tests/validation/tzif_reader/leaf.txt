@@ -1,0 +1,296 @@
+diff --git a/crates/ryupy-cli/Cargo.toml b/crates/ryupy-cli/Cargo.toml
+index 27b125b..4d2810b 100644
+--- a/crates/ryupy-cli/Cargo.toml
++++ b/crates/ryupy-cli/Cargo.toml
+@@ -10,6 +10,7 @@ publish.workspace = true
+ # 只签发真实 module 直接派生布局，与编译期私名机制独立。
+ native-module-subclass = ["ryupy-driver/native-module-subclass"]
+ # 整数派生布局使用独立的冷发布入口，默认关闭。
++native-leaf-tuple = ["ryupy-driver/native-leaf-tuple"]
+ native-instance-class-read = ["ryupy-driver/native-instance-class-read"]
+ native-type-factory = ["ryupy-driver/native-type-factory"]
+ native-int-subclass = ["ryupy-driver/native-int-subclass"]
+diff --git a/crates/ryupy-driver/Cargo.toml b/crates/ryupy-driver/Cargo.toml
+index c1c7a7d..b8a219f 100644
+--- a/crates/ryupy-driver/Cargo.toml
++++ b/crates/ryupy-driver/Cargo.toml
+@@ -10,6 +10,7 @@ publish.workspace = true
+ # 只签发真实 module 直接派生布局，与编译期私名机制独立。
+ native-module-subclass = []
+ # 整数派生布局使用独立的冷发布入口，默认关闭。
++native-leaf-tuple = ["ryupy-hir/native-leaf-tuple"]
+ native-instance-class-read = ["ryupy-hir/native-instance-class-read"]
+ native-type-factory = ["ryupy-mir/native-type-factory", "ryupy-codegen-cil/native-type-factory"]
+ native-int-subclass = ["ryupy-mir/native-int-subclass", "ryupy-codegen-cil/native-int-subclass"]
+diff --git a/crates/ryupy-driver/src/lib.rs b/crates/ryupy-driver/src/lib.rs
+index 49ef402..ea452e5 100644
+--- a/crates/ryupy-driver/src/lib.rs
++++ b/crates/ryupy-driver/src/lib.rs
+@@ -142,6 +142,7 @@ struct CompiledModule {
+ fn compile_module(
+     sess: &mut Session,
+     module: &modules::SourceModule,
++    #[cfg(feature = "native-leaf-tuple")] leaf: Option<&modules::SourceModule>,
+     native_exceptions: &[&str],
+     (plan, leaves, package_key_guards, direct): (
+         &module_environments::ModuleEnvironmentPlan,
+@@ -174,6 +175,8 @@ fn compile_module(
+         .flatten();
+     let (hir, diags) = ryupy_hir::lower::lower_with_factory(
+         direct,
++        #[cfg(feature = "native-leaf-tuple")]
++        leaf.filter(|s| std::ptr::eq(*s, module)).map(|s| &s.parsed),
+         #[cfg(feature = "native-forward")]
+         sites,
+         &module.parsed,
+diff --git a/crates/ryupy-driver/src/linked_compile.rs b/crates/ryupy-driver/src/linked_compile.rs
+index 8a941b6..e7074bb 100644
+--- a/crates/ryupy-driver/src/linked_compile.rs
++++ b/crates/ryupy-driver/src/linked_compile.rs
+@@ -166,6 +166,8 @@ pub(super) fn compile_linked_traced(
+     };
+     #[cfg(feature = "native-instance-factory")]
+     let mut registrations = Vec::new();
++    #[cfg(feature = "native-leaf-tuple")]
++    let mut signed_leaf = None;
+     let mut mapping = vec![None; sources.len()];
+     if let Some(provider) = sess.cpython_provider_state.plan.as_mut() {
+         provider.delegation.compiled_sources.clear();
+@@ -189,6 +191,27 @@ pub(super) fn compile_linked_traced(
+         };
+         #[cfg(not(feature = "native-instance-factory"))]
+         let direct = None;
++        #[cfg(feature = "native-leaf-tuple")]
++        let leaf = if sess.experimental_instance_star_source.as_ref() == Some(&module.name)
++            && sess.experimental_package_globals && !aot_locations && !automatic
++            && !is_delegated_entry && index != entry_index && direct.is_none()
++            && !plan.automatic && plan.instance_globals()
++            && plan.capabilities == (ryupy_base::InstanceCapabilities {
++                relative_from_import: true, ordinary_name_handlers: true, ..Default::default()
++            })
++            && !sess.cpython_entry && sess.cpython_provider.is_none()
++            && sess.cpython_provider_state.plan.is_none()
++            && !sess.experimental_stock_module_namespaces && !sess.experimental_stock_thin_functions
++            && !sess.trace_product_v1 && !sess.fixed_binding_build && !sess.native_aot_package
++            && !sess.instance_direct_globals && sess.include_modules.is_empty()
++            && sess.experimental_instance_star_plan.is_none() && !sess.experimental_instance_star_overlap
++            && !crate::instance_modules::inspect_profile(sess)
++        {
++            anyhow::ensure!(signed_leaf.is_none() && signed_leaf_source(module, &sources, &roots),
++                "ordinary tuple leaf requires unique canonical hard source");
++            signed_leaf = Some((units.len(), module, plan.capabilities));
++            Some(module)
++        } else { None };
+         let compiled = if is_delegated_entry {
+             let (stub_parsed, _) = ryupy_syntax::parse(module.parsed.file, "");
+             let stub = modules::SourceModule {
+@@ -209,6 +232,8 @@ pub(super) fn compile_linked_traced(
+             Some(compile_module(
+                 sess,
+                 &stub,
++                #[cfg(feature = "native-leaf-tuple")]
++                None,
+                 &native_exceptions,
+                 (&plan, &Default::default(), false, None),
+                 trace,
+@@ -220,6 +245,8 @@ pub(super) fn compile_linked_traced(
+                 compile_module(
+                     sess,
+                     module,
++                    #[cfg(feature = "native-leaf-tuple")]
++                    leaf,
+                     &native_exceptions,
+                     (
+                         &plan,
+@@ -434,6 +461,25 @@ pub(super) fn compile_linked_traced(
+         sess.default_source_state.plan.runtime_payload()?
+     };
+     linked.metadata_unavailable = sess.default_source_state.plan.metadata_unavailable.clone();
++    #[cfg(feature = "native-leaf-tuple")]
++    if let Some((ordinal, source, caps)) = signed_leaf {
++        let (id, m) = linked.modules.iter().nth(ordinal).context("signed leaf missing")?;
++        let init = &linked.functions[m.init];
++        anyhow::ensure!(signed_leaf_source(source, &sources, &roots)
++            && id != linked.entry && !m.is_package && m.file_backed_by_global
++            && m.execution == ryupy_mir::ModuleExecutionKind::InstanceGlobals
++            && m.instance_capabilities == caps && m.name == source.name
++            && m.package == source.package && m.file == source.file
++            && linked.external_provider.is_none()
++            && linked.modules.iter().filter(|(_, rec)| rec.name == m.name).count() == 1
++            && matches!(&m.location, ryupy_mir::ModuleLocation::SourceAbsolute(p)
++                if source.resolved_source_path == Path::new(p))
++            && init.source_file == m.file && init.module_state.is_some()
++            && init.instance_capabilities == caps
++            && init.module_state_source == Some(ryupy_mir::InstanceStateSource::ModuleEntryParameter)
++            && ryupy_mir::source_provenance::for_function(&linked.globals, m.init).is_some(),
++            "signed leaf registration mismatch");
++    }
+     trace.mark("end", "link", "-");
+     trace.mark("begin", "export-check", "-");
+     check_linked_exports(sess, &linked, entry_file)?;
+@@ -483,3 +529,29 @@ pub(super) fn compile_linked_traced(
+     trace.mark("end", "export-check", "-");
+     Ok((linked, summaries, resource_plan))
+ }
++
++#[cfg(feature = "native-leaf-tuple")]
++fn signed_leaf_source(m: &modules::SourceModule, sources: &[modules::SourceModule], roots: &[PathBuf]) -> bool {
++    if m.kind != modules::SourceKind::ModuleFile || !m.hard || m.candidate
++        || m.catalog.is_some() || m.resource_discovery.is_some() || !m.parse_diagnostics.is_empty() {
++        return false;
++    }
++    let Some((parent, leaf)) = m.name.rsplit_once('.') else { return false };
++    let path = &m.resolved_source_path;
++    if parent != m.package || m.file != format!("{leaf}.py")
++        || path.canonicalize().as_ref().ok() != Some(path)
++        || std::fs::read(path).as_deref().ok() != Some(m.text.as_bytes())
++        || sources.iter().filter(|s| s.name == m.name ||
++            s.resolved_source_path.canonicalize().ok().as_ref() == Some(path)).count() != 1 {
++        return false;
++    }
++    let rel: PathBuf = m.name.split('.').collect();
++    let matches: Vec<_> = roots.iter().flat_map(|root| {
++        let base = root.join(&rel);
++        [base.with_extension("py"),base.join("__init__.py")]
++    }).filter(|candidate| candidate.is_file()).collect();
++    matches.len() == 1 && matches[0] == *path &&
++        sources.iter().filter(|s| s.name == parent && s.kind == modules::SourceKind::Package
++            && s.hard && !s.candidate && s.catalog.is_none()
++            && s.resolved_source_path == path.with_file_name("__init__.py")).count() == 1
++}
+diff --git a/crates/ryupy-hir/Cargo.toml b/crates/ryupy-hir/Cargo.toml
+index 3b72a49..7ff2ff7 100644
+--- a/crates/ryupy-hir/Cargo.toml
++++ b/crates/ryupy-hir/Cargo.toml
+@@ -8,6 +8,7 @@ publish.workspace = true
+
+ [features]
+ # 整数派生布局使用独立的冷发布入口，默认关闭。
++native-leaf-tuple = []
+ native-instance-class-read = []
+ native-type-factory = []
+ native-int-subclass = []
+diff --git a/crates/ryupy-hir/src/instance_aot.rs b/crates/ryupy-hir/src/instance_aot.rs
+index 5d11e81..bec4d14 100644
+--- a/crates/ryupy-hir/src/instance_aot.rs
++++ b/crates/ryupy-hir/src/instance_aot.rs
+@@ -53,6 +53,8 @@ fn validate_profile(
+         },
+         !introspection_profile,
+         direct,
++        #[cfg(feature = "native-leaf-tuple")]
++        false,
+     );
+     let mut scan = Scan {
+         introspection_profile,
+diff --git a/crates/ryupy-hir/src/instance_globals.rs b/crates/ryupy-hir/src/instance_globals.rs
+index 8e62e14..7751d20 100644
+--- a/crates/ryupy-hir/src/instance_globals.rs
++++ b/crates/ryupy-hir/src/instance_globals.rs
+@@ -10,7 +10,9 @@ pub(crate) fn validate(
+     capabilities: ryupy_base::InstanceCapabilities,
+ ) -> Vec<Diagnostic> {
+     // catalog/自动选择、入口及旁路查询沿用旧资格，不因下游局部语义而扩大选图。
+-    validate_profile(body, file, capabilities, false, None)
++    validate_profile(body, file, capabilities, false, None,
++        #[cfg(feature = "native-leaf-tuple")]
++        false)
+ }
+
+ pub(crate) fn validate_profile(
+@@ -19,6 +21,7 @@ pub(crate) fn validate_profile(
+     capabilities: ryupy_base::InstanceCapabilities,
+     ordinary: bool,
+     direct: Option<crate::instance_factory::Site<'_>>,
++    #[cfg(feature = "native-leaf-tuple")] leaf: bool,
+ ) -> Vec<Diagnostic> {
+     let mut check = Check {
+         direct: direct.filter(|_| {
+@@ -49,6 +52,12 @@ pub(crate) fn validate_profile(
+             && !capabilities.entry_namespace
+             && !capabilities.provider_namespace
+             && !capabilities.aot_class_guards,
++        #[cfg(feature = "native-leaf-tuple")]
++        signed_tuple: leaf && ordinary && direct.is_none() && capabilities == ryupy_base::InstanceCapabilities {
++            ordinary_name_handlers: true, relative_from_import: true, ..Default::default()
++        },
++        #[cfg(not(feature = "native-leaf-tuple"))]
++        signed_tuple: false,
+         class_receiver: None,
+         async_receiver: None,
+         ordinary_locals: ordinary
+@@ -112,6 +121,7 @@ enum Handler {
+ struct Check<'s> {
+     direct: Option<crate::instance_factory::Site<'s>>,
+     class_reads: bool,
++    signed_tuple: bool,
+     class_receiver: Option<(crate::Name, TextRange)>,
+     native_coroutines: bool,
+     async_receiver: Option<crate::Name>,
+@@ -423,6 +433,12 @@ impl<'a> Visitor<'a> for Check<'_> {
+             self.reject(handler.range(), "生成器或类体源码except handler");
+         } else if except.type_.as_ref().is_some_and(|target| {
+             !matches!(target.as_ref(), ast::Expr::Name(_))
++                && !(self.signed_tuple
++                    && except.name.is_none()
++                    && matches!(self.scope, crate::module_deletions::DeleteScope::Function(_))
++                    && matches!(target.as_ref(), ast::Expr::Tuple(t)
++                        if !t.elts.is_empty()
++                            && t.elts.iter().all(|item| matches!(item, ast::Expr::Name(_)))))
+                 && !(self.provider_namespace && crate::exception_targets::supported_target(target))
+         }) {
+             self.reject(handler.range(), "非Name/bare except目标");
+diff --git a/crates/ryupy-hir/src/lower.rs b/crates/ryupy-hir/src/lower.rs
+index 2102db9..cc85b74 100644
+--- a/crates/ryupy-hir/src/lower.rs
++++ b/crates/ryupy-hir/src/lower.rs
+@@ -42,6 +42,7 @@ pub use entry::ForwardSites;
+ #[allow(clippy::too_many_arguments)]
+ pub fn lower_with_factory(
+     direct: Option<crate::instance_factory::Site<'_>>,
++    #[cfg(feature = "native-leaf-tuple")] leaf: Option<&ParsedModule>,
+     #[cfg(feature = "native-forward")] forward_sites: Option<ForwardSites>,
+     parsed: &ParsedModule,
+     info: &ModuleInfo,
+@@ -53,7 +54,10 @@ pub fn lower_with_factory(
+     #[cfg(feature = "native-forward")]
+     let needs_forward_sites = forward_sites.is_some();
+     if let Some(rejected) =
+-        entry::reject_instance_profile(direct, parsed, info, source, native_exceptions)
++        entry::reject_instance_profile(direct,
++            #[cfg(feature = "native-leaf-tuple")]
++            leaf.is_some_and(|s| std::ptr::eq(s, parsed)),
++            parsed, info, source, native_exceptions)
+     {
+         return rejected;
+     }
+diff --git a/crates/ryupy-hir/src/lower_entry.rs b/crates/ryupy-hir/src/lower_entry.rs
+index e4dc343..e49ab31 100644
+--- a/crates/ryupy-hir/src/lower_entry.rs
++++ b/crates/ryupy-hir/src/lower_entry.rs
+@@ -11,6 +11,8 @@ pub fn lower_with_sites(
+     package_key_guards: bool,
+ ) -> (Module, Vec<Diagnostic>) {
+     super::lower_with_factory(
++        None,
++        #[cfg(feature = "native-leaf-tuple")]
+         None,
+         #[cfg(feature = "native-forward")]
+         forward_sites,
+@@ -90,6 +92,7 @@ pub struct ForwardSites {
+ // 保留实例模块预检的早退路径；不要先改写类体或运行普通模块的名字分析。
+ pub(super) fn reject_instance_profile(
+     direct: Option<crate::instance_factory::Site<'_>>,
++    #[cfg(feature = "native-leaf-tuple")] leaf: bool,
+     parsed: &ParsedModule,
+     info: &ModuleInfo,
+     source: &str,
+@@ -107,6 +110,8 @@ pub(super) fn reject_instance_profile(
+                 info.instance_capabilities,
+                 !info.foreign_class_construction && !info.introspection_profile,
+                 direct,
++                #[cfg(feature = "native-leaf-tuple")]
++                leaf,
+             )
+         };
+         if !diagnostics.is_empty() {

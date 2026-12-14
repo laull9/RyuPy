@@ -1,0 +1,71 @@
+diff --git a/crates/ryupy-hir/src/function_definition.rs b/crates/ryupy-hir/src/function_definition.rs
+index 1202ee0..7eb8b36 100644
+--- a/crates/ryupy-hir/src/function_definition.rs
++++ b/crates/ryupy-hir/src/function_definition.rs
+@@ -21,9 +21,11 @@ pub(crate) fn attach(
+     lines: &[usize],
+     functions: &mut Arena<Function>,
+     file: FileId,
++    signed_index: bool,
+     diagnostics: &mut Vec<Diagnostic>,
+ ) {
+     let mut collector = Collector {
++        signed_index,
+         lines,
+         prefix: String::new(),
+         globals: FxHashSet::default(),
+@@ -59,6 +61,7 @@ pub(crate) fn attach(
+ }
+
+ struct Collector<'a> {
++    signed_index: bool,
+     lines: &'a [usize],
+     prefix: String,
+     globals: FxHashSet<Name>,
+@@ -148,7 +151,13 @@ impl<'a> Visitor<'a> for Collector<'_> {
+
+     fn visit_expr(&mut self, expr: &'a ast::Expr) {
+         if let Some(comprehension) = crate::comprehension_ast::Comprehension::from_expr(expr) {
+-            self.implicit.insert(comprehension.range);
++            if self.signed_index && matches!(expr, ast::Expr::ListComp(_)) {
++                // Compiler-owned nested implementation, not a new CPython 3.12
++                // visible Python frame. Bind only by original AST source span.
++                self.record(comprehension.range, comprehension.range, comprehension.name());
++            } else {
++                self.implicit.insert(comprehension.range);
++            }
+         }
+         match expr {
+             ast::Expr::Lambda(lambda) => {
+diff --git a/crates/ryupy-hir/src/lexical_class_registry.rs b/crates/ryupy-hir/src/lexical_class_registry.rs
+index b38a466..3f11fd2 100644
+--- a/crates/ryupy-hir/src/lexical_class_registry.rs
++++ b/crates/ryupy-hir/src/lexical_class_registry.rs
+@@ -151,6 +151,7 @@ pub(crate) fn analyze(
+     definitions: &FxHashMap<TextRange, ClassId>,
+     globals: &crate::scope::GlobalScope,
+     lines: &[usize],
++    signed_index: bool,
+     diagnostics: &mut Vec<ryupy_base::Diagnostic>,
+ ) -> crate::closures::ClosureAnalysis {
+     let lexical = register(&parsed.module.body, parsed.module.range, classes);
+@@ -188,6 +189,7 @@ pub(crate) fn analyze(
+         lines,
+         functions,
+         parsed.file,
++        signed_index,
+         diagnostics,
+     );
+     analysis
+diff --git a/crates/ryupy-hir/src/lower.rs b/crates/ryupy-hir/src/lower.rs
+index cc85b74..13c7208 100644
+--- a/crates/ryupy-hir/src/lower.rs
++++ b/crates/ryupy-hir/src/lower.rs
+@@ -327,6 +327,7 @@ pub fn lower_with_factory(
+         &definition_classes,
+         &global_scope,
+         &line_starts,
++        info.instance_capabilities.inherits_leaf_index(),
+         &mut diagnostics,
+     );
+     let mut nested_defaults = crate::definition_metadata::DefinitionMetadata::default();
