@@ -71,7 +71,17 @@ done
 prior=$(find "$t/managed-target/debug/build" -type f -path '*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll')
 # The deterministic build may embed different source roots; pin each CLI to its own runtime.
 sha256sum "$prior" "$runtime" |tee "$e/candidates"
+# Old witnesses are exact same-mode publications, never execution authorities.
 for mode in standalone onefile;do
+  (
+    cd "$t/diagnostic"
+    export CARGO_TARGET_DIR="$t/diagnostic-target"
+    mapfile -t old_runtime < <(find "$CARGO_TARGET_DIR/debug/build" -type f -path '*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll')
+    test "${#old_runtime[@]}" = 1
+    "$CP12" -IBS "$dir/check.py" "$CARGO_TARGET_DIR/debug/ryupy" "${old_runtime[0]}" diagnostic "$mode" |tee "$e/original-$mode.log"
+    test -f "$e/diagnostic-$mode/expected-red.json"
+    test ! -e "$e/diagnostic-$mode/click_sample-plain.out"
+  )
   "$CP12" -IBS "$dir/check.py" "$cli" "$runtime" unique "$mode" |tee "$e/$mode.log"
   cmp "$e/unique-jit/click_sample-plain.out" "$e/unique-$mode/click_sample-plain.out"
 done

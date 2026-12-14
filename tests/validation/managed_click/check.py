@@ -13,7 +13,7 @@ runtime=Path(sys.argv[2])
 phase=sys.argv[3]
 mode=sys.argv[4]
 assert phase in ('stock','managed','diagnostic','unique') and mode in ('jit','standalone','onefile')
-assert mode=='jit' or phase=='unique'
+assert mode=='jit' or phase in ('diagnostic','unique')
 sys.path[:0]=[str(e/'tests/aot/owned_type'),str(e/'tests')]
 from publish import refs_ok,verify_manifest,FORBIDDEN,STATIC,read_sdk_version
 sys.path.append(str(d))
@@ -69,9 +69,42 @@ def abi(pe,key):
     save('sites.json',witness)
     projection(witness,phase=='unique')
     if phase=='unique':
-        old=json.loads((out.parent/'diagnostic-jit'/'sites.json').read_bytes())
+        old=json.loads((out.parent/('diagnostic-'+mode)/'sites.json').read_bytes())
         compare(old,witness)
     print(key,'PE',h(pe),len(found),flush=True)
+def old_native(dist, key, out):
+    # Keep all old rows. Match its ambiguous projection with multiplicity and
+    # both targets, then require the unchanged published verifier to reject it.
+    from manifest_verify import ManifestError, no_duplicate_keys, check_artifacts, image_header
+    layout=application_layout(dist)
+    data=json.loads((out/'artifact.raw.json').read_bytes(),object_pairs_hook=no_duplicate_keys)
+    assert layout.manifest.read_bytes()==(out/'artifact.raw.json').read_bytes()
+    assert layout.canonical==(mode=='standalone')
+    layout.check_artifact_paths(data['artifacts'])
+    actual=check_artifacts(dist,data['artifacts'],layout.relative_manifest,windows=False,
+                           allow_omitted=data['schema_version']==1 or layout.canonical)
+    entry,=[i for i in data['artifacts'] if i['role']=='native_executable']
+    assert actual[entry['relative_path']].samefile(dist/key)
+    image_header(dist/key,'linux-x64')
+    if layout.canonical:layout.check_public_root(dist/key)
+    assert data['compiler']['codegen_report_version']==2
+    obj=json.loads((out/'sites.json').read_bytes())
+    def desc(item):
+        return item['owner'],item['name'],item['signature']
+    info=obj['methods']
+    expected=Counter((desc(info[r['source']]),r['instruction'],desc(info[r['target']])) for r in obj['refs'])
+    observed=Counter((desc(r['site']['source_method']),r['site']['instruction'],desc(r['target']))
+                     for r in data['emitted_delegate_references'])
+    assert sum(expected.values())==629 and expected==observed
+    sites=Counter()
+    for (source,instruction,target),n in observed.items():sites[source,instruction]+=n
+    assert Counter(sites.values())==Counter({1:622,2:1,5:1})
+    try:verify_manifest(dist,dist/key,'linux-x64','10.0.404',expected_instance_modules=())
+    except ManifestError as exc:
+        assert str(exc)=='重复发射引用位置'
+        print('original native manifest rejected: 629 real ldftn -> 624 projected sites',flush=True)
+    else:raise AssertionError('original manifest accepted')
+    return data
 def inspect(dest,app,key,log):
     jit=mode=='jit'
     shell=mode=='onefile'
@@ -130,8 +163,13 @@ def inspect(dest,app,key,log):
         main,=[host/s.strip('"') for s in lines if not s.startswith('-') and s.strip('"').endswith('.dll')]
         assert name.startswith('RyuPyAotHost_') and main.name==name+'.dll' and main.resolve().is_relative_to(host.resolve())
         assert read_sdk_version(host/'sdk.version')=='10.0.404'
-        data=verify_manifest(dist,dist/key,'linux-x64','10.0.404',expected_instance_modules=())
-        negatives(data,json.loads((out/'sites.json').read_bytes()))
+        if phase=='diagnostic':
+            data=old_native(dist,key,out)
+        else:
+            assert phase=='unique'
+            data=verify_manifest(dist,dist/key,'linux-x64','10.0.404',expected_instance_modules=())
+            assert data==json.loads((out/'artifact.raw.json').read_bytes())
+            negatives(data,json.loads((out/'sites.json').read_bytes()))
         assert len(data['sources'])==len(data['modules'])==16
         assert {s['module_name'] for s in data['sources']}==set(sources)=={m['name']for m in data['modules']}
         for role,path in [('compiled_managed_input',pe),('runtime_managed_input',dll)]:
@@ -193,6 +231,10 @@ def current():return addon.Alias
         assert got.returncode==0,got.stderr[-900:]
         assert expected=={str(p.relative_to(app)):h(p) for p in app.rglob('*.py')}
         package=inspect(dest,app,key,got.stderr)
+        if phase=='diagnostic' and mode!='jit':
+            assert key=='click_sample'
+            save('expected-red.json',dict(mode=mode,reason='重复发射引用位置',executed=False,physical=629,legacy_projection=624))
+            return
         moved=package.rename(root/'分离 成品')
         shutil.rmtree(app)
         if dest.exists():shutil.rmtree(dest)
