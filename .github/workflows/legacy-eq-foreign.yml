@@ -1,0 +1,69 @@
+name: Legacy equality · real libpython ABI guard
+on:
+  push:
+    branches: [wip/legacy-eq-foreign-20261214]
+    paths: [.github/workflows/legacy-eq-foreign.yml, 'tests/validation/legacy_eq_foreign/**']
+permissions:
+  contents: read
+jobs:
+  linux:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      STOCK: 0d4f1318def0d1957ccb9b645fe4b13328dd5eef
+      CANDIDATE: 02ad702e49082a5413cd491ab56f2e5be451bad8
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pinned real bridge, separate hosts and exact builtins-only policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          u="$RUNNER_TEMP/realbridge"
+          d="$u/receipt"
+          mkdir -p "$d"
+          exec > >(tee "$d/driver.log") 2>&1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$CANDIDATE" "$GITHUB_SHA"
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = 775a86d761dbd0a6bd767cbeed2f43d537184b60
+          test "$(git rev-parse "$CANDIDATE^")" = "$STOCK"
+          git diff --exit-code "$STOCK" "$CANDIDATE" -- runtime/RyuPy.CPython
+          git diff --exit-code "$CANDIDATE" HEAD -- runtime crates
+          lab="$GITHUB_WORKSPACE/tests/validation/legacy_eq_foreign"
+          (cd "$lab"; sha256sum -c <<'EOF'
+          0faf27609735a45718bee76eb74764e5bd745df3e94eb7a97ab550032ac96c22  oracle.py
+          f30591670222b1625bdfc830742ce98a41ffc02737ec16afd22352a6c8c15675  Probe.cs.in
+          25b7389b75daa4d09a6a050f21dc077c543d0cc8a51d0b7b16c268b95cb1b875  run.py
+          EOF
+          )
+          git worktree add --detach "$u/stock" "$STOCK"
+          git worktree add --detach "$u/candidate" "$CANDIDATE"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$u"
+          uv venv --managed-python --python 3.12.13 "$u/cp"
+          cd "$u"
+          test "$(dotnet --version)" = 10.0.403
+          ulimit -c 0
+          "$u/cp/bin/python" -IBS "$lab/run.py" "$u" "$d"
+          for arm in stock candidate; do
+            test -z "$(git -C "$u/$arm" status --porcelain)"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: legacy-foreign-abi
+          path: ${{ runner.temp }}/realbridge/receipt
+          if-no-files-found: error
+          retention-days: 5

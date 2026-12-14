@@ -1,0 +1,95 @@
+// ABI exercise only; no Python source, provider module or business script.
+using RyuPy.Runtime;
+using RyuPy.CPython;
+
+static class Probe
+{
+    static object Get(object? x, string name) => PyObject.GetAttr(x, name)!;
+    static object Call(object? fn, params object?[] args) => PyOps.CallValue(fn, args, [], [])!;
+    static void Need(bool ok, string why)
+    {
+        if (!ok) throw new InvalidOperationException(why);
+    }
+
+    static void Boundary(PyModule b)
+    {
+        object root = b.GetAttr("object")!;
+        Need(root is IPyForeignObject, "missing C type");
+        object eq = Get(root, "__eq__"), ni = b.GetAttr("NotImplemented")!;
+        var cls = (PyClass)PyOps.PrepareRuntimeDerivedClass("Crossing", [root]);
+        cls.SetAttr("same", eq);
+        int visits = 0;
+        cls.SetAttr("forward", new PyFunction("forward",
+            PySignature.Create("forward", ["self", "other"], ["pos", "pos"], ["0", "0"]),
+            (_, a, _, _) =>
+            {
+                visits++;
+                object inherited = Get(PyMethodContext.MakeSuper(), "__eq__");
+                Need(ReferenceEquals(Get(inherited, "__self__"), a[0]), "callback self");
+                return Call(inherited, a[1]);
+            }, [], usesSuper: true));
+        PyOps.FinalizeOrdinaryClass(cls);
+        var x = (PyInstance)Call(cls);
+        var y = (PyInstance)Call(cls);
+        Need(PyForeignClassBridge.GetForeignClass(cls) is not null, "not a real class");
+        object raw = PyForeignClassBridge.GetForeignInstance(x) ?? throw new Exception("not a real instance");
+        object a = Get(raw, "__eq__"), alias = Get(x, "same"), other = Get(y, "__eq__");
+        Need(a is IPyForeignObject && alias is IPyForeignObject, "provider did not bind descriptor");
+        Need(ReferenceEquals(Get(alias, "__self__"), x) && ReferenceEquals(Get(cls, "same"), eq), "descriptor identity");
+        Need(!ReferenceEquals(a, alias) && PyHash.Equal(a, alias) && !PyHash.Equal(a, other), "bound values");
+        Need(PyHash.Of(a) == PyHash.Of(alias), "hash");
+        Need(Call(a, x) is true && ReferenceEquals(Call(alias, y), ni), "operator vs NotImplemented");
+        object d = Call(b.GetAttr("dict"));
+        PyOps.SetItem(d, a, 17L);
+        Need(PyHash.Equal(Call(Get(d, "get"), alias), 17L), "native dictionary");
+        Console.WriteLine("foreign True True True");
+        object f = Get(raw, "forward");
+        Need(f is IPyForeignObject && visits == 0, "not routed through the C instance");
+        Need(Call(f, x) is true && ReferenceEquals(Call(f, y), ni) && visits == 2, "super callback");
+        try { Call(a); throw new Exception("bad arity accepted"); }
+        catch (PyTypeError) { }
+        Need(Call(f, x) is true && visits == 3, "post-error forwarding");
+        Console.WriteLine("forward 3 True");
+    }
+
+    static void Local(PyModule b, bool stock)
+    {
+        var cls = new PyClass("Local");
+        PyOps.FinalizeOrdinaryClass(cls);
+        object x = Call(cls), y = Call(cls);
+        object a;
+        try { a = Get(x, "__eq__"); }
+        catch (PyAttributeError) when (stock) { Console.WriteLine("stock missing"); return; }
+        Need(!stock, "stock unexpectedly exposes descriptor");
+        object same = Get(x, "__eq__"), other = Get(y, "__eq__");
+        Need(a is not IPyForeignObject && !ReferenceEquals(a, same), "not two local wrappers");
+        object d = Call(b.GetAttr("dict"));
+        Need(d is IPyForeignObject, "not native CP dict");
+        PyOps.SetItem(d, a, 7L);
+        PyOps.SetItem(d, other, 11L);
+        object get = Get(d, "get");
+        Need(PyHash.Equal(Call(get, same), 7L) && PyHash.Equal(Call(get, other), 11L), "hash/equality round trip");
+        PyOps.SetItem(d, same, 13L);
+        Need(PyHash.Equal(Call(get, a), 13L) && PyHash.Equal(Call(b.GetAttr("len"), d), 2L), "wrong cardinality");
+        Need(PyHash.Equal(Call(b.GetAttr("hash"), a), PyHash.Of(same)), "CP hash mismatch");
+        Console.WriteLine("local 13 11 2 True");
+    }
+
+    static void Main(string[] args)
+    {
+        Bootstrap.Start(args[0], ["bridge-qualification"]);
+        try
+        {
+            if (args[1] == "deny")
+            {
+                try { Bootstrap.Host.Import("builtins"); throw new Exception("unexpected acquisition"); }
+                catch (PyImportError error) when (error.Message.Contains("cil_import_policy")) { Console.WriteLine("denied"); }
+                return;
+            }
+            PyModule b = Bootstrap.Host.Import("builtins");
+            if (args[1] == "boundary") Boundary(b);
+            else Local(b, args[2] == "stock");
+        }
+        finally { Bootstrap.Stop(); }
+    }
+}
