@@ -24,9 +24,15 @@ def adapted(aot):
     text = aot.read_text()
     old = "modules['contextlib']['provider'] == 'csharp_runtime'"
     new = ("set(modules) == {'__main__'} and "
-           "Path(modules['__main__']['source']).resolve(strict=True) == root.parent / 'minimal.py'")
+           "Path(modules['__main__']['source']).resolve(strict=True) == (root.parent.parent / 'minimal.py').resolve(strict=True)")
     assert text.count(old) == 1
-    return text.replace(old, new)
+    # ilc(root) sees <tmp>/out/minimal.build; publish writes <tmp>/minimal.py.
+    # Save the plan before validating it so a rejected receipt remains diagnosable.
+    read = "    modules = json.loads(plan.read_bytes())['modules']"
+    copy = "for file in (plan, project, rsp):"
+    assert text.count(read) == text.count(copy) == 1
+    text = text.replace(read, "    shutil.copyfile(plan, d / plan.name)\n" + read)
+    return text.replace(copy, "for file in (project, rsp):").replace(old, new)
 
 
 def fixtures(legacy, extra):
