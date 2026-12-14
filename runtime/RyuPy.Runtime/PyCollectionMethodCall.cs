@@ -60,6 +60,7 @@ public static partial class PyOps
         // GetoptError只扩冷分派；其保存方法保原接收者，实例覆盖属性无需额外self。
         if (obj is PyNativeType or PyNativeObject or PyInstance or PyClass or PySuper or PyModule or PyFunction or PyBoundMethod or PyBuiltinFunction or PyProperty
             || (obj is PyType type && (ReferenceEquals(type, PyBaseObject.Type) || ReferenceEquals(type, PyType.Get("str"))
+                || IsFrozenDisjointRoot(type, name)
                 || PyBinaryClassificationDescriptors.Has(type, name) || PyBinaryTranslateDescriptors.Has(type, name)))
             || obj is PyGetoptError
             || (obj is PyBaseException exception && exception.PythonClass is not null))
@@ -92,6 +93,8 @@ public static partial class PyOps
         // 精确字符串保原直接路径，不构造绑定方法；format单独消费全部命名字段。
         if (obj is string template && name == "format")
             return PyStringTemplate.Format(template, args, kwNames, kwValues);
+        if (obj is PyFrozenSet frozen && name == "isdisjoint")
+            return FrozenDisjoint(frozen, args, kwNames);
         if (obj is PySet family && HasSetFamilyMethod(name))
             return CallSetFamilyMethod(family, name, args, kwNames);
         if (obj is PyDict updateTarget && name == "update")
