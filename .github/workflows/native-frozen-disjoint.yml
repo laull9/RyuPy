@@ -11,11 +11,16 @@ on:
 permissions:
   contents: read
 jobs:
-  jit:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [jit, standalone, onefile]
     if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
+      MODE: ${{ matrix.mode }}
       RUSTUP_TOOLCHAIN: '1.99.1'
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
@@ -39,7 +44,7 @@ jobs:
         with:
           version: '0.13.4'
           enable-cache: false
-      - name: 固定工具链和原版源码，双 CPython 对照搬迁后的 JIT
+      - name: 固定工具链和原版源码，构建默认内嵌 CLI
         shell: bash
         run: |
           set -euo pipefail
@@ -70,16 +75,32 @@ jobs:
           unset RYUPY_RUNTIME_DIR
           export CARGO_TARGET_DIR="$RUNNER_TEMP/frozen-target"
           cargo build --locked -p ryupy-cli
-          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter FullyQualifiedName~PySet
           cli="$CARGO_TARGET_DIR/debug/ryupy"
           echo "$GITHUB_SHA" > "$out/head"
           sha256sum "$cli" "$CARGO_TARGET_DIR"/debug/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll "$RUNNER_TEMP"/*.tar.gz > "$out/sha256"
-          "$PYTHON" -IBS tests/validation/native/frozen_disjoint/check.py "$cli" \
-            "$RUNNER_TEMP/3.9.25/bin/python" "$PYTHON" "$RUNNER_TEMP" | tee "$out/relocation.log"
+          lab=tests/validation/native/frozen_disjoint
+          if [[ "$MODE" == jit ]]; then
+            dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter FullyQualifiedName~PySet
+            "$PYTHON" -IBS "$lab/check.py" "$cli" "$RUNNER_TEMP/3.9.25/bin/python" \
+              "$PYTHON" "$RUNNER_TEMP" | tee "$out/relocation.log"
+          else
+            sudo apt-get update
+            sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+            export IO_FEED="$RUNNER_TEMP/frozen-feed"
+            "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed | tee "$out/feed.log"
+            unset PYTHONPATH PYTHONHOME VIRTUAL_ENV CustomBeforeMicrosoftCommonTargets RestoreFallbackFolders
+            export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+            runtime=("$CARGO_TARGET_DIR"/debug/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll)
+            test "${#runtime[@]}" -eq 1
+            "$PYTHON" -IBS "$lab/aot.py" "$MODE" "$cli" "$RUNNER_TEMP/3.9.25/bin/python" \
+              "$PYTHON" "$RUNNER_TEMP" "${runtime[0]}" "$out" | tee "$out/relocation.log"
+          fi
+          sha256sum -c "$out/sha256"
           git diff --exit-code
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: frozen-jit-${{ github.sha }}
+          name: frozen-${{ matrix.mode }}-${{ github.sha }}
           path: ${{ runner.temp }}/frozen-proof
           if-no-files-found: error
           retention-days: 7
