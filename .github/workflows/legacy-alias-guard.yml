@@ -1,0 +1,109 @@
+name: Legacy equality · explicit alias guard isolation
+on:
+  push:
+    branches: [wip/legacy-eq-guard-20261214]
+    paths: [.github/workflows/legacy-alias-guard.yml, 'tests/validation/legacy_alias_guard/**']
+permissions:
+  contents: read
+jobs:
+  linux:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BASE: 0d4f1318def0d1957ccb9b645fe4b13328dd5eef
+      CARRIER: 70afa12c042b2abe1b4cacd8288e49e2d2e8a065
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pin unchanged controls, stock, prior and scratch one-line guard
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/alias"
+          d="$w/receipt"
+          lab="$w/lab"
+          mkdir -p "$d/jit" "$d/abi" "$lab" "$w/foreign"
+          exec > >(tee "$d/driver.log") 2>&1
+          prior=bdbc8c057bf582d84366575e75e8adee16a78b54
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$prior"
+          test "$(git rev-parse "$prior^{tree}")" = 45e0d0041d4c56811e8e6a363f31b55de594e7fa
+          test "$(git rev-parse "$prior^^")" = "$BASE"
+          git diff --exit-code "$prior" HEAD -- runtime crates
+          git show "$CARRIER:tests/validation/dataclass_no_eq/verify.py" > "$lab/verify.py"
+          git show "$CARRIER:tests/validation/legacy_root_eq/cases.py" > "$lab/cases.py"
+          git show "c96973603e13beb823d9f56fc8613ae29adc2697:tests/validation/legacy_wrapper_eq/additional.py" > "$lab/additional.py"
+          cp tests/validation/legacy_alias_guard/{run.py,guard.txt} "$lab/"
+          (cd "$lab"; sha256sum -c <<'EOF'
+          d64009c612d5ba603228f62de0efc87c0d8a4e666b69589adee7031523125993  verify.py
+          99cfe875b538e0c42d3e403b779cf5598f59bc408856e805953469a46a4a564b  cases.py
+          3e61dcb40a24efae24b7ff83573a8297bc2cc946be1ceb217a4d8ad70dc7c25d  additional.py
+          EOF
+          )
+          for file in oracle.py Probe.cs.in run.py; do
+            git show "394e3e71f07a5f16d3edf16f83c9408dbc0f1291:tests/validation/legacy_eq_foreign/$file" > "$w/foreign/$file"
+          done
+          (cd "$w/foreign"; sha256sum -c <<'EOF'
+          0faf27609735a45718bee76eb74764e5bd745df3e94eb7a97ab550032ac96c22  oracle.py
+          f30591670222b1625bdfc830742ce98a41ffc02737ec16afd22352a6c8c15675  Probe.cs.in
+          6f9c014e4950105221c0b0dcfbe069e2a9c40eafbbbf71de68bed1dce34933b0  run.py
+          EOF
+          )
+          git worktree add --detach "$w/stock" "$BASE"
+          git worktree add --detach "$w/prior" "$prior"
+          git worktree add --detach "$w/candidate" "$prior"
+          cd "$w/candidate"
+          git apply --check --whitespace=error-all "$lab/guard.txt"
+          git apply --whitespace=error-all "$lab/guard.txt"
+          git diff --check
+          test "$(git diff --name-only)" = runtime/RyuPy.Runtime/PyBaseObjectMethods.cs
+          test "$(git hash-object runtime/RyuPy.Runtime/PyBaseObjectMethods.cs)" = de57dcbd1e7bca39c4cc37b685851d9c05647907
+          git diff > "$d/guard.diff"
+          cd "$w"
+          sudo apt-get update
+          sudo apt-get install -y strace
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          test "$(dotnet --version)" = 10.0.403
+          uv venv --managed-python --python 3.9.25 "$w/cp9"
+          uv venv --managed-python --python 3.12.13 "$w/cp12"
+          ulimit -c 0
+          unset RYUPY_RUNTIME_DIR
+          for arm in stock prior candidate; do
+            cd "$w/$arm"
+            test "$(dotnet --version)" = 10.0.403
+            git log -1 --format='%H %T'
+            export CARGO_TARGET_DIR="$w/target-$arm"
+            cargo build --locked -q -p ryupy-cli
+          done
+          cd "$w"
+          a=0; b=0
+          "$w/cp12/bin/python" -IBS "$lab/run.py" "$w" "$d/jit" || a=$?
+          "$w/cp12/bin/python" -IBS "$w/foreign/run.py" "$w" "$d/abi" || b=$?
+          git -C "$w/candidate" diff | cmp - "$d/guard.diff"
+          git -C "$w/stock" diff --exit-code
+          git -C "$w/prior" diff --exit-code
+          echo "jit=$a abi=$b typing=baseline-only promotion=false" | tee "$d/status.txt"
+          test "$a:$b" = 0:0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: legacy-alias-guard
+          path: ${{ runner.temp }}/alias/receipt
+          if-no-files-found: error
+          retention-days: 5
