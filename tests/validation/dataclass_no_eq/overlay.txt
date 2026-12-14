@@ -1,0 +1,181 @@
+diff --git a/crates/ryupy-hir/Cargo.toml b/crates/ryupy-hir/Cargo.toml
+--- a/crates/ryupy-hir/Cargo.toml
++++ b/crates/ryupy-hir/Cargo.toml
+@@ -7,6 +7,7 @@
+ publish.workspace = true
+
+ [features]
++native-dataclass-no-eq = []
+ # 整数派生布局使用独立的冷发布入口，默认关闭。
+ native-type-factory = []
+ native-int-subclass = []
+diff --git a/crates/ryupy-driver/Cargo.toml b/crates/ryupy-driver/Cargo.toml
+--- a/crates/ryupy-driver/Cargo.toml
++++ b/crates/ryupy-driver/Cargo.toml
+@@ -7,6 +7,7 @@
+ publish.workspace = true
+
+ [features]
++native-dataclass-no-eq = ["ryupy-hir/native-dataclass-no-eq"]
+ # 只签发真实 module 直接派生布局，与编译期私名机制独立。
+ native-module-subclass = []
+ # 整数派生布局使用独立的冷发布入口，默认关闭。
+diff --git a/crates/ryupy-cli/Cargo.toml b/crates/ryupy-cli/Cargo.toml
+--- a/crates/ryupy-cli/Cargo.toml
++++ b/crates/ryupy-cli/Cargo.toml
+@@ -7,6 +7,7 @@
+ publish.workspace = true
+
+ [features]
++native-dataclass-no-eq = ["ryupy-driver/native-dataclass-no-eq"]
+ # 只签发真实 module 直接派生布局，与编译期私名机制独立。
+ native-module-subclass = ["ryupy-driver/native-module-subclass"]
+ # 整数派生布局使用独立的冷发布入口，默认关闭。
+diff --git a/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj b/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
+--- a/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
++++ b/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
+@@ -3,6 +3,7 @@
+   <PropertyGroup>
+     <!-- 与 crates/ryupy-codegen-cil/src/runtimeconfig.rs 的 TARGET_FRAMEWORK_MAJOR 保持一致 -->
+     <TargetFramework>net10.0</TargetFramework>
++    <DefineConstants Condition="'$(NativeDataclassNoEq)' == 'true'">$(DefineConstants);NATIVE_DATACLASS_NO_EQ</DefineConstants>
+     <DefineConstants Condition="'$(RyuPyNativeTextAbi)' == 'true'">$(DefineConstants);RYUPY_NATIVE_TEXT_ABI</DefineConstants>
+     <DefineConstants Condition="'$(NativeTypeFactory)' == 'true'">$(DefineConstants);NATIVE_TYPE_FACTORY</DefineConstants>
+     <DefineConstants Condition="'$(NativeModuleSubclass)' == 'true'">$(DefineConstants);NATIVE_MODULE_SUBCLASS</DefineConstants>
+diff --git a/crates/ryupy-hir/src/decorators.rs b/crates/ryupy-hir/src/decorators.rs
+--- a/crates/ryupy-hir/src/decorators.rs
++++ b/crates/ryupy-hir/src/decorators.rs
+@@ -164,6 +164,30 @@
+     slots && call.arguments.args.is_empty()
+ }
+
++// Only the literal non-slot form. Evaluate the real factory so callback
++// rebinding, decorator order and exceptions stay observable.
++fn literal_no_eq_factory(expression: &ast::Expr) -> bool {
++    if !cfg!(feature = "native-dataclass-no-eq") {
++        return false;
++    }
++    let ast::Expr::Call(call) = expression else {
++        return false;
++    };
++    let mut no_eq = false;
++    let mut frozen = false;
++    for keyword in &call.arguments.keywords {
++        let (Some(name), ast::Expr::BooleanLiteral(value)) = (&keyword.arg, &keyword.value) else {
++            return false;
++        };
++        match name.as_str() {
++            "eq" if !value.value && !no_eq => no_eq = true,
++            "frozen" if !frozen => frozen = true,
++            _ => return false,
++        }
++    }
++    no_eq && call.arguments.args.is_empty()
++}
++
+ /// dataclass仍走专用字段转换，但在混合链中保留其准确位置。
+ pub(crate) fn dataclass_flags(
+     class: &ast::StmtClassDef,
+@@ -189,6 +213,7 @@
+         present = true;
+         if let ast::Expr::Call(call) = &decorator.expression {
+             let supported = literal_slots_factory(&decorator.expression)
++                || literal_no_eq_factory(&decorator.expression)
+                 || call.arguments.args.is_empty()
+                     && call.arguments.keywords.iter().all(|keyword| {
+                         keyword
+@@ -241,6 +266,7 @@
+             if class
+                 && globals.dataclass_markers.contains(&expression.range())
+                 && !literal_slots_factory(expression)
++                && !literal_no_eq_factory(expression)
+             {
+                 return Decorator::Dataclass;
+             }
+diff --git a/runtime/RyuPy.Runtime/PyDataclassField.cs b/runtime/RyuPy.Runtime/PyDataclassField.cs
+--- a/runtime/RyuPy.Runtime/PyDataclassField.cs
++++ b/runtime/RyuPy.Runtime/PyDataclassField.cs
+@@ -47,6 +47,11 @@
+                         bound => bound[0] is PyClass { Template: not null } target && ReferenceEquals(target.BaseClass, root)
+                             ? PyOps.ApplyDataclassCore(target, false, new(true, false, false, true, false))
+                             : throw new PyNotImplementedError("in-place dataclass requires this template's direct child"));
++#if NATIVE_DATACLASS_NO_EQ
++                if (args is [PyNone or null, true, true, false, false, false, bool freeze, true, false, false, false])
++                    return PyNativeFunctions.Create("dataclass decorator", ["cls"], [null], 1,
++                        bound => PyOps.ApplyDataclassCore(bound[0]!, freeze, null, skipEquality: true));
++#endif
+                 bool slots = args[9] is true;
+                 if (slots)
+                 {
+diff --git a/runtime/RyuPy.Runtime/PyRuntimeDataclass.cs b/runtime/RyuPy.Runtime/PyRuntimeDataclass.cs
+--- a/runtime/RyuPy.Runtime/PyRuntimeDataclass.cs
++++ b/runtime/RyuPy.Runtime/PyRuntimeDataclass.cs
+@@ -64,7 +64,29 @@
+     /// <param name="frozen">当前 dataclass 标记的选项，与字段声明所属类分开。</param>
+     public static object ApplyDataclass(object current, bool frozen) => ApplyDataclassCore(current, frozen, null);
+
++#if NATIVE_DATACLASS_NO_EQ
++    // One optional plain protocol base. Inherited dataclass fields, inherited
++    // defaults and descriptor collisions need a separate layout proof.
++    private static void CheckNoEqOwner(PyClass cls)
++    {
++        static bool Plain(PyClass c) => c.IsCompletedOrdinaryLexicalBase
++            && !c.HasMultipleInheritance && !c.HasForeignHierarchy && !c.HasSlotLayout
++            && !c.IsLexicalFactoryFamily && c.Template is null && !c.DataclassActive;
++        if (!Plain(cls) || cls.Attributes.ContainsKey("__new__")
++            || cls.Attributes.ContainsKey("__setattr__") || cls.Attributes.ContainsKey("__delattr__"))
++            throw new PyNotImplementedError("eq=False requires an ordinary dataclass");
++        if (cls.BaseClass is not { } parent) return;
++        if (!Plain(parent) || parent.BaseClass is not null)
++            throw new PyNotImplementedError("eq=False requires a plain protocol base");
++        foreach (var name in parent.Attributes.Keys)
++            if (name is not ("__module__" or "__qualname__" or "__doc__" or "__eq__" or "__hash__"))
++                throw new PyNotImplementedError("eq=False base has additional attributes");
++    }
++
++    internal static object ApplyDataclassCore(object current, bool frozen, PyDataclassSlots? slots, bool skipEquality = false)
++#else
+     internal static object ApplyDataclassCore(object current, bool frozen, PyDataclassSlots? slots)
++#endif
+     {
+         if (current is not PyClass cls) throw new PyTypeError("dataclass decorator requires a class");
+         // 普通带注解的类仍可 Declare；真正装饰前拒绝，不能留下字段或快计划半变更。
+@@ -73,6 +95,14 @@
+         if (cls.HasStringLayout) throw new PyNotImplementedError("dataclass on str subclass is not supported");
+         if (cls.HasListLayout) throw new PyNotImplementedError("dataclass on list subclass is not supported");
+         if (cls.HasDictLayout) throw new PyNotImplementedError("dataclass on dict subclass is not supported");
++#if NATIVE_DATACLASS_NO_EQ
++        if (skipEquality)
++        {
++            if (slots.HasValue) throw new PyNotImplementedError("invalid in-place eq=False options");
++            CheckNoEqOwner(cls);
++        }
++        else
++#endif
+         if (cls.Template is { } template) template.Validate(cls, frozen, slots);
+         else
+         {
+@@ -187,7 +217,11 @@
+         if (slots is not { ReplaceType: false } && !cls.Attributes.ContainsKey("__repr__"))
+             cls.SetAttr("__repr__", DataclassMethod(cls.Name + ".__repr__", ["self"], bound =>
+                 DataclassRepr(DataclassInstance(bound[0]), reprFields)));
+-        if (slots?.Eq != false && !cls.Attributes.ContainsKey("__eq__"))
++        bool generateEquality = slots?.Eq != false;
++#if NATIVE_DATACLASS_NO_EQ
++        generateEquality &= !skipEquality;
++#endif
++        if (generateEquality && !cls.Attributes.ContainsKey("__eq__"))
+             cls.SetAttr("__eq__", DataclassMethod(cls.Name + ".__eq__", ["self", "other"], bound =>
+             {
+                 PyInstance self = DataclassInstance(bound[0]);
+@@ -202,8 +236,8 @@
+                     right[index] = PyObject.GetAttr(other, compareFields[index]);
+                 return PyHash.Equal(new PyTuple(left), new PyTuple(right));
+             }));
+-        if (slots?.Eq != false && !hasExplicitHash && !frozen) cls.SetAttr("__hash__", PyNone.Instance);
+-        if (slots?.Eq != false && !hasExplicitHash && frozen)
++        if (generateEquality && !hasExplicitHash && !frozen) cls.SetAttr("__hash__", PyNone.Instance);
++        if (generateEquality && !hasExplicitHash && frozen)
+             cls.SetAttr("__hash__", DataclassMethod(cls.Name + ".__hash__", ["self"], bound =>
+             {
+                 if (!cls.DataclassFrozen) throw new PyTypeError($"unhashable type: '{cls.Name}'");
