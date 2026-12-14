@@ -1,0 +1,59 @@
+name: Legacy equality · dedicated Runtime facts
+on:
+  push:
+    branches: [wip/legacy-eq-dedicated-20261214]
+    paths: [.github/workflows/legacy-eq-dedicated.yml, 'tests/validation/legacy_eq_dedicated/**']
+permissions:
+  contents: read
+jobs:
+  facts:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: gate
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: history
+          ref: bd5d7dbe1f09bd3ba649e9b1c1928845784e4fe8
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: dev
+          ref: 81758bb477729aee4636f2ca6d6b0815b949849a
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: stock
+          ref: 0d4f1318def0d1957ccb9b645fe4b13328dd5eef
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: candidate
+          ref: bdbc8c057bf582d84366575e75e8adee16a78b54
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - run: |
+          set -euo pipefail
+          mkdir evidence
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          test "$(dotnet --version)" = 10.0.403
+          python3 -IBu gate/tests/validation/legacy_eq_dedicated/run.py | tee evidence/run.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: legacy-eq-dedicated
+          path: evidence
+          if-no-files-found: error
+          retention-days: 5
