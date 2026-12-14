@@ -175,7 +175,9 @@ public static partial class PyPic
         bool isProperty = cls.HasProperties
             && cls.TryLookup(name, out _, out object? raw)
             && raw is PyProperty;
-        if (!isProperty && cls.TryGetInstanceSlot(name, out int slot))
+        // hook 可能刚刚写入同名槽，也可能在回调中重绑。只缓存最终类型无 hook 的普通写。
+        if (!isProperty && cls.TryGetInstanceSlot(name, out int slot)
+            && !PyObject.HasOrdinaryWriteHook(instance, out _, out _))
         {
             SetAttrEntries[NextVictim(SetAttrVictims, site)] = new AttrEntry
             {

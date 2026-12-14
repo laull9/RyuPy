@@ -74,6 +74,20 @@ public class PyForeignClassBridgeTests
         public void SynchronizeException(PyBaseException error, bool write) { }
     }
 
+    [Fact]
+    public void ForeignInstanceWritesStayOnTheForeignObject()
+    {
+        var owner = new PyClass("Owner");
+        owner.SetAttr("__setattr__", PyNone.Instance);
+        PyOps.FinalizeOrdinaryClass(owner);
+        var foreign = new MockForeignObject("External");
+        var proxy = new PyInstance(owner, foreign);
+        PyObject.SetAttr(proxy, "x", 2L);
+        Assert.Equal(2L, foreign.Dict["x"]);
+        PyPic.SetAttr(52, proxy, "x", 3L);
+        Assert.Equal(3L, foreign.Dict["x"]);
+    }
+
     private sealed class MockForeignClassBridge : IPyForeignClassBridge
     {
         public string? LastSuperAttrName { get; private set; }
