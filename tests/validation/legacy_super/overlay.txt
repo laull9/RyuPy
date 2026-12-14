@@ -1,0 +1,350 @@
+diff --git a/crates/ryupy-cli/Cargo.toml b/crates/ryupy-cli/Cargo.toml
+--- a/crates/ryupy-cli/Cargo.toml
++++ b/crates/ryupy-cli/Cargo.toml
+@@ -27,6 +27,7 @@
+ # ADR-0208 C3 显式原生协程候选；默认关闭。
+ native-async-generators = ["native-coroutines", "ryupy-driver/native-async-generators"]
+ native-instance-factory = ["native-coroutines", "ryupy-driver/native-instance-factory"]
++native-legacy-super = ["native-coroutines", "ryupy-driver/native-legacy-super"]
+ native-coroutines = ["ryupy-driver/native-coroutines"]
+ # 生成器消费融合候选；真实差分与性能验收前默认关闭。
+ generator-sum-experiment = ["ryupy-driver/generator-sum-experiment"]
+diff --git a/crates/ryupy-driver/Cargo.toml b/crates/ryupy-driver/Cargo.toml
+--- a/crates/ryupy-driver/Cargo.toml
++++ b/crates/ryupy-driver/Cargo.toml
+@@ -27,6 +27,7 @@
+ # ADR-0208 C3 显式原生协程候选；默认关闭。
+ native-async-generators = ["native-coroutines", "ryupy-hir/native-async-generators", "ryupy-mir/native-async-generators"]
+ native-instance-factory = ["native-coroutines", "ryupy-hir/native-instance-factory"]
++native-legacy-super = ["native-coroutines", "ryupy-mir/native-legacy-super", "ryupy-hir/native-legacy-super"]
+ native-coroutines = ["ryupy-hir/native-coroutines", "ryupy-mir/native-coroutines"]
+ # 生成器消费融合候选；真实差分与性能验收前默认关闭。
+ generator-sum-experiment = ["ryupy-mir/generator-sum-experiment"]
+diff --git a/crates/ryupy-mir/Cargo.toml b/crates/ryupy-mir/Cargo.toml
+--- a/crates/ryupy-mir/Cargo.toml
++++ b/crates/ryupy-mir/Cargo.toml
+@@ -18,6 +18,7 @@
+ native-abc-views = []
+ # 显式协程候选及其真实HIR→MIR协议保护门，默认关闭。
+ native-async-generators = ["native-coroutines", "ryupy-hir/native-async-generators"]
++native-legacy-super = ["native-coroutines", "ryupy-hir/native-legacy-super"]
+ native-coroutines = ["ryupy-hir/native-coroutines"]
+ # 生成器消费融合候选；真实差分与性能验收前默认关闭。
+ generator-sum-experiment = []
+diff --git a/crates/ryupy-hir/Cargo.toml b/crates/ryupy-hir/Cargo.toml
+--- a/crates/ryupy-hir/Cargo.toml
++++ b/crates/ryupy-hir/Cargo.toml
+@@ -17,6 +17,7 @@
+ # 编译期显式准入，HIR 不读取进程环境。
+ native-async-generators = ["native-coroutines"]
+ native-instance-factory = ["native-coroutines"]
++native-legacy-super = ["native-coroutines"]
+ native-coroutines = []
+
+ [dependencies]
+diff --git a/crates/ryupy-hir/src/lexical_class_registry.rs b/crates/ryupy-hir/src/lexical_class_registry.rs
+--- a/crates/ryupy-hir/src/lexical_class_registry.rs
++++ b/crates/ryupy-hir/src/lexical_class_registry.rs
+@@ -165,6 +165,26 @@
+         let _ = (definitions, globals);
+         FxHashMap::default()
+     };
++    // Closure discovery only. No InstanceGlobals or owned-type capability is issued.
++    #[cfg(feature = "native-legacy-super")]
++    let owned = {
++        let mut signed = owned;
++        if instance_classes.is_none() && !globals.provider_namespace && !globals.foreign_class_construction {
++            for item in crate::module_definitions::definitions(&parsed.module.body) {
++                let ast::Stmt::ClassDef(c) = item else { continue };
++                if c.arguments.as_ref().is_some_and(|a|
++                    !a.keywords.is_empty() || a.args.len() > 1 || a.args.iter().any(|b| !matches!(b, ast::Expr::Name(_))))
++                    || !c.body.iter().any(|s| matches!(s,ast::Stmt::FunctionDef(f) if f.is_async))
++                {
++                    continue;
++                }
++                if let Some(&id) = definitions.get(&c.range) {
++                    signed.insert(c.range, id);
++                }
++            }
++        }
++        signed
++    };
+     let analysis = crate::closures::analyze_closures(
+         parsed,
+         functions,
+diff --git a/crates/ryupy-hir/src/lower_fn.rs b/crates/ryupy-hir/src/lower_fn.rs
+--- a/crates/ryupy-hir/src/lower_fn.rs
++++ b/crates/ryupy-hir/src/lower_fn.rs
+@@ -74,14 +74,34 @@
+     let is_coroutine = matches!(&source, FnSource::Def(def) if def.is_async);
+     let contains_yield = match &source {
+         FnSource::Def(def) => {
++            #[cfg(feature = "native-legacy-super")]
++            let legacy = !global_scope.instance_globals
++                && !global_scope.provider_namespace
++                && !global_scope.foreign_class_construction
++                && analysis.infos.get(&func_id).and_then(|info| info.class_cell)
++                    .is_some_and(|id| classes[id].lexical.is_none());
++            #[cfg(not(feature = "native-legacy-super"))]
++            let legacy = false;
+             let lexical_resume = cfg!(feature = "native-coroutines")
+                 && is_coroutine
+-                && global_scope.instance_globals
++                && (global_scope.instance_globals || legacy)
+                 && !global_scope.provider_namespace
+                 && (!def.parameters.posonlyargs.is_empty() || !def.parameters.args.is_empty())
+                 && analysis.infos.get(&func_id).is_some_and(|info| {
+                     info.class_cell.is_some() && info.free.len() == 1 && info.cells.is_empty()
+                 });
++            if legacy {
++                let name = Name::from("super");
++                let shadow = module_vars.contains_key(&name)
++                    || global_scope.names.contains_key(&name)
++                    || global_scope.dynamic_names.contains(&name);
++                if !lexical_resume || shadow || crate::generator_scan::contains_yield(&def.body) {
++                    diagnostics.push(Diagnostic::error(
++                        Span::new(file, functions[func_id].range),
++                        "legacy super: requires ordinary coroutine frame and no module super binding",
++                    ).with_code("E0100"));
++                }
++            }
+             crate::generator_scan::analyze(
+                 file,
+                 &def.body,
+diff --git a/crates/ryupy-hir/src/lower.rs b/crates/ryupy-hir/src/lower.rs
+--- a/crates/ryupy-hir/src/lower.rs
++++ b/crates/ryupy-hir/src/lower.rs
+@@ -352,6 +352,17 @@
+                 .infos
+                 .values()
+                 .any(|info| info.class_cell == Some(cls_id));
++            #[cfg(feature = "native-legacy-super")]
++            if parsed_cls.has_class_cell && !info.instance_globals
++                && (parsed_cls.ordinary_mi_bases.is_some() || parsed_cls.deferred_runtime_base
++                    || parsed_cls.is_exception || parsed_cls.enum_members.is_some()
++                    || parsed_cls.runtime_dataclass || parsed_cls.is_dataclass
++                    || !matches!(parsed_cls.base, None | Some(crate::hir::ClassBase::User(_))))
++            {
++                diagnostics.push(crate::class::unsupported_class_statement(
++                    parsed.file, cls_def.range(), "legacy super: non-ordinary class",
++                ));
++            }
+             if parsed_cls.has_class_cell && parsed_cls.dataclass_template.is_some() {
+                 diagnostics.push(crate::class::unsupported_class_statement(
+                     parsed.file,
+diff --git a/crates/ryupy-mir/src/build_class.rs b/crates/ryupy-mir/src/build_class.rs
+--- a/crates/ryupy-mir/src/build_class.rs
++++ b/crates/ryupy-mir/src/build_class.rs
+@@ -209,7 +209,10 @@
+                 args,
+             },
+         });
+-        if let Some(global) = class_global.filter(|_| !deferred_publication) {
++        let legacy = class_global.filter(|_| cfg!(feature = "native-legacy-super")
++            && cls.has_class_cell && !self.hir.info.instance_globals
++            && constructor == RuntimeFn::MakeClass && !deferred_publication);
++        if let Some(global) = class_global.filter(|_| !deferred_publication && legacy.is_none()) {
+             self.push_stmt(Statement::SetGlobal {
+                 dest: global,
+                 value: Operand::Local(dest),
+@@ -350,6 +353,15 @@
+         {
+             plan.completion = self.current_bb;
+             plan.published_class = *published;
++            if let Some(global) = legacy {
++                plan.lexical = Some(crate::LexicalClassCell {
++                    namespace: dest,
++                    publication: crate::LexicalClassPublication::Global(global),
++                });
++            }
++        }
++        if let Some(global) = legacy {
++            self.push_stmt(Statement::SetGlobal { dest: global, value: value.clone() });
+         }
+         if let Some(binding) = decorated_binding {
+             self.store_binding(
+diff --git a/crates/ryupy-mir/src/lexical_class_cells.rs b/crates/ryupy-mir/src/lexical_class_cells.rs
+--- a/crates/ryupy-mir/src/lexical_class_cells.rs
++++ b/crates/ryupy-mir/src/lexical_class_cells.rs
+@@ -90,7 +90,33 @@
+     }
+ }
+
++pub(crate) fn legacy_source(function: &Function, cell: &ClassCellDefinition) -> bool {
++    if !cfg!(feature = "native-legacy-super") || function.module_state_source.is_some()
++        || function.module_state.is_some() || function.env.is_some() || !function.params.is_empty()
++    {
++        return false;
++    }
++    let Some(LexicalClassCell { namespace, publication: LexicalClassPublication::Global(global) }) =
++        &cell.lexical else { return false };
++    if *namespace != cell.original_class || function.body.blocks.iter().flat_map(|(_, b)| &b.stmts)
++        .filter(|s| matches!(s, Statement::SetGlobal { dest, .. } if dest == global)).count() != 1
++    {
++        return false;
++    }
++    let created = crate::validate_class_cells::assignments(function, cell.cell);
++    let ctor = crate::validate_class_cells::assignments(function, cell.original_class);
++    matches!((ctor.as_slice(), created.as_slice()),
++        ([((b,i),Rvalue::Call {callee:Callee::Runtime(RuntimeFn::MakeClass),args})],
++         [((born,slot),Rvalue::Call {callee:Callee::Runtime(RuntimeFn::CellNew),..})])
++        if b == born && *b == cell.block && i + 1 == *slot
++            && matches!(args.as_slice(), [Operand::Const(Constant::Str(_)), Operand::Array(bases),
++                Operand::Const(Constant::Null)] if matches!(bases.as_slice(), [] | [Operand::Global(_)])))
++}
++
+ pub(crate) fn valid_source(function: &Function, cell: &ClassCellDefinition) -> bool {
++    if legacy_source(function, cell) {
++        return true;
++    }
+     let Some(plan) = &cell.lexical else {
+         return false;
+     };
+diff --git a/crates/ryupy-mir/src/validate_class_cells.rs b/crates/ryupy-mir/src/validate_class_cells.rs
+--- a/crates/ryupy-mir/src/validate_class_cells.rs
++++ b/crates/ryupy-mir/src/validate_class_cells.rs
+@@ -21,6 +21,18 @@
+             errors.push("类 cell 的定义 owner 不存在".into());
+             continue;
+         };
++        if crate::lexical_class_cells::legacy_source(owner, cell) {
++            let valid = cell.owner == program.entry
++                && cell.lexical.as_ref().is_some_and(|plan| {
++                    matches!(plan.publication, crate::LexicalClassPublication::Global(dest)
++                        if program.globals.iter().any(|(id, g)|
++                            id == dest && matches!(g.storage, crate::GlobalStorage::LegacyStatic)
++                            && g.name == format!("__class_{}", class_id.into_raw().into_u32())))
++                });
++            if !valid {
++                errors.push("legacy class cell: invalid module origin or publication".into());
++            }
++        }
+         if (cell.lexical.is_none()
+             && (cell.owner != program.entry
+                 || owner.module_state_source != Some(InstanceStateSource::ModuleEntryParameter)))
+@@ -266,7 +278,8 @@
+                     && *op == expected
+                     && (subclass_cell
+                         || matches!(previous, Some(Statement::Eval(Rvalue::Call { callee: Callee::Runtime(RuntimeFn::InstanceClassCellGuard), args })) if matches!(args.as_slice(), [Operand::Local(value)] if *value == cell.original_class)))
+-                    && if cell.lexical.is_some() {
++                    && if cell.lexical.is_some()
++                        && !crate::lexical_class_cells::legacy_source(function, cell) {
+                         matches!(finalized, Some(Statement::Assign { dest, value: Rvalue::Call { callee: Callee::Runtime(RuntimeFn::LexicalClassFinish), .. } }) if *dest == cell.original_class)
+                     } else {
+                         matches!(finalized, Some(Statement::Eval(Rvalue::Call { callee: Callee::Runtime(RuntimeFn::FinalizeOrdinaryClass), args })) if matches!(args.as_slice(), [Operand::Local(value)] if *value == cell.original_class))
+diff --git a/crates/ryupy-mir/src/validate_lexical_super.rs b/crates/ryupy-mir/src/validate_lexical_super.rs
+--- a/crates/ryupy-mir/src/validate_lexical_super.rs
++++ b/crates/ryupy-mir/src/validate_lexical_super.rs
+@@ -28,7 +28,15 @@
+                 {
+                     errors.push("零参frame调用结果必须写入普通dyn槽".into());
+                 }
+-                if matches!(
++                let legacy = cfg!(feature = "native-legacy-super")
++                    && function.module_state_source.is_none()
++                    && program.classes.iter().filter_map(|(_, class)| class.class_cell.as_ref())
++                        .any(|cell| cell.owner == program.entry
++                            && cell.captures.iter().any(|c| c.function == id)
++                            && program.functions.iter().any(|(owner, f)| owner == cell.owner
++                                && crate::lexical_class_cells::legacy_source(f, cell)
++                                && f.source_file == function.source_file));
++                if legacy || matches!(
+                     function.module_state_source,
+                     Some(InstanceStateSource::GeneratorFrame { .. })
+                 ) {
+@@ -37,6 +45,7 @@
+                             program,
+                             function,
+                             capture,
++                            legacy,
+                             *frame,
+                             block_id,
+                             statement_index,
+@@ -165,6 +174,7 @@
+     program: &Program,
+     f: &Function,
+     capture: Option<&ClassCellCapture>,
++    legacy: bool,
+     call: ZeroCallFrame,
+     block: BlockId,
+     pos: usize,
+@@ -191,10 +201,16 @@
+             index: c.index,
+         })
+         || !crate::validate_class_cells::environment_available(f, c, (block, pos))
+-        || !matches!(f.module_state_source,Some(InstanceStateSource::GeneratorFrame{frame:x,..}) if x==frame)
++        || (if legacy {
++            f.module_state.is_some() || f.module_state_source.is_some() || f.params != [frame]
++                || origin.module_state.is_some() || origin.module_state_source.is_some()
++                || origin.env != Some(environment) || origin.source_file != f.source_file
++        } else {
++            !matches!(f.module_state_source,Some(InstanceStateSource::GeneratorFrame{frame:x,..}) if x==frame)
++                || origin.module_state_source != Some(InstanceStateSource::FunctionParameter)
++        })
+         || f.definition.is_some()
+         || origin.definition.is_none()
+-        || origin.module_state_source != Some(InstanceStateSource::FunctionParameter)
+         || origin.params.first() != Some(&arg)
+         || !origin.param_meta.first().is_some_and(|p| {
+             matches!(
+diff --git a/crates/ryupy-mir/src/lexical_super.rs b/crates/ryupy-mir/src/lexical_super.rs
+--- a/crates/ryupy-mir/src/lexical_super.rs
++++ b/crates/ryupy-mir/src/lexical_super.rs
+@@ -23,7 +23,9 @@
+ impl ExprBuilder<'_> {
+     pub(crate) fn supports_zero_call_frame(&self) -> bool {
+         let function = &self.hir.functions[self.current_hir_fn];
+-        self.hir.info.instance_globals
++        (self.hir.info.instance_globals
++            || (cfg!(feature = "native-legacy-super") && function.is_generator && function.is_coroutine
++                && function.closure.class_cell.is_some_and(|id| self.hir.classes[id].lexical.is_none())))
+             && function.kind != ryupy_hir::FunctionKind::ModuleMain
+             && (!function.is_generator
+                 || (cfg!(feature = "native-coroutines")
+@@ -97,8 +99,12 @@
+             && self.supports_zero_call_frame()
+             && let ExprKind::Call { callee, args } = &f.body.exprs[base].kind
+             && args.is_empty()
+-            && let ExprKind::ModuleVar(id) = f.body.exprs[*callee].kind
+-            && self.hir.vars[id].name.as_str() == "super"
++            && (match f.body.exprs[*callee].kind {
++                ExprKind::ModuleVar(id) => self.hir.vars[id].name.as_str() == "super",
++                ExprKind::Builtin(ryupy_hir::Builtin::Dynamic("super")) =>
++                    cfg!(feature = "native-legacy-super") && !self.hir.info.instance_globals,
++                _ => false,
++            })
+             && let Some(first) = f.params.first()
+             && self.checked_read_slots.contains(&first.local)
+         {
+diff --git a/crates/ryupy-mir/src/call_builder.rs b/crates/ryupy-mir/src/call_builder.rs
+--- a/crates/ryupy-mir/src/call_builder.rs
++++ b/crates/ryupy-mir/src/call_builder.rs
+@@ -55,6 +55,15 @@
+         let callee_kind = self.hir.functions[self.current_hir_fn].body.exprs[callee]
+             .kind
+             .clone();
++        // Resolve the ordinary builtin as a value. Runtime checks its identity before
++        // consuming the frame, just as for a saved alias or a local shadow.
++        if cfg!(feature = "native-legacy-super") && !self.hir.info.instance_globals
++            && args.is_empty() && self.supports_zero_call_frame()
++            && matches!(callee_kind, ExprKind::Builtin(ryupy_hir::Builtin::Dynamic("super")))
++        {
++            let target = self.build_expr(callee);
++            return self.call_zero_with_frame(target);
++        }
+         match callee_kind {
+             ExprKind::Func(fn_id) => self.build_user_call(fn_id, args, &call_ty),
+             ExprKind::Class(cls_id) => self.build_class_call(cls_id, args),
+diff --git a/crates/ryupy-mir/src/build_context.rs b/crates/ryupy-mir/src/build_context.rs
+--- a/crates/ryupy-mir/src/build_context.rs
++++ b/crates/ryupy-mir/src/build_context.rs
+@@ -125,7 +125,8 @@
+     }
+     // 实例普通函数的 handler 可能经异常、回边或 finally 越过重绑，不能复用“已赋值”。
+     if (function.is_generator || instance)
+-        && (!function.is_coroutine || (cfg!(feature = "native-coroutines") && instance))
++        && (!function.is_coroutine || (cfg!(feature = "native-coroutines") && instance)
++            || (cfg!(feature = "native-legacy-super") && function.closure.class_cell.is_some()))
+     {
+         // 只看本帧的语句 arena，不按名字扫描其它函数或闭包。
+         for (_, stmt) in function.body.stmts.iter() {
