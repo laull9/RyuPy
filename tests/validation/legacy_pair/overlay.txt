@@ -1,0 +1,166 @@
+diff --git a/runtime/RyuPy.Runtime/PyGenericPair.cs b/runtime/RyuPy.Runtime/PyGenericPair.cs
+new file mode 100644
+--- /dev/null
++++ b/runtime/RyuPy.Runtime/PyGenericPair.cs
+@@ -0,0 +1,69 @@
++// Lab overlay: a single ordinary direct parent and exactly one final Generic[T].
++// Never infer a capability from __orig_bases__, export spellings or object equality.
++using System.Runtime.CompilerServices;
++
++namespace RyuPy.Runtime;
++
++public static partial class PyLexicalClassFactory
++{
++    internal static void ValidatePairNamespace(PyClass cls) =>
++        ValidateNamespace(cls.Attributes, cls, allowCached: false, allowSetter: false);
++}
++
++public sealed partial class PyClass
++{
++    internal static bool IsFinalGenericPair(PyTuple tuple, PyTypingGenericAlias alias) =>
++        RuntimeFeature.IsDynamicCodeSupported && tuple.GetType() == typeof(PyTuple)
++        && tuple.Items is [PyClass first, PyTypingGenericAlias last]
++        && ReferenceEquals(last, alias) && alias.Arguments.Items is [PyTypingTypeVar]
++        && first.IsCompletedOrdinaryLexicalBase && first.BaseClass is null
++        && first.NativeDefinitionModule is null && !first.HasMultipleInheritance
++        && !first.HasForeignHierarchy && !first.IsLexicalFactoryFamily && !first.HasSlotLayout
++        && first.AbcAbstractNames is null && !first.Attributes.ContainsKey("__slots__");
++
++    private static void CheckPairParents(PyTuple tuple, PyTypingGenericAlias alias)
++    {
++        if (!IsFinalGenericPair(tuple, alias))
++            throw PyTypingGeneric.Unsupported("generic pair: ordinary direct parent required");
++        var root = PyTypingGeneric.Root;
++        if (root.Attributes.Count != 1 || root.NativeModuleValue is not "typing")
++            throw PyTypingGeneric.Unsupported("generic pair: modified Generic root");
++        var first = (PyClass)tuple.Items[0]!;
++        PyLexicalClassFactory.ValidateFamily(first, allowSetter: false);
++        first.ValidateMiStructuralMetadata();
++    }
++
++    internal object?[] ResolveGenericPair(object?[] bases)
++    {
++        if (bases is not [PyClass first, PyTypingGenericAlias alias]) return bases;
++        var original = new PyTuple((object?[])bases.Clone());
++        CheckPairParents(original, alias);
++        if (alias.MroEntries(original) is not PyTuple { Items: [PyClass root] }
++            || !ReferenceEquals(root, PyTypingGeneric.Root))
++            throw PyTypingGeneric.Unsupported("generic pair: expected canonical root");
++        GenericDefinition = new PyTypingGenericDefinition(original) { Pair = true };
++        return [first, root];
++    }
++
++    private void ValidateMiParent(PyClass parent)
++    {
++        if (GenericDefinition is { Pair: true } && ReferenceEquals(parent, PyTypingGeneric.Root)) return;
++        PyLexicalClassFactory.ValidateFamily(parent);
++    }
++
++    private bool ValidateGenericPair()
++    {
++        if (GenericDefinition is not { Pair: true } definition) return false;
++        if (definition.State == PyTypingGenericDefinition.Phase.Failed
++            || definition.OriginalBases is not { Items: [PyClass first, PyTypingGenericAlias alias] } original
++            || !ReferenceEquals(first, BaseClass) || _miBasesTuple is not { Items: [PyClass p, PyClass q] }
++            || !ReferenceEquals(p, first) || !ReferenceEquals(q, PyTypingGeneric.Root)
++            || _miMroTuple is null || DataclassActive || HasForeignHierarchy || HasSlotLayout
++            || Attributes.ContainsKey("__slots__"))
++            throw PyTypingGeneric.Unsupported("generic pair: changed class shape");
++        CheckPairParents(original, alias);
++        ValidateMiStructuralMetadata();
++        PyLexicalClassFactory.ValidatePairNamespace(this);
++        return true;
++    }
++}
+diff --git a/runtime/RyuPy.Runtime/PyClassOps.cs b/runtime/RyuPy.Runtime/PyClassOps.cs
+--- a/runtime/RyuPy.Runtime/PyClassOps.cs
++++ b/runtime/RyuPy.Runtime/PyClassOps.cs
+@@ -18,6 +18,7 @@
+     {
+         var cls = new PyClass(name);
+         if (!RuntimeFeature.IsDynamicCodeSupported) PyAbc.GuardNativeSequenceBases(cls, bases);
++        else bases = cls.ResolveGenericPair(bases);
+         cls.PrepareMultipleBases(bases);
+         PyForeignClassConstruction.Begin(cls);
+         PyClassNamespaceMetadata.Capture(cls);
+diff --git a/runtime/RyuPy.Runtime/PyClassMro.cs b/runtime/RyuPy.Runtime/PyClassMro.cs
+--- a/runtime/RyuPy.Runtime/PyClassMro.cs
++++ b/runtime/RyuPy.Runtime/PyClassMro.cs
+@@ -53,7 +53,7 @@
+             if (ReferenceEquals(value, PyBaseObject.Type)) continue;
+             if (value is not PyClass parent)
+                 throw new PyNotImplementedError("ordinary multiple inheritance requires real ordinary classes or object");
+-            PyLexicalClassFactory.ValidateFamily(parent);
++            ValidateMiParent(parent);
+             parent.ValidateMiStructuralMetadata();
+         }
+         _pendingMiBases = (object?[])bases.Clone();
+@@ -88,7 +88,7 @@
+                 if (ReferenceEquals(value, PyBaseObject.Type)) sequences.Add([PyBaseObject.Type]);
+                 else if (value is PyClass parent)
+                 {
+-                    PyLexicalClassFactory.ValidateFamily(parent);
++                    ValidateMiParent(parent);
+                     sequences.Add(parent.FullOrdinaryMro());
+                 }
+                 else throw new PyNotImplementedError("multiple inheritance special layout");
+diff --git a/runtime/RyuPy.Runtime/PyOrdinaryClassFinalize.cs b/runtime/RyuPy.Runtime/PyOrdinaryClassFinalize.cs
+--- a/runtime/RyuPy.Runtime/PyOrdinaryClassFinalize.cs
++++ b/runtime/RyuPy.Runtime/PyOrdinaryClassFinalize.cs
+@@ -12,7 +12,7 @@
+         if (_publication is { View: true } or { DeclaredSlots: true }) ApplyDeclaredSlotLayout();
+         if (!IsLexicalFactoryFamily) { FinalizeOrdinaryConstructionCore(); return; }
+         // 所有special早返之前验证新族，不能通过旧创建路径洗掉继承的能力身份。
+-        PyLexicalClassFactory.ValidateDefinition(this);
++        if (!ValidateGenericPair()) PyLexicalClassFactory.ValidateDefinition(this);
+         _lexicalFinalizing = true;
+         try { FinalizeOrdinaryConstructionCore(); }
+         finally { _lexicalFinalizing = false; }
+diff --git a/runtime/RyuPy.Runtime/PyLexicalClassGuard.cs b/runtime/RyuPy.Runtime/PyLexicalClassGuard.cs
+--- a/runtime/RyuPy.Runtime/PyLexicalClassGuard.cs
++++ b/runtime/RyuPy.Runtime/PyLexicalClassGuard.cs
+@@ -23,7 +23,7 @@
+     {
+         if (!IsLexicalFactoryFamily || _lexicalFinalizing || _lexicalValidatedVersion == GlobalVersion) return;
+         // 失败不记有效版本；删除域外项后，下一消费可重新证明支持。
+-        PyLexicalClassFactory.ValidateFamily(this);
++        if (!ValidateGenericPair()) PyLexicalClassFactory.ValidateFamily(this);
+         _lexicalValidatedVersion = GlobalVersion;
+     }
+ }
+diff --git a/runtime/RyuPy.Runtime/PyTypingGenericAlias.cs b/runtime/RyuPy.Runtime/PyTypingGenericAlias.cs
+--- a/runtime/RyuPy.Runtime/PyTypingGenericAlias.cs
++++ b/runtime/RyuPy.Runtime/PyTypingGenericAlias.cs
+@@ -63,6 +63,7 @@
+         PyTypingGeneric.GuardExport(attributes);
+         if (attributes.ContainsKey("Protocol"))
+             throw PyTypingGeneric.Unsupported("Generic mro_entries with a replaced Protocol global is not supported");
++        if (bases is PyTuple pair && PyClass.IsFinalGenericPair(pair, this)) return new PyTuple([PyTypingGeneric.Root]);
+         if (bases is not PyTuple tuple || tuple.GetType() != typeof(PyTuple) || tuple.Items.Length != 1
+             || tuple.Items[0] is not PyTypingGenericAlias)
+             throw PyTypingGeneric.Unsupported("Generic __mro_entries__ currently requires a sole Generic alias in an exact tuple");
+diff --git a/runtime/RyuPy.Runtime/PyTypingGenericClass.cs b/runtime/RyuPy.Runtime/PyTypingGenericClass.cs
+--- a/runtime/RyuPy.Runtime/PyTypingGenericClass.cs
++++ b/runtime/RyuPy.Runtime/PyTypingGenericClass.cs
+@@ -10,6 +10,7 @@
+     internal enum Phase : byte { Pending, Ready, Failed }
+     internal Phase State;
+     internal readonly PyTuple? OriginalBases = originalBases;
++    internal bool Pair { get; init; }
+     internal PyTuple? Bases;
+     internal PyTuple? Mro;
+ }
+@@ -50,6 +51,13 @@
+     internal void CompleteTypingGenericDefinition()
+     {
+         if (GenericDefinition is not { } definition) return;
++        if (definition.Pair)
++        {
++            definition.Bases = _miBasesTuple ?? throw PyTypingGeneric.Unsupported("generic pair: missing direct bases");
++            definition.Mro = _miMroTuple ?? throw PyTypingGeneric.Unsupported("generic pair: missing C3");
++            definition.State = PyTypingGenericDefinition.Phase.Ready;
++            return;
++        }
+         definition.Bases = new PyTuple([BaseClass!]);
+         var mro = new List<object?>();
+         for (PyClass? current = this; current is not null; current = current.BaseClass) mro.Add(current);
