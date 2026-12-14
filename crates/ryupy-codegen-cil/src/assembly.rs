@@ -578,7 +578,11 @@ fn build_resolution_core(
         );
     }
 
-    disambiguate_cores(&mut res, module_class, &fn_indices.values().copied().collect());
+    disambiguate_cores(
+        &mut res,
+        module_class,
+        &fn_indices.values().copied().collect(),
+    );
     let report = report_requested.then(|| {
         crate::emission_report::collect(
             &res,
@@ -614,7 +618,9 @@ fn disambiguate_cores(
     let mut reserved = rustc_hash::FxHashSet::default();
     for (idx, method) in res.enumerate_methods(owner) {
         reserved.insert(method.name.to_string());
-        let group = groups.entry((method.name.as_ref(), method.signature.parameters.len())).or_default();
+        let group = groups
+            .entry((method.name.as_ref(), method.signature.parameters.len()))
+            .or_default();
         if let Some(&(first, _)) = group.iter().find(|(_, sig)| *sig == &method.signature) {
             collisions.insert(first);
             collisions.insert(idx);
@@ -645,7 +651,10 @@ fn disambiguate_cores_avoids_original_and_generated_aliases() {
     let owner = res.push_type_definition(TypeDefinition::new(None, "C"));
     let other = res.push_type_definition(TypeDefinition::new(None, "D"));
     let mut add = |ty, name| {
-        res.push_method(ty, Method::new(Accessibility::Public, msig! { static void () }, name, None))
+        res.push_method(
+            ty,
+            Method::new(Accessibility::Public, msig! { static void () }, name, None),
+        )
     };
     let a = add(owner, "leaf");
     let b = add(owner, "leaf");
@@ -655,8 +664,26 @@ fn disambiguate_cores_avoids_original_and_generated_aliases() {
     let same_name_elsewhere = add(other, "leaf");
     let generated = add(owner, "helper");
     let core = add(owner, "helper");
-    let overload = res.push_method(owner, Method::new(Accessibility::Public, msig! { static void (int) }, "leaf", None));
-    let cores = [a,b,reserved,reserved_again,reserved_user,core,overload].into_iter().collect();
+    let overload = res.push_method(
+        owner,
+        Method::new(
+            Accessibility::Public,
+            msig! { static void (int) },
+            "leaf",
+            None,
+        ),
+    );
+    let cores = [
+        a,
+        b,
+        reserved,
+        reserved_again,
+        reserved_user,
+        core,
+        overload,
+    ]
+    .into_iter()
+    .collect();
     for _ in 0..2 {
         disambiguate_cores(&mut res, owner, &cores);
         assert_eq!(res[a].name, "leaf$cil$0$$");

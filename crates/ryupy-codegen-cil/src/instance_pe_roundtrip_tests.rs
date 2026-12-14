@@ -105,7 +105,10 @@ fn example() -> (Vec<u8>, Expected) {
     assert_ne!(owners[0].core.slot, owners[1].core.slot);
     assert_ne!(owners[0].core.name, owners[1].core.name);
     for owner in &owners {
-        assert_eq!(owner.core.name, format!("same_lambda$cil${}", owner.core.slot));
+        assert_eq!(
+            owner.core.name,
+            format!("same_lambda$cil${}", owner.core.slot)
+        );
     }
     assert_eq!(owners[0].core.signature, owners[1].core.signature);
     assert!(
@@ -145,7 +148,9 @@ fn instance_pe_duplicate_core_roundtrip_and_wrong_targets() {
         .unwrap()
         .0;
     for item in &mut expected.owners {
-        let i = ambiguous.method_index(owner, item.core.slot as usize).unwrap();
+        let i = ambiguous
+            .method_index(owner, item.core.slot as usize)
+            .unwrap();
         ambiguous[i].name = "same_lambda".into();
         item.core.name = "same_lambda".into();
     }
