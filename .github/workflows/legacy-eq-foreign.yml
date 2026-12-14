@@ -46,7 +46,7 @@ jobs:
           (cd "$lab"; sha256sum -c <<'EOF'
           0faf27609735a45718bee76eb74764e5bd745df3e94eb7a97ab550032ac96c22  oracle.py
           f30591670222b1625bdfc830742ce98a41ffc02737ec16afd22352a6c8c15675  Probe.cs.in
-          25b7389b75daa4d09a6a050f21dc077c543d0cc8a51d0b7b16c268b95cb1b875  run.py
+          6f9c014e4950105221c0b0dcfbe069e2a9c40eafbbbf71de68bed1dce34933b0  run.py
           EOF
           )
           git worktree add --detach "$u/stock" "$STOCK"
