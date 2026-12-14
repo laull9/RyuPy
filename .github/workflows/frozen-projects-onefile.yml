@@ -11,6 +11,8 @@ on:
     branches: [wip/real-project-aot-20261212]
     paths:
       - .github/workflows/frozen-projects-onefile.yml
+      - runtime/RyuPy.Runtime/PyObjectInstanceWrites.cs
+      - runtime/RyuPy.Runtime/PyPicAttrs.cs
       - runtime/RyuPy.Runtime/PyTee.cs
       - runtime/RyuPy.Runtime/PyJitCatalog.cs
       - runtime/RyuPy.Runtime/PyItertools.cs

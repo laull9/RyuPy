@@ -5,6 +5,8 @@ on:
     branches: [wip/real-project-aot-20261212]
     paths:
       - .github/workflows/frozen-projects-jit.yml
+      - runtime/RyuPy.Runtime/PyObjectInstanceWrites.cs
+      - runtime/RyuPy.Runtime/PyPicAttrs.cs
       - runtime/RyuPy.Runtime/PySystem.cs
       - runtime/RyuPy.Runtime/PyTraceback.cs
       - runtime/RyuPy.Runtime.Tests/PyTracebackDepthTests.cs
