@@ -1,0 +1,26 @@
+diff --git a/runtime/RyuPy.Runtime/PyModules.cs b/runtime/RyuPy.Runtime/PyModules.cs
+--- a/runtime/RyuPy.Runtime/PyModules.cs
++++ b/runtime/RyuPy.Runtime/PyModules.cs
+@@ -336,7 +336,11 @@
+         try
+         {
+             PyProvider.Current?.Initializing(module);
++            if (!registration.NativeRegistration)
++                System.Console.Error.WriteLine($"observe:begin:{name}:{module.State}:{ReferenceEquals(Cache[name], module)}");
+             module.RunInit();
++            if (!registration.NativeRegistration)
++                System.Console.Error.WriteLine($"observe:end:{name}:{module.State}:{ReferenceEquals(Cache[name], module)}");
+             module.State = 2;
+         }
+         catch
+diff --git a/runtime/RyuPy.Runtime/PyLegacyImportStar.cs b/runtime/RyuPy.Runtime/PyLegacyImportStar.cs
+--- a/runtime/RyuPy.Runtime/PyLegacyImportStar.cs
++++ b/runtime/RyuPy.Runtime/PyLegacyImportStar.cs
+@@ -15,6 +15,7 @@
+             || current is not string original || original != package))
+             throw UnsupportedStar("relative package changed");
+         PyModule source = Import(module);
++        System.Console.Error.WriteLine($"observe:star:{owner}:{module}:{source.State}:{ReferenceEquals(Cache[module],source)}");
+         if (!LegacySource(source, module) || source.State != 2 || ReferenceEquals(source, target)
+             || ReadStar(source, "__getattr__", out _))
+             throw UnsupportedStar("expected a fully initialized plain source module");
