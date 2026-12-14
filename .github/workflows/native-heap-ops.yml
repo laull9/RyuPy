@@ -41,7 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           gate="$GITHUB_WORKSPACE/tests/validation/native_heap_ops/run.py"
-          echo "7580f7324d127037545286b8956bd1d06a8edaaea2dd4ae25121fdf8651dcb17  $gate" | sha256sum -c -
+          echo "d576c8f7b75cf085fedb199bd21ccff22e362afe823e1f35dbfc7b977bdcb330  $gate" | sha256sum -c -
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
           root="$RUNNER_TEMP/heap-entry"
