@@ -54,6 +54,24 @@ def refuse(tool, dst, name, text):
         return 'UNSUPPORTED_EXPECTED'
 
 
+def require_results(actual, expected):
+    if 'FAIL' in actual.values() or not expected or actual != expected:
+        raise RuntimeError(('incomplete or failed validation', actual, expected))
+
+
+def result_selftest():
+    expected = {'original-narrow': 'MOVED_MATCH', 'capture': 'UNSUPPORTED_EXPECTED'}
+    require_results(dict(expected), expected)
+    for invalid in ({'original-narrow': 'FAIL'}, dict(expected, capture='FAIL'),
+                    dict(expected, capture='MOVED_MATCH'), {},
+                    {**expected, 'original-narrow': 'UNSUPPORTED_EXPECTED'}):
+        try:
+            require_results(invalid, expected)
+        except RuntimeError:
+            continue
+        raise RuntimeError(('accepted invalid receipt', invalid))
+
+
 def check(arm):
     tools = work / ('target-' + arm)
     tool = tools / 'debug/ryupy'
@@ -105,11 +123,17 @@ def check(arm):
         before = json.loads((out / 'binding-baseline/tools.json').read_bytes())
         assert before['runtime'] == digest and before['compiler'] != sha(tool.read_bytes())
     print(arm, results, flush=True)
-    assert 'FAIL' not in results
+    expected = {name: 'UNSUPPORTED_EXPECTED' for name in positive}
+    expected['future'] = 'BASELINE_BLOCKER'
+    if arm == 'trial':
+        expected = {name: 'UNSUPPORTED_EXPECTED' for name in negative}
+        expected.update({name: 'MOVED_MATCH' for name in [*positive, 'future', 'original-narrow']})
+    require_results(results, expected)
 
 
 if __name__ == '__main__':
     assert __debug__ and 'RYUPY_RUNTIME_DIR' not in os.environ
+    result_selftest()
     _, arm, d, w, *cp = sys.argv
     out, work = Path(d), Path(w)
     wheels = work / 'wheels'

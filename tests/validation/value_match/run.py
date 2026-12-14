@@ -135,6 +135,24 @@ def one(name, arm, tool, digest, out, wheels, dst):
     return 'MOVED_MATCH'
 
 
+def require_results(actual, expected):
+    if 'FAIL' in actual.values() or not expected or actual != expected:
+        raise RuntimeError(('incomplete or failed validation', actual, expected))
+
+
+def result_selftest():
+    expected = {'original-narrow': 'MOVED_MATCH', 'capture': 'UNSUPPORTED_EXPECTED'}
+    require_results(dict(expected), expected)
+    for invalid in ({'original-narrow': 'FAIL'}, dict(expected, capture='FAIL'),
+                    dict(expected, capture='MOVED_MATCH'), {},
+                    {**expected, 'original-narrow': 'UNSUPPORTED_EXPECTED'}):
+        try:
+            require_results(invalid, expected)
+        except RuntimeError:
+            continue
+        raise RuntimeError(('accepted invalid receipt', invalid))
+
+
 def check(arm, out, work):
     tools = work / ('target-' + arm)
     tool = tools / 'debug/ryupy'
@@ -174,11 +192,22 @@ def check(arm, out, work):
         assert runs[0]['runtime'] != runs[1]['runtime'] == runs[2]['runtime'], runs
         assert len({r['compiler'] for r in runs}) == 3
     print(arm, rec, flush=True)
-    assert 'FAIL' not in rec
+    expected = {'key': 'MOVED_MATCH', 'slotted': 'MOVED_MATCH',
+                'ordinary': 'UNSUPPORTED_EXPECTED', 'future': 'BASELINE_BLOCKER'}
+    if arm == 'baseline':
+        expected['key'] = 'BASELINE_WRONG_REPRODUCED'
+    else:
+        expected['rich'] = 'MOVED_MATCH'
+    if arm == 'trial':
+        expected.update({name: 'UNSUPPORTED_EXPECTED' for name in RED})
+        expected.update({name: 'MOVED_MATCH' for name in
+                         ('ordinary', 'future', 'effects', 'lexical', 'same', 'original-narrow')})
+    require_results(rec, expected)
 
 
 if __name__ == '__main__':
     assert __debug__ and 'RYUPY_RUNTIME_DIR' not in os.environ
+    result_selftest()
     _, arm, d, base, *cpythons = sys.argv
     if arm == 'reference':
         reference(Path(d), Path(base) / 'wheels', cpythons)

@@ -49,13 +49,13 @@ jobs:
           02f47e99cb9fe84ba11a11551d8b9a961694ca3e199c9a8ca2f7d83121a8bae2  expr.txt
           e83a730ae0b38a8f935f074b2f9922197508fc9d4cdaff088baea4b7ce84fdeb  hir.txt
           5013ad43390fad03753a9a489562a67302fc4ae03a81a5cf9bfdcb135cb35b97  cases.json
-          c174aad04b6e85509e136edd363b7f71126c9bf344591255ed00d7e82dc0fbbf  run.py
+          6658c95603037154fc8f57381d5559a23bc12796eab5be1a15972effb8a9172d  run.py
           EOF
           )
           local_lab="$GITHUB_WORKSPACE/tests/validation/async_local"
           (cd "$local_lab"; sha256sum -c <<'EOF'
           e7ae1440e72a14dbe690c9e54387ed30be4dc867173174842845ca579a259ad1  cases.json
-          b76879455237ae1a62a92f1ed62918c5410df5dd4a5dad119b3398473819697f  run.py
+          cffac3a3dc5f11456d19d04575838e758f19eff9517f8666ce7a67a8a778ab00  run.py
           00364c4aa19e6a92e2c8de84d16b54f5c365e46b037c7715310f438016fc941e  original.py
           afcec1b814e7aef1a90beb8bdbdb5835e65c2233fa637b04f8ff5955688fae4a  overlay.txt
           EOF
