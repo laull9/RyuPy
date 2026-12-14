@@ -1,0 +1,72 @@
+name: Positional dispatch · fixed JIT program across old and direct runtime
+on:
+  push:
+    branches: [perf/positional-dispatch-0d4f-v1]
+    paths:
+      - .github/workflows/positional-dispatch-screen.yml
+      - tests/validation/positional_dispatch_screen/run.py
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BASE: 0d4f1318def0d1957ccb9b645fe4b13328dd5eef
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: Pin isolated SDK location
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/positional-sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Check runtime dispatch, forced weak lifetime, separate counters and bounded JIT timing
+        shell: bash
+        run: |
+          set -euo pipefail
+          gate="$GITHUB_WORKSPACE/tests/validation/positional_dispatch_screen/run.py"
+          echo "ad941fa0de2893a41e4073a5431bfc57a66ee5351cbc0e6bd4c8941d3840c2b1  $gate" | sha256sum -c -
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
+          root="$RUNNER_TEMP/positional-dispatch-screen"
+          mkdir "$root"
+          git worktree add --detach "$root/base" "$BASE"
+          cd "$root/base"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test -z "$(git status --porcelain)"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$root"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$root/cp"
+          uv venv --managed-python --python 3.13.5 "$root/cp13"
+          export CP13="$root/cp13/bin/python"
+          unset RYUPY_RUNTIME_DIR RYUPY_PIC POSITIONAL_RECEIPT
+          export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+          export CARGO_TARGET_DIR="$root/target"
+          test -n "$DOTNET_ROOT"
+          mkdir "$root/work"
+          export TMPDIR="$root/work"
+          "$root/cp/bin/python" -ISB "$gate" "$root/results"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-positional-dispatch-screen
+          path: ${{ runner.temp }}/positional-dispatch-screen/results/
+          if-no-files-found: error
+          retention-days: 5
