@@ -1,0 +1,60 @@
+diff --git a/runtime/RyuPy.Runtime/PyBaseObjectMethods.cs b/runtime/RyuPy.Runtime/PyBaseObjectMethods.cs
+--- a/runtime/RyuPy.Runtime/PyBaseObjectMethods.cs
++++ b/runtime/RyuPy.Runtime/PyBaseObjectMethods.cs
+@@ -16,6 +16,8 @@
+         : Methods.GetOrAdd(name, static n => new Method(n, null));
+     internal static object Bind(PyBaseObject value, string name) => new Method(name, value);
+     internal static object BindConstruction(object value, string name) => new Method(name, value);
++    internal static object? BoundEqualityOwner(object? value) =>
++        value is Method method ? method.EqualityOwner : null;
+     internal static bool IsRootNew(object? value) => ReferenceEquals(value, Unbound("__new__"));
+     internal static bool IsRootInit(object? value) => ReferenceEquals(value, Unbound("__init__"));
+     internal static bool IsRootHash(object? value) =>
+@@ -34,6 +36,9 @@
+     // 独立原生可调用槽，不冒 PyFunction，也不走普通方法 PIC 的可变实例字典。
+     private sealed class Method(string name, object? receiver) : PyNativeObject, IPyNativeCallable
+     {
++        // No new per-wrapper field or interning. Unbound and non-ordinary owners stay opaque.
++        internal object? EqualityOwner => name == "__eq__" && receiver is PyInstance { ForeignInstance: null } i
++            && i.Class.SupportsOrdinaryEqualityValue ? i : null;
+         public override string TypeName => receiver is not null ? "method-wrapper"
+             : name == "__new__" ? "builtin_function_or_method" : "wrapper_descriptor";
+         public override object? GetAttr(string attribute) => attribute switch
+diff --git a/runtime/RyuPy.Runtime/PyHash.cs b/runtime/RyuPy.Runtime/PyHash.cs
+--- a/runtime/RyuPy.Runtime/PyHash.cs
++++ b/runtime/RyuPy.Runtime/PyHash.cs
+@@ -78,6 +78,8 @@
+         PyBytes bytes => BytesHash(bytes),
+         PyBuiltinMethod method => method.IdentityHash(),
+         PySliceMembers.Method method => method.IdentityHash(),
++        PyNativeObject native when PyBaseObjectMethods.BoundEqualityOwner(native) is { } eqOwner =>
++            System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(eqOwner),
+         PyInstance member when PyEnum.IsMember(member) => PyEnum.MemberHash(member),
+         PyList => throw Unhashable("list"),
+         PyListInstance list => throw PyListLayout.Own(new PyTypeError($"unhashable type: '{list.Class.Name}'")),
+@@ -178,6 +180,11 @@
+         PySlice.GuardMixedComparison(a, b);
+         if (a is PySliceMembers.Method sliceMethod && b is PySliceMembers.Method otherSliceMethod)
+             return sliceMethod.SameMethod(otherSliceMethod);
++        // Compare only two bound object.__eq__ wrappers. Do not call the receivers.
++        if (a is PyNativeObject && b is PyNativeObject
++            && PyBaseObjectMethods.BoundEqualityOwner(a) is { } leftOwner
++            && PyBaseObjectMethods.BoundEqualityOwner(b) is { } rightOwner)
++            return ReferenceEquals(leftOwner, rightOwner);
+         // 用户 `__eq__`：先试左侧，再试右侧（与 CPython 的富比较顺序一致）。
+         if (PyObject.TryMethod1(a, "__eq__", b, out object? leftResult)
+             && leftResult is not PyNotImplemented)
+diff --git a/runtime/RyuPy.Runtime/PyOrdinaryClassFinalize.cs b/runtime/RyuPy.Runtime/PyOrdinaryClassFinalize.cs
+--- a/runtime/RyuPy.Runtime/PyOrdinaryClassFinalize.cs
++++ b/runtime/RyuPy.Runtime/PyOrdinaryClassFinalize.cs
+@@ -6,6 +6,10 @@
+ public sealed partial class PyClass
+ {
++    internal bool SupportsOrdinaryEqualityValue => HasOrdinaryHashSlots && !HasForeignHierarchy
++        && !IsTypingGenericFamily && !IsTypingIoFamily && Template is null
++        && NamedTupleLayout is null;
++
+     internal void FinalizeOrdinaryConstruction()
+     {
+         CompleteMultipleInheritance();
+         // 仅授予本次已经验过真实基值的实验类图；旧普通与专用布局仍按原合同处理。
