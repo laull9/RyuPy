@@ -41,7 +41,15 @@ jobs:
           exec > >(tee "$d/driver.log") 2>&1
           prior=bdbc8c057bf582d84366575e75e8adee16a78b54
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$prior"
+          source=659034a0fdb336ac48a39e5ba50b6002ff18c4d0
+          test "$(git rev-parse HEAD^)" = "$source"
+          test "$(git rev-parse "$source^{tree}")" = 9a46977128737011fb3141991809c6674bbf056d
+          test "$(git rev-parse "$source^")" = "$prior"
+          git diff --name-status "$source" HEAD | tee "$d/checker-files.txt"
+          diff -u - "$d/checker-files.txt" <<'EOF'
+          M	.github/workflows/legacy-clean-guard.yml
+          M	tests/validation/legacy_clean_guard/run.py
+          EOF
           test "$(git rev-parse "$prior^{tree}")" = 45e0d0041d4c56811e8e6a363f31b55de594e7fa
           test "$(git rev-parse "$prior^^")" = "$BASE"
           test -z "$(git status --porcelain --untracked-files=all)"
@@ -58,7 +66,7 @@ jobs:
           git show "$CARRIER:tests/validation/native_async_context_aot/run.py" > "$w/helper.py"
           echo "628fb4230dcb703f944bcaaf527cf4ca4954fc6b8292cdcdfc3880f8089da1fb  $w/helper.py" | sha256sum -c -
           git worktree add --detach "$w/stock" "$BASE"
-          git worktree add --detach "$w/guard" "$GITHUB_SHA"
+          git worktree add --detach "$w/guard" "$source"
           cd "$w"
           sudo apt-get update
           sudo apt-get install -y strace clang zlib1g-dev binutils
@@ -67,7 +75,7 @@ jobs:
           uv venv --managed-python --python 3.12.13 "$w/cp12"
           unset RYUPY_RUNTIME_DIR
           cp12="$w/cp12/bin/python"
-          gate="$w/guard/tests/validation/legacy_clean_guard/run.py"
+          gate="$GITHUB_WORKSPACE/tests/validation/legacy_clean_guard/run.py"
           sha256sum "$cp12" "$w/cp9/bin/python" "$gate"
           "$cp12" -IBS "$w/helper.py" --selftest
           a=0; b=0; c=0

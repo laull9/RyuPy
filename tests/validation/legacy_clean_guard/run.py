@@ -94,8 +94,8 @@ def main():
         assert not any(x.is_symlink() or x.name.lower().startswith('libpython') or
                        x.name.lower() in ('ryupy.cpython.dll','cpython-provider.json') or
                        x.suffix.lower() in ('.py','.pyc','.pyo','.pyz') for x in out.rglob('*'))
-        trial = d/'trial'
-        shutil.copytree(out/'internal',trial)
+        trial = d/'trial'/'internal'
+        shutil.copytree(out,trial.parent)
         assert sha(trial/'RyuPy.Runtime.dll')==sha(embedded)
     assert not Path(tmp).exists()
     p = run(d,'jit',[dotnet,trial/'minimal.dll'],dict(PATH='/missing',DOTNET_ROOT=str(dotnet.parent),
