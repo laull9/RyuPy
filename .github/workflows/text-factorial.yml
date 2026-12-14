@@ -1,0 +1,105 @@
+name: Text factorial balanced v2 (0d4f, non-promotion)
+on:
+  push:
+    branches: [experiment/text-factorial-0d4f-v2]
+permissions:
+  contents: read
+jobs:
+  effect:
+    if: github.repository == 'laull9/RyuPy' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      S3: 0d4f1318def0d1957ccb9b645fe4b13328dd5eef
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: driver
+          fetch-depth: 2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: s3
+          ref: ${{ env.S3 }}
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/batch-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 独立检出 S3，不使用触发提交中的产品
+        id: qualified
+        run: |
+          set -euo pipefail
+          test "$(git -C driver rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C driver show -s --format=%P HEAD)" = "$S3"
+          printf 'A\t.github/workflows/text-factorial.yml\nA\ttools/text_factorial/Proof.cs.txt\nA\ttools/text_factorial/driver.py\nA\ttools/text_factorial/factors.patch\nA\ttools/text_factorial/measure.py\n' | diff -u - <(git -C driver diff --name-status --no-renames "$S3" HEAD)
+          cd s3
+          test "$(git rev-parse HEAD)" = "$S3"
+          test "$(git rev-parse HEAD:tools/coordinate_effect/run.py)" = 5bd9402b52dbdc9266eb1ea138f4ab22e35afcc5
+          t="$RUNNER_TEMP"; e="$t/results"; d="$t/body-work"
+          mkdir "$e" "$e/semantic" "$d" "$d/stock"
+          for exe in clang gcc readelf nm addr2line; do command -v "$exe"; done
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.403
+          uv venv --managed-python --python 3.12.13 "$t/oracle"
+          uv venv --managed-python --python 3.9.25 "$t/limit39"
+          py="$t/oracle/bin/python"
+          { dotnet --version; rustc -Vv; "$py" -VV; git rev-parse HEAD HEAD^{tree}; echo "$GITHUB_SHA"; } >"$e/versions.txt"
+          git archive HEAD runtime/RyuPy.Runtime runtime/Directory.Build.props | tar -xf - -C "$d/stock"
+          "$py" -IBS ../driver/tools/text_factorial/driver.py stage
+          cargo build --locked -p ryupy-cli
+          for arm in A R S B; do
+            rt=stock
+            regex=false; strings=false
+            suffix=''
+            if [[ $arm != A ]]; then suffix="-$arm"; rt=candidate; fi
+            if [[ $arm == S || $arm == B ]]; then strings=true; fi
+            if [[ $arm == R || $arm == B ]]; then regex=true; fi
+            for profile in out codec; do
+              path="$d/$profile$suffix"
+              mkdir "$path"
+              ln -s "$PWD/tests" "$path/tests"
+              codec=false
+              if [[ $profile == codec ]]; then codec=true; fi
+              STRING_ONLY_RECEIPT="$e/semantic/text-$arm-$profile.json" \
+              REGEX_MAP_RECEIPT="$e/semantic/map-$arm-$profile.json" REGEX_ENABLED="$regex" \
+              RYUPY_COORDINATES_EXPECTED="$regex" STRING_ONLY_ENABLED="$strings" PYTHON="$py" PYTHONDONTWRITEBYTECODE=1 \
+                dotnet test "$d/$rt/runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj" -c Release -m:1 \
+                --artifacts-path "$path" -p:ExperimentalTextCoordinates=false -p:ExperimentalRegexTextMap="$regex" -p:ExperimentalStringCoordinates="$strings" -p:RyuPyNativeCodecFile="$codec" \
+                --filter 'FullyQualifiedName~RegexOnlyMapProofTests|FullyQualifiedName~StringOnlyProofTests|FullyQualifiedName~PyTextCoordinatesTests|FullyQualifiedName~PyRegexTextSubjectTests|FullyQualifiedName~PyRegexTests|FullyQualifiedName~PyRegexLookbehindTests|FullyQualifiedName~PyRegexSplitTests' \
+                --logger "trx;LogFileName=$arm-$profile.trx" --results-directory "$e/semantic"
+            done
+          done
+          mv "$d/stock/runtime/RyuPy.Runtime.Tests" "$d/tests-complete"
+          mv "$d/candidate/runtime/RyuPy.Runtime.Tests" "$d/candidate-tests-complete"
+          "$py" -IBS "$t/adapt/coordinate_effect/run.py" qualify
+          git diff --exit-code HEAD
+      - name: 8 份独立目录发布，全部验收后再计时
+        run: |
+          cd s3
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          "$RUNNER_TEMP/oracle/bin/python" -IBS "$RUNNER_TEMP/adapt/coordinate_effect/run.py" confirm
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: text-factorial-v2-${{ github.sha }}
+          path: ${{ runner.temp }}/results
+          if-no-files-found: error
+          retention-days: 7
