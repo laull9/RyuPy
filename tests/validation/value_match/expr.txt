@@ -1,0 +1,66 @@
+diff --git a/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj b/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
+--- a/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
++++ b/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
+@@ -28,6 +28,7 @@
+     <DefineConstants Condition="'$(CilEntryProbe)' == 'true'">$(DefineConstants);CIL_ENTRY_PROBE</DefineConstants>
+     <DefineConstants Condition="'$(RyuPyNativeCodecFile)' == 'true'">$(DefineConstants);RYUPY_NATIVE_CODEC_FILE</DefineConstants>
+     <DefineConstants Condition="'$(NativeIntSubclass)' == 'true'">$(DefineConstants);NATIVE_INT_SUBCLASS</DefineConstants>
++    <DefineConstants Condition="'$(NativeRecordExpression)' == 'true'">$(DefineConstants);NATIVE_RECORD_EXPRESSION</DefineConstants>
+     <DefineConstants Condition="'$(TraceAdapterTest)' == 'true'">$(DefineConstants);TRACE_ADAPTER_TEST</DefineConstants>
+   </PropertyGroup>
+
+diff --git a/runtime/RyuPy.Runtime/PyOrdinaryRichComparison.cs b/runtime/RyuPy.Runtime/PyOrdinaryRichComparison.cs
+--- a/runtime/RyuPy.Runtime/PyOrdinaryRichComparison.cs
++++ b/runtime/RyuPy.Runtime/PyOrdinaryRichComparison.cs
+@@ -3,12 +3,36 @@
+
+ internal static class PyOrdinaryRichComparison
+ {
++#if NATIVE_RECORD_EXPRESSION
++    private static bool PlainRecord(object value) =>
++        value is PyInstance { Class: var c } && value.GetType() == typeof(PyInstance)
++        && c.DataclassActive && c.HasOrdinaryHashSlots && c.BaseClass is null
++        && c.BuiltinBase is null && !c.HasMultipleInheritance && !c.HasForeignHierarchy
++        && c.Template is null && !c.DataclassSlotsReplacement && !c.HasSlotLayout
++        && !c.IsLexicalFactoryFamily && !c.IsSealedLocalDataclass && !c.IsNativeRuntimeClass
++        && !c.IsTypingGenericFamily && !c.IsTypingIoFamily && !c.HasEnumMetadata
++        && c.NamedTupleLayout is null && c.ExceptionFactory is null
++        && !c.HasStringLayout && !c.HasListLayout && !c.HasDictLayout;
++
++    // Expression-only opt-in. Existing users (e.g. weak keys) keep their original dispatch.
++    internal static bool TryCompare(int op, object left, object right, out object? value, bool expression = false)
++#else
+     internal static bool TryCompare(int op, object left, object right, out object? value)
++#endif
+     {
+         value = null;
+         bool a = Ordinary(left), b = Ordinary(right);
+         // 特殊布局仍由既有专用分派负责，不把 native/容器派生类当普通类。
++#if NATIVE_RECORD_EXPRESSION
++        if (expression && op is (PyOps.Eq or PyOps.Ne))
++        {
++            a = a || PlainRecord(left);
++            b = b || PlainRecord(right);
++        }
++        if ((!a && !b) || (!a && !Eligible(left)) || (!b && !Eligible(right))) return false;
++#else
+         if ((!a && !b) || !Eligible(left) || !Eligible(right)) return false;
++#endif
+         string forward = op switch { PyOps.Eq => "__eq__", PyOps.Ne => "__ne__", PyOps.Lt => "__lt__",
+             PyOps.Le => "__le__", PyOps.Gt => "__gt__", PyOps.Ge => "__ge__", _ => "" };
+         if (forward.Length == 0) return false;
+diff --git a/runtime/RyuPy.Runtime/PyForeignComparison.cs b/runtime/RyuPy.Runtime/PyForeignComparison.cs
+--- a/runtime/RyuPy.Runtime/PyForeignComparison.cs
++++ b/runtime/RyuPy.Runtime/PyForeignComparison.cs
+@@ -18,7 +18,11 @@
+         if (a is PyInstance { ForeignInstance: { } leftDerived }) return leftDerived.RichCompare(op, b, false);
+         if (b is IPyForeignObject right) return right.RichCompare(op, a, true);
+         if (b is PyInstance { ForeignInstance: { } rightDerived }) return rightDerived.RichCompare(op, a, true);
++#if NATIVE_RECORD_EXPRESSION
++        if (PyOrdinaryRichComparison.TryCompare(op, a, b, out object? result, expression: true)) return result!;
++#else
+         if (PyOrdinaryRichComparison.TryCompare(op, a, b, out object? result)) return result!;
++#endif
+         return BoxBool(Compare(op, a, b));
+     }
+ }
