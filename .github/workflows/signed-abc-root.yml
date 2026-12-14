@@ -1,0 +1,170 @@
+# ABCMeta declaration, no bases. Unresolved entries remain explicit, never counted as successes.
+name: Signed ABC root · JIT
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/signed-abc-root.yml
+      - tests/validation/signed_abc_root/**
+permissions:
+  contents: read
+jobs:
+  linux:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: 0d4f1318def0d1957ccb9b645fe4b13328dd5eef
+      JIT_BASE: c17de3213e30e25df022a5d2b461130d7cf5a832
+      TREE: eec9f23d367ab68b1355e0d4db9b25b6d7ce6aa3
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.13'
+          enable-cache: false
+      - name: Three CP references, marker baseline vs declared root
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/acm-evidence" "$RUNNER_TEMP/acm"
+          receipt="$RUNNER_TEMP/acm-evidence"
+          exec > >(tee "$receipt/driver.log") 2>&1
+          echo "workflow=$GITHUB_SHA base=$BASE"
+          kw="$GITHUB_WORKSPACE/tests/validation/signed_abc_root"
+          (cd "$kw"; sha256sum -c <<'EOF'
+          9a0cb25b391a2cdd7290096f33b77094816cf99ac31037852df422b66506af05  run.py
+          2af3731d7291f58289fa50db33f9fdb30e0931c6badfd3051a7f40a2a604b498  overlay.txt
+          da804695127f7156b6888410f9b7e8c88f9fbd973b635348668f810501924f22  basic.py
+          67846dbe04dd036fbd7a666c628c9df2660471586d51841a89ba350d3c46a8a0  replace.py
+          191b0254aa02c29e050102004e2ecbc328c282b1f22a917a0ee52e44da2a908e  rebound.py
+          7ed368f15bee942b5610ae9293f1560359f96c56ab6800227be670d023a335d3  failure.py
+          d8b59cb51bd611ee931fe202442051209477dff93160cd9a8102c7f3da2e5996  deco.py
+          6ed650e25e1eaa41f987585c4989b0fb42c8b3b9f778b42a49dd38153082f128  aliasroot.py
+          c94515f04338fb4414b0264f7bd471687906e93262b6f7e6305e34399f86204d  attrroot.py
+          df61f23f6e4967e35bdf6d0c56f3f00d8343e255bc119bbece063ff8cca772e0  decfail.py
+          97bc39e96b94d360642c73f3f5e8461a4c6a49552f71960de2cf16309117328f  attrfake.py
+          0790891e6b2ba7214961fcc91202dc3b09bb9396bc9b7d89652a58a3acf993c8  builtintype.py
+          d34013091cf605427eb0c137b1b60ab268a18eb6e2567f5f18618234e58a3897  conflict.py
+          5ae7b1b2ac4611bc4eccfb3aff9ee3eae8b0cbbf48265fef026ce41c0a22dc3a  extra.py
+          EOF
+          )
+          mark="$GITHUB_WORKSPACE/tests/validation/signed_abstractmethod"
+          (cd "$mark"; sha256sum -c <<'EOF'
+          54b7ec7b9d6b90bfb2731feb7b254ec0dd911bd491e3f103cb639e0d9c6553a6  run.py
+          1b203748e874e294125dc31c98b157949e1d5d362e43bb2a07cda601e4eec675  overlay.txt
+          2cacba57ddfbf68a255459b6936b5b26ad84ccaa7d46a02c16fca89563afba7a  direct.py
+          fdc52f64f633b6ebd218b2e979d019da57d18c559b77f8b557310f11715210df  asyncmark.py
+          72d0b75fd576cc0b999f509f32f0e531674c3b39bc299eb14aea2d630fa016dd  snap.py
+          3344a9a9414cda0dce247a442c70121897a21840a1de79c1a61cc0f186177097  spoof.py
+          88a935db5b0b4b1c499e4ff5565ff9e4eeb8d158cf6835839b3072e40259dd19  foreignfn.py
+          4683ccc2ca37852064b77b1c9c63a2a5adb6c94aef19427e151d90917b0c6fd0  dictcopy.py
+          95d9ade151e9ab5b179736c0d771443a209e5e12d0f14031ff2a3fe640303044  raw.py
+          a3e67ab7a5273348a66d1e3b5d355ba7eb4c25c0eea4602aa9294227780690c2  wrapproperty.py
+          46faacf1319bc74fe9b580d743ee52564c8e90dc5fe34da4d742c12ca1d39d51  outsideproperty.py
+          6784b79c24adb48132f954392198d5c7153441194b9f252be17bb00545431c94  wrapclassmethod.py
+          afddf38b116d8a761fd08bdf85854855b29842c93e5502cba0cc3f65d73eae10  outsideclassmethod.py
+          ee1c657b9d3e00dbcff422f56a5b6e0601aaee413b4dfc35c60739a96633534a  wrapstaticmethod.py
+          5a8ee0e0228d66690fc9552b397674c08fae64cdae7701ab840d7cbdf6f1445f  outsidestaticmethod.py
+          0585a84c5742473d6dac172e1c3b411f56a0e1af8ddcec2ca9d5862cb686cd31  fresh.py
+          EOF
+          )
+          meta="$GITHUB_WORKSPACE/tests/validation/signed_abc_meta"
+          (cd "$meta"; sha256sum -c <<'EOF'
+          c5916a24a9a3acf2d84a44dbbe5afbc075f8c92a03a2266490f5a3d1f8e3b899  run.py
+          6bf3bdfdc7b6b9c03da933440b8b9961d6bd691b00a830398193ee017f9923c0  overlay.txt
+          cb062e29a66df514c267b6683f6da4e456361bf60342b1fb9333a9db677ee18e  contract.py
+          1ab70dd40de8c1f63ed657d4f93a26947b0186a3c30c81a7f2a6559339fc8c39  shadow.py
+          2fe82abe56ce0510f97e66c47410b7243aae95fd96a3ace905676a9dc48c4abf  plain.py
+          80a91df34a01f905ef18ec932cb8a9129027ab675f35399d06da2cb7ef9534b4  construct.py
+          EOF
+          )
+          probe_abc="$GITHUB_WORKSPACE/tests/validation/native_abc_audit"
+          (cd "$probe_abc"; sha256sum -c <<'EOF'
+          e21a910f1e7177bc6c28d247e6fa3514bb519e7e2e6798064ef3cd790ed67c52  run.py
+          a26c72b905554d9a4cba9ad8ecf856ac3cc9470477e3dca5a2cbce33b08b9df3  ordinary.py
+          44dd57c0d959c8e971a388ec1f3444f8d41fd929263ff14d10a13e86169f3737  dual.py
+          2152f57d666cf8c3032875e530c4b5efa06ced305f51418240adb86937ce6f1d  marker.py
+          427439a8253c201d4626ea19829e5c03e44d263700947525ccd59a9b7c1dbb4e  snapshot.py
+          d27a54b708009ff12a9e776a7acd8a1ff89224522e837ac78eed056f7beafac9  message.py
+          1d5b6c8dd930c1f01bec95f457f7ddee4441c9f536713539ec81500f4dea07dc  reflection.py
+          3d59ba19b75cdaacac5e16642274603867ac164e9b0b8056b95ee5891433ce43  user.py
+          e44ead57d22c4289a5aaf26113786a51d1c89a812bb18002e082fbe4bbbcd357  meta.py
+          5ec34011409a00d461fdde65fe5f4e4ab42d11c89396918900d718f16f77469a  decorator.py
+          adc60150899f3ef2d2714896f7f2f1c83f38295db093d477dfdff03ac0219ef6  resource.py
+          8a9301118c426aa03abc68f3a6f25aefc4c969995a2a74d555a02a9b4754e817  context.py
+          7bb9973b38ebcdb1f99bd7a2f9473e09d5b4eb0e1ee8f607c846ff7f038d8cd0  identity.py
+          EOF
+          )
+          probe="$GITHUB_WORKSPACE/tests/validation/anyio_native_frontier"
+          case_dir="$GITHUB_WORKSPACE/tests/validation/dataclass_no_eq"
+          (cd "$case_dir"; sha256sum -c <<'EOF'
+          d64009c612d5ba603228f62de0efc87c0d8a4e666b69589adee7031523125993  verify.py
+          EOF
+          )
+          (cd "$probe"; sha256sum -c <<'EOF'
+          1c015fc7c3d7cd381e9edefc99919e858b51a8a7609e1445e3e0cdb0566c0238  probe.py
+          EOF
+          )
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "$JIT_BASE^{tree}")" = "$TREE"
+          git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
+          git merge-base --is-ancestor "$JIT_BASE" "$BASE"
+          git diff --exit-code "$JIT_BASE" "$BASE" -- runtime crates ':!crates/ryupy-driver/tests/class_if.rs'
+          sudo apt-get update
+          sudo apt-get install -y strace
+          work="$RUNNER_TEMP/acm"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$work"
+          uv venv --managed-python --python 3.12.13 "$work/cp12"
+          uv venv --managed-python --python 3.9.25 "$work/cp9"
+          cp12="$work/cp12/bin/python"
+          cp9="$work/cp9/bin/python"
+          uv venv --managed-python --python 3.13.3 "$work/cp13"
+          cp13="$work/cp13/bin/python"
+          sha256sum "$cp12" "$cp9" "$cp13"
+          unset RYUPY_RUNTIME_DIR
+          "$cp12" -IBS "$kw/run.py" reference "$receipt" "$work" "$cp9" "$cp12" "$cp13"
+          git worktree add --detach "$work/code" "$BASE"
+          cd "$work/code"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(dotnet --version)" = 10.0.404
+          test -z "$(git status --porcelain)"
+          rustc --version
+          git apply --check --whitespace=error-all "$meta/overlay.txt"
+          git apply --whitespace=error-all "$meta/overlay.txt"
+          git apply --check --whitespace=error-all "$mark/overlay.txt"
+          git apply --whitespace=error-all "$mark/overlay.txt"
+          rc=0
+          for arm in stock trial; do
+            export CARGO_TARGET_DIR="$work/target-$arm"
+            if [ "$arm" = trial ]; then
+              git apply --check --whitespace=error-all "$kw/overlay.txt"
+              git apply --whitespace=error-all "$kw/overlay.txt"
+              test "$(git ls-files --others --exclude-standard)" = runtime/RyuPy.Runtime/PyAbcMeta.cs
+            fi
+            git diff --check
+            sha256sum runtime/RyuPy.Runtime/{PyNativeType,PyNativeModules,PyObject,PyBuiltinTypes,PyAbcRoots,PyAbcMeta}.cs > "$receipt/$arm-files.txt"
+            git diff --name-only -- crates | xargs -r sha256sum >> "$receipt/$arm-files.txt"
+            cargo build --locked -p ryupy-cli --features native-coroutines
+            "$cp12" -IBS "$kw/run.py" "$arm" "$receipt" "$work" || rc=1
+          done
+          test "$rc" -eq 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: signed-abc-root
+          path: ${{ runner.temp }}/acm-evidence
+          if-no-files-found: error
+          retention-days: 5

@@ -1,0 +1,275 @@
+diff --git a/crates/ryupy-hir/src/class.rs b/crates/ryupy-hir/src/class.rs
+--- a/crates/ryupy-hir/src/class.rs
++++ b/crates/ryupy-hir/src/class.rs
+@@ -28,6 +28,28 @@
+     pub name: Name,
+     pub func: FuncId,
+     pub range: ryupy_base::TextRange,
++}
++
++/// Syntax selects a candidate only. The runtime compares the evaluated object by identity.
++pub(crate) fn abc_keyword<'a>(
++    def: &'a ast::StmtClassDef,
++    globals: &GlobalScope,
++) -> Option<&'a ast::Expr> {
++    if globals.instance_globals || globals.foreign_class_construction
++        || globals.provider_namespace || cfg!(feature = "native-type-factory")
++    {
++        return None;
++    }
++    let args = def.arguments.as_ref()?;
++    let [kw] = &args.keywords[..] else { return None; };
++    if !args.args.is_empty() || kw.arg.as_ref()?.as_str() != "metaclass" {
++        return None;
++    }
++    match &kw.value {
++        ast::Expr::Name(_) => Some(&kw.value),
++        ast::Expr::Attribute(a) if matches!(a.value.as_ref(), ast::Expr::Name(_)) => Some(&kw.value),
++        _ => None,
++    }
+ }
+
+ /// 解析一个类定义。
+@@ -177,7 +199,20 @@
+     } else {
+         None
+     };
+-    let parsed_base = if owned_type {
++    let abc_meta = abc_keyword(class_def, globals).map(|expr| {
++        lower_class_expr(
++            None, file, globals, module_vars, nested_funcs, nested_defaults, main_body, diags, expr,
++        )
++    });
++    let parsed_base = if abc_meta.is_some() {
++        if is_dataclass || ordinary_mi || template.is_some() || owned_type || decorated_binding.is_none() {
++            diags.push(unsupported_class_statement(
++                file, class_def.range(), "ABC root requires a plain Legacy module slot",
++            ));
++            return None;
++        }
++        None
++    } else if owned_type {
+         class_def
+             .arguments
+             .as_ref()
+@@ -478,6 +513,7 @@
+         has_class_cell: false,
+         name: class_name,
+         base,
++        abc_meta,
+         ordinary_mi_bases,
+         #[cfg(feature = "native-type-factory")]
+         owned_type,
+diff --git a/crates/ryupy-hir/src/class_hir.rs b/crates/ryupy-hir/src/class_hir.rs
+--- a/crates/ryupy-hir/src/class_hir.rs
++++ b/crates/ryupy-hir/src/class_hir.rs
+@@ -20,6 +20,8 @@
+     pub base: Option<ClassBase>,
+     /// Some为有延后发布合同的普通MI族；逐个保留真实运行时基表达式，含单基后代。
+     pub ordinary_mi_bases: Option<Vec<ExprId>>,
++    /// Legacy root metaclass expression; not a base or proof of authority.
++    pub abc_meta: Option<ExprId>,
+     /// 未知动态单基仅选择延后发布合同；不证明MI身份，不改变真实基值与专用布局判断。
+     #[cfg(feature = "native-type-factory")]
+     pub owned_type: bool,
+diff --git a/crates/ryupy-hir/src/lower.rs b/crates/ryupy-hir/src/lower.rs
+--- a/crates/ryupy-hir/src/lower.rs
++++ b/crates/ryupy-hir/src/lower.rs
+@@ -180,6 +180,7 @@
+                     has_class_cell: false,
+                     name: name.clone(),
+                     base: None,
++                    abc_meta: None,
+                     ordinary_mi_bases: None,
+                     #[cfg(feature = "native-type-factory")]
+                     owned_type: false,
+diff --git a/crates/ryupy-hir/src/lexical_class_registry.rs b/crates/ryupy-hir/src/lexical_class_registry.rs
+--- a/crates/ryupy-hir/src/lexical_class_registry.rs
++++ b/crates/ryupy-hir/src/lexical_class_registry.rs
+@@ -101,6 +101,7 @@
+                         has_class_cell: false,
+                         name: Name::from(class.name.as_str()),
+                         base: None,
++                        abc_meta: None,
+                         ordinary_mi_bases: None,
+                         #[cfg(feature = "native-type-factory")]
+                         owned_type: false,
+diff --git a/crates/ryupy-hir/src/module_definition_bindings.rs b/crates/ryupy-hir/src/module_definition_bindings.rs
+--- a/crates/ryupy-hir/src/module_definition_bindings.rs
++++ b/crates/ryupy-hir/src/module_definition_bindings.rs
+@@ -20,7 +20,8 @@
+     globals.ordinary_mi = crate::ordinary_mi::definitions(&parsed.module.body, globals);
+     for statement in &definitions {
+         if let ast::Stmt::ClassDef(class) = statement
+-            && globals.ordinary_mi.contains(&class.range)
++            && (globals.ordinary_mi.contains(&class.range)
++                || crate::class::abc_keyword(class, globals).is_some())
+         {
+             let name = Name::from(class.name.as_str());
+             globals.dynamic_names.insert(name.clone());
+diff --git a/crates/ryupy-mir/src/build_class.rs b/crates/ryupy-mir/src/build_class.rs
+--- a/crates/ryupy-mir/src/build_class.rs
++++ b/crates/ryupy-mir/src/build_class.rs
+@@ -52,6 +52,7 @@
+         let name = cls.name.as_str().to_owned();
+         let base = cls.base;
+         let mi_bases = cls.ordinary_mi_bases.clone();
++        let abc_meta = cls.abc_meta;
+         let ordinary_mi = mi_bases.is_some();
+         let deferred_runtime_base = cls.deferred_runtime_base;
+         #[cfg(feature = "native-int-subclass")]
+@@ -64,7 +65,7 @@
+             ));
+         // 冷发布合同不代表实际布局：动态单基由独立运行时入口保留旧单继承能力。
+         let template = cls.dataclass_template.clone();
+-        let deferred_publication = ordinary_mi || deferred_runtime_base || template.is_some();
++        let deferred_publication = abc_meta.is_some() || ordinary_mi || deferred_runtime_base || template.is_some();
+         let is_exception = cls.is_exception;
+         let items = cls.body.clone();
+         let mir_cls = self.class_map[&cls_id];
+@@ -143,7 +144,13 @@
+         };
+         let dest = self.alloc_temp(MirType::Dynamic);
+         let single_base = bases.len() == 1;
+-        let (constructor, args) = if let Some(plan) = template {
++        let (constructor, args) = if let Some(expr) = abc_meta {
++            let meta = self.freeze_expression(expr);
++            (
++                RuntimeFn::PrepareAbcRoot,
++                vec![Operand::Const(Constant::Str(name)), meta],
++            )
++        } else if let Some(plan) = template {
+             (
+                 RuntimeFn::PrepareSiblingClass,
+                 vec![
+diff --git a/crates/ryupy-mir/src/lexical_class_abi.rs b/crates/ryupy-mir/src/lexical_class_abi.rs
+--- a/crates/ryupy-mir/src/lexical_class_abi.rs
++++ b/crates/ryupy-mir/src/lexical_class_abi.rs
+@@ -3,7 +3,7 @@
+ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirType)> {
+     use MirType::{Bool, Dynamic, Str, Unit};
+     Some(match runtime {
+-        RuntimeFn::PrepareOrdinaryMiClass | RuntimeFn::PrepareRuntimeDerivedClass => {
++        RuntimeFn::PrepareAbcRoot | RuntimeFn::PrepareOrdinaryMiClass | RuntimeFn::PrepareRuntimeDerivedClass => {
+             (&[Str, Dynamic], Dynamic)
+         }
+         #[cfg(feature = "native-abc-views")]
+diff --git a/crates/ryupy-mir/src/runtime_fn.rs b/crates/ryupy-mir/src/runtime_fn.rs
+--- a/crates/ryupy-mir/src/runtime_fn.rs
++++ b/crates/ryupy-mir/src/runtime_fn.rs
+@@ -440,6 +440,8 @@
+     MakeClass,
+     /// 普通MI族冷准备；仅配合类体后Finalize及延后公开合同。
+     PrepareOrdinaryMiClass,
++    /// Legacy candidate: (name, evaluated metaclass) -> unpublished class.
++    PrepareAbcRoot,
+     /// NativeAOT静态普通菱形成员；实基按模块令牌和编译期绑定键核对。
+     PrepareSiblingClass,
+     /// 由已审计的 ABC 视图来源图选择，运行时再次验证真实基对象。
+diff --git a/crates/ryupy-codegen-cil/src/class_refs.rs b/crates/ryupy-codegen-cil/src/class_refs.rs
+--- a/crates/ryupy-codegen-cil/src/class_refs.rs
++++ b/crates/ryupy-codegen-cil/src/class_refs.rs
+@@ -8,6 +8,7 @@
+     #[cfg(feature = "native-type-factory")]
+     pub capture_owned_type_call: MethodRefIndex,
+     pub prepare_sibling: MethodRefIndex,
++    pub prepare_abc_root: MethodRefIndex,
+     pub prepare_ordinary_mi: MethodRefIndex,
+     #[cfg(feature = "native-int-subclass")]
+     pub prepare_int_layout: MethodRefIndex,
+@@ -49,6 +50,9 @@
+             ),
+             prepare_sibling: res.push_method_reference(
+                 method_ref! { static object @ops::PrepareSiblingClass(string, object[], string) },
++            ),
++            prepare_abc_root: res.push_method_reference(
++                method_ref! { static object @ops::PrepareAbcRoot(string, object) },
+             ),
+             prepare_ordinary_mi: res.push_method_reference(
+                 method_ref! { static object @ops::PrepareOrdinaryMiClass(string, object[]) },
+diff --git a/crates/ryupy-codegen-cil/src/stackify_refs.rs b/crates/ryupy-codegen-cil/src/stackify_refs.rs
+--- a/crates/ryupy-codegen-cil/src/stackify_refs.rs
++++ b/crates/ryupy-codegen-cil/src/stackify_refs.rs
+@@ -259,6 +259,7 @@
+         #[cfg(feature = "native-abc-views")]
+         RuntimeFn::PrepareNativeViewClass => refs.classes.prepare_view,
+         RuntimeFn::PrepareSiblingClass => refs.classes.prepare_sibling,
++        RuntimeFn::PrepareAbcRoot => refs.classes.prepare_abc_root,
+         RuntimeFn::PrepareOrdinaryMiClass => refs.classes.prepare_ordinary_mi,
+         RuntimeFn::PrepareRuntimeDerivedClass => refs.classes.prepare_runtime_derived,
+         RuntimeFn::SetAttr => refs.set_attr,
+diff --git a/crates/ryupy-codegen-cil/src/stackify_runtime.rs b/crates/ryupy-codegen-cil/src/stackify_runtime.rs
+--- a/crates/ryupy-codegen-cil/src/stackify_runtime.rs
++++ b/crates/ryupy-codegen-cil/src/stackify_runtime.rs
+@@ -464,6 +464,7 @@
+         | RuntimeFn::IterValue
+         | RuntimeFn::MakeClass
+         | RuntimeFn::PrepareSiblingClass
++        | RuntimeFn::PrepareAbcRoot
+         | RuntimeFn::PrepareOrdinaryMiClass
+         | RuntimeFn::PrepareRuntimeDerivedClass
+         | RuntimeFn::DelAttr
+diff --git a/runtime/RyuPy.Runtime/PyAbcMeta.cs b/runtime/RyuPy.Runtime/PyAbcMeta.cs
+--- a/runtime/RyuPy.Runtime/PyAbcMeta.cs
++++ b/runtime/RyuPy.Runtime/PyAbcMeta.cs
+@@ -1,4 +1,4 @@
+-// Existing signed native ABC roots only. No metaclass keyword, dynamic construction,
++// Signed roots only. No dynamic construction,
+ // registration grant, user marker, or private class identity derived from a public export.
+ namespace RyuPy.Runtime;
+
+@@ -42,7 +42,7 @@
+             return false;
+         if (NeedsMetaclass(cls)) return true;
+         foreach (PyClass owner in cls.MroClasses())
+-            if (IsAbc(owner)) return true;
++            if (IsAbc(owner) || owner.DeclaredAbcRoot) return true;
+         throw new PyNotImplementedError("unverified native ABC owner");
+     }
+ }
+@@ -62,3 +62,18 @@
+         return this;
+     }
+ }
++
++public static partial class PyOps
++{
++    /// <summary>Legacy root declaration, not a dynamic ABCMeta constructor.</summary>
++    public static object PrepareAbcRoot(string name, object? meta)
++    {
++        if (!ReferenceEquals(meta, PyAbc.Metaclass)
++            || !System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported
++            || PyTraceback.CallerSource(1).Origin is not ModuleExecutionSource { Source.IsInstance: false })
++            throw new PyNotImplementedError("unverified ABC metaclass");
++        var cls = new PyClass(name) { DeclaredAbcRoot = true };
++        PyClassNamespaceMetadata.Capture(cls);
++        return cls;
++    }
++}
+diff --git a/runtime/RyuPy.Runtime/PyAbcRoots.cs b/runtime/RyuPy.Runtime/PyAbcRoots.cs
+--- a/runtime/RyuPy.Runtime/PyAbcRoots.cs
++++ b/runtime/RyuPy.Runtime/PyAbcRoots.cs
+@@ -83,10 +83,15 @@
+     internal static void FinalizeAbstractMethods(PyClass cls)
+     {
+         var bases = cls.DirectBasesTuple().Items.OfType<PyClass>().ToArray();
+-        if (!IsAbc(cls) && !bases.Any(b => b.AbcAbstractNames is not null)) return;
++        if (!IsAbc(cls) && !cls.DeclaredAbcRoot && !bases.Any(b => b.AbcAbstractNames is not null)) return;
+         if (cls.Attributes.ContainsKey("__abstractmethods__")) throw new PyNotImplementedError("explicit __abstractmethods__ is not supported");
+         var names = new HashSet<string>(StringComparer.Ordinal);
+         // 只继承直接父类已冻结集合；不能因祖先后来重绑而复活已具体化方法。
++        if (bases.Length > 1)
++            foreach (var parent in bases)
++                foreach (var owner in parent.MroClasses())
++                    if (owner.DeclaredAbcRoot)
++                        throw new PyNotImplementedError("multiple bases with a declared ABC root are not supported");
+         foreach (var parent in bases) if (parent.AbcAbstractNames is { } inherited) names.UnionWith(inherited);
+         foreach (var pair in cls.Attributes) if (AbstractMember(pair.Value)) names.Add(pair.Key);
+         names.RemoveWhere(name => !cls.TryLookup(name, out _, out object? value) || !AbstractMember(value));
+@@ -112,5 +117,6 @@
+ }
+ public sealed partial class PyClass
+ {
++    internal bool DeclaredAbcRoot { get; init; }
+     internal string[]? AbcAbstractNames { get; set; }
+ }
