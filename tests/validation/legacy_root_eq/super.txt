@@ -1,0 +1,14 @@
+diff --git a/runtime/RyuPy.Runtime/PyOrdinaryClassFinalize.cs b/runtime/RyuPy.Runtime/PyOrdinaryClassFinalize.cs
+--- a/runtime/RyuPy.Runtime/PyOrdinaryClassFinalize.cs
++++ b/runtime/RyuPy.Runtime/PyOrdinaryClassFinalize.cs
+@@ -129,7 +129,9 @@
+         if (HasOrdinaryHashSlots && (name == "__hash__" ||
+             name == "__eq__" && !IsTypingGenericFamily && !IsTypingIoFamily && Template is null))
+         {
+-            value = self is null ? PyBaseObjectMethods.Unbound(name)
++            // A class receiver of super() reads the descriptor, not a bound wrapper.
++            value = self is null || (name == "__eq__" && self is PyClass)
++                ? PyBaseObjectMethods.Unbound(name)
+                 : PyBaseObjectMethods.BindConstruction(self, name);
+             return true;
+         }
