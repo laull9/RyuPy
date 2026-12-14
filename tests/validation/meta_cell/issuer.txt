@@ -1,0 +1,278 @@
+diff --git a/crates/ryupy-mir/src/build_owned_type.rs b/crates/ryupy-mir/src/build_owned_type.rs
+index f59f3ac..7eca4d4 100644
+--- a/crates/ryupy-mir/src/build_owned_type.rs
++++ b/crates/ryupy-mir/src/build_owned_type.rs
+@@ -10,10 +10,6 @@ impl FunctionBuilder<'_> {
+             || self.module_state.is_some()
+             || self.hir.info.foreign_class_construction
+             || self.hir.info.instance_capabilities.provider_namespace
+-            || (cls.has_class_cell
+-                && matches!(cls.base, Some(ClassBase::Runtime(expr))
+-                if matches!(self.hir.functions[self.current_hir_fn].body.exprs[expr].kind,
+-                    ryupy_hir::ExprKind::Builtin(ryupy_hir::Builtin::Type))))
+             || cls.has_annotations
+             || cls.is_dataclass
+             || cls.is_exception
+@@ -99,6 +95,15 @@ impl FunctionBuilder<'_> {
+                 args: vec![frame.clone()],
+             },
+         });
++        if let Some(ClassBase::Runtime(expr)) = base
++            && matches!(
++                self.hir.functions[self.current_hir_fn].body.exprs[expr].kind,
++                ryupy_hir::ExprKind::Builtin(ryupy_hir::Builtin::Type)
++            )
++            && decorators.is_empty()
++        {
++            self.owned_declarations.insert(id, original);
++        }
+         if let Some(local) = cell {
+             self.push_stmt(Statement::Eval(Rvalue::Call {
+                 callee: Callee::Runtime(RuntimeFn::InstanceClassCellGuard),
+@@ -128,15 +133,6 @@ impl FunctionBuilder<'_> {
+             return;
+         }
+         self.end_class_cleanup(cleanup, frame);
+-        if let Some(ClassBase::Runtime(expr)) = base
+-            && matches!(
+-                self.hir.functions[self.current_hir_fn].body.exprs[expr].kind,
+-                ryupy_hir::ExprKind::Builtin(ryupy_hir::Builtin::Type)
+-            )
+-            && decorators.is_empty()
+-        {
+-            self.owned_declarations.insert(id, original);
+-        }
+         let published = self.apply_decorators(Operand::Local(original), decorators, false);
+         self.store_binding(Binding::ModuleVar(target), published, &MirType::Dynamic);
+     }
+diff --git a/crates/ryupy-mir/src/owned_type_flow_tests.rs b/crates/ryupy-mir/src/owned_type_flow_tests.rs
+index e30d18b..8fb1416 100644
+--- a/crates/ryupy-mir/src/owned_type_flow_tests.rs
++++ b/crates/ryupy-mir/src/owned_type_flow_tests.rs
+@@ -467,3 +467,32 @@ fn owned_type_cell_captures_actual_source_and_refuses_retargeting() {
+         );
+     }
+ }
++
++#[test]
++fn owned_type_metaclass_cell_cannot_be_erased_or_substituted() {
++    const INPUT: &str = "class M(type):\n    def owner(cls): return __class__\nclass N(type):\n    def __call__(cls): return super(N, cls).__call__()\nclass X(metaclass=N):\n    __slots__=()\n";
++    let (program, meta) = source_unit("unit", INPUT);
++    let cells: Vec<_> = program
++        .classes
++        .iter()
++        .filter_map(|(_, cls)| cls.class_cell.as_ref().map(|cell| cell.cell))
++        .collect();
++    assert_eq!(cells.len(), 2);
++    let mut linked = link(vec![(program, meta)], 0);
++    source_provenance::require_linked(&linked).unwrap();
++    let id = linked.modules[linked.entry].init;
++    let body = &linked.functions[id].body;
++    let (head, at) = find(body, RuntimeFn::PrepareOwnedType, Some("N"));
++    for (i, suffix) in [vec![], vec![Operand::Local(cells[0])]].into_iter().enumerate() {
++        let stmt = &mut linked.functions[id].body.blocks[head].stmts[at];
++        let Statement::Assign {
++            value: Rvalue::Call { args, .. },
++            ..
++        } = stmt
++        else {
++            panic!("missing issuer")
++        };
++        args[2] = Operand::Array(suffix);
++        reject(&linked, i);
++    }
++}
+diff --git a/crates/ryupy-mir/src/owned_type_proof.rs b/crates/ryupy-mir/src/owned_type_proof.rs
+index 445aafb..d74a750 100644
+--- a/crates/ryupy-mir/src/owned_type_proof.rs
++++ b/crates/ryupy-mir/src/owned_type_proof.rs
+@@ -179,7 +179,7 @@ fn edge(
+     site: usize,
+     actual: LocalId,
+     expected: LocalId,
+-    issuer: i64,
++    (issuer, has_cell): (i64, bool),
+     binding: GlobalId,
+ ) -> bool {
+     let def = |local: &LocalId| defs.get(local).copied().flatten();
+@@ -233,7 +233,12 @@ fn edge(
+     };
+     if *site_id != issuer
+         || *slot != binding
+-        || !explicit.is_empty()
++        // The issuer itself may capture __class__. flow::cell_corridor
++        // proves that the sole suffix is its fresh, single-write lexical cell.
++        || !matches!(
++            (has_cell, explicit.as_slice()),
++            (false, []) | (true, [Operand::Local(_)])
++        )
+         || key != name
+         || !(prepare < finish && finish < read && read + 1 == site)
+     {
+@@ -367,7 +372,7 @@ pub(super) fn verify(
+                     errors.push("类体没有从唯一原声明完成晚发布".into());
+                 }
+                 previous = Some(*id);
+-                identities.insert(decl.binding, *id);
++                identities.insert(decl.binding, (*id, !decl.captured.is_empty()));
+                 let pair = if decl.captured.is_empty() {
+                     pair.as_slice()
+                 } else {
+@@ -380,14 +385,22 @@ pub(super) fn verify(
+                 match (pair, decl.metaclass) {
+                     ([], None) => true,
+                     ([Operand::Local(actual), Operand::Local(expected)], Some((issuer, slot)))
+-                        if issuer < *id && identities.get(&slot) == Some(&issuer) =>
++                        if issuer < *id && identities.get(&slot).is_some_and(|v| v.0 == issuer) =>
+                     {
+                         let Some(at) = index.checked_sub(usize::from(!decl.captured.is_empty()))
+                         else {
+                             errors.push("词法 cell 的签发使用点越过入口边界".into());
+                             continue;
+                         };
+-                        edge(&defs, &sequence, at, *actual, *expected, issuer, slot)
++                        edge(
++                            &defs,
++                            &sequence,
++                            at,
++                            *actual,
++                            *expected,
++                            identities[&slot],
++                            slot,
++                        )
+                     }
+                     _ => false,
+                 }
+diff --git a/runtime/RyuPy.Runtime/PyExplicitSuper.cs b/runtime/RyuPy.Runtime/PyExplicitSuper.cs
+index 0019c02..1b26eb5 100644
+--- a/runtime/RyuPy.Runtime/PyExplicitSuper.cs
++++ b/runtime/RyuPy.Runtime/PyExplicitSuper.cs
+@@ -27,6 +27,13 @@ internal static class PyExplicitSuper
+                 throw Unsupported("native starting classes");
+             throw new PyTypeError($"super() argument 1 must be a type, not {PyRepr.TypeName(args[0])}");
+         }
++#if NATIVE_TYPE_FACTORY
++        if (start.IsTypeSubclass && args is [_, PyClass { PublishedMetaclass: not null } target])
++        {
++            if (!target.IsDirectMetaReceiver(start)) throw Unrelated();
++            return new PySuper(start, target);
++        }
++#endif
+         bool dictReceiver = args.Length == 2 && args[1] is (PyInstance { Class.HasDictC3Layout: true } or PyClass { HasDictC3Layout: true });
+         ValidateChain(start, null, dictReceiver);
+         if (args.Length == 1 || args[1] is PyNone)
+diff --git a/runtime/RyuPy.Runtime/PyObjectSuper.cs b/runtime/RyuPy.Runtime/PyObjectSuper.cs
+index 8b4ed7a..02e7db0 100644
+--- a/runtime/RyuPy.Runtime/PyObjectSuper.cs
++++ b/runtime/RyuPy.Runtime/PyObjectSuper.cs
+@@ -8,6 +8,10 @@ public static partial class PyObject
+         PyLexicalClassGuard.Receiver(super.Self);
+         if (name == "__class__") return PyLexicalSuper.Type;
+         if (super.IsForeignBacked) return super.ReadForeign(name);
++#if NATIVE_TYPE_FACTORY
++        if (super.Owner.IsTypeSubclass && super.Self is PyClass target)
++            return target.ReadMetaSuper(super.Owner, name);
++#endif
+ #if NATIVE_MODULE_SUBCLASS
+         if (super.Owner.HasModuleLayout && super.Self is PyModule module
+             && ReferenceEquals(PyModuleConstructor.ActualType(module), super.Owner))
+diff --git a/runtime/RyuPy.Runtime/PyOwnedType.cs b/runtime/RyuPy.Runtime/PyOwnedType.cs
+index abd8af3..056bd97 100644
+--- a/runtime/RyuPy.Runtime/PyOwnedType.cs
++++ b/runtime/RyuPy.Runtime/PyOwnedType.cs
+@@ -63,9 +63,9 @@ public sealed partial class PyClass
+         ModuleExecutionSource? execution)
+     {
+         if (fn.Env is null) return !fn.UsesSuper;
+-        if (meta || fn.Env is not [object?[] cell] || cell.Length != 1) return false;
++        if (fn.Env is not [object?[] cell] || cell.Length != 1) return false;
+         if (ReferenceEquals(cell, fresh)) return cell[0] is PyUnbound;
+-        if (cell[0] is not PyClass original || execution is null) return false;
++        if (meta || cell[0] is not PyClass original || execution is null) return false;
+         var proof = original.RequirePublished();
+         if (proof.Meta || !ReferenceEquals(proof.DefinitionCell, cell)
+             || !ReferenceEquals(proof.Execution, execution)) return false;
+@@ -145,7 +145,7 @@ public sealed partial class PyClass
+             throw FactoryUnsupported("implicit descriptors or globals");
+         var execution = PyTraceback.CallerSource(1).Origin as ModuleExecutionSource
+             ?? selected?._publishedType?.Execution;
+-        if (fresh is not null && (meta || execution is null || fresh.Length != 1 || fresh[0] is not PyUnbound
++        if (fresh is not null && (execution is null || fresh.Length != 1 || fresh[0] is not PyUnbound
+             || selected is not null && selected.TryLookup("__init__", out _, out _)))
+             throw FactoryUnsupported("class-cell creation hooks");
+         var result = new PyClass(name) { BaseClass = parent };
+@@ -190,10 +190,58 @@ public sealed partial class PyClass
+         catch { state.Failed = true; throw; }
+     }
+
++    // A product class is an instance of its metaclass, not a subclass of it.
++    // The only supported metaclass MRO is the signed (M, type, object).
++    internal bool IsDirectMetaReceiver(PyClass start)
++    {
++        var owner = start.RequirePublished();
++        var receiver = RequirePublished(duringInit: true);
++        return owner.Meta && !receiver.Meta && ReferenceEquals(receiver.Metaclass, start)
++            && ReferenceEquals(receiver.Execution, owner.Execution);
++    }
++
++    internal object ReadMetaSuper(PyClass start, string name)
++    {
++        if (!IsDirectMetaReceiver(start) || name is not ("__init__" or "__call__"))
++            throw FactoryUnsupported("metaclass super lookup");
++        return new BoundTypeMethod(start, this, name);
++    }
++
++    private sealed class BoundTypeMethod(PyClass start, PyClass target, string method)
++        : PyNativeObject, IPyNativeCallable
++    {
++        public override string TypeName => "method-wrapper";
++
++        public override object? GetAttr(string name) => name switch
++        {
++            "__name__" => method,
++            "__qualname__" => "type." + method,
++            "__objclass__" => PyType.Get("type"),
++            "__self__" => target,
++            _ => throw Missing(name),
++        };
++
++        public object? Invoke(object?[] args, string[] names, object?[] values)
++        {
++            // A leaked bound method must not revive a failed or foreign class.
++            if (!target.IsDirectMetaReceiver(start)) throw FactoryUnsupported("stale metaclass super");
++            if (method == "__call__")
++                return InvokeTypeCall(PyType.Get("type"), target, args, names, values);
++            if (names.Length != 0 || values.Length != 0 || args is not [string, PyTuple, PyDict])
++                throw FactoryUnsupported("type.__init__ argument shape");
++            // type.__init__(name, bases, ns) validates arity; allocation already ran.
++            return PyNone.Instance;
++        }
++    }
++
+     private void CheckPublishedWrite(string key, object? value)
+     {
+-        RequirePublished(duringInit: true);
+-        if (key.StartsWith("__", StringComparison.Ordinal) || !DataField(value))
++        var state = RequirePublished(duringInit: true);
++        // Exact instances of this signed empty-slot product cannot install a
++        // descriptor. Do not admit unrelated products or subclasses.
++        bool own = state.Ready && state.Metaclass is not null && value is PyInstance instance
++            && ReferenceEquals(instance.Class, this) && instance.GetType() == typeof(PyInstance);
++        if (key.StartsWith("__", StringComparison.Ordinal) || !(DataField(value) || own))
+             throw FactoryUnsupported("post-definition protocol or descriptor mutation");
+     }
+
+diff --git a/runtime/RyuPy.Runtime/PyOwnedTypeFrame.cs b/runtime/RyuPy.Runtime/PyOwnedTypeFrame.cs
+index 7076a6f..1b1d419 100644
+--- a/runtime/RyuPy.Runtime/PyOwnedTypeFrame.cs
++++ b/runtime/RyuPy.Runtime/PyOwnedTypeFrame.cs
+@@ -35,8 +35,7 @@ public static partial class PyLexicalClassFactory
+             explicitMeta = explicitMeta[..^1];
+         }
+         var meta = PyClass.SelectFactory(declared, explicitMeta);
+-        if (cell is not null && ((bases.Length != 0 && ReferenceEquals(bases[0], PyType.Get("type")))
+-            || meta is PyClass selected && selected.TryLookup("__init__", out _, out _)
++        if (cell is not null && (meta is PyClass selected && selected.TryLookup("__init__", out _, out _)
+             || bases is [PyClass parent] && parent.TryLookup("__init_subclass__", out _, out _)))
+             throw new PyNotImplementedError("native type factory rejects class-cell creation hooks");
+         if (!caller.TryReadName(out var module) || module is not string)
