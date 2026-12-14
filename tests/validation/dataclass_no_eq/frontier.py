@@ -80,7 +80,22 @@ def main():
             modules = json.loads(plan.read_bytes())['modules']
             assert modules['__main__']['provider'] == 'user_source'
             assert Path(modules['__main__']['source']).resolve() == source
-            assert all(m['provider'] in ('user_source', 'csharp_runtime') for m in modules.values())
+            # Diagnostic only: a declared absence is not a delegated provider.
+            # Keep strict acceptance in qualify(); never run unknown external rows.
+            dep = 'asyncio' if name == 'scheduler' else 'inspect'
+            missing = []
+            for mod, row in modules.items():
+                if row['provider'] == 'csharp_runtime' or mod == '__main__':
+                    continue
+                if mod == dep and row['provider'] is None and row['status'] == 'dependency_missing':
+                    missing.append(mod)
+                else:
+                    failed.append('unapproved diagnostic provider ' + mod)
+                    break
+            else:
+                save(dst / 'missing.json', missing)
+            if not (dst / 'missing.json').exists():
+                continue
             assert not any(x.is_symlink() or x.name.lower().startswith('libpython') or
                            x.name in ('RyuPy.CPython.dll', 'cpython-provider.json') or
                            x.suffix.lower() in ('.py','.pyc','.pyo','.pyz') for x in out.rglob('*'))
@@ -104,7 +119,8 @@ def main():
                                      '-o', trace, '--', dotnet, dll])]:
             p = run(dst, arm, cmd, cwd=dst, env=env)
             save(dst / (arm + '.json'), dict(exit=p.returncode, match=(p.returncode, p.stdout, p.stderr) ==
-                                             (0, expected, b''), diagnostic_only=True, pe=sha(dll.read_bytes())))
+                                             (0, expected, b''), diagnostic_only=True, pe=sha(dll.read_bytes()),
+                                             missing=json.loads((dst / 'missing.json').read_text())))
         if not clean(trace.read_bytes()):
             failed.append('trace ' + name)
     print('AnyIO frontier, not project support:', failed)

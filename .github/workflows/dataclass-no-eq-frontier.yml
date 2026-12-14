@@ -12,7 +12,7 @@ jobs:
   linux:
     if: github.repository == 'laull9/RyuPy'
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 90
     env:
       BASE: 0d4f1318def0d1957ccb9b645fe4b13328dd5eef
       JIT_BASE: c17de3213e30e25df022a5d2b461130d7cf5a832
@@ -48,8 +48,9 @@ jobs:
           case_dir="$GITHUB_WORKSPACE/tests/validation/dataclass_no_eq"
           (cd "$case_dir"; sha256sum -c <<'EOF'
           bbb907c0db7389c4c1c3d770be03906db6b0902f5022619c27324069d691e706  overlay.txt
-          5db5300b91a86d393ec65b14cf04a21f5716552b7956160d542ff88a6a52a12e  verify.py
-          bc8cea71502f7636dd49c5cf0e255bfdeab7aa74a57838e79ba370e518c73cf3  frontier.py
+          81e9921ddaf8e4cb4b0cc8ba62fb2b1b5bdc97a824501cce8807d85018c2141e  root.txt
+          d64009c612d5ba603228f62de0efc87c0d8a4e666b69589adee7031523125993  verify.py
+          43244fb54e4dee0ce4fe3274b4206e5917f9877ac2d2dbbeb4c93b0d18e06d1a  frontier.py
           b8b7bde5432d8ee272daf76f3cad0fc299484f62d6e71d2cede0cbbaa66e1f9c  hot.py
           EOF
           )
@@ -91,7 +92,10 @@ jobs:
           sha256sum "$cp9" "$cp12" "$cp13" "$gate" "$d/adapter.txt"
           "$cp12" -IBS "$probe/probe.py" reference "${args[@]}"
           "$cp12" -IBS "$case_dir/verify.py" "$receipt/cp-only" "$cp9" "$cp12"
-          for arm in stock trial; do
+          "$cp12" -IBS "$case_dir/verify.py" "$receipt/cp-root" "$cp9" "$cp12" --roots
+          root_exit=125
+          stock="$RUNNER_TEMP/acm/target-stock"
+          for arm in stock root trial; do
           cd "$GITHUB_WORKSPACE"
           git worktree add --detach "$RUNNER_TEMP/acm/$arm" "$BASE"
           cd "$RUNNER_TEMP/acm/$arm"
@@ -118,6 +122,10 @@ jobs:
           sha256sum runtime/RyuPy.Runtime/{PyAsyncGeneratorContext.cs,PyContextManager.cs,RyuPy.Runtime.csproj}
           export NativeDataclassNoEq=false
           features=native-async-generators
+          if [ "$arm" != stock ]; then
+            git apply --check --whitespace=error-all "$case_dir/root.txt"
+            git apply --whitespace=error-all "$case_dir/root.txt"
+          fi
           if [ "$arm" = trial ]; then
             git apply --check --whitespace=error-all "$case_dir/overlay.txt"
             git apply --whitespace=error-all "$case_dir/overlay.txt"
@@ -129,15 +137,22 @@ jobs:
           git diff --name-only | xargs sha256sum > "$receipt/$arm-files.txt"
           cargo build --locked -p ryupy-cli --features "$features"
           "$cp12" -IBS "$d/run.py" "$d/reference.py" trial "$CARGO_TARGET_DIR" "$receipt/$arm"
+          if [ "$arm" = root ]; then
+            root_exit=0
+            "$cp12" -IBS "$case_dir/verify.py" "$receipt/ordinary" "$cp9" "$cp12" --roots \
+              "$stock/debug/ryupy" "$CARGO_TARGET_DIR/debug/ryupy" || root_exit=$?
+            echo "root_only_gate_exit=$root_exit" | tee "$receipt/root-result.txt"
+          fi
           done
-          stock="$RUNNER_TEMP/acm/target-stock"
-          a=0; b=0
+          a=0; b=0; c=0
+          "$cp12" -IBS "$case_dir/verify.py" "$receipt/combined" "$cp9" "$cp12" --roots \
+            "$stock/debug/ryupy" "$CARGO_TARGET_DIR/debug/ryupy" || c=$?
           "$cp12" -IBS "$case_dir/verify.py" "$receipt/dataclass" "$cp9" "$cp12" \
             "$stock/debug/ryupy" "$CARGO_TARGET_DIR/debug/ryupy" || a=$?
           "$cp12" -IBS "$case_dir/frontier.py" "$probe/probe.py" "$receipt" \
             "$stock" "$CARGO_TARGET_DIR" "$cp12" "$cp13" || b=$?
-          echo "dataclass_gate_exit=$a anyio_gate_exit=$b" | tee "$receipt/results.txt"
-          test "$a" = 0 && test "$b" = 0
+          echo "root_only_gate_exit=$root_exit combined_root_exit=$c dataclass_gate_exit=$a anyio_gate_exit=$b" | tee "$receipt/results.txt"
+          test "$root_exit" = 0 && test "$c" = 0 && test "$a" = 0 && test "$b" = 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

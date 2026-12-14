@@ -25,6 +25,20 @@ EXPECTED = {
 }
 
 
+ROOT_CASES = {
+    "eqcp": "class Plain:\n    pass\n\n\nx = Plain()\nfor name in ('__hash__', '__eq__'):\n    root = getattr(object, name)\n    print(name, 'root', root is getattr(object, name))\n    try:\n        print(name, 'class', getattr(Plain, name) is root)\n    except AttributeError:\n        print(name, 'class missing')\n    try:\n        print(name, 'instance', getattr(x, name).__self__ is x)\n    except AttributeError:\n        print(name, 'instance missing')\n",
+    "eqroots": "class Plain:\n    pass\n\n\nclass Explicit(object):\n    pass\n\n\nclass Child(Explicit):\n    pass\n\n\nclass WithAlias:\n    __eq__ = object.__eq__\n\n\nclass Custom:\n    def __eq__(self, other):\n        return \"custom\"\n\n\nclass Missing:\n    def __getattr__(self, name):\n        return \"missing-\" + name\n\n\nclass Descriptor:\n    @property\n    def __eq__(self):\n        return \"property\"\n\n\nclass Other:\n    def __eq__(self, other):\n        return \"reflected\"\n\n\nfor cls in (Plain, Explicit, Child, WithAlias):\n    x = cls()\n    y = cls()\n    f = x.__eq__\n    print(cls.__name__, \"__eq__\" in cls.__dict__, \"__hash__\" in cls.__dict__,\n          cls.__eq__ is object.__eq__, f.__self__ is x, f(x), f(y) is NotImplemented)\n    print(x == y, x != y, x == x, x != x, cls.__eq__(x, y) is NotImplemented)\n\nx = Plain()\nprint(x == Other(), x.__eq__(Other()) is NotImplemented, hash(x) == object.__hash__(x))\nx.__eq__ = \"own\"\nprint(x.__eq__, x == x, x == Plain())\ndel x.__eq__\nprint(x.__eq__.__self__ is x)\nprint(Custom().__eq__(x), Custom.__hash__ is None, Descriptor().__eq__)\nm = Missing()\nprint(m.__eq__.__self__ is m, m.unknown)\n\nPlain.__eq__ = None\nprint(Plain.__eq__ is None, x.__eq__ is None, Plain.__hash__ is object.__hash__)\ndel Plain.__eq__\nprint(Plain.__eq__ is object.__eq__, x.__eq__.__self__ is x)\n",
+    "eqerrs": "class Plain:\n    pass\n\n\nx = Plain()\nf = x.__eq__\ntry:\n    Plain.__eq__()\nexcept TypeError as exc:\n    print(str(exc))\ntry:\n    f()\nexcept TypeError as exc:\n    print(str(exc))\ntry:\n    f(x, x)\nexcept TypeError as exc:\n    print(str(exc))\ntry:\n    f(other=x)\nexcept TypeError as exc:\n    print(str(exc))\ntry:\n    Plain.__eq__(x, other=x)\nexcept TypeError as exc:\n    print(str(exc))\n"
+}
+ROOT_EXPECTED = {
+    "eqcp": "__hash__ root True\n__hash__ class True\n__hash__ instance True\n__eq__ root True\n__eq__ class True\n__eq__ instance True\n",
+    "eqroots": "Plain False False True True True True\nFalse True True False True\nExplicit False False True True True True\nFalse True True False True\nChild False False True True True True\nFalse True True False True\nWithAlias True True True True True True\nFalse True True False True\nreflected True True\nown True False\nTrue\ncustom True property\nTrue missing-unknown\nTrue True True\nTrue True\n",
+    "eqerrs": "descriptor '__eq__' of 'object' object needs an argument\nexpected 1 argument, got 0\nexpected 1 argument, got 2\nwrapper __eq__() takes no keyword arguments\nwrapper __eq__() takes no keyword arguments\n"
+}
+# Verified against both authentic 49222556756 runtime DLLs independently.
+STOCK_MISSING = "__hash__ root True\n__hash__ class True\n__hash__ instance True\n__eq__ root True\n__eq__ class missing\n__eq__ instance missing\n"
+
+
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -47,6 +61,10 @@ def clean(trace):
 def main():
     assert __debug__ and 'RYUPY_RUNTIME_DIR' not in os.environ
     _, out, cp9, cp12, *clis = sys.argv
+    roots = clis[:1] == ['--roots']
+    if roots:
+        clis.pop(0)
+    cases, expected = (ROOT_CASES, ROOT_EXPECTED) if roots else (CASES, EXPECTED)
     assert len(clis) in (0, 2)
     assert clean(b'execve("/usr/bin/dotnet")')
     assert not any(clean(b'execve("dotnet") ' + x) for x in (
@@ -62,7 +80,7 @@ def main():
     (out / 'tools.json').write_text(json.dumps(tools))
     if clis:
         assert tools['stock']['embedded'] != tools['candidate']['embedded']
-    for key, code in CASES.items():
+    for key, code in cases.items():
         folder = out / key
         folder.mkdir()
         (folder / 'input.sha256').write_text(hashlib.sha256(code.encode()).hexdigest())
@@ -72,13 +90,15 @@ def main():
             for cp, v in [(cp9,'3.9.25'),(cp12,'3.12.13')]:
                 assert subprocess.check_output([cp, '-IBS', '-c', 'import platform; print(platform.python_version())']).strip() == v.encode()
                 p = run(folder / v, [cp, '-IBS', src])
-                assert (p.returncode, p.stdout, p.stderr) == (0, EXPECTED[key].encode(), b'')
+                assert (p.returncode, p.stdout, p.stderr) == (0, expected[key].encode(), b'')
             for tag, cli in zip(('stock','candidate'), clis):
+                if roots and tag == 'stock' and key != 'eqcp':
+                    continue
                 target = Path(w) / tag
                 argv = [Path(cli).resolve(strict=True), '--native', 'build', src, '--diagnostic-stages', '-o', target]
                 p = run(folder / tag, argv)
                 (folder / tag / 'binding.json').write_text(json.dumps(tools[tag]))
-                if key == 'dcneg' or (tag == 'stock' and key != 'legacy'):
+                if not roots and (key == 'dcneg' or (tag == 'stock' and key != 'legacy')):
                     # marker-site HIR rejection, not another missing feature
                     line = next(i for i, s in enumerate(code.splitlines(), 1) if s.startswith('@dataclass('))
                     if not (p.returncode == 1 and b'[E0100]' in p.stderr and b'dataclass ' in p.stderr
@@ -96,7 +116,10 @@ def main():
                 mods = json.loads(plan.read_bytes())['modules']
                 assert mods['__main__']['provider'] == 'user_source'
                 assert Path(mods['__main__']['source']).resolve(strict=True) == src
-                assert mods['dataclasses']['provider'] == 'csharp_runtime'
+                if roots:
+                    assert 'dataclasses' not in mods
+                else:
+                    assert mods['dataclasses']['provider'] == 'csharp_runtime'
                 assert all(v['provider'] in ('user_source','csharp_runtime') for v in mods.values())
                 assert src.read_text() == code
                 app = folder / tag / '移 动'
@@ -118,7 +141,11 @@ def main():
                              ('traced', [shutil.which('strace'), '-f', '-s', '4096', '-e', 'trace=%file,execve,execveat',
                                          '-o', trace, '--', dotnet, dll])]:
                 p = run(folder / tag / arm, cmd, env)
-                if (p.returncode, p.stdout, p.stderr) != (0, EXPECTED[key].encode(), b''):
+                oracle = expected[key]
+                if roots and tag == 'stock':
+                    assert key == 'eqcp' and oracle != STOCK_MISSING
+                    oracle = STOCK_MISSING
+                if (p.returncode, p.stdout, p.stderr) != (0, oracle.encode(), b''):
                     failed.append((key, tag, arm, 'runtime'))
             if not clean(trace.read_bytes()):
                 failed.append((key, tag, 'traced', 'provider or process drift'))
