@@ -129,6 +129,39 @@ def runner():
             if not bad:
                 cold.update(timing="diagnostic-only", summary=values)
             for root, _, record, _, _, _, original, _ in tasks.values():''')
+    # 唯一一次新提交复测：固定首次生成脚本的字节、资格、工作量、镜像排列、预算与阈值。
+    # 先做同机 M/B 冷诊断，再做 A/B 原入口冷启动，最后 A/B 常驻。拒绝只在独立问题之间隔离。
+    assert hashlib.sha256(s.encode()).hexdigest() == "b68b150f5f7b28d904aac1ffc23e9b9f4b4b5b032106094956c83feabfb89c5a"
+    s = once(s, '            blocks.check_block(block["before"], block["after"], config)', '''            try:
+                blocks.check_block(block["before"], block["after"], config)
+            except blocks.GateError as error:
+                # 本问题整个样本集作废；不删块、不重测、不生成任何汇总。
+                return {"host": str(error)}, None''')
+    start = s.index("            for case, args in tasks.items():")
+    setup = s.index("            root, proof, primary, jobs,", start)
+    end = s.index("            bad, values = measure(", setup)
+    s = s[:start] + s[setup:end] + '''            order = ("immediate_vs_budget", "markdown", "batch")
+            tasks[order[0]] = (root, proof, cold, paired, doc, expected, originals, config)
+            for case in order:
+                args = tasks[case]
+                bad, values = measure(*args)
+                reports[case]["drift"] = bad
+                if bad:
+                    invalid[case] = bad
+                else:
+                    findings[case] = values
+                # 失败分支同样复核产物、工具与仓库，非测量类错误仍立即终止。
+                directory, evidence, report, _, _, _, frozen, _ = args
+                assert blocks.files(directory) == frozen and sha256(s3.CLI) == s3.read(evidence / "inputs.json")["cli"]
+                assert sha256(Path(sys.executable)) == report["oracle"]["python"]
+                subprocess.run(["git", "diff", "--exit-code", "HEAD"], check=True)
+            for root, _, record, _, _, _, original, _ in tasks.values():
+                assert blocks.files(root) == original and sha256(Path(sys.executable)) == record["oracle"]["python"]
+        for case, values in findings.items():
+            reports[case].update(timing="diagnostic-only", summary=values)
+        if invalid:
+            raise ValueError(invalid)
+''' + s[s.index("    finally:", end):]
     compile(s, "run.py", "exec")
     return s
 
