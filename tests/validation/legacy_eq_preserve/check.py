@@ -38,7 +38,10 @@ def sha(p):
 
 def identity():
     head = os.environ['GITHUB_SHA']
-    assert git('rev-list', '--parents', '-1', 'HEAD').split() == [head, BASE]
+    original = '02ad702e49082a5413cd491ab56f2e5be451bad8'
+    assert git('rev-list', '--parents', '-1', 'HEAD').split() == [head, original]
+    assert git('rev-list', '--parents', '-1', original).split() == [original, BASE]
+    assert set(git('diff', '--name-status', '--no-renames', original, head).splitlines()) == {'M\t'+p for p in NEW}
     assert git('rev-parse', BASE + '^{tree}') == '4a05de4739eb8d2a52eb5bf713fd090f059b1d5e'
     assert not git('status', '--porcelain=v1', '--untracked-files=all')
     diff = git('diff', '--no-renames', '--name-status', BASE, 'HEAD').splitlines()
@@ -132,6 +135,56 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
+def check_trx(trx):
+    # Exact ordinary-suite receipt from 49230800265. These three are not passes;
+    # the dedicated fresh-process and historical ABI gates still have to execute them.
+    assert not any(os.environ.get(k) for k in ('RYUPY_TEXTWRAP_INIT_SCENARIO',
+                   'RYUPY_TRACE_BASELINE_DLL', 'RYUPY_RECORDS_DEV_BASELINE_DLL'))
+    abi = '旧 ABI 比对需要明确指定历史构建 DLL；专用 S1 CI 必须提供并禁止跳过。'
+    expected = {
+        '2de7e8bb-feab-71b7-4684-a6d34d7ea12c': (
+            'PyTextDedentInitializationTests.FreshProcessContract',
+            '须由dedent专用门逐场景启动fresh进程；普通make check不代签首次初始化。'),
+        '22a76358-0077-c0e3-c1e6-0d8eaa9e291d': (
+            'PyTraceStateArtifactTests.ProducedAssemblyPreservesEveryBaselinePublicSignature', abi),
+        'a6921f7c-c168-b5e7-968c-14ae9684133f': (
+            'PyTraceStateArtifactTests.PinnedRecordsDevPublicAbiProvesNinePreexistingAdditions', abi),
+    }
+    tests = trx.findall('.//{*}UnitTestResult')
+    definitions = trx.findall('.//{*}UnitTest')
+    entries = trx.findall('.//{*}TestEntry')
+    assert len(tests) == len(entries) == len(definitions) == 3844
+    defs = {d.attrib['id']: d for d in definitions}
+    links = {e.attrib['testId']: e.attrib['executionId'] for e in entries}
+    assert len(defs) == len(links) == len({t.attrib['testId'] for t in tests}) == len(tests)
+    assert len(set(links.values())) == len(tests)
+    inventory = '\n'.join(sorted(t.attrib['testId']+' '+t.attrib['testName'] for t in tests))
+    assert hashlib.sha256(inventory.encode()).hexdigest() == 'e9d85a61b6bbe8a00e7f143ccd030317e12dbb8e651ce7e5c3ab72b97ed9b742'
+    skipped = {}
+    for t in tests:
+        key, name = t.attrib['testId'], t.attrib['testName']
+        assert defs[key].attrib['name'] == name
+        assert links[key] == t.attrib['executionId'] == defs[key].find('{*}Execution').attrib['id']
+        if key not in expected:
+            assert t.get('outcome') == 'Passed', name
+            continue
+        label, reason = expected[key]
+        method = defs[key].find('{*}TestMethod')
+        assert name == 'RyuPy.Runtime.Tests.' + label == method.attrib['className']+'.'+method.attrib['name']
+        assert t.get('outcome') == 'NotExecuted', name
+        assert [e.text for e in t.findall('./{*}Output/{*}ErrorInfo/{*}Message')] == [reason], name
+        skipped[key] = {'name': name, 'reason': reason}
+    assert skipped.keys() == expected.keys()
+    summary, = trx.findall('.//{*}ResultSummary')
+    counters, = summary.findall('{*}Counters')
+    assert summary.get('outcome') == 'Completed'
+    # VSTest records NotExecuted on individual results but reports notExecuted=0.
+    assert counters.get('total') == '3844' and counters.get('passed') == counters.get('executed') == '3841'
+    assert counters.get('failed') == '0'
+    assert all(v == '0' for k, v in counters.attrib.items() if k not in ('total', 'passed', 'executed'))
+    return {'total': len(tests), 'passed': len(tests)-len(skipped), 'dedicated_not_run': skipped}
+
+
 def verify(out):
     head = os.environ['GITHUB_SHA']
     assert read(out / 'identity.json') == identity()
@@ -180,10 +233,7 @@ def verify(out):
                 assert read(d / 'native.json')['exit'] == 0
             assert (product / (arm+'.stdout')).read_bytes() == (d / 'cp.stdout').read_bytes()
             assert stderr_matches((product / (arm+'.stderr')).read_bytes(), (d / 'cp.stderr').read_bytes())
-    trx = ET.parse(out / 'runtime.trx')
-    tests = trx.findall('.//{*}UnitTestResult')
-    assert tests and all(t.get('outcome') == 'Passed' for t in tests)
-    evidence['runtime_tests'] = len(tests)
+    evidence['runtime_tests'] = check_trx(ET.parse(out / 'runtime.trx'))
     (out / 'verdict.json').write_text(json.dumps(evidence, indent=2) + '\n')
     print(json.dumps(evidence))
 

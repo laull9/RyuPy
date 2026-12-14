@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: candidate
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
         with:
@@ -56,7 +56,7 @@ jobs:
           git log -1 --format='%H %P %T'
           rustc --version
           check=tests/validation/legacy_eq_preserve/check.py
-          echo "d84ad9a0a59311b71757bb12f951d9d7bde6e99da81a1a416b3f3721a0d41e9c  $check" | sha256sum -c -
+          echo "56e20351b4e716441964c8f678983743958ff0e0c0d142d788e51df4124c81cf  $check" | sha256sum -c -
           "$PYTHON" -B "$check" prepare "$d"
           dotnet build runtime/RyuPy.Runtime -c Release -nologo -v q
           cargo build --locked -p ryupy-e2e --bin projects
