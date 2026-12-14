@@ -1,8 +1,13 @@
 # Click 8.1.7：托管声明和 UTF‑8 正缓存，仅隔离验证
 
-不修改产品检出、默认 CLI、冻结矩阵或授权清单。限定 Linux x64、.NET 10.0.404，三份树从同一 ee8526a2 归档构建。managed.txt 仅在副本复用仓库原有 TextDeclaration、StrictUtf8、Utf8Streams、CodecInfo、Devices 验证原型，另冻结实注册 ABC 引用并拒绝 provider / 外部桥；diagnostic.txt 仅在第三份临时树中按完整 AST 范围给单生成器同步列表推导的 CIL 实现标注来源。没有按 Click 名称、入口或行号插入的产品特例。补丁的目标源、样例与验证器均固定 SHA，重复应用必须拒绝。
+不修改产品检出、默认 CLI、冻结矩阵或授权清单。限定 Linux x64、.NET 10.0.404，四份树从同一 ee8526a2 归档构建。managed.txt 仅在副本复用仓库原有 TextDeclaration、StrictUtf8、Utf8Streams、CodecInfo、Devices 验证原型，另冻结实注册 ABC 引用并拒绝 provider / 外部桥；diagnostic.txt 仅在第三份临时树中按完整 AST 范围给单生成器同步列表推导的 CIL 实现标注来源。没有按 Click 名称、入口或行号插入的产品特例。补丁的目标源、样例与验证器均固定 SHA，重复应用必须拒绝。
 
-- 默认原版：原始 sdist 和入口，应在 _compat.py:52 拒绝。纯托管 JIT：原入口双 CP 与输出对照，单列 3 条未归属记录。诊断版：独立 JIT、目录 AOT 和 OneFile，先跑无探针环境，再用碰撞检查、源码图、真实 PE 调用、装载器日志、实际 CIL 入口与两个 PIC 状态复核。原始 :308 两次、:346 一次应分别归属两个不同方法。这是内部 CIL 来源，不是模拟 Python 3.12 可见子帧。
+- 默认原版：原始 sdist 和入口，应在 _compat.py:52 拒绝。纯托管 JIT：原入口双 CP 与输出对照，单列 3 条未归属记录。诊断版：独立 JIT。唯一身份版：JIT、目录 AOT 和 OneFile，先跑无探针环境，再用碰撞检查、源码图、真实 PE 调用、装载器日志、实际 CIL 入口与两个 PIC 状态复核。原始 :308 两次、:346 一次应分别归属两个不同方法。这是内部 CIL 来源，不是模拟 Python 3.12 可见子帧。
 - 16 个静态单元含主程序。不宣称 16 个单元都执行；本样例只出现 12 个模块入口。代码覆盖只约束固定输入；LD_DEBUG 不是全局执行证明。无跨域桥或模块 provider，JIT 依赖 .NET，NativeAOT 单独核对实际宿主、ILC 响应、内外二进制和清单。没有发布性能、默认覆盖率或整包结论。
 - 声明层只允许 io.TextIOWrapper 驻留对象作受限根、读取身份和 MRO。原来的 Validate 仍拒绝该根；ForDeclaration 是试验 ABI，不应晋升为默认公开协议。不能动态构造、分配、放行借用描述符、任意多继承或类后写入。真实包装器 104 字节独立参考专门要求先于 __init__ 被拒绝，不用它代替原入口，也不把拒绝记为成功构造。七个生命周期场景仅记 CP 证据。
 - 仅托管 UTF‑8 严格正缓存，检查别名、元组字段、设备与原 stdout 身份。冷编码、用户注册、出错策略和 firstline 未支持，*.refused 只验证边界行为，不计 CP 等价。注册生命周期限定单进程单运行时；未验证跨解释器、并发缓存、多宿主或通用流协议。
+## CLR 身份复核（49203426041 首次目录清单失败保留）
+
+旧版清单投影丢失 owner 内方法 slot。原始/托管/诊断三份 JIT 的 629 处真实 ldftn 只有 624 个不同的旧投影；两个冲突组是旧版同签名 genexpr，不是本次 listcomp。第四臂 unique.txt 只在临时树发射后、报告及写盘前，依据同一 owner 内结构签名和同名冲突给受影响的生成 core 添加保留后缀。只在程序集 MethodDef 改名，不改 Python 名、MIR、授权或 schema。AOT 在原验收器前留存原始清单，再独立比对所有源/目标完整签名、位置与实际 PE；重复、错目标、错位置、缺失、签名错变体必须拒绝。原校验器也须拒绝重复负例。
+
+独立解码 1,168 个 MethodDef、629 个方法指针，按真实 slot 和 MethodDef token 逐个与诊断臂对照，限定只变 83 组 242 个冲突方法的名称。另测函数对象身份、__name__、__qualname__、返回值和生成器 next、事件轨迹。旧实现函数 __code__.co_name 和生成器实例反射不可用，明确保留缺口。原 PE 的 dotnetdll 完整二次读取遇到旧 EH handler 边界诊断，本验证使用仓库已冻结 ECMA 指令解码器，不声称额外 EH 或 PE roundtrip 证明。

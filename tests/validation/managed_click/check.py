@@ -12,15 +12,18 @@ cli=Path(sys.argv[1])
 runtime=Path(sys.argv[2])
 phase=sys.argv[3]
 mode=sys.argv[4]
-assert phase in ('stock','managed','diagnostic') and mode in ('jit','standalone','onefile')
-assert mode=='jit' or phase=='diagnostic'
+assert phase in ('stock','managed','diagnostic','unique') and mode in ('jit','standalone','onefile')
+assert mode=='jit' or phase=='unique'
 sys.path[:0]=[str(e/'tests/aot/owned_type'),str(e/'tests')]
 from publish import refs_ok,verify_manifest,FORBIDDEN,STATIC,read_sdk_version
+sys.path.append(str(d))
+from sites_check import measure,projection,compare,negatives
+from application_layout import application_layout
 from benchlib.artifact import verified_native
 def h(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 assert h(a)=='ca9853ad459e787e2192211578cc907e7594e294c7ccc834310722b41b9ca6de'
 controls=sys.argv[5:]==['--controls']
-assert not controls or (phase,mode)==('diagnostic','jit')
+assert not controls or (phase,mode)==('unique','jit')
 out=Path(os.environ['CLICK_EVIDENCE'])/('controls' if controls else phase+'-'+mode)
 out.mkdir()
 print(phase,mode,h(cli),h(runtime),flush=True)
@@ -62,6 +65,12 @@ def abi(pe,key):
     found=[(f,x)for f,x in calls if x['owner']=='RyuPy.Runtime.PyRuntimeBases']
     assert len(found)==7 and all(x['name']==('Validate' if phase=='stock' else 'ForDeclaration') and x['signature_hex']=='00011c1c' for _,x in found),found
     save(key+'.abi.json',dict(sha=h(pe),direct_calls=len(calls),guards=found,metadata=data['finite_checks'],source_calls=Counter(x['name'] for _,x in calls if x['name'] in ('CreateLegacyCodeSourceV1','FunctionDefinitionWithSource','CreateModuleExecutionSourceWithCode'))))
+    witness=measure(data,pe,decoder.with_name('pe_metadata.py'))
+    save('sites.json',witness)
+    projection(witness,phase=='unique')
+    if phase=='unique':
+        old=json.loads((out.parent/'diagnostic-jit'/'sites.json').read_bytes())
+        compare(old,witness)
     print(key,'PE',h(pe),len(found),flush=True)
 def inspect(dest,app,key,log):
     jit=mode=='jit'
@@ -77,6 +86,12 @@ def inspect(dest,app,key,log):
         pe=attempt/(key+'.dll')
         dll=attempt/'RyuPy.Runtime.dll'
         plan=attempt/(key+'.source-plan.json')
+        raw=application_layout(dist).manifest
+        shutil.copyfile(raw,out/'artifact.raw.json')
+        host,=attempt.glob("ryupy-aot-*/host")
+        rsp,=host.glob("obj/Release/net10.0/linux-x64/native/*.ilc.rsp")
+        shutil.copyfile(rsp,out/'ilc.raw.rsp')
+        save('preverify.json',{str(f.relative_to(dest)):h(f) for f in (pe,dll,raw,rsp)})
     assert h(runtime)==h(dll)
     if key=='click_sample':
         abi(pe,key)
@@ -116,6 +131,7 @@ def inspect(dest,app,key,log):
         assert name.startswith('RyuPyAotHost_') and main.name==name+'.dll' and main.resolve().is_relative_to(host.resolve())
         assert read_sdk_version(host/'sdk.version')=='10.0.404'
         data=verify_manifest(dist,dist/key,'linux-x64','10.0.404',expected_instance_modules=())
+        negatives(data,json.loads((out/'sites.json').read_bytes()))
         assert len(data['sources'])==len(data['modules'])==16
         assert {s['module_name'] for s in data['sources']}==set(sources)=={m['name']for m in data['modules']}
         for role,path in [('compiled_managed_input',pe),('runtime_managed_input',dll)]:
@@ -136,7 +152,7 @@ def events(key,pic,rows,probe):
     assert len(rows)==180 and sum(r['kind']=='module'for r in rows)==12
     assert hit['__main__','greet',5]==1 and hit['click.utils','echo',219]==2
     assert hit['click._compat','is_ascii_encoding',36]==1 and hit['click._compat','_force_correct_text_stream',234]==1
-    if phase=='diagnostic':
+    if phase in ('diagnostic','unique'):
         assert hit['click.parser','OptionParser.add_option.<locals>.<listcomp>',308]==2
         assert hit['click.parser','OptionParser._process_args_for_args.<locals>.<listcomp>',346]==1
         assert sum(hit.values())==168 and h(probe)=='0ed7ecbe30223b34200bff9db18d3488c48989a328ae33981c7d9fb9168d4b3b'
@@ -238,10 +254,35 @@ def current():return addon.Alias
             logs=[f for f in out.glob('startup.*') if f.suffix[1:].isdigit()]
             assert logs and all(b'libpython' not in f.read_bytes().lower() for f in logs) and not (out/'startup.jsonl').exists()
             print('missing runtime refused',failed.returncode,flush=True)
+def metadata():
+    sample=d/'metadata.py'
+    with tempfile.TemporaryDirectory() as place:
+        root=Path(place)
+        source=root/'metadata.py'
+        source.write_bytes(sample.read_bytes())
+        truth=oracle(root,source)
+        got=run([cli,'--native','build',source,'-o',root/'build'],root)
+        assert (got.returncode,got.stdout)==(0,b''),got
+        source.unlink()
+        moved=(root/'build').rename(root/'复核 名称')
+        probe=out/'metadata.jsonl'
+        observed=run([moved/'metadata'],root,dict(PATH='',HOME=str(root),LC_ALL='C.UTF-8',
+                     DOTNET_ROOT=env['DOTNET_ROOT'],PYTHONHOME='/missing',PYTHONPATH='/missing',
+                     RYUPY_TEST_CIL_ENTRIES=str(probe)))
+        assert not observed.returncode and not observed.stderr,observed
+        (out/'metadata.out').write_bytes(observed.stdout)
+        # The first four lines are CP-equivalent; do not count missing reflection as success.
+        assert len(truth.splitlines())==10 and observed.stdout==b''.join(truth.splitlines(True)[:4])+b'code not implemented\n'*4+b'gen unsupported\n'*2
+        assert h(probe)=='244ac465b7e4627a68d77feb6bbec74a65efaf4d3e7f5149f3be17974195d65b'
+        if phase=='unique':
+            for name in ['metadata.out','metadata.jsonl']:
+                assert (out/name).read_bytes()==(out.parent/'diagnostic-jit'/name).read_bytes()
+        print('metadata callable identities/names ok; existing co_name and generator reflection unsupported',flush=True)
 def cases():
     path=e/'tests/projects'
     if not controls:
         stage('click_sample',path/'entries/click_sample.py')
+        if phase in ('diagnostic','unique') and mode=='jit':metadata()
         return
     for case in ['realmeta','text_ancestry','text_reject','honest','cyclic','warm','borrow','utf8_calls','utf8_exclusions','wrapped']:
         target=d/(case+'.py')

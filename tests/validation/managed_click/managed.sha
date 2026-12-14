@@ -1,3 +1,4 @@
+0862e48fd027ad7f7b8d85125f69602c7086f0498e997004cfaba26a7eb25a8c  crates/ryupy-codegen-cil/src/assembly.rs
 bc93c0bcda2ab1578bd09716a3807caed6c02fc0c95c199fd427b8a4c9c19b45  crates/ryupy-codegen-cil/src/class_refs.rs
 5d23561f007e7c5aeb24af2fa05ae0a6d87b74663028710bf2c80beee139da12  crates/ryupy-hir/src/function_definition.rs
 7139bb9e5d751d118ba77ed94ee7e823b0c9add513b133700733e6dd290be4e1  runtime/RyuPy.Runtime/CodecInfo.cs

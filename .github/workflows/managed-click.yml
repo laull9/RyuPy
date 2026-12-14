@@ -1,5 +1,5 @@
 # 只构建固定原版和它的独立可丢弃投影；产品检出不接受额外接口。
-name: Click 8.1.7 · 托管声明与 UTF-8 原入口三形态验证
+name: Click 8.1.7 · 托管声明与 UTF-8 原入口三形态及 CLR 身份复核
 on:
   push:
     branches: [wip/real-project-aot-20261212]
