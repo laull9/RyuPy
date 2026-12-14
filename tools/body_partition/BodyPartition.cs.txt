@@ -1,0 +1,172 @@
+// Scratch JIT only. Body is partitioned by primary depth, not by inclusive time.
+using System;
+using System.Text.Json;
+
+namespace RyuPy.Runtime;
+
+internal static partial class BatchProbe
+{
+    private static readonly bool Markdown = Environment.GetEnvironmentVariable("RYUPY_BATCH_MD") == "1";
+    private static bool sampling;
+    private static int sp;
+    private static int enters, exits, throws, peak;
+    private static long hot, negative, direct, instrumented;
+    private static volatile object? sink;
+    private struct Marked { internal int Depth, Id, Slot, PhaseId; }
+    private struct Row { internal int Key, In, Out, Fault; internal long Bytes; }
+    private static readonly Marked[] Marks = new Marked[512];
+    private const int Bits = 18;
+    private static readonly Row[] Parts = new Row[1 << Bits];
+
+    private static int Find(int id)
+    {
+        int key = 1 + (((request * 5 + stage) * Capacity + Frames[top]) * 64 + id);
+        int slot = (int)(unchecked((uint)key * 2654435761U) >> (32 - Bits));
+        for (int n = 0; n < 256; n++) {
+            ref Row part = ref Parts[slot];
+            if (part.Key == key) return slot;
+            if (part.Key == 0) { part.Key = key; return slot; }
+            slot = (slot + 1) & (Parts.Length - 1);
+        }
+        Fail("table"); return 0;
+    }
+
+    private static void Charge(long delta)
+    {
+        if (delta < 0) { Fail("negative"); return; }
+        if (delta == 0) return;
+        bool owned = sp > 0 && Marks[sp-1].Depth == top;
+        if (owned && Marks[sp-1].PhaseId != stage) { Fail("phase-mismatch"); return; }
+        int slot = owned ? Marks[sp-1].Slot : Find(0);
+        Parts[slot].Bytes += delta;
+    }
+
+    internal static int Mark(int id)
+    {
+        if (!Busy || !sampling || !CheckThread() || Stack[top] != (int)Op.Body) return 0;
+        if (sp == Marks.Length || id < 1 || id >= 64) { Fail("mark"); return 0; }
+        Tick();
+        int slot = Find(id);
+        Marks[sp++] = new Marked { Depth = top, Id = id, Slot = slot, PhaseId = stage };
+        Parts[slot].In++;
+        enters++; peak = Math.Max(peak, sp);
+        return sp;
+    }
+
+    internal static void Unmark(int token, int id, bool fault)
+    {
+        if (token == 0 || !Busy || !CheckThread()) return;
+        if (sp != token || Marks[sp-1].Depth != top || Marks[sp-1].Id != id || Marks[sp-1].PhaseId != stage)
+        { Fail("unmark"); return; }
+        Tick();
+        ref var part = ref Parts[Marks[--sp].Slot];
+        part.Out++; exits++;
+        if (fault) { part.Fault++; throws++; }
+    }
+
+    private static void CalLoop(int rounds, bool poison)
+    {
+        for (int i=0; i<rounds; i++)
+        {
+            int a = Mark(1);
+            if (poison) sink = new byte[8];
+            int b = Mark(2);
+            Unmark(b, 2, false);
+            Enter(Op.Index);
+            int skipped = Mark(3);
+            Enter(Op.Body);
+            int c = Mark(4);
+            Unmark(c, 4, false);
+            Leave(Op.Body, false);
+            Unmark(skipped, 3, false);
+            Leave(Op.Index, false);
+            Unmark(a, 1, false);
+        }
+    }
+
+    private static long Mem() => GC.GetAllocatedBytesForCurrentThread();
+    private static void Calibrate()
+    {
+        if (!Detail || !CheckThread()) { Fail("config"); return; }
+        active = sampling = true;
+        memory = Mem(); last = System.Diagnostics.Stopwatch.GetTimestamp();
+        CalLoop(1024, false);
+        long start = Mem();
+        CalLoop(4096, false);
+        hot = Mem() - start;
+        start = Mem();
+        CalLoop(16, true);
+        negative = Mem() - start;
+        if (hot != 0 || negative <= 0 || enters != 3 * (1024+4096+16) || exits != enters || sp != 0 || top != 0)
+            Fail("hot-control");
+        Array.Clear(Cells); Array.Clear(Parts);
+        start = Mem();
+        sink = new byte[11]; long x = Mem(); long first = x - start;
+        sink = new byte[33]; long y = Mem();
+        sink = new byte[77]; direct = Mem() - start;
+        long z = start + direct - y;
+        memory = Mem(); start = memory;
+        int a = Mark(1);
+        sink = new byte[11];
+        int b = Mark(2);
+        sink = new byte[33];
+        Unmark(b,2,false);
+        Enter(Op.Body);
+        sink = new byte[77];
+        Leave(Op.Body,false);
+        Unmark(a,1,false);
+        Tick(); instrumented = memory - start;
+        if (direct != instrumented || Cells[0].Bytes != direct ||
+            Parts[Find(1)].Bytes != first || Parts[Find(2)].Bytes != y - x ||
+            Parts[Find(0)].Bytes != z || sp != 0 || top != 0 || peak != 2) Fail("allocation-control");
+        active = false;
+        enters = exits = throws = peak = 0;
+        Array.Clear(Parts); Array.Clear(Cells);
+        sampling = @DETAIL@;
+    }
+
+    private static void MarkdownLine(int depth, int line)
+    {
+        if (line != 145 || depth != 2) return;
+        var main = PyTraceback.CallerSource(2);
+        var callee = PyTraceback.CallerSource(1);
+        var signature = callee.Origin is PyFunction f ? f.Signature : callee.Origin as PySignature;
+        if (main.Origin is not ModuleExecutionSource || main.Code?.InitialName != "__main__" ||
+            !ReferenceEquals(main.Code, callee.Code) || signature is null ||
+            PyFunctionDefinition.ProbeLocation(signature) != ("run",127L) ||
+            !CheckThread() || active || request != 0 || top != 0 || sp != 0)
+        { Fail("markdown-entry"); return; }
+        Frames[0] = PyFunctionDefinition.FrameId(callee.Origin, callee.Frame.File);
+        if (Frames[0] == 0) { Fail("markdown-definition"); return; }
+        active = true;
+        Counts[0] = 1;
+        Origin[0] = Thread;
+        Allocated[0] = memory = Mem();
+        Total[0] = last = System.Diagnostics.Stopwatch.GetTimestamp();
+    }
+
+    private static void SideDump(Utf8JsonWriter w)
+    {
+        w.WriteBoolean("markdown", Markdown);
+        w.WriteBoolean("side", sampling);
+        w.WriteNumber("hot", hot); w.WriteNumber("negative", negative);
+        w.WriteNumber("direct", direct); w.WriteNumber("instrumented", instrumented);
+        w.WriteNumber("enters", enters); w.WriteNumber("exits", exits); w.WriteNumber("throws", throws);
+        w.WriteNumber("peak", peak);
+        w.WriteStartArray("parts");
+        foreach (var p in Parts)
+        {
+            if (p.Key == 0) continue;
+            int k = p.Key-1;
+            w.WriteStartArray();
+            w.WriteNumberValue(k / 64 / Capacity / 5);
+            w.WriteNumberValue(k / 64 / Capacity % 5);
+            w.WriteNumberValue(k / 64 % Capacity);
+            w.WriteNumberValue(k % 64);
+            w.WriteNumberValue(p.In); w.WriteNumberValue(p.Out);
+            w.WriteNumberValue(p.Fault); w.WriteNumberValue(p.Bytes);
+            w.WriteEndArray();
+        }
+        w.WriteEndArray();
+    }
+}
