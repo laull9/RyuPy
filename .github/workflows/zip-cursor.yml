@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
         with:
@@ -43,7 +43,10 @@ jobs:
           export PYTHON="$RUNNER_TEMP/oracle/bin/python"
           "$PYTHON" -IBS -c 'import sys; assert sys.version_info[:3] == (3, 12, 13)'
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse HEAD^)" = 1cccf13ff4aeaa64c276e1d32bb729400c9c4f40
+          test "$(git rev-parse HEAD^^)" = "$BASE"
+          git diff --name-only HEAD^ HEAD | LC_ALL=C sort > "$RUNNER_TEMP/harness-changes"
+          printf '%s\n' .github/workflows/zip-cursor.yml tools/zip_cursor/check.py | diff - "$RUNNER_TEMP/harness-changes"
           test "$(git rev-parse "$BASE^{tree}")" = 4a05de4739eb8d2a52eb5bf713fd090f059b1d5e
           rt=runtime/RyuPy.Runtime/PyIteration.cs
           tests=runtime/RyuPy.Runtime.Tests/PyIterationTests.cs
