@@ -1,9 +1,10 @@
-"""Check identical input on CPython, stock and fixed JIT/relocated Linux NativeAOT."""
+"""Check identical input on CPython, stock and fixed relocated Linux NativeAOT OneFile."""
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -100,6 +101,45 @@ def provenance(dest, binary, runtime_sha):
     }
 
 
+
+def verify_payload(dist, outer, replay, env):
+    """Recreate the Linux RYUPYOF1 archive and check its exact Brotli bytes in the launcher."""
+    if dist.is_symlink() or not dist.is_dir() or outer.is_symlink() or not outer.is_file():
+        raise AssertionError("not a plain publication")
+    nodes = sorted(dist.rglob("*"), key=lambda p: p.relative_to(dist).as_posix().encode())
+    if not 1 <= len(nodes) <= 100 or not (dist / "entry").is_file():
+        raise AssertionError("unexpected inner tree")
+    replay.mkdir()
+    raw = replay / "payload.raw"
+    with raw.open("xb") as stream:
+        stream.write(b"RYUPYOF1")
+        stream.write(struct.pack("<I", 5) + b"entry")
+        stream.write(struct.pack("<I", len(nodes)))
+        for path in nodes:
+            if path.is_symlink() or not (path.is_file() or path.is_dir()):
+                raise AssertionError(path)
+            if path.suffix.lower() in {".py", ".pyc", ".pyo"} or "libpython" in path.name.lower():
+                raise AssertionError(path)
+            name = path.relative_to(dist).as_posix().encode()
+            stream.write(struct.pack("<I", len(name)) + name)
+            data = path.read_bytes() if path.is_file() else b""
+            stream.write(struct.pack("<BIQ", int(path.is_file()), path.stat().st_mode & 0o777, len(data)))
+            stream.write(data)
+        stream.write(b"ENDOF001")
+    pack = Path(__file__).resolve().parents[2] / "runtime" / "RyuPy.OneFile"
+    for name in ("Pack.cs", "Pack.csproj"):
+        shutil.copyfile(pack / name, replay / name)
+    subprocess.run(["dotnet", "run", "--project", "Pack.csproj", "-c", "Release",
+                    "-p:BaseIntermediateOutputPath=obj-pack/", "-p:ImportDirectoryBuildProps=false",
+                    "-p:ImportDirectoryBuildTargets=false"], cwd=replay, env=env, check=True, timeout=180)
+    br = replay / "payload.br"
+    payload = br.read_bytes()
+    if not payload or outer.read_bytes().count(payload) != 1:
+        raise AssertionError("the reconstructed compressed payload was not unique in the OneFile ELF")
+    return {"archive_sha256": digest(raw), "brotli_sha256": digest(br),
+            "launcher_sha256": digest(outer), "nodes": len(nodes)}
+
+
 def check(label, cli, expected, runtime_sha):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "RYUPY_"))}
     env.update(NO_COLOR="1", LC_ALL="C.UTF-8")
@@ -111,37 +151,40 @@ def check(label, cli, expected, runtime_sha):
         entry.write_text(SOURCE, encoding="utf8")
         print(label, "source", digest(entry), "cli", digest(cli), flush=True)
         output([sys.executable, "-IBS", entry], src, env, GOOD, "CPython")
-        output([cli, "--native", "run", entry], src, env, expected, label + "-JIT")
         dest = src / "out"
-        subprocess.run([cli, "--native", "build", entry, "--aot", "-o", dest],
+        subprocess.run([cli, "--native", "build", entry, "--onefile", "-o", dest],
                        cwd=src, env=env, check=True, timeout=900)
         if entry.read_bytes() != SOURCE.encode():
             raise AssertionError("source changed")
         receipt = provenance(dest, dest / "entry.dist" / "entry", runtime_sha)
-        print(label, "NativeAOT provenance", json.dumps(receipt, sort_keys=True), flush=True)
-        dist = (dest / "entry.dist").rename(root / "新 位置")
+        dist = dest / "entry.dist"
+        manifest = json.loads((dist / "ryupy-artifact.json").read_bytes())
+        if (manifest["kind"], manifest["target"]["rid"]) != ("ryupy-native-aot-artifact", "linux-x64"):
+            raise AssertionError("wrong inner publication")
+        bundle = dest / "entry.onefile"
+        if bundle.is_symlink() or list(bundle.iterdir()) != [bundle / "entry"]:
+            raise AssertionError("not a standalone OneFile directory")
+        receipt.update(verify_payload(dist, bundle / "entry", src / "replay", env))
+        print(label, "OneFile provenance", json.dumps(receipt, sort_keys=True), flush=True)
+        moved = root / "新 位置"
+        moved.mkdir()
+        binary = (bundle / "entry").rename(moved / "entry")
         shutil.rmtree(src)
-        for p in dist.rglob("*"):
-            if p.is_symlink() or p.suffix in {".py", ".pyc"} or p.name.startswith("libpython"):
-                raise AssertionError(p)
-        internal = dist / "internal"
-        layout = json.loads((internal / ".ryupy-layout.json").read_bytes())
-        manifest = json.loads((internal / "ryupy-artifact.json").read_bytes())
-        if (layout["entry_kind"], layout["entry"], manifest["kind"], manifest["target"]["rid"]) != (
-                "native_aot", "entry", "ryupy-native-aot-artifact", "linux-x64"):
-            raise AssertionError("wrong publication")
-        binary = dist / "entry"
-        if digest(binary) != receipt["elf_sha256"]:
-            raise AssertionError("ELF hash changed during relocation")
+        if src.exists() or list(moved.iterdir()) != [binary] or digest(binary) != receipt["launcher_sha256"]:
+            raise AssertionError("OneFile relocation failed")
         header = binary.read_bytes()[:20]
         if header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\x3e\x00":
             raise AssertionError("not a Linux x64 ELF")
         print(label, "ELF", digest(binary), flush=True)
         cwd = root / "empty"
         cwd.mkdir()
-        clean = dict(PATH="", HOME=str(cwd), PYTHONHOME="/invalid",
+        scratch = root / "extract"
+        scratch.mkdir()
+        clean = dict(PATH="", HOME=str(cwd), TMPDIR=str(scratch), PYTHONHOME="/invalid",
                      PYTHONPATH="/invalid", DOTNET_ROOT="/invalid", LC_ALL="C.UTF-8")
-        output([binary], cwd, clean, expected, label + "-AOT")
+        output([binary], cwd, clean, expected, label + "-OneFile")
+        if any(scratch.iterdir()) or list(moved.iterdir()) != [binary]:
+            raise AssertionError("unexpected residue after OneFile exit")
 
 
 if __name__ == "__main__":

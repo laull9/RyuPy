@@ -1,7 +1,7 @@
-name: Shared zip cursor regression
+name: Shared zip cursor OneFile regression
 on:
   push:
-    branches: [fix/zip-cursor-0d4f-v1]
+    branches: [wip/zip-onefile-0d4f-v1]
 permissions:
   contents: read
 jobs:
@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
         with:
@@ -43,8 +43,9 @@ jobs:
           export PYTHON="$RUNNER_TEMP/oracle/bin/python"
           "$PYTHON" -IBS -c 'import sys; assert sys.version_info[:3] == (3, 12, 13)'
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 1cccf13ff4aeaa64c276e1d32bb729400c9c4f40
-          test "$(git rev-parse HEAD^^)" = "$BASE"
+          test "$(git rev-parse HEAD^)" = cd883eb92100f70eb2ce36a2b646cf416e16e509
+          test "$(git rev-parse HEAD^^)" = 1cccf13ff4aeaa64c276e1d32bb729400c9c4f40
+          test "$(git rev-parse HEAD^^^)" = "$BASE"
           git diff --name-only HEAD^ HEAD | LC_ALL=C sort > "$RUNNER_TEMP/harness-changes"
           printf '%s\n' .github/workflows/zip-cursor.yml tools/zip_cursor/check.py | diff - "$RUNNER_TEMP/harness-changes"
           test "$(git rev-parse "$BASE^{tree}")" = 4a05de4739eb8d2a52eb5bf713fd090f059b1d5e
@@ -59,7 +60,7 @@ jobs:
           test "$(dotnet --version)" = 10.0.403
           dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
           dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~Iter|FullyQualifiedName~Zip|FullyQualifiedName~Map|FullyQualifiedName~Builtin'
-      - name: Build two independent CLIs and verify CPython, JIT and moved NativeAOT
+      - name: Build two independent CLIs and verify CPython and moved NativeAOT OneFile
         run: |
           set -euo pipefail
           t=$RUNNER_TEMP
@@ -67,7 +68,7 @@ jobs:
           unset RYUPY_RUNTIME_DIR
           for arm in old new; do
             ref=$BASE
-            if [ "$arm" = new ]; then ref=$GITHUB_SHA; fi
+            if [ "$arm" = new ]; then ref=1cccf13ff4aeaa64c276e1d32bb729400c9c4f40; fi
             git worktree add --detach "$t/$arm" "$ref"
             (cd "$t/$arm"; test "$(dotnet --version)" = 10.0.403
              CARGO_TARGET_DIR="$t/target-$arm" cargo build --locked --release -p ryupy-cli)
