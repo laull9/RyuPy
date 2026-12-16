@@ -31,18 +31,23 @@ public sealed class PyRange
         Step = step;
     }
 
-    /// <summary>元素个数（与 CPython 的公式一致）。</summary>
+    // 真值和迭代无需把长度缩小到 Py_ssize_t。
+    internal bool IsEmpty => Step > 0 ? Start >= Stop : Start <= Stop;
+
+    /// <summary>元素个数；超出有符号 64 位时与 CPython 的 len 一样抛出 OverflowError。</summary>
     public long Length
     {
         get
         {
-            long span = Step > 0 ? Stop - Start : Start - Stop;
-            if (span <= 0)
-            {
-                return 0;
-            }
-            long step = Math.Abs(Step);
-            return (span + step - 1) / step;
+            if (IsEmpty) return 0;
+            // 非空时数学跨度在 [1, 2^64 - 1]；无符号差可精确表示跨零跨度和最小负步长的绝对值。
+            ulong span = unchecked((ulong)(Step > 0 ? Stop - Start : Start - Stop));
+            ulong stride = unchecked((ulong)(Step > 0 ? Step : -Step));
+            ulong count = 1 + (span - 1) / stride;
+            if (count > long.MaxValue)
+                throw (PyOverflowError)PyErrors.PrepareRaise(
+                    new PyOverflowError("Python int too large to convert to C ssize_t"));
+            return (long)count;
         }
     }
 
@@ -76,7 +81,14 @@ public sealed class PyRangeIter : IPyIterator
         }
         else
         {
-            _current += _range.Step;
+            // 下一项若越过了 long 的表示边界，必已越过同为 long 的不含终点。
+            long next = unchecked(_current + _range.Step);
+            if (_range.Step > 0 ? next < _current : next > _current)
+            {
+                _done = true;
+                return false;
+            }
+            _current = next;
         }
         bool inRange = _range.Step > 0 ? _current < _range.Stop : _current > _range.Stop;
         if (!inRange)
