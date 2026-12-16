@@ -66,14 +66,21 @@ pub(crate) fn collect(statements: &[ast::Stmt]) -> FxHashSet<Name> {
     scan.names
 }
 
-/// 选择已有真实builtin对象的冷回退：删除名字、星号导入候选，以及可能由兼容分支遮蔽的map/filter。
-/// 保留旧函数名以兼容调用方；map/filter不伪造may_delete，类型与MIR共同消费同一选择。
+/// 普通模块槽未绑定时可以读取默认内建对象；局部与实例名字仍遵循原协议。
+/// `locals` / `super` 需要调用者状态；异常名另有静态 catch / raise 规则，暂不拓宽。
 pub fn uses_deleted_builtin_fallback(var: &ModuleVar) -> bool {
     var.star_builtin_fallback
         || (var.may_delete && supported_builtin(var.name.as_str()))
-        || var.name.as_str() == "map"
-        || var.name.as_str() == "filter"
         || (cfg!(feature = "native-coroutines") && var.name.as_str() == "StopAsyncIteration")
+        || ordinary_builtin_fallback(var.name.as_str())
+}
+
+fn ordinary_builtin_fallback(name: &str) -> bool {
+    !matches!(name, "locals" | "super")
+        && matches!(
+            crate::scope::resolve_builtin(name),
+            Some(builtin) if !matches!(builtin, crate::Builtin::Exception(_))
+        )
 }
 
 fn supported_builtin(name: &str) -> bool {

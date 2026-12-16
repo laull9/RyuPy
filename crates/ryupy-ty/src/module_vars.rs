@@ -31,7 +31,7 @@ pub fn infer_module_var_types(module: &Module) -> ArenaMap<ModuleVarId, Ty> {
     // 每个变量的原始提示（`None` 表示暂时无法确定）。
     let mut hints: ArenaMap<ModuleVarId, Option<Ty>> = ArenaMap::default();
     for (id, var) in module.vars.iter() {
-        // 可删除的builtin遮蔽名在首次传播前就必须能容纳真实builtin对象。
+        // 可回退到builtin的模块槽必须能容纳真实builtin对象，即使用户赋值可推导出静态类型。
         hints.insert(
             id,
             if ryupy_hir::uses_deleted_builtin_fallback(var) {
