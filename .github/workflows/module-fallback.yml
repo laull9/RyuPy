@@ -1,0 +1,71 @@
+name: Verify default builtin module fallback
+on:
+  push:
+    branches: [wip/default-builtin-module-fallback-ce4c-v1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      BASE: ce4c8e18c73debce5376b7a41d6ce5ec090c6011
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/range-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Build pinned baseline and test candidate only after reproduction
+        run: |
+          set -euo pipefail
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          export PYTHON="$RUNNER_TEMP/oracle/bin/python"
+          "$PYTHON" -IBS -c 'import sys; assert sys.version_info[:3] == (3, 12, 13)'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = aba6e2690b497267e3dc95acaca41122deb415a6
+          git diff --name-only "$BASE" HEAD | LC_ALL=C sort > "$RUNNER_TEMP/delta"
+          printf '%s\n' .github/workflows/module-fallback.yml tools/module_fallback/check.py tools/module_fallback/fix.patch | diff - "$RUNNER_TEMP/delta"
+          t="$RUNNER_TEMP"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          unset RYUPY_RUNTIME_DIR
+          for arm in old new; do
+            git worktree add --detach "$t/$arm" "$BASE"
+            export CARGO_TARGET_DIR="$t/target-$arm"
+            (cd "$t/$arm"
+             test "$(dotnet --version)" = 10.0.403
+             if [ "$arm" = new ]; then
+               git apply "$GITHUB_WORKSPACE/tools/module_fallback/fix.patch"
+               git diff --check
+               git diff --stat
+               git hash-object crates/ryupy-hir/src/module_deletions.rs
+             fi
+             cargo build --locked --release -p ryupy-cli)
+            runtime=("$CARGO_TARGET_DIR"/release/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll)
+            test "${#runtime[@]}" = 1
+            "$PYTHON" -IBS tools/module_fallback/check.py "$arm" "$CARGO_TARGET_DIR/release/ryupy" "$(sha256sum "${runtime[0]}" | cut -d' ' -f1)"
+            if [ "$arm" = new ]; then
+              (cd "$t/$arm"; cargo test --release --locked -p ryupy-hir -p ryupy-ty -p ryupy-mir --lib --quiet; cargo test --release --locked -p ryupy-driver --test unbound_globals --quiet)
+            fi
+          done
