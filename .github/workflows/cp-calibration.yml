@@ -1,0 +1,33 @@
+name: Unscored CP precision feasibility
+on:
+  push:
+    branches: [wip/cp-calibration-ce4c-v1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      BASE: ce4c8e18c73debce5376b7a41d6ce5ec090c6011
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Bind exact parent and run independent unscored preflight
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = aba6e2690b497267e3dc95acaca41122deb415a6
+          git diff --name-only "$BASE" HEAD | LC_ALL=C sort > "$RUNNER_TEMP/changelist"
+          printf '%s\n' .github/workflows/cp-calibration.yml tools/cp_calibration/pilot.py tools/cp_calibration/screen.py | diff - "$RUNNER_TEMP/changelist"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/control"
+          "$RUNNER_TEMP/oracle/bin/python" -IBS tools/cp_calibration/screen.py
+          "$RUNNER_TEMP/oracle/bin/python" -IBS tools/cp_calibration/pilot.py "$RUNNER_TEMP/control/bin/python"
