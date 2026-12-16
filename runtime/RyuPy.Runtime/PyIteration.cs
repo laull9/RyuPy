@@ -154,17 +154,16 @@ public sealed class PyZipIter : IPyIterator
             return false;
         }
         var values = new object?[_inputs.Count];
-        foreach (IPyIterator input in _inputs)
+        for (int i = 0; i < _inputs.Count; i++)
         {
+            IPyIterator input = _inputs[i];
             if (!input.MoveNext())
             {
                 _done = true;
                 return false;
             }
-        }
-        for (int i = 0; i < _inputs.Count; i++)
-        {
-            values[i] = _inputs[i].Current();
+            // 多个位置可以共享游标；推进下一列前必须保存本次取得的元素。
+            values[i] = input.Current();
         }
         _current = values;
         return true;
