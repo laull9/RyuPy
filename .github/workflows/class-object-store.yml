@@ -1,0 +1,75 @@
+name: Validate eager class dictionary scope
+on:
+  push:
+    branches: [wip/class-dict-controls-ce4c-20261217]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      BASE: 36d2442f8b827ad95bb25a6c4de23e0507c56329
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/range-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Build pinned baseline and test candidate only after reproduction
+        run: |
+          set -euo pipefail
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          export PYTHON="$RUNNER_TEMP/oracle/bin/python"
+          "$PYTHON" -IBS -c 'import sys; assert sys.version_info[:3] == (3, 12, 13)'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = fea79e04bc31644bf5a5a50805f4af8456c6fd38
+          test "$(git rev-parse HEAD^^)" = "$BASE"
+          test "$(git rev-parse HEAD^^{tree})" = 9f2a8861e01ecde97a0400ea64250ca6204cc705
+          test "$(git rev-parse "$BASE^{tree}")" = f4747b1089d4f6b56e9bd1afeca3ebf869d305d7
+          git diff --name-only HEAD^ HEAD | LC_ALL=C sort > "$RUNNER_TEMP/delta"
+          printf '%s\n' .github/workflows/class-object-store.yml tools/class_object_store/check.py tools/class_object_store/unsupported.py | diff - "$RUNNER_TEMP/delta"
+          t="$RUNNER_TEMP"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          unset RYUPY_RUNTIME_DIR
+          for arm in old new; do
+            ref="$BASE"
+            if [ "$arm" = new ]; then ref=fea79e04bc31644bf5a5a50805f4af8456c6fd38; fi
+            git worktree add --detach "$t/$arm" "$ref"
+            export CARGO_TARGET_DIR="$t/target-$arm"
+            (cd "$t/$arm"
+             test "$(dotnet --version)" = 10.0.403
+             cargo build --locked --release -p ryupy-cli)
+            if [ "$arm" = new ]; then
+              (cd "$t/$arm"; cargo test --release --locked -p ryupy-hir -p ryupy-mir -p ryupy-ty --lib --quiet)
+            fi
+            runtime=("$CARGO_TARGET_DIR"/release/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll)
+            test "${#runtime[@]}" = 1
+            "$PYTHON" -IBS tools/class_object_store/check.py "$arm" "$CARGO_TARGET_DIR/release/ryupy" "$(sha256sum "${runtime[0]}" | cut -d' ' -f1)"
+          done
+
+      - name: Independent unsupported postponed-call probe (remains red until stringification supported)
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          "$t/oracle/bin/python" -IBS tools/class_object_store/unsupported.py "$t/target-new/release/ryupy"
