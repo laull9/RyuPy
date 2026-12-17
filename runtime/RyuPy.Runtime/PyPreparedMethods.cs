@@ -123,6 +123,9 @@ public static partial class PyOps
     public static object? PrepareMethod(object? receiver, string name)
     {
         if (name == "from_bytes" && PyInt.IsInt(receiver)) return BindIntFromBytes(PyObject.TypeOf(receiver));
+        // 与 list 根描述符共用参数检查、索引转换和实时存储；不扩大其他双下划线属性。
+        if (receiver is PyList exactList && name == "__getitem__")
+            return PyListDescriptors.Bind(exactList, name);
         // 精确dict的下标方法与dict根描述符共用绑定器，保存后仍读取原字典的活存储。
         if (receiver is PyDict dictionary && name == "__getitem__")
             return PyDictDescriptors.Bind(dictionary, name);

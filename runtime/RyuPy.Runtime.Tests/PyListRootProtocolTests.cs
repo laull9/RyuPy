@@ -25,6 +25,52 @@ public sealed class PyListRootProtocolTests
         return Assert.IsType<PyInstance>(cls.Invoke([], [], []));
     }
     [Fact]
+    public void ExactListBoundItemRetainsReceiverAndUsesCanonicalDescriptor()
+    {
+        var first = new PyList([11L, 22L]);
+        var marker = new PyList();
+        object saved = PyObject.GetAttr(first, "__getitem__")!;
+        Assert.Same(first, PyObject.GetAttr(saved, "__self__"));
+        Assert.Equal("__getitem__", PyObject.GetAttr(saved, "__name__"));
+        Assert.Equal("list.__getitem__", PyObject.GetAttr(saved, "__qualname__"));
+        Assert.Same(PyType.Get("builtin_function_or_method"), PyObject.GetAttr(saved, "__class__"));
+        Assert.Equal(22L, Call(saved, [-1L]));
+        Assert.Equal(11L, PyOps.CallMethod(first, "__getitem__", [0L], [], []));
+        first.Append(marker);
+        Assert.Same(marker, Call(saved, [-1L]));
+        Assert.Same(marker, Root("__getitem__", first, -1L));
+        Assert.Same(marker, Call(PyOps.PrepareMethod(first, "__getitem__"), [-1L]));
+        Assert.Same(marker, PyPic.CallMethod1(3936, first, "__getitem__", 2L));
+        var other = new PyList([42L]);
+        Assert.Equal(42L, PyPic.CallMethod1(3936, other, "__getitem__", 0L));
+        var copy = Assert.IsType<PyList>(Call(saved, [new PySlice(1L, null, null)]));
+        Assert.Equal(22L, copy.GetItem(0));
+        Assert.Same(marker, copy.GetItem(1));
+        Assert.Throws<PyAttributeError>(() => PyObject.GetAttr(first, "__not_a_method__"));
+    }
+
+    [Fact]
+    public void ExactListBoundItemHonorsIndexOrderAndBindingFailures()
+    {
+        var list = new PyList([1L]);
+        object saved = PyObject.GetAttr(list, "__getitem__")!;
+        int calls = 0;
+        var key = User("Index", "__index__", _ => { calls++; list.Append(42L); return -1L; });
+        Assert.Equal(42L, Call(saved, [key]));
+        Assert.Equal(1, calls);
+        Assert.Equal("list.__getitem__() takes no keyword arguments",
+            Assert.Throws<PyTypeError>(() => Call(saved, [], ["key"], [key])).Message);
+        Assert.Throws<PyTypeError>(() => PyOps.CallMethod(list, "__getitem__", [key, key], [], []));
+        Assert.Throws<PyTypeError>(() => Call(saved, []));
+        Assert.Equal(1, calls);
+        Assert.Throws<PyIndexError>(() => Call(saved, [2L]));
+        Assert.Throws<PyValueError>(() => Call(saved, [new PySlice(null, null, 0L)]));
+        var error = new PyValueError("from index");
+        var bad = User("BadIndex", "__index__", _ => throw error);
+        Assert.Same(error, Assert.Throws<PyValueError>(() => Call(saved, [bad])));
+    }
+
+    [Fact]
     public void RootMetadataAndSavedSelfExposeOwnerNotPayload()
     {
         var value = New(null, 1L, 2L);

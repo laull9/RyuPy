@@ -32,6 +32,8 @@ public static partial class PyOps
             return CallValue(PyObject.GetAttr(obj, name), rawArgs, rawNames, rawValues);
         if (obj is PySuper)
             return CallValue(CaptureMethodTarget(obj, name), rawArgs, rawNames, rawValues);
+        if (obj is PyList exactList && name == "__getitem__")
+            return CallValue(PyListDescriptors.Bind(exactList, name), rawArgs, rawNames, rawValues);
         if (obj is PyDict dictionary && name == "__getitem__")
             return CallValue(PyDictDescriptors.Bind(dictionary, name), rawArgs, rawNames, rawValues);
         // 生成类的字段可遮蔽tuple方法；缺属性须先于star展开失败，不能先FlattenArgs。
