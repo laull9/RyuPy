@@ -1,0 +1,33 @@
+name: Independent unscored Cargo lockfile workload
+on:
+  push:
+    branches: [wip/lockfile-holdout-febe-v1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      BASE: febe65f417aa001a1948f2ef50fa0d99049d3363
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Bind exact parent and run independent unscored preflight
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = 1bd869450f05fa960ea17c3d56ed2300dde2cf96
+          git diff --name-only "$BASE" HEAD | LC_ALL=C sort > "$RUNNER_TEMP/changelist"
+          printf '%s\n' .github/workflows/lock-holdout.yml tools/lock_holdout/pilot.py tools/lock_holdout/screen.py | diff - "$RUNNER_TEMP/changelist"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/control"
+          "$RUNNER_TEMP/oracle/bin/python" -IBS tools/lock_holdout/screen.py
+          "$RUNNER_TEMP/oracle/bin/python" -IBS tools/lock_holdout/pilot.py "$RUNNER_TEMP/control/bin/python"
