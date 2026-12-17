@@ -1,6 +1,7 @@
 //! 类体源序绑定：条件两侧各自推演，合流区分可能与必定已绑定。
 use crate::hir::Name;
 use rustc_hash::FxHashSet;
+use ryupy_syntax::ast;
 
 #[derive(Clone, Default)]
 pub struct ClassScope {
@@ -14,6 +15,8 @@ pub struct ClassScope {
     pub(crate) unsupported_outer_cell: bool,
     /// 新工厂按整个suite判定局部绑定；None保持旧源序模型。
     pub(crate) lexical_bindings: Option<FxHashSet<Name>>,
+    /// 只在当前语句的直接赋值右边开启字典推导式，不能借此放行注解或方法默认值。
+    pub(crate) dict_rhs: Option<ryupy_base::TextRange>,
     possible: FxHashSet<Name>,
     definite: FxHashSet<Name>,
 }
@@ -119,4 +122,22 @@ impl crate::expr::ExprLowerCtx<'_> {
             self.lower_name(source)
         }
     }
+}
+
+/// 类体表达式中的最左 iterable 属于类命名空间，其余部分属于独立的隐式函数。
+/// 只标记整个 RHS 是单生成子字典推导式的位置；不把该权限传给其子表达式。
+pub(crate) fn dict_rhs(stmt: &ast::Stmt) -> Option<ryupy_base::TextRange> {
+    let value = match stmt {
+        ast::Stmt::Assign(a) if matches!(a.targets.as_slice(), [ast::Expr::Name(_)]) => {
+            a.value.as_ref()
+        }
+        ast::Stmt::AnnAssign(a) if a.simple && matches!(&*a.target, ast::Expr::Name(_)) => {
+            a.value.as_deref()?
+        }
+        _ => return None,
+    };
+    let ast::Expr::DictComp(comp) = value else {
+        return None;
+    };
+    (comp.generators.len() == 1).then_some(comp.range)
 }

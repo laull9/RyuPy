@@ -13,6 +13,48 @@ use ryupy_syntax::ast::visitor::{Visitor, walk_expr};
 
 const ITERATOR: &str = ".0";
 
+/// 内联和隐式函数在观察当前帧、私有名改写和类 cell 上不一定等价。
+/// 类体只开放无这些敏感语法的急切字典，不改变常规推导式路径。
+fn class_dict_supported(comp: Comprehension<'_>) -> bool {
+    struct Boundary(bool);
+    impl<'a> Visitor<'a> for Boundary {
+        fn visit_expr(&mut self, expr: &'a ast::Expr) {
+            match expr {
+                ast::Expr::Name(n)
+                    if n.id.as_str().starts_with("__")
+                        || matches!(
+                            n.id.as_str(),
+                            "locals" | "vars" | "super" | "dir" | "eval" | "exec"
+                        ) => self.0 = true,
+                ast::Expr::Attribute(a) if a.attr.as_str().starts_with("__") => self.0 = true,
+                ast::Expr::Named(_)
+                | ast::Expr::Lambda(_)
+                | ast::Expr::ListComp(_)
+                | ast::Expr::DictComp(_)
+                | ast::Expr::SetComp(_)
+                | ast::Expr::Generator(_)
+                | ast::Expr::Await(_) => self.0 = true,
+                _ => walk_expr(self, expr),
+            }
+        }
+    }
+    let [generator] = comp.generators else {
+        return false;
+    };
+    let Some(key) = comp.key else {
+        return false;
+    };
+    let mut boundary = Boundary(false);
+    boundary.visit_expr(&generator.iter);
+    boundary.visit_expr(&generator.target);
+    for test in &generator.ifs {
+        boundary.visit_expr(test);
+    }
+    boundary.visit_expr(key);
+    boundary.visit_expr(comp.elt);
+    !boundary.0
+}
+
 /// 登记隐式参数与循环绑定；标识符中含点，用户源码不能与之冲突。
 pub(crate) fn prepare_scope(
     comp: Comprehension<'_>,
@@ -86,10 +128,13 @@ impl crate::expr::ExprLowerCtx<'_> {
             );
             return ExprKind::Missing;
         }
-        let function = self
-            .nested_funcs
-            .get(&comp.range)
-            .filter(|_| self.class_names.is_none());
+        let function = self.nested_funcs.get(&comp.range).filter(|_| {
+            self.class_names.is_none_or(|scope| {
+                scope.dict_rhs == Some(comp.range)
+                    && comp.kind == ComprehensionKind::Dict
+                    && class_dict_supported(comp)
+            })
+        });
         let Some(&func) = function else {
             self.diagnostics.push(
                 Diagnostic::error(

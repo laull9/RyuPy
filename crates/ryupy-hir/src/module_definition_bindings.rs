@@ -44,7 +44,7 @@ pub(crate) fn register(
                 globals.dynamic_names.insert(Name::from(def.name.as_str()));
             }
             ast::Stmt::ClassDef(class)
-                if crate::class_body::has_object_store(&class.body)
+                if requires_delayed_binding(&class.body)
                     || crate::decorators::has_runtime_class_decorators(
                         class,
                         &globals.dataclass_markers,
@@ -206,4 +206,23 @@ fn rebound_roots(body: &[ast::Stmt]) -> Vec<Name> {
             .then_some(name)
         })
         .collect()
+}
+
+/// 对象属性写入和急切推导式都可以抛错；须与装饰类一样等类体成功才发布公开绑定。
+/// 这里只预留槽，实际准入和名字的必定绑定仍由 lower_items 源序检查。
+fn requires_delayed_binding(statements: &[ast::Stmt]) -> bool {
+    statements.iter().any(|stmt| match stmt {
+        _ if crate::class_scope::dict_rhs(stmt).is_some() => true,
+        ast::Stmt::Assign(assign) => {
+            matches!(assign.targets.as_slice(), [ast::Expr::Attribute(_)])
+        }
+        ast::Stmt::If(branch) => {
+            requires_delayed_binding(&branch.body)
+                || branch
+                    .elif_else_clauses
+                    .iter()
+                    .any(|clause| requires_delayed_binding(&clause.body))
+        }
+        _ => false,
+    })
 }

@@ -8,24 +8,6 @@ use rustc_hash::FxHashMap;
 use ryupy_base::{Diagnostic, FileId, Ranged, Span};
 use ryupy_syntax::ast;
 
-/// 向已绑定对象写属性时，赋值可以抛错；须与装饰类一样等类体成功才发布公开绑定。
-/// 这里只预留槽，实际准入和名字的必定绑定仍由 lower_items 源序检查。
-pub(crate) fn has_object_store(statements: &[ast::Stmt]) -> bool {
-    statements.iter().any(|stmt| match stmt {
-        ast::Stmt::Assign(assign) => {
-            matches!(assign.targets.as_slice(), [ast::Expr::Attribute(_)])
-        }
-        ast::Stmt::If(branch) => {
-            has_object_store(&branch.body)
-                || branch
-                    .elif_else_clauses
-                    .iter()
-                    .any(|clause| has_object_store(&clause.body))
-        }
-        _ => false,
-    })
-}
-
 /// 只接受当前命名空间已明确写入的名字，不猜测继承、全局回退或名称改写。
 fn bound_attr<'a>(expr: &'a ast::Expr, names: &ClassScope) -> Option<(&'a ast::Expr, &'a str)> {
     if let ast::Expr::Attribute(attr) = expr
@@ -110,6 +92,16 @@ pub(crate) fn lower_items(
 ) -> Vec<ClassItem> {
     let mut body = Vec::new();
     for stmt in statements {
+        class_names.dict_rhs = if !special
+            && !globals.provider_namespace
+            && class_names.legacy_class_body
+            && !class_names.prepared_namespace
+            && matches!(base, None | Some(ClassBase::User(_)))
+        {
+            crate::class_scope::dict_rhs(stmt)
+        } else {
+            None
+        };
         if let ast::Stmt::AnnAssign(annotation) = stmt
             && annotation.simple
             && let ast::Expr::Name(name) = annotation.target.as_ref()

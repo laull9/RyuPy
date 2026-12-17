@@ -232,3 +232,32 @@ fn reject_implicit_receivers_and_mangling_in_object_stores() {
         assert!(!errors.is_empty(), "{source}");
     }
 }
+
+#[test]
+fn class_dict_comp_separates_outer_iterator_and_inner_scope() {
+    let source = "scale=7\nclass Table:\n    scale=10\n    items=[1,2]\n    table: int = {v: scale for v in items}\n";
+    let (module, errors) = lower(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let cls = module.classes.iter().next().unwrap().1;
+    assert!(cls.decorated_binding.is_some());
+    assert!(matches!(cls.body[2].kind, ClassItemKind::Attr { ref name, .. } if name.as_str() == "table"));
+    assert!(matches!(cls.body[3].kind, ClassItemKind::Annotation { .. }));
+    let exprs = &module.functions[module.main].body.exprs;
+    assert!(exprs.iter().any(|(_, e)| matches!(&e.kind, ExprKind::ClassLocal(n) if n.as_str() == "items")));
+    assert!(!exprs.iter().any(|(_, e)| matches!(&e.kind, ExprKind::ClassLocal(n) if n.as_str() == "scale")));
+}
+
+#[test]
+fn class_dict_comp_does_not_open_other_lexical_boundaries() {
+    for source in [
+        "class T:\n    x={i:locals() for i in [1]}\n",
+        "class T:\n    x={i:__class__ for i in [1]}\n",
+        "class T:\n    x={i:j for i in [1] for j in [2]}\n",
+        "class T:\n    x=[i for i in [1]]\n",
+        "class T:\n    x=({i:i for i in [1]},)\n",
+        "class T:\n    def f(self,x={i:i for i in [1]}): pass\n",
+    ] {
+        let (_, errors) = lower(source);
+        assert!(errors.iter().any(|e| e.message.contains("推导式暂不支持出现在此位置")), "{source}: {errors:?}");
+    }
+}
