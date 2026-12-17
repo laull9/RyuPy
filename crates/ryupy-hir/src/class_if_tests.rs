@@ -261,3 +261,12 @@ fn class_dict_comp_does_not_open_other_lexical_boundaries() {
         assert!(errors.iter().any(|e| e.message.contains("推导式暂不支持出现在此位置")), "{source}: {errors:?}");
     }
 }
+
+#[test]
+fn module_control_flow_registers_class_dict_bodies_once() {
+    let source = "try:\n    class T:\n        if True:\n            a: int = {x:x for x in [1]}\n        b={y:y for y in [2]}\nexcept ValueError:\n    pass\n";
+    let (module, errors) = lower(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let count = module.functions.iter().filter(|(_, f)| f.name.as_str() == "<dictcomp>").count();
+    assert_eq!(count, 2);
+}

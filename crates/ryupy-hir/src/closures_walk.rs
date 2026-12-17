@@ -69,7 +69,24 @@ pub(crate) fn collect_module_nested(
             ast::Stmt::ClassDef(class) => {
                 collector.visit_class_expressions(class);
             }
-            _ => collector.visit_stmt(stmt),
+            _ => {
+                let start = collector.nested.len();
+                collector.visit_stmt(stmt);
+                if !instance_class_cells {
+                    // 模块控制流不产生新作用域。其类定义经过通用 visitor，只登记了
+                    // header 和类本身；在模块父级补登记获准的字典 RHS，不重扫方法。
+                    let mut dicts = Vec::new();
+                    for node in &collector.nested[start..] {
+                        if let Nested::Class(class) = node
+                            && !owned.contains_key(&class.range)
+                            && !lexical_classes.contains_key(&class.range)
+                        {
+                            collect_class_dicts(&class.body, &mut dicts);
+                        }
+                    }
+                    collector.nested.extend(dicts);
+                }
+            }
         }
     }
     register_discovered(
@@ -81,6 +98,28 @@ pub(crate) fn collect_module_nested(
         nested_def_names,
         lexical_classes,
     );
+}
+
+fn collect_class_dicts(items: &[ast::Stmt], out: &mut Vec<Nested>) {
+    for item in items {
+        match item {
+            ast::Stmt::If(branch) => {
+                collect_class_dicts(&branch.body, out);
+                for clause in &branch.elif_else_clauses {
+                    collect_class_dicts(&clause.body, out);
+                }
+            }
+            ast::Stmt::Assign(a) if crate::class_scope::dict_rhs(item).is_some() => {
+                out.push(Nested::Comprehension((*a.value).clone()));
+            }
+            ast::Stmt::AnnAssign(a) if crate::class_scope::dict_rhs(item).is_some() => {
+                if let Some(value) = &a.value {
+                    out.push(Nested::Comprehension((**value).clone()));
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// 类体只提供特殊 __class__ 绑定；普通属性和类体裸名不能成为方法的 enclosing locals。
