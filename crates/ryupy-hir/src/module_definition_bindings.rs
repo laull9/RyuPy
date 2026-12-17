@@ -44,7 +44,7 @@ pub(crate) fn register(
                 globals.dynamic_names.insert(Name::from(def.name.as_str()));
             }
             ast::Stmt::ClassDef(class)
-                if crate::class_body::has_doc_store(&class.body)
+                if crate::class_body::has_object_store(&class.body)
                     || crate::decorators::has_runtime_class_decorators(
                         class,
                         &globals.dataclass_markers,

@@ -363,7 +363,7 @@ impl FunctionChecker<'_> {
                 | ryupy_hir::ClassItemKind::Expr(value) => {
                     self.check_expr(*value);
                 }
-                ryupy_hir::ClassItemKind::StoreDoc { target, value } => {
+                ryupy_hir::ClassItemKind::StoreObjectAttr { target, value, .. } => {
                     self.check_expr(*value);
                     self.check_expr(*target);
                 }

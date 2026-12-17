@@ -147,9 +147,10 @@ fn doc_copy_uses_current_namespace_not_bound_attributes() {
     assert!(errors.is_empty(), "{errors:?}");
     let cls = module.classes.iter().next().unwrap().1;
     assert!(cls.decorated_binding.is_some());
-    let ClassItemKind::StoreDoc { target, value } = cls.body[2].kind else {
+    let ClassItemKind::StoreObjectAttr { target, ref name, value } = cls.body[2].kind else {
         panic!("文档复制必须保留在方法定义之后");
     };
+    assert_eq!(name.as_str(), "__doc__");
     let exprs = &module.functions[module.main].body.exprs;
     assert!(matches!(&exprs[target].kind, ExprKind::ClassLocal(name) if name.as_str() == "b"));
     let ExprKind::Attribute { base, ref name } = exprs[value].kind else {
@@ -199,5 +200,35 @@ fn doc_copy_rejects_unknown_receivers_other_stores_and_special_classes() {
                 .any(|d| d.message.contains("只支持给类属性名字赋值")),
             "{source}: {errors:?}"
         );
+    }
+}
+
+#[test]
+fn object_store_is_ordered_and_does_not_bind_a_class_member() {
+    let source = "class Box: pass\nclass Owner:\n    box = Box()\n    box.item = Box()\n";
+    let (module, errors) = lower(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let owner = module.classes.iter().find(|(_, c)| c.name.as_str() == "Owner").unwrap().1;
+    assert!(owner.decorated_binding.is_some());
+    let ClassItemKind::StoreObjectAttr { target, ref name, .. } = owner.body[1].kind else {
+        panic!("expected an object store");
+    };
+    assert_eq!(name.as_str(), "item");
+    let exprs = &module.functions[module.main].body.exprs;
+    assert!(matches!(&exprs[target].kind, ExprKind::ClassLocal(n) if n.as_str() == "box"));
+}
+
+#[test]
+fn reject_implicit_receivers_and_mangling_in_object_stores() {
+    for source in [
+        "class C:\n    if True:\n        b=2\n    b.x=1\n",
+        "b=2\nclass C:\n    b.x=1\n",
+        "class C:\n    b=2\n    b.__x=1\n",
+        "class C:\n    b=2\n    b().x=1\n",
+        "class C:\n    b=2\n    b.x=b.y=1\n",
+        "from dataclasses import dataclass\n@dataclass\nclass C:\n    b=2\n    b.x=1\n",
+    ] {
+        let (_, errors) = lower(source);
+        assert!(!errors.is_empty(), "{source}");
     }
 }

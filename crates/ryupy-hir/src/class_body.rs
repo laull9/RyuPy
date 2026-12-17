@@ -8,34 +8,52 @@ use rustc_hash::FxHashMap;
 use ryupy_base::{Diagnostic, FileId, Ranged, Span};
 use ryupy_syntax::ast;
 
-/// 写文档时属性访问可以抛错；须与装饰类一样等类体成功才发布公开绑定。
+/// 向已绑定对象写属性时，赋值可以抛错；须与装饰类一样等类体成功才发布公开绑定。
 /// 这里只预留槽，实际准入和名字的必定绑定仍由 lower_items 源序检查。
-pub(crate) fn has_doc_store(statements: &[ast::Stmt]) -> bool {
+pub(crate) fn has_object_store(statements: &[ast::Stmt]) -> bool {
     statements.iter().any(|stmt| match stmt {
-        ast::Stmt::Assign(assign) => matches!(assign.targets.as_slice(),
-            [ast::Expr::Attribute(attr)] if attr.attr.as_str() == "__doc__"),
+        ast::Stmt::Assign(assign) => {
+            matches!(assign.targets.as_slice(), [ast::Expr::Attribute(_)])
+        }
         ast::Stmt::If(branch) => {
-            has_doc_store(&branch.body)
+            has_object_store(&branch.body)
                 || branch
                     .elif_else_clauses
                     .iter()
-                    .any(|clause| has_doc_store(&clause.body))
+                    .any(|clause| has_object_store(&clause.body))
         }
         _ => false,
     })
 }
 
 /// 只接受当前命名空间已明确写入的名字，不猜测继承、全局回退或名称改写。
-fn doc_owner<'a>(expr: &'a ast::Expr, names: &ClassScope) -> Option<&'a ast::Expr> {
+fn bound_attr<'a>(expr: &'a ast::Expr, names: &ClassScope) -> Option<(&'a ast::Expr, &'a str)> {
     if let ast::Expr::Attribute(attr) = expr
-        && attr.attr.as_str() == "__doc__"
         && let ast::Expr::Name(owner) = attr.value.as_ref()
         && !owner.id.as_str().starts_with("__")
         && names.definite(&Name::from(owner.id.as_str()))
     {
-        return Some(&attr.value);
+        return Some((&attr.value, attr.attr.as_str()));
     }
     None
+}
+
+/// 保留 __doc__ 的专门复制约束。普通目标暂只接受构造/调用、名字和标量，
+/// 不扩展私有名改写、特殊属性或复杂接收者。
+fn supported_store(attr: &str, rhs: &ast::Expr, names: &ClassScope) -> bool {
+    if attr == "__doc__" {
+        return bound_attr(rhs, names).is_some_and(|(_, name)| name == "__doc__");
+    }
+    !attr.starts_with("__")
+        && matches!(
+            rhs,
+            ast::Expr::Call(_)
+                | ast::Expr::Name(_)
+                | ast::Expr::NumberLiteral(_)
+                | ast::Expr::BooleanLiteral(_)
+                | ast::Expr::StringLiteral(_)
+                | ast::Expr::NoneLiteral(_)
+        )
 }
 
 /// 只穿过类体 if，方法体与嵌套类不是同一个命名空间。
@@ -237,13 +255,8 @@ pub(crate) fn lower_items(
             }
             ast::Stmt::Pass(_) => {}
             ast::Stmt::Assign(assign) => {
-                // 除已绑定对象间文档复制外，限制为单一名字写入。
                 if assign.targets.len() != 1 {
-                    diags.push(unsupported_class_statement(
-                        file,
-                        assign.range(),
-                        "链式赋值",
-                    ));
+                    diags.push(unsupported_class_statement(file, assign.range(), "链式赋值"));
                     continue;
                 }
                 if !special
@@ -256,8 +269,8 @@ pub(crate) fn lower_items(
                             ClassBase::User(_) | ClassBase::Runtime(_) | ClassBase::Expr(_)
                         )
                     )
-                    && let Some(owner) = doc_owner(&assign.targets[0], class_names)
-                    && doc_owner(&assign.value, class_names).is_some()
+                    && let Some((owner, attr)) = bound_attr(&assign.targets[0], class_names)
+                    && supported_store(attr, &assign.value, class_names)
                 {
                     let mut lower = |expr: &ast::Expr| {
                         lower_class_expr(
@@ -275,7 +288,11 @@ pub(crate) fn lower_items(
                     let value = lower(&assign.value);
                     let target = lower(owner);
                     body.push(ClassItem {
-                        kind: ClassItemKind::StoreDoc { target, value },
+                        kind: ClassItemKind::StoreObjectAttr {
+                            target,
+                            name: Name::from(attr),
+                            value,
+                        },
                         range: assign.range(),
                     });
                     continue;

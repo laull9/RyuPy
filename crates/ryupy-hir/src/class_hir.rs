@@ -113,8 +113,12 @@ pub enum ClassItemKind {
     Annotation { name: Name, value: ExprId },
     /// `name = value` / `name: T = value`：写入类命名空间。
     Attr { name: Name, value: ExprId },
-    /// 先取源对象的文档，再写实际目标对象，不向类命名空间增加绑定。
-    StoreDoc { target: ExprId, value: ExprId },
+    /// 先求右值，再写当前类体已绑定的目标对象，不向类命名空间增加绑定。
+    StoreObjectAttr {
+        target: ExprId,
+        name: Name,
+        value: ExprId,
+    },
     /// 真实 callee 在赋值位置求值；不把用户同名函数或普通类当作 auto。
     EnumAuto {
         name: Name,

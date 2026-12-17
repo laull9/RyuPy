@@ -427,16 +427,16 @@ impl FunctionBuilder<'_> {
                     );
                     self.emit_set_attr(class_object.clone(), name.as_str(), value);
                 }
-                ClassItemKind::StoreDoc { target, value } => {
+                ClassItemKind::StoreObjectAttr { target, ref name, value } => {
                     // 先完整求右值；目标从当前类体取原对象，不能触发类级描述符绑定。
-                    let doc = self.freeze_expression(value);
+                    let rhs = self.freeze_expression(value);
                     let receiver = self.expr_builder().build_expr(target);
                     self.push_stmt(Statement::Eval(Rvalue::Call {
                         callee: Callee::Runtime(RuntimeFn::SetAttr),
                         args: vec![
                             receiver,
-                            Operand::Const(Constant::Str("__doc__".to_owned())),
-                            doc,
+                            Operand::Const(Constant::Str(name.as_str().to_owned())),
+                            rhs,
                         ],
                     }));
                 }
