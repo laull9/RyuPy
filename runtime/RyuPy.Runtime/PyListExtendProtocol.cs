@@ -96,7 +96,7 @@ public static partial class PyOps
         {
             if (IsBuiltinSized(source) || source is PyStringInstance or PyListInstance or PyDictInstance)
             { length = Len(source); return true; }
-            if (source is PyRange range) { length = ListExtendRangeLength(range); return true; }
+            if (source is PyRange range) { length = range.Length; return true; }
             if (!ListExtendCall(source, "__len__", [], out object? result)) return false;
             length = LengthResult(result, "list.extend");
             return true;
@@ -105,18 +105,6 @@ public static partial class PyOps
         catch (PyTypeError) { return false; }
         catch (PyBaseException error) { PyTraceback.Attach(error); throw; }
         finally { PyTraceback.PopTo(depth + 1); PyErrors.LeaveHandler(context); }
-    }
-
-    private static long ListExtendRangeLength(PyRange range)
-    {
-        // 只修本API的提示计算，避免旧range.Length中间加法回绕成负容量；不改range迭代器。
-        // 大跨度可有少量元素，先用宽差值求商，再按CP ssize_t边界拒绝真正超大长度。
-        BigInteger span = range.Step > 0 ? (BigInteger)range.Stop - range.Start : (BigInteger)range.Start - range.Stop;
-        if (span <= 0) return 0;
-        BigInteger count = (span - 1) / BigInteger.Abs(range.Step) + 1;
-        if (count > long.MaxValue)
-            throw ListExtendError(new PyOverflowError("Python int too large to convert to C ssize_t"));
-        return (long)count;
     }
 
     private static bool ListExtendNext(IPyIterator iterator, out object? value)

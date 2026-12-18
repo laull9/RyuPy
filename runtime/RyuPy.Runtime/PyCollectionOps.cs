@@ -166,6 +166,7 @@ public static partial class PyOps
         PyClass cls when PyEnum.IsEnumClass(cls) => PyEnum.Length(cls),
         PyList list => list.Count,
         PyTuple tuple => tuple.Length,
+        PyRange range => range.Length,
         PyDict dict => dict.Count,
         PyDictView view => view.Count,
         PySet set => set.Count,

@@ -32,6 +32,7 @@ public static partial class PyOps
         PyStringInstance s => s.Value.Length > 0,
         PyList list => list.Count > 0,
         PyTuple tuple => tuple.Length > 0,
+        PyRange range => !range.IsEmpty,
         PyDict dict => dict.Count > 0,
         PySet set => set.Count > 0,
         PyFrozenSet frozen => frozen.Count > 0,
