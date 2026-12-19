@@ -148,13 +148,27 @@ fn ensure_slot(
     vars[binding].is_global = true;
 }
 
-// 仅模块直属、唯一、无基且未装饰的普通类与同作用域赋值。不能因为同名导入、
-// 函数局部遮蔽或重复定义而把其它类静默纳入已允许重定义的装饰类协议。
+// 仅模块直属、唯一、无基且未装饰的普通类与同作用域写入。
+// 模块直属显式导入与赋值一样写入公开槽；不放宽函数局部或复杂类的准入。
 fn rebound_roots(body: &[ast::Stmt]) -> Vec<Name> {
     let mut assigned: FxHashSet<_> = crate::scope::collect_assigned_names(body)
         .into_iter()
         .map(|(name, _)| name)
         .collect();
+    // import 的真实绑定名包含 as 别名；星号和 future 指令不算可证明的绑定。
+    for stmt in body {
+        match stmt {
+            ast::Stmt::Import(_) => {}
+            ast::Stmt::ImportFrom(from)
+                if from.module.as_ref().is_none_or(|name| name.as_str() != "__future__") => {}
+            _ => continue,
+        }
+        assigned.extend(
+            crate::scope::collect_function_bindings(std::slice::from_ref(stmt))
+                .into_iter()
+                .map(|(name, _)| name),
+        );
+    }
     // 函数声明 global 只会预留模块槽，不等于写入。只认模块直属同步普通函数
     // 自身的裸名赋值，不合并其它函数、类、解包目标或默认值中的同名绑定。
     for stmt in body {

@@ -309,3 +309,26 @@ fn global_root_write_uses_existing_slot_only_for_same_scope_assignment() {
         );
     }
 }
+
+#[test]
+fn direct_import_and_later_root_class_share_the_public_binding() {
+    for source in [
+        "from origin import make as Factory\nfirst = Factory()\nclass Factory: pass\nsecond = Factory()\n",
+        "import origin as Factory\nfirst = Factory\nclass Factory: pass\nsecond = Factory()\n",
+    ] {
+        let module = lower(source);
+        let (class_id, cls) = module.classes.iter().next().unwrap();
+        let slot = cls.decorated_binding.expect("import and class share a module slot");
+        assert!(module.vars[slot].is_global);
+        assert_eq!(module.vars[slot].name.as_str(), "Factory");
+        let body = &module.functions[module.main].body;
+        assert!(body.stmts.iter().any(|(_, stmt)| matches!(stmt.kind, StmtKind::ClassDef(id) if id == class_id)));
+        assert_eq!(
+            body.exprs.iter().filter(|(_, e)| matches!(e.kind, ExprKind::ModuleVar(id) if id == slot)).count(),
+            2,
+        );
+        assert!(!body.exprs.iter().any(|(_, e)| matches!(e.kind, ExprKind::Class(id) if id == class_id)));
+    }
+    let stable = lower("class Factory: pass\ndef helper():\n    from origin import make as Factory\n    return Factory\n");
+    assert!(stable.classes.iter().all(|(_, cls)| cls.decorated_binding.is_none()));
+}
