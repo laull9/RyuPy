@@ -24,7 +24,7 @@ public static class PyItertools
         {
             ["chain"] = chain, ["repeat"] = repeat, ["islice"] = islice, ["zip_longest"] = PyZipLongest.Type,
             ["tee"] = new PyTeeFunction(), ["_tee"] = PyTee.Type,
-            ["count"] = PyCount.Type, ["starmap"] = PyStarMap.Type,
+            ["count"] = PyCount.Type, ["starmap"] = PyStarMap.Type, ["cycle"] = PyCycle.Type,
         };
     }
     private static PyNativeType Type(string name, PyFunction factory) => new(name, "itertools",
