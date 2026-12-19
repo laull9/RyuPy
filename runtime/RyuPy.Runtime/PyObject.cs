@@ -60,6 +60,7 @@ public static partial class PyObject
         PyIntSubclass => PyType.Get("type"),
 #endif
         PyNativeObject native => native is PyTypingTypeVar ? PyTypingTypeVar.Type
+            : native is PyCycle ? PyCycle.Type
             : native is PyStarMap ? PyStarMap.Type
             : native is PyAttrGetter ? PyAttrGetter.Type
             : native is PyCount ? PyCount.Type
