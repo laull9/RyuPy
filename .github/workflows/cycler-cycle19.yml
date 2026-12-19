@@ -1,0 +1,73 @@
+name: Untouched Cycler · native compatibility probe
+on:
+  push:
+    branches: [wip/original-cycler-cycle-20261219-v1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      BASE: 6bcefff15029637073ce303442f0edba4cef48c8
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/zip-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pin exact input and both oracle interpreters
+        run: |
+          set -euxo pipefail
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          export PYTHON="$RUNNER_TEMP/oracle/bin/python"
+          "$PYTHON" -IBS -c 'import sys; assert sys.version_info[:3] == (3, 12, 13)'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 153def5f74812127694c01529138f26828a7be8c
+          test "$(git rev-parse HEAD^^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = ad5f5f01b7fbdf843c619e651a173e4d1181dca7
+          test "$(git rev-parse HEAD^{tree})" != "$(git rev-parse HEAD^1^{tree})"
+          test "$(git rev-parse HEAD^1^{tree})" = 9d0ec32f2ea608a58f4154a83950c8eea8122101
+          git diff --name-only HEAD^ HEAD | LC_ALL=C sort > "$RUNNER_TEMP/harness-changes"
+          printf '%s\n' .github/workflows/cycler-cycle19.yml tools/cycler-cycle19/check.py | diff - "$RUNNER_TEMP/harness-changes"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/oracle39"
+          "$RUNNER_TEMP/oracle39/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,9,25)'
+          curl --proto '=https' --fail --silent --show-error --max-time 40 https://raw.githubusercontent.com/matplotlib/cycler/v0.12.1/cycler/__init__.py -o "$RUNNER_TEMP/cycler.py"
+          test "$(git hash-object "$RUNNER_TEMP/cycler.py")" = 97949547ad37c7105beb76cfc9e72a683465fc07
+      - name: Build exact product
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          git worktree add --detach "$t/product" HEAD^
+          (cd "$t/product"; test "$(dotnet --version)" = 10.0.403
+           CARGO_TARGET_DIR="$t/target-product" cargo build --locked --release -p ryupy-cli)
+          files=("$t/target-product"/release/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll)
+          test "${#files[@]}" = 1
+          sha256sum "${files[0]}" | tee "$t/runtime.sha256"
+      - name: Verify original library against both oracles before native packaging
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          unset RYUPY_RUNTIME_DIR
+          "$t/oracle/bin/python" -IBS tools/cycler-cycle19/check.py "$t/target-product/release/ryupy" "$t/oracle39/bin/python" "$(cut -d' ' -f1 "$t/runtime.sha256")" "$t/cycler.py"
