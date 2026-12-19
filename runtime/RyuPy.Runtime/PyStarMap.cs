@@ -6,8 +6,8 @@ namespace RyuPy.Runtime;
 
 internal sealed class PyStarMap : PyToolIterator
 {
-    private static readonly Lazy<PyNativeType> NativeType = new(() => new PyNativeType(
-        "starmap", "itertools", Create, value => value is PyStarMap));
+    private static readonly Lazy<PyNativeType> NativeType = new(() => PyNativeType.DefineIterator<PyStarMap>(
+        "starmap", "itertools", Create));
     private readonly object? function;
     private readonly IPyIterator source;
     private object? current;
@@ -18,7 +18,7 @@ internal sealed class PyStarMap : PyToolIterator
     internal static PyNativeType Type => NativeType.Value;
     public override string TypeName => "itertools.starmap";
 
-    private static object Create(object?[] args, string[] names, object?[] values)
+    private static PyStarMap Create(object?[] args, string[] names, object?[] values)
     {
         if (names.Length != 0) throw new PyTypeError("starmap() takes no keyword arguments");
         if (args.Length != 2) throw new PyTypeError($"starmap expected 2 arguments, got {args.Length}");

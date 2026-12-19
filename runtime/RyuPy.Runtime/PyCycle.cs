@@ -6,8 +6,8 @@ namespace RyuPy.Runtime;
 
 internal sealed class PyCycle : PyToolIterator
 {
-    private static readonly Lazy<PyNativeType> NativeType = new(() => new PyNativeType(
-        "cycle", "itertools", Create, value => value is PyCycle));
+    private static readonly Lazy<PyNativeType> NativeType = new(() => PyNativeType.DefineIterator<PyCycle>(
+        "cycle", "itertools", Create));
     private IPyIterator? _source;
     private readonly List<object?> _saved = [];
     private int _cursor;
@@ -17,7 +17,7 @@ internal sealed class PyCycle : PyToolIterator
     internal static PyNativeType Type => NativeType.Value;
     public override string TypeName => "itertools.cycle";
 
-    private static object Create(object?[] args, string[] names, object?[] values)
+    private static PyCycle Create(object?[] args, string[] names, object?[] values)
     {
         if (names.Length != 0) throw new PyTypeError("cycle() takes no keyword arguments");
         if (args.Length != 1) throw new PyTypeError($"cycle expected 1 argument, got {args.Length}");

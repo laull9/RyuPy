@@ -18,11 +18,24 @@ public sealed class PyNativeType
     /// <summary>类型定义模块。</summary>
     public string Module { get; }
 
+    // 类级协议来自具体类型注册，不能从短名称或任意对象推断。
+    internal bool HasIteratorSlots { get; }
+
+    internal static PyNativeType DefineIterator<T>(string name, string module,
+        Func<object?[], string[], object?[], T> factory) where T : class, IPyIterator =>
+        new(name, module, (args, names, values) => factory(args, names, values),
+            value => value is T, true, []);
+
     /// <summary>登记受支持的原生类型；bases为明确支持的全部祖先短名。</summary>
     public PyNativeType(string name, string module, Func<object?[], string[], object?[], object?>? factory,
         Func<object?, bool> accepts, params string[] bases)
+        : this(name, module, factory, accepts, false, bases) { }
+
+    private PyNativeType(string name, string module, Func<object?[], string[], object?[], object?>? factory,
+        Func<object?, bool> accepts, bool hasIteratorSlots, string[] bases)
     {
         Name = name; Module = module; _factory = factory; _accepts = accepts; _bases = new(bases, StringComparer.Ordinal);
+        HasIteratorSlots = hasIteratorSlots;
         Types[name] = this;
     }
 

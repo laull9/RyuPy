@@ -6,7 +6,7 @@ namespace RyuPy.Runtime;
 
 internal static class PyCountBinding
 {
-    internal static object Create(object?[] args, string[] names, object?[] values)
+    internal static PyCount Create(object?[] args, string[] names, object?[] values)
     {
         int total = args.Length + names.Length;
         if (total > 2)

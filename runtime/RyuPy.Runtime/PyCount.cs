@@ -6,8 +6,8 @@ namespace RyuPy.Runtime;
 
 internal sealed class PyCount : PyToolIterator
 {
-    private static readonly Lazy<PyNativeType> NativeType = new(() => new PyNativeType(
-        "count", "itertools", PyCountBinding.Create, value => value is PyCount));
+    private static readonly Lazy<PyNativeType> NativeType = new(() => PyNativeType.DefineIterator<PyCount>(
+        "count", "itertools", PyCountBinding.Create));
     private readonly object step;
     private readonly bool omitStep;
     private object nextValue;

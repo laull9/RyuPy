@@ -56,6 +56,7 @@ public static partial class PyAbc
         if (child is PyClass { HasDictLayout: true } dictClass)
             return Known(parent.Name, "dict") || Structural(parent.Name, member => HasClassMember(dictClass, member));
         if (child is PyClass cls) return Structural(parent.Name, member => HasClassMember(cls, member));
+        if (child is PyNativeType { HasIteratorSlots: true } && Inherits("Iterator", parent.Name)) return true;
         string? name = child switch { PyType builtin => builtin.Name, PyNativeType type => type.Name, _ => null };
         if (name is null) throw new PyTypeError("issubclass() arg 1 must be a class");
         return Known(parent.Name, name);
