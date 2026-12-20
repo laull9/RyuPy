@@ -117,20 +117,17 @@ impl StmtLowerCtx<'_> {
 
         let (start, stop, step) = match &*for_stmt.iter {
             ast::Expr::Call(call_expr) => {
-                let is_range = if let ast::Expr::Name(callee_name) = &*call_expr.func {
-                    callee_name.id.as_str() == "range"
-                } else {
-                    false
-                };
-                if !is_range
-                    || self.global_scope.instance_globals
-                    || self
-                        .global_scope
-                        .deleted_names
-                        .contains(&Name::from("range"))
-                {
-                    // 非range或公开绑定可删除时走真实调用，避免删除前、回退后或重绑后
-                    // 仍仅按名称拼写绕过绑定；无删除的默认程序保留原生计数循环。
+                // 计数循环会跳过被调对象的求值。只有普通 LEGB 查找确认为内建
+                // range 且绑定不可删除时才能省略真实调用；其余路径保留求值顺序。
+                let builtin_range = matches!(&*call_expr.func, ast::Expr::Name(name)
+                    if name.id.as_str() == "range"
+                        && !self.global_scope.instance_globals
+                        && !self.global_scope.deleted_names.contains(&Name::from("range"))
+                        && matches!(
+                            self.expr_ctx().lower_name(name),
+                            ExprKind::Builtin(crate::Builtin::Dynamic("range"))
+                        ));
+                if !builtin_range {
                     let iter = self.lower_expr(&for_stmt.iter);
                     self.loop_depth += 1;
                     let mut body = self.lower_suite(&for_stmt.body);

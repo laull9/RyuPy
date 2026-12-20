@@ -442,3 +442,30 @@ fn instance_functions_preserve_local_free_and_global_scopes() {
             .any(|(_, v)| v.name.as_str() == "p" || v.name.as_str() == "x")
     );
 }
+
+#[test]
+fn counted_range_needs_a_builtin_binding() {
+    for (source, counted) in [
+        ("for i in range(3): pass\n", true),
+        ("def range(n): return [41]\nfor i in range(3): pass\n", false),
+        ("def f(range):\n    for i in range(3): pass\n", false),
+        (
+            "def f(range):\n    def g():\n        for i in range(3): pass\n    return g\n",
+            false,
+        ),
+    ] {
+        let (module, diagnostics) = lower(source, false);
+        assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+        let mut loops = Vec::new();
+        for (_, function) in module.functions.iter() {
+            for (_, statement) in function.body.stmts.iter() {
+                match &statement.kind {
+                    StmtKind::ForEach { .. } => loops.push(false),
+                    StmtKind::ForRange { .. } => loops.push(true),
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(loops, vec![counted], "{source}");
+    }
+}
