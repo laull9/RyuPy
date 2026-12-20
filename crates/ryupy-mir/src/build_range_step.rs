@@ -3,8 +3,17 @@
 
 use crate::build::FunctionBuilder;
 use crate::mir::{
-    BinOp, BlockId, Constant, LocalId, MirType, Operand, Rvalue, Statement, Terminator,
+    BinOp, BlockId, Callee, Constant, LocalId, MirType, Operand, RuntimeFn, Rvalue, Statement,
+    Terminator,
 };
+
+#[derive(Clone, Copy)]
+pub(crate) enum CountedStepCheck {
+    /// 动态路径已通过 RangeStep 做索引转换和非零检查。
+    AlreadyChecked,
+    /// 静态路径已证明类型为 i64，但变量步长仍可能是零。
+    Static,
+}
 
 pub(crate) enum CountedRangeStep {
     Unguarded,
@@ -23,6 +32,7 @@ impl FunctionBuilder<'_> {
         &mut self,
         operand: &Operand,
         stride: LocalId,
+        check: CountedStepCheck,
     ) -> CountedRangeStep {
         if let Operand::Const(Constant::I64(s)) = operand {
             let s = *s;
@@ -55,11 +65,19 @@ impl FunctionBuilder<'_> {
         let up = self.new_block();
         let down = self.new_block();
         let ready = self.new_block();
+        let non_positive = match check {
+            CountedStepCheck::AlreadyChecked => down,
+            CountedStepCheck::Static => self.new_block(),
+        };
         self.terminate_current(Terminator::Branch {
             cond: Operand::Local(positive),
             then_: up,
-            else_: down,
+            else_: non_positive,
         });
+        if matches!(check, CountedStepCheck::Static) {
+            self.current_bb = non_positive;
+            self.branch_static_zero_stride(stride, down);
+        }
         for (block, bound) in [(up, i64::MAX), (down, i64::MIN)] {
             self.current_bb = block;
             self.push_stmt(Statement::Assign {
@@ -74,6 +92,45 @@ impl FunctionBuilder<'_> {
         }
         self.current_bb = ready;
         CountedRangeStep::Variable { positive, limit }
+    }
+
+    fn branch_static_zero_stride(&mut self, stride: LocalId, nonzero: BlockId) {
+        let zero = self.alloc_temp(MirType::Bool);
+        self.push_stmt(Statement::Assign {
+            dest: zero,
+            value: Rvalue::Binary {
+                op: BinOp::Eq,
+                lhs: Operand::Local(stride),
+                rhs: Operand::Const(Constant::I64(0)),
+            },
+        });
+        let invalid = self.new_block();
+        self.terminate_current(Terminator::Branch {
+            cond: Operand::Local(zero),
+            then_: invalid,
+            else_: nonzero,
+        });
+
+        // 只在已知为零的错误分支装箱并复用同一个 ValueError；
+        // 即使区间为空，也必须在判断循环条件前先报错。
+        self.current_bb = invalid;
+        let boxed = self.alloc_temp(MirType::Dynamic);
+        self.push_stmt(Statement::Assign {
+            dest: boxed,
+            value: Rvalue::Box {
+                value: Operand::Local(stride),
+                from: MirType::I64,
+            },
+        });
+        let unused = self.alloc_temp(MirType::I64);
+        self.push_stmt(Statement::Assign {
+            dest: unused,
+            value: Rvalue::Call {
+                callee: Callee::Runtime(RuntimeFn::RangeStep),
+                args: vec![Operand::Local(boxed)],
+            },
+        });
+        self.terminate_current(Terminator::Goto(nonzero));
     }
 
     pub(crate) fn emit_counted_range_step(

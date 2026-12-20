@@ -13,6 +13,7 @@ use ryupy_hir::{Binding, ExprId, StmtId};
 use ryupy_ty::Ty;
 
 use crate::build::FunctionBuilder;
+use crate::build_range_step::CountedStepCheck;
 use crate::mir::{
     BinOp, Callee, Constant, MirType, Operand, RuntimeFn, Rvalue, Statement, Terminator, UnaryOp,
 };
@@ -178,7 +179,11 @@ impl FunctionBuilder<'_> {
             value: Rvalue::Use(step_i),
         });
 
-        let guard = self.prepare_counted_range_step(&counted_step, step_local);
+        let guard = self.prepare_counted_range_step(
+            &counted_step,
+            step_local,
+            CountedStepCheck::AlreadyChecked,
+        );
 
         let cond_bb = self.new_block();
         let body_bb = self.new_block();
@@ -353,7 +358,7 @@ impl FunctionBuilder<'_> {
             value: Rvalue::Use(step_op.clone()),
         });
 
-        let guard = self.prepare_counted_range_step(&step_op, step_local);
+        let guard = self.prepare_counted_range_step(&step_op, step_local, CountedStepCheck::Static);
 
         // 2. 基本块创建
         let cond_bb = self.new_block();
