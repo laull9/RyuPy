@@ -11,6 +11,7 @@ use crate::scope::GlobalScope;
 
 pub(crate) fn register(
     parsed: &ParsedModule,
+    package: &str,
     globals: &mut GlobalScope,
     vars: &mut Arena<ModuleVar>,
     slots: &mut FxHashMap<Name, ModuleVarId>,
@@ -102,7 +103,7 @@ pub(crate) fn register(
         && !globals.provider_namespace
         && !globals.foreign_class_construction
     {
-        for name in rebound_roots(&parsed.module.body) {
+        for name in rebound_roots(&parsed.module.body, package) {
             if !globals.deleted_names.contains(&name)
                 && let Some(&slot) = slots.get(&name)
             {
@@ -149,26 +150,19 @@ fn ensure_slot(
 }
 
 // 仅模块直属、唯一、无基且未装饰的普通类与同作用域写入。
-// 模块直属显式导入与赋值一样写入公开槽；不放宽函数局部或复杂类的准入。
-fn rebound_roots(body: &[ast::Stmt]) -> Vec<Name> {
+// 模块语句块中的显式导入与赋值共享公开槽；不放宽独立作用域或复杂类的准入。
+fn rebound_roots(body: &[ast::Stmt], package: &str) -> Vec<Name> {
     let mut assigned: FxHashSet<_> = crate::scope::collect_assigned_names(body)
         .into_iter()
         .map(|(name, _)| name)
         .collect();
-    // import 的真实绑定名包含 as 别名；星号和 future 指令不算可证明的绑定。
-    for stmt in body {
-        match stmt {
-            ast::Stmt::Import(_) => {}
-            ast::Stmt::ImportFrom(from)
-                if from.module.as_ref().is_none_or(|name| name.as_str() != "__future__") => {}
-            _ => continue,
-        }
-        assigned.extend(
-            crate::scope::collect_function_bindings(std::slice::from_ref(stmt))
-                .into_iter()
-                .map(|(name, _)| name),
-        );
-    }
+    // 与模块槽位分配共用导入扫描：只收集绑定名，不提前执行语句。
+    assigned.extend(
+        crate::imports::collect_imports(body, package)
+            .into_iter()
+            .filter(|request| request.module != "__future__" || request.name.is_none())
+            .map(|request| Name::from(request.bind.as_str())),
+    );
     // 函数声明 global 只会预留模块槽，不等于写入。只认模块直属同步普通函数
     // 自身的裸名赋值，不合并其它函数、类、解包目标或默认值中的同名绑定。
     for stmt in body {

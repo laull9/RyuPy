@@ -332,3 +332,49 @@ fn direct_import_and_later_root_class_share_the_public_binding() {
     let stable = lower("class Factory: pass\ndef helper():\n    from origin import make as Factory\n    return Factory\n");
     assert!(stable.classes.iter().all(|(_, cls)| cls.decorated_binding.is_none()));
 }
+
+#[test]
+fn conditional_import_rebinds_at_execution_not_at_declaration() {
+    let module = lower(
+        "def choose(): return True\nclass Factory: pass\nif choose():\n    from origin import make as Factory\nelse:\n    from origin import other as Factory\nprint(Factory, Factory())\n",
+    );
+    let (class_id, class) = module.classes.iter().next().unwrap();
+    let slot = class.decorated_binding.expect("conditional import shares class slot");
+    assert!(module.vars[slot].is_global);
+    let body = &module.functions[module.main].body;
+    let class_stmt = body.root.iter().position(|id|
+        matches!(body.stmts[*id].kind, StmtKind::ClassDef(id) if id == class_id)
+    ).unwrap();
+    let if_stmt = body.root.iter().position(|id|
+        matches!(body.stmts[*id].kind, StmtKind::If { .. })
+    ).unwrap();
+    assert!(class_stmt < if_stmt);
+    assert!(!body.root.iter().any(|id|
+        matches!(body.stmts[*id].kind, StmtKind::ImportFrom { .. })
+    ));
+    let StmtKind::If { then_, else_, .. } = &body.stmts[body.root[if_stmt]].kind else {
+        unreachable!();
+    };
+    for arm in [then_, else_] {
+        let [stmt] = arm.as_slice() else { panic!("expected one import per arm") };
+        let StmtKind::ImportFrom { names, .. } = &body.stmts[*stmt].kind else {
+            panic!("import must stay in the conditional arm");
+        };
+        assert_eq!(names[0].1, Binding::ModuleVar(slot));
+    }
+    assert_eq!(body.exprs.iter().filter(|(_, e)|
+        matches!(e.kind, ExprKind::ModuleVar(id) if id == slot)
+    ).count(), 2);
+    assert!(!body.exprs.iter().any(|(_, e)|
+        matches!(e.kind, ExprKind::Class(id) if id == class_id)
+    ));
+}
+
+#[test]
+fn import_binding_discovery_does_not_enter_nested_function_scope() {
+    let module = lower(
+        "class Factory: pass\ndef helper():\n    if True:\n        from origin import make as Factory\n    return Factory\nprint(Factory())\n",
+    );
+    let (_, class) = module.classes.iter().next().unwrap();
+    assert!(class.decorated_binding.is_none());
+}

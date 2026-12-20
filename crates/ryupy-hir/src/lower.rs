@@ -148,6 +148,7 @@ pub fn lower_with_factory(
     // 在任何函数体/default降级前统一公开绑定；内部FuncId登记并不等于执行def。
     crate::module_definition_bindings::register(
         parsed,
+        &info.package,
         &mut global_scope,
         &mut vars,
         &mut module_var_ids,
