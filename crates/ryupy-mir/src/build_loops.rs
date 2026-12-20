@@ -132,6 +132,7 @@ impl FunctionBuilder<'_> {
             Some(s) => self.expr_builder().build_expr(s),
             None => Operand::Const(Constant::I64(1)),
         };
+        let counted_step = step_op.clone();
         let start_ty = self.expr_builder().ty_of(start);
         let stop_ty = self.expr_builder().ty_of(stop);
         let step_ty = step
@@ -176,6 +177,8 @@ impl FunctionBuilder<'_> {
             dest: step_local,
             value: Rvalue::Use(step_i),
         });
+
+        let guard = self.prepare_counted_range_step(&counted_step, step_local);
 
         let cond_bb = self.new_block();
         let body_bb = self.new_block();
@@ -276,15 +279,7 @@ impl FunctionBuilder<'_> {
 
         // 步长块
         self.current_bb = step_bb;
-        self.push_stmt(Statement::Assign {
-            dest: counter,
-            value: Rvalue::Binary {
-                op: BinOp::Add,
-                lhs: Operand::Local(counter),
-                rhs: Operand::Local(step_local),
-            },
-        });
-        self.terminate_current(Terminator::Goto(cond_bb));
+        self.emit_counted_range_step(guard, counter, step_local, cond_bb, else_bb);
 
         self.current_bb = else_bb;
         for &stmt in orelse {
@@ -357,6 +352,8 @@ impl FunctionBuilder<'_> {
             dest: step_local,
             value: Rvalue::Use(step_op.clone()),
         });
+
+        let guard = self.prepare_counted_range_step(&step_op, step_local);
 
         // 2. 基本块创建
         let cond_bb = self.new_block();
@@ -482,15 +479,7 @@ impl FunctionBuilder<'_> {
 
         // 5. 步长递增块 (step_bb)
         self.current_bb = step_bb;
-        self.push_stmt(Statement::Assign {
-            dest: counter,
-            value: Rvalue::Binary {
-                op: BinOp::Add,
-                lhs: Operand::Local(counter),
-                rhs: Operand::Local(step_local),
-            },
-        });
-        self.terminate_current(Terminator::Goto(cond_bb));
+        self.emit_counted_range_step(guard, counter, step_local, cond_bb, else_bb);
 
         // 6. else 体：迭代耗尽是唯一入口；break 直接跳 exit 跳过它
         self.current_bb = else_bb;
