@@ -80,8 +80,7 @@ public static partial class PyOps
         "complex" => PyComplex.Construct(args, kwNames, kwValues),
         "float" => PyFloatConstructor.Invoke(args, kwNames, kwValues),
         "abs" => BuiltinAbs(args, kwNames),
-        "iter" => WithKeywords(name, args, kwNames, () =>
-            Single(name, args) is PyMappingProxy proxy ? proxy.Iterate() : PyIter.Create(args[0])),
+        "iter" => BuiltinIter(args, kwNames),
         "next" => BuiltinNext(args, kwNames),
         "id" => WithKeywords(name, args, kwNames, () => Identity(Single(name, args))),
         "isinstance" => BuiltinIsInstance(args, kwNames),
@@ -516,6 +515,8 @@ public static partial class PyOps
             return generator.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
         if (args[0] is PyFilter filter)
             return filter.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
+        if (args[0] is PyCallableIterator callable)
+            return callable.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
         if (args[0] is PyMap map)
             return map.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
         if (args[0] is PyStarMap starMap)

@@ -75,6 +75,7 @@ public abstract class PyToolIterator : PyNativeObject, IPyIterator
     {
         if (iterator is PyGenerator generator) return generator.Next(null, false);
         if (iterator is PyFilter filter) return filter.Next();
+        if (iterator is PyCallableIterator callable) return callable.Next();
         if (iterator is PyMap map) return map.Next();
         if (iterator is PyStarMap starMap) return starMap.Next();
         if (iterator is PyInstanceIterator user)
