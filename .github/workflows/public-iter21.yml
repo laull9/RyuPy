@@ -1,0 +1,85 @@
+name: Public iterator identity · source-free OneFile
+on:
+  push:
+    branches: [wip/public-iter-20261221-v1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      BASE: 565e461557db35901ad545c7d127b7c514e31e0d
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/zip-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pin exact input and both oracle interpreters
+        run: |
+          set -euxo pipefail
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          export PYTHON="$RUNNER_TEMP/oracle/bin/python"
+          "$PYTHON" -IBS -c 'import sys; assert sys.version_info[:3] == (3, 12, 13)'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 668fda87d5fa2ed36b716ef1e70df8aa132ba6c2
+          test "$(git rev-parse HEAD^^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = 97b53c9719823286a96c03ff48d0b074bbc3129d
+          test "$(git rev-parse HEAD^{tree})" != "$(git rev-parse HEAD^1^{tree})"
+          test "$(git rev-parse HEAD^1^{tree})" = e1989cd545d996502c935238e024520af6555e24
+          git diff --name-only HEAD^ HEAD | LC_ALL=C sort > "$RUNNER_TEMP/harness-changes"
+          printf '%s\n' .github/workflows/public-iter21.yml tools/public-iter21/check.py tools/public-iter21/core.py tools/public-iter21/whole.py | diff - "$RUNNER_TEMP/harness-changes"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/oracle39"
+          "$RUNNER_TEMP/oracle39/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,9,25)'
+          "$PYTHON" -IBS -m py_compile tools/public-iter21/check.py tools/public-iter21/core.py tools/public-iter21/whole.py
+      - name: Build exact baseline and candidate separately
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          for arm in old product; do
+            ref=$BASE
+            if [ "$arm" = product ]; then ref=$(git rev-parse HEAD^); fi
+            git worktree add --detach "$t/$arm" "$ref"
+            (
+              cd "$t/$arm"
+              test "$(dotnet --version)" = 10.0.403
+              export CARGO_TARGET_DIR="$t/target-$arm"
+              if [ "$arm" = product ]; then
+                dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release \
+                  --filter 'FullyQualifiedName~Iter|FullyQualifiedName~Builtin|FullyQualifiedName~Map'
+              fi
+              cargo build --locked --release -p ryupy-cli
+            )
+            files=("$t/target-$arm"/release/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll)
+            test "${#files[@]}" = 1
+            sha256sum "${files[0]}" | tee "$t/$arm.sha256"
+            sha256sum "$t/target-$arm/release/ryupy"
+          done
+      - name: Reconstruct and relocate the independently linked OneFile artifacts
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          unset RYUPY_RUNTIME_DIR
+          "$t/oracle/bin/python" -IBS tools/public-iter21/check.py "$t/target-old/release/ryupy" "$t/target-product/release/ryupy" "$t/oracle39/bin/python" "$(cut -d' ' -f1 "$t/old.sha256")" "$(cut -d' ' -f1 "$t/product.sha256")"
