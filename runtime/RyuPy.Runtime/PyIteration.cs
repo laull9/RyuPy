@@ -120,6 +120,7 @@ public sealed class PyEnumerateIter : IPyIterator
 {
     private readonly IPyIterator _inner;
     private long _index;
+    private object? _current;
 
     /// <summary>包装一个迭代器并记录起始下标。</summary>
     public PyEnumerateIter(IPyIterator inner, long start)
@@ -131,19 +132,41 @@ public sealed class PyEnumerateIter : IPyIterator
     /// <inheritdoc/>
     public bool MoveNext()
     {
-        if (!_inner.MoveNext())
-        {
-            return false;
-        }
+        try { return Advance(); }
+        catch (PyStopIteration) { return false; }
+    }
+
+    private bool Advance()
+    {
+        // 显式 next 不一定填充内层游标的 Current。保留实际返回的那一项。
+        if (!PyToolIterator.TryReadItem(_inner, out var item)) return false;
+        _current = item;
         _index++;
         return true;
     }
 
+    internal bool TryReadTuple(out object? value)
+    {
+        if (!Advance())
+        {
+            value = null;
+            return false;
+        }
+        value = Current();
+        return true;
+    }
+
+    internal object? Next(object? fallback = null, bool hasFallback = false)
+    {
+        try { return TryReadTuple(out var value) ? value : throw new PyStopIteration(); }
+        catch (PyStopIteration) when (hasFallback) { return fallback; }
+    }
+
     /// <inheritdoc/>
     public object? Current() => new PyTuple([CurrentIndex(), CurrentValue()]);
-    // 两分量保持原Current的装箱与求值规则；仅精确游标快路和本类调用。
+    // 精确游标快路分别读取同一次推进取得的两个分量。
     internal object CurrentIndex() => _index - 1;
-    internal object? CurrentValue() => _inner.Current();
+    internal object? CurrentValue() => _current;
 }
 
 /// <summary>`zip(...)` 的迭代器：每次调用按从左到右的顺序读取一行。</summary>

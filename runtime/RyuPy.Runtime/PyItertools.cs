@@ -84,6 +84,7 @@ public abstract class PyToolIterator : PyNativeObject, IPyIterator
             case PyCallableIterator callable: value = callable.Next(); return true;
             case PyMap map: value = map.Next(); return true;
             case PyStarMap starMap: value = starMap.Next(); return true;
+            case PyEnumerateIter enumerate: return enumerate.TryReadTuple(out value);
             case PyZipIter zip: value = zip.Next(); return true;
             case PyInstanceIterator user:
                 if (PyObject.TryMethod(user.Instance, "__next__", [], out value)) return true;
