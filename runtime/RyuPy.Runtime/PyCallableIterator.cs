@@ -70,7 +70,13 @@ public static partial class PyOps
     {
         RejectUnknownKeywords("iter", names);
         if (args.Length == 1)
-            return args[0] is PyMappingProxy proxy ? proxy.Iterate() : PyIter.Create(args[0]);
+        {
+            if (args[0] is PyMappingProxy proxy) return proxy.Iterate();
+            IPyIterator cursor = PyIter.Create(args[0]);
+            // 普通对象通过内部适配器完成协议验证；公开 iter 返回用户实际提供的对象。
+            if (cursor is PyInstanceIterator adapter) return adapter.Instance;
+            return cursor;
+        }
         if (args.Length == 2)
         {
             // 普通实例以类型链的 __call__ 槽为准，不能把实例字典同名属性算作可调用。
