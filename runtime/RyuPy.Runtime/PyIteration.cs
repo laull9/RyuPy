@@ -146,12 +146,11 @@ public sealed class PyEnumerateIter : IPyIterator
     internal object? CurrentValue() => _inner.Current();
 }
 
-/// <summary>`zip(...)` 的迭代器：任一输入耗尽即结束。</summary>
+/// <summary>`zip(...)` 的迭代器：每次调用按从左到右的顺序读取一行。</summary>
 public sealed class PyZipIter : IPyIterator
 {
     private readonly List<IPyIterator> _inputs;
     private object?[] _current = [];
-    private bool _done;
 
     /// <summary>用各输入的迭代器构造 zip。</summary>
     public PyZipIter(List<IPyIterator> inputs) => _inputs = inputs;
@@ -159,25 +158,42 @@ public sealed class PyZipIter : IPyIterator
     /// <inheritdoc/>
     public bool MoveNext()
     {
-        // 任一输入耗尽后迭代器永久结束；`zip()` 没有输入时同样立即结束
-        if (_done || _inputs.Count == 0)
+        try
         {
-            _done = true;
+            if (!TryReadRow(out var row)) return false;
+            _current = row!;
+            return true;
+        }
+        catch (PyStopIteration)
+        {
             return false;
         }
+    }
+
+    internal object? Next(object? fallback = null, bool hasFallback = false)
+    {
+        try
+        {
+            return TryReadRow(out var row) ? new PyTuple(row!) : throw new PyStopIteration();
+        }
+        catch (PyStopIteration) when (hasFallback)
+        {
+            return fallback;
+        }
+    }
+
+    private bool TryReadRow(out object?[]? row)
+    {
+        row = null;
+        // 某一列的 StopIteration 仅结束本次读取。后续调用仍从第一列开始。
+        if (_inputs.Count == 0) return false;
         var values = new object?[_inputs.Count];
         for (int i = 0; i < _inputs.Count; i++)
         {
-            IPyIterator input = _inputs[i];
-            if (!input.MoveNext())
-            {
-                _done = true;
-                return false;
-            }
             // 多个位置可以共享游标；推进下一列前必须保存本次取得的元素。
-            values[i] = input.Current();
+            if (!PyToolIterator.TryReadItem(_inputs[i], out values[i])) return false;
         }
-        _current = values;
+        row = values;
         return true;
     }
 

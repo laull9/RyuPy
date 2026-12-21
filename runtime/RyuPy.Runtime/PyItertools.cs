@@ -71,19 +71,32 @@ public static class PyItertools
 public abstract class PyToolIterator : PyNativeObject, IPyIterator
 {
     // 显式 next 保留原始 StopIteration.value；不能用仅返回 bool 的循环协议替代。
-    internal static object? ReadItem(IPyIterator iterator)
+    internal static object? ReadItem(IPyIterator iterator) =>
+        TryReadItem(iterator, out object? value) ? value : throw new PyStopIteration();
+
+    // 普通游标的耗尽仍走布尔路径；能传出异常的游标保留原始异常。
+    internal static bool TryReadItem(IPyIterator iterator, out object? value)
     {
-        if (iterator is PyGenerator generator) return generator.Next(null, false);
-        if (iterator is PyFilter filter) return filter.Next();
-        if (iterator is PyCallableIterator callable) return callable.Next();
-        if (iterator is PyMap map) return map.Next();
-        if (iterator is PyStarMap starMap) return starMap.Next();
-        if (iterator is PyInstanceIterator user)
+        switch (iterator)
         {
-            if (PyObject.TryMethod(user.Instance, "__next__", [], out object? value)) return value;
-            throw new PyTypeError("object is not an iterator");
+            case PyGenerator generator: value = generator.Next(null, false); return true;
+            case PyFilter filter: value = filter.Next(); return true;
+            case PyCallableIterator callable: value = callable.Next(); return true;
+            case PyMap map: value = map.Next(); return true;
+            case PyStarMap starMap: value = starMap.Next(); return true;
+            case PyZipIter zip: value = zip.Next(); return true;
+            case PyInstanceIterator user:
+                if (PyObject.TryMethod(user.Instance, "__next__", [], out value)) return true;
+                throw new PyTypeError("object is not an iterator");
+            default:
+                if (iterator.MoveNext())
+                {
+                    value = iterator.Current();
+                    return true;
+                }
+                value = null;
+                return false;
         }
-        return iterator.MoveNext() ? iterator.Current() : throw new PyStopIteration();
     }
 
     /// <inheritdoc />
