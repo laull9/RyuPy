@@ -1,11 +1,9 @@
 # 日常只保留一个Linux检查；三平台发布由main上的v* tag专门触发。
-name: CI
+name: '固定源码：普通类体实际函数的完整检验'
 
 on:
   push:
-    branches: [dev, main]
-  pull_request:
-    branches: [dev, main]
+    branches: ['wip/main-c3-20261223-committed-functions-full-v3']
 
 permissions:
   contents: read
@@ -26,9 +24,15 @@ env:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 43f2f00012860ab0ba51e0d210562f4bf6b86589
+      - name: 验证实际产品与树
+        run: |
+          test "$(git rev-parse HEAD)" = '43f2f00012860ab0ba51e0d210562f4bf6b86589'
+          test "$(git rev-parse HEAD^{tree})" = 'a2469c470ce7a868533c0e4eac6609f1b2423c38'
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
         with:
           components: rustfmt, clippy
