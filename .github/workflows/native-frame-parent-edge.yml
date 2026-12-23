@@ -1,0 +1,56 @@
+name: 原生合成stdlib父子帧边真实CP traceback与PE/OneFile诊断
+on:
+  push:
+    branches: [wip/main-native-frame-parent-edge-20261223-v1]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/native-frame-parent-edge-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 已验54b，真实导入dataclass用户回调与双CP完整traceback
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 54b112074d0f90b6c465c3f5cf3be64a5bb0807a
+          test "$(git rev-parse 'HEAD^^{tree}')" = 434f35d64797478f6266ee82d53bff1deb27227d
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          test "$(dotnet --version)" = 10.0.403
+          cargo build --locked --release -p ryupy-cli --target-dir "$t/target"
+          sha256sum "$t/target/release/ryupy"
+          "$t/3.12.13/bin/python" -IBS tests/aot/native_frame_parent_edge/diagnose.py "$t/target/release/ryupy" "$t/3.9.25/bin/python" "$t/receipts"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-frame-parent-edge-receipts
+          path: ${{ runner.temp }}/receipts/evidence/**/*
