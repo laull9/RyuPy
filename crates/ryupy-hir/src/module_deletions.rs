@@ -85,7 +85,10 @@ fn ordinary_builtin_fallback(name: &str) -> bool {
 
 fn supported_builtin(name: &str) -> bool {
     crate::scope::resolve_builtin(name).is_some()
-        || matches!(name, "__name__" | "IOError" | "EnvironmentError")
+        || matches!(
+            name,
+            "__name__" | "__package__" | "IOError" | "EnvironmentError"
+        )
 }
 
 /// 默认静态模块没有真实frame-builtins；环境替换与初始元数据删除仍明确拒绝。

@@ -190,6 +190,7 @@ impl StmtLowerCtx<'_> {
         &mut self,
         info: &ModuleInfo,
         range: ryupy_base::TextRange,
+        script_package: bool,
     ) {
         if info.instance_globals {
             return;
@@ -205,7 +206,9 @@ impl StmtLowerCtx<'_> {
                 continue;
             };
             let value = self.body.exprs.alloc(Expr {
-                kind: if name.as_str() == "__file__" && info.resolve_file_at_runtime {
+                kind: if script_package && name.as_str() == "__package__" {
+                    ExprKind::Literal(Literal::None)
+                } else if name.as_str() == "__file__" && info.resolve_file_at_runtime {
                     ExprKind::ModuleFile(Name::from(info.name.as_str()))
                 } else {
                     ExprKind::Literal(Literal::Str(value.into()))

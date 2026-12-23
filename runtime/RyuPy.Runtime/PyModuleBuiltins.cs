@@ -18,6 +18,8 @@ internal static class PyModuleBuiltins
     {
         var values = new PyDict();
         values.Set("__name__", "builtins");
+        // 删除公开 module.__package__ 后，裸名字仍能在真实内建字典中找到此键。
+        values.Set("__package__", string.Empty);
         values.Set("globals", PyInstanceGlobals.Function);
         values.Set("__import__", PyModuleImport.Function);
         values.Set("__build_class__", PyInstanceClassHook.Function);
