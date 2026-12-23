@@ -441,10 +441,19 @@ impl FunctionBuilder<'_> {
                     }));
                 }
                 ClassItemKind::Attr { name, value } => {
-                    let raw = self.expr_builder().build_expr(value);
-                    let ty = self.expr_builder().ty_of(value);
-                    let value = self.expr_builder().coerce(raw, &ty, &MirType::Dynamic);
-                    self.emit_set_attr(class_object.clone(), name.as_str(), value);
+                    let v = if let Some(key) = self.hir.linked_namespace_reads.get(&item.range) {
+                        let name = Operand::Const(Constant::Str(key.to_string()));
+                        self.expr_builder().runtime_call(
+                            RuntimeFn::CaptureLinkedNamespaceValue,
+                            vec![class_object.clone(), name],
+                            MirType::Dynamic,
+                        )
+                    } else {
+                        let raw = self.expr_builder().build_expr(value);
+                        let ty = self.expr_builder().ty_of(value);
+                        self.expr_builder().coerce(raw, &ty, &MirType::Dynamic)
+                    };
+                    self.emit_set_attr(class_object.clone(), name.as_str(), v);
                 }
                 ClassItemKind::Expr(value) => {
                     let value = self.expr_builder().build_expr(value);

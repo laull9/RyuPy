@@ -72,26 +72,36 @@ fn candidates(
         };
         if excluded.contains(&Name::from(c.name.as_str()))
             || (plain
-                && !crate::aot_view_layout::plain_dictionary_class(c, |key| {
-                    if !stable_builtins {
-                        return None;
-                    }
-                    if is_descriptor(key)
-                        || aliases
-                            .get(key)
-                            .is_some_and(|(m, n)| m == "builtins" && is_descriptor(n))
-                    {
-                        Some(false)
-                    } else if cached.contains(key)
-                        && aliases
-                            .get(key)
-                            .is_some_and(|(m, n)| m == "functools" && n == "cached_property")
-                    {
-                        Some(true)
-                    } else {
-                        None
-                    }
-                }))
+                && !crate::aot_view_layout::plain_dictionary_class(
+                    c,
+                    |key| {
+                        if !stable_builtins {
+                            return None;
+                        }
+                        if is_descriptor(key)
+                            || aliases
+                                .get(key)
+                                .is_some_and(|(m, n)| m == "builtins" && is_descriptor(n))
+                        {
+                            Some(false)
+                        } else if cached.contains(key)
+                            && aliases
+                                .get(key)
+                                .is_some_and(|(m, n)| m == "functools" && n == "cached_property")
+                        {
+                            Some(true)
+                        } else {
+                            None
+                        }
+                    },
+                    |key| {
+                        stable_builtins
+                            && !key.starts_with("__")
+                            && !excluded.contains(&Name::from(key))
+                            && (aliases.contains_key(key)
+                                || crate::scope::resolve_builtin(key).is_some())
+                    },
+                ))
             || !c.decorator_list.is_empty()
             || c.type_params.is_some()
             || c.arguments
@@ -283,6 +293,50 @@ mod descriptor_tests {
             let source = format!(
                 "from functools import cached_property as memo\nclass T:\n    @{method}\n    def first(self): return self\n    second=first\n"
             );
+            let mut files = ryupy_base::SourceDb::default();
+            let file = files.add("m.py", source.as_str());
+            let (parsed, diags) = ryupy_syntax::parse(file, &source);
+            assert!(diags.is_empty(), "{diags:?}");
+            assert_eq!(
+                !static_linked_candidates("", &parsed.module.body).is_empty(),
+                yes,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn external_class_value_requires_a_prior_stable_binding_or_known_builtin() {
+        for (before, body, after, yes) in [
+            (
+                "from lib import select as choose\n",
+                "f=choose\n    alias=f",
+                "",
+                true,
+            ),
+            ("", "f=dict\n    alias=f", "", true),
+            ("", "f=choose", "from lib import select as choose\n", false),
+            (
+                "from lib import select as choose\nchoose=1\n",
+                "f=choose",
+                "",
+                false,
+            ),
+            ("__builtins__={}\n", "f=dict", "", false),
+            (
+                "from lib import select as __choose\n",
+                "f=__choose",
+                "",
+                false,
+            ),
+            (
+                "from lib import select as choose\n",
+                "f=choose()",
+                "",
+                false,
+            ),
+        ] {
+            let source = format!("{before}class T:\n    {body}\n{after}");
             let mut files = ryupy_base::SourceDb::default();
             let file = files.add("m.py", source.as_str());
             let (parsed, diags) = ryupy_syntax::parse(file, &source);

@@ -22,6 +22,7 @@ pub(crate) fn initialize(
         refs.class_cell_guard,
         refs.finish_subclass_cell,
         refs.linked_descriptor,
+        refs.linked_value,
     ) = crate::class_cell_refs::for_program(res, program, runtime);
     refs.zero_call_frame = crate::lexical_super::for_program(res, program, runtime);
     refs.deletions = crate::module_deletion_refs::DeletionRefs::for_program(res, program, runtime);

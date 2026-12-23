@@ -30,6 +30,7 @@ pub struct RuntimeRefs {
     pub(crate) owned_functions: Option<crate::owned_function_refs::OwnedFunctionRefs>,
     pub(crate) class_cell_guard: Option<MethodRefIndex>,
     pub(crate) linked_descriptor: Option<MethodRefIndex>,
+    pub(crate) linked_value: Option<MethodRefIndex>,
     pub(crate) finish_subclass_cell: Option<MethodRefIndex>,
     pub(crate) zero_call_frame: Option<MethodRefIndex>,
     pub(crate) instances: Option<crate::instance_refs::InstanceRefs>,
@@ -264,6 +265,9 @@ pub(crate) fn runtime_method(callee: RuntimeFn, refs: &RuntimeRefs) -> MethodRef
         RuntimeFn::PrepareRuntimeDerivedClass => refs.classes.prepare_runtime_derived,
         RuntimeFn::SetAttr => refs.set_attr,
         RuntimeFn::DelAttr => refs.del_attr,
+        RuntimeFn::CaptureLinkedNamespaceValue => {
+            refs.linked_value.expect("ordinary class namespace read")
+        }
         RuntimeFn::CaptureLinkedDescriptor => {
             refs.linked_descriptor.expect("runtime descriptor capture")
         }

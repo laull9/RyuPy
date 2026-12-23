@@ -6,6 +6,12 @@ pub(crate) use linked_descriptors::mark_descriptors;
 type Key = (String, String);
 type Plans = BTreeMap<String, BTreeMap<String, String>>;
 
+/// 整份模块图核销，涵盖默认 AOT 与显式实验；单模块内部 select 另核对全部类声明。
+pub(crate) fn finish_plan(left: &Plans) -> anyhow::Result<()> {
+    anyhow::ensure!(left.is_empty(), "普通类图中存在未发射的源码");
+    Ok(())
+}
+
 pub(crate) fn plan<'a>(
     _aot: bool,
     sources: impl Iterator<Item = &'a crate::modules::SourceModule>,

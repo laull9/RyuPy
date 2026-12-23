@@ -22,7 +22,9 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
         RuntimeFn::LexicalClassFinish => (&[Dynamic], Dynamic),
         RuntimeFn::ClassDefinitionAbort => (&[Dynamic], Unit),
         RuntimeFn::LexicalNamespaceContains => (&[Dynamic, Str], Bool),
-        RuntimeFn::LexicalNamespaceGet => (&[Dynamic, Str], Dynamic),
+        RuntimeFn::LexicalNamespaceGet | RuntimeFn::CaptureLinkedNamespaceValue => {
+            (&[Dynamic, Str], Dynamic)
+        }
         RuntimeFn::CaptureLinkedDescriptor => (&[Dynamic, Str, Bool], Dynamic),
         RuntimeFn::LexicalNamespaceSet => (&[Dynamic, Str, Dynamic], Unit),
         _ => return None,

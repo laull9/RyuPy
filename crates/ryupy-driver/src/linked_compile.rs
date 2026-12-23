@@ -408,8 +408,7 @@ pub(super) fn compile_linked_traced(
             },
         ));
     }
-    #[cfg(any(feature = "native-linked-diamond", feature = "native-declared-slots"))]
-    anyhow::ensure!(linked_classes.is_empty(), "普通类图中存在未发射的源码");
+    ordinary_mi::linked_diamond::finish_plan(&linked_classes)?;
     trace.mark("begin", "link", "-");
     let emitted_entry = if automatic {
         mapping[entry_index].context("入口不能延期")? as usize

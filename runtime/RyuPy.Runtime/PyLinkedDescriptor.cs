@@ -15,8 +15,26 @@ public static partial class PyOps
     {
         if (item is not PyClass cls || PyTraceback.CallerSource(1).Origin is not ModuleExecutionSource owner)
             throw PyModules.InvalidDescriptor();
-        return PyModules.ReadLinkedDescriptor(cls, owner, name, allowCached);
+        object? value = PyModules.ReadLinkedSourceName(cls, owner, name);
+        if (ReferenceEquals(value, BuiltinFunction("property")) || ReferenceEquals(value, BuiltinFunction("classmethod"))
+            || ReferenceEquals(value, BuiltinFunction("staticmethod"))
+            || allowCached && ReferenceEquals(value, PyCachedProperty.Type)) return value!;
+        throw PyModules.InvalidDescriptor();
     }
+
+    /// <summary>普通类体外部名字的一次值捕获，不提前执行构造器，也不放行用户描述符。</summary>
+    public static object? CaptureLinkedNamespaceValue(object? item, string name)
+    {
+        if (item is not PyClass cls || PyTraceback.CallerSource(1).Origin is not ModuleExecutionSource owner)
+            throw InvalidLinkedNamespaceValue();
+        object? value = PyModules.ReadLinkedSourceName(cls, owner, name);
+        if (value is null or PyNone or string or bool or long or double or System.Numerics.BigInteger) return value;
+        if (value is PyBuiltinFunction builtin && ReferenceEquals(value, BuiltinFunction(builtin.Name))) return value;
+        throw InvalidLinkedNamespaceValue();
+    }
+
+    private static PyNotImplementedError InvalidLinkedNamespaceValue() =>
+        new("linked class source binding requires a plain native value in the current class body");
 }
 
 public sealed partial class PyClass
@@ -32,7 +50,7 @@ public static partial class PyModules
     internal static PyNotImplementedError InvalidDescriptor() =>
         new("linked method decorator requires a canonical native descriptor in the current class body");
 
-    internal static object ReadLinkedDescriptor(PyClass cls, ModuleExecutionSource owner, string name, bool allowCached)
+    internal static object? ReadLinkedSourceName(PyClass cls, ModuleExecutionSource owner, string name)
     {
         if (name.Length == 0 || owner.Source is not { IsInstance: false } source
             || !cls.OwnsPendingDescriptor(owner)
@@ -56,10 +74,6 @@ public static partial class PyModules
                 value = PyOps.LoadDefaultBuiltin(name);
             }
         }
-        if (ReferenceEquals(value, PyOps.BuiltinFunction("property"))
-            || ReferenceEquals(value, PyOps.BuiltinFunction("classmethod"))
-            || ReferenceEquals(value, PyOps.BuiltinFunction("staticmethod"))
-            || allowCached && ReferenceEquals(value, PyCachedProperty.Type)) return value!;
-        throw InvalidDescriptor();
+        return value;
     }
 }
