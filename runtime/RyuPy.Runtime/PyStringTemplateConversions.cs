@@ -44,7 +44,7 @@ internal static class PyStringTemplateConversions
                 nonAscii = true;
                 length += point <= 255 ? 4 : point <= 65535 ? 6 : 10;
             }
-            PyStringTemplateWriter.CheckCapacity(length, capacityOwner);
+            PyStringTemplateWriter.CheckCapacityFor(length, capacityOwner);
         }
         if (!nonAscii) return representation;
         var builder = new StringBuilder((int)length);
