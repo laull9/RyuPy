@@ -11,3 +11,13 @@
 压缩快照 ≤16 MiB、解压总量 ≤64 MiB、普通 ZIP32 单卷，无扩展头/注释/descriptor/加密、完整不重叠 local/central/EOCD、逐项 CRC/RECORD/哈希，portable 路径与碰撞拒绝。使用 rawzip 0.5.3（MIT, Rust1.85, 禁止 unsafe）+ 锁内 flate2 + csv/base64；不执行安装钩子、不联网。输入和此轮私有快照经逐层 nofollow 目录句柄与普通文件身份，源/资源冻结及发布读取复核原 archive 内容；外层仍遵循既有 AOT owned attempt / 用户可信非并发输出根合同，不能宣传沙箱或任意敌对同 UID 文件系统保证。其它 OS 与不合格式的 wheel 保持现有显式 --resources 合同，不退回盲搜。历史 attempt 及诊断按原有所有权保留。此入口不搬运发行元数据或代替发布者处理许可证声明；需单独核对分发义务。
 
 只认可声明资源的搬迁验证，不声称整个 wheel 的全语义兼容、所有 ZIP 变种、或动态导入覆盖。
+
+## Schema2 多 wheel 同次输入（同一 Linux opt-in 合同）
+
+既有 schema1 单轮的结构、来源与报告形状保留。schema2 使用：
+
+```json
+{"schema_version":2,"wheels":[{"wheel":"first.whl","sha256":"<64 lowercase hex>","packages":[{"anchor":"first.data","roots":["."]}]},{"wheel":"second.whl","sha256":"<64 lowercase hex>","packages":[{"anchor":"second","roots":["data"]}]}]}
+```
+
+最多8轮；聚合压缩64MiB、解压64MiB、ZIP条目4096、资源锚256/资源1024，单轮仍保留首切上限。外部哈希与实际 wheel 路径必须唯一，每轮普通顶级包名称在全图大小写互斥。ZIP读取和逐文件解压前以剩余总预算为界；所有锁来源审核完成才建立同一个独占私有快照，每个真实硬源码必须由其唯一顶级根绑定的 archive 提供，拒绝入口根同名/大小写遮蔽，不依赖其他搜索位置。只把被授权的资源根下字节和源码通过既有资源/源码复核部署；未选数据不落地。schema2的私有报告记录各 wheel SHA256、所属顶级包、锚点及聚合计数。无默认行为或 Windows/macOS 授权变化。
