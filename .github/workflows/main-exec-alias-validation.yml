@@ -1,0 +1,134 @@
+# 仅本验收分支触发；分别编译新 main 和候选，验收结果不视为主分支门禁。
+name: 核对 exec 真对象、动态重绑、裸名读取及原包边界
+on:
+  push:
+    branches: [wip/main-exec-20261223-callable-v2-check]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '87cadb3dad9f8461a246ecae06f4e6afc76c5f35', path: old, persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '7222aa91f64d94148268c1991f7d7e5e185b78ed', path: candidate, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 核验身份、双版本对照及各自预期
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = '7222aa91f64d94148268c1991f7d7e5e185b78ed'
+          test "$(git -C candidate rev-parse HEAD^{tree})" = '81869b2595b49ed82575e346a4f7e193b3d22cf6'
+          test "$(git -C old rev-parse HEAD)" = '87cadb3dad9f8461a246ecae06f4e6afc76c5f35'
+          sudo apt-get update -qq && sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          for location in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do (cd "$location" && dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable); done
+          uv python install 3.9.25 3.12.13
+          export PYTHON="$(uv python find --managed-python 3.12.13)"
+          echo "PYTHON=$PYTHON" >> "$GITHUB_ENV"
+          echo "RYUPY_FOREACH_PYTHON=$PYTHON" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/subject/pkg"
+          cp candidate/tests/validation/native_exec_alias/{entry,only,reject}.py "$RUNNER_TEMP/subject/"
+          cp candidate/tests/projects/entries/six_sample.py "$RUNNER_TEMP/subject/pkg/app.py"
+          cd "$RUNNER_TEMP/subject"
+          curl -fLsS https://files.pythonhosted.org/packages/71/39/171f1c67cd00715f190ba0b100d606d440a28c93c7714febeca8b79af85e/six-1.16.0.tar.gz -o "$RUNNER_TEMP/six.tar.gz"
+          echo "1e61c37477a1626458e36f7b1d82aa5c9b094fa4802892072e49de9c60c4c926  $RUNNER_TEMP/six.tar.gz" | sha256sum -c -
+          tar -xOf "$RUNNER_TEMP/six.tar.gz" six-1.16.0/six.py >pkg/six.py
+          for name in entry only pkg/app; do
+            label="${name##*/}"
+            for ver in 3.9.25 3.12.13; do
+              py="$(uv python find --managed-python "$ver")"; test "$("$py" -c 'import platform; print(platform.python_version())')" = "$ver"
+              "$py" -EBS "$name.py" > "$RUNNER_TEMP/$label-$ver.out" 2> "$RUNNER_TEMP/oracle.err"; test ! -s "$RUNNER_TEMP/oracle.err"
+            done
+            cmp "$RUNNER_TEMP/$label-3.9.25.out" "$RUNNER_TEMP/$label-3.12.13.out"; sha256sum "$RUNNER_TEMP/$label-3.12.13.out"
+          done
+      - name: 实验编译器、真实 JIT、隔离默认与原样包探针
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          cargo fmt --all --check
+          cargo test --locked -p ryupy-hir --features native-exec-units --lib dynamic_execution_cannot_assume_a_published_name
+          cargo build --locked -p ryupy-cli --features native-exec-units
+          cli="$PWD/target/debug/ryupy"
+          cd "$RUNNER_TEMP/subject"
+          for name in entry only; do
+            "$cli" --native run "$name.py" > "$RUNNER_TEMP/$name.jit" 2>"$RUNNER_TEMP/jiterr"
+            test ! -s "$RUNNER_TEMP/jiterr"; cmp "$RUNNER_TEMP/$name-3.12.13.out" "$RUNNER_TEMP/$name.jit"
+          done
+          "$cli" --native run reject.py > "$RUNNER_TEMP/refusal"
+          test "$(cat "$RUNNER_TEMP/refusal")" = "5 False False"
+          if "$cli" --native run pkg/app.py >"$RUNNER_TEMP/real.out" 2>"$RUNNER_TEMP/real.err"; then
+             cmp "$RUNNER_TEMP/app-3.12.13.out" "$RUNNER_TEMP/real.out"; echo SIX_FIXED_SAMPLE_JIT_MATCH
+          else
+             test -s "$RUNNER_TEMP/real.err"; echo SIX_FIRST_REMAINING_ERROR; head -35 "$RUNNER_TEMP/real.err"
+          fi
+      - name: 裸名和普通字符串负例的独立 PE 检验
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/subject"
+          cli="$GITHUB_WORKSPACE/candidate/target/debug/ryupy"
+          printf 'print("exec")\n' > plain.py
+          dotnet build "$GITHUB_WORKSPACE/candidate/tests/validation/foreach_pe_audit/PeAudit.csproj" -c Release -v:q
+          for name in only plain; do
+            "$cli" --native build "$name.py" -o "$PWD/$name-managed"
+            mapfile -t files < <(find "$name-managed" -type f -name "$name.dll"); test "${#files[@]}" = 1
+            dotnet "$GITHUB_WORKSPACE/candidate/tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll" "${files[0]}" > "$RUNNER_TEMP/$name-pe.json"
+          done
+          "$PYTHON" - "$RUNNER_TEMP" <<'PY'
+          import json, pathlib, sys
+          p=pathlib.Path(sys.argv[1])
+          for name, expected in (("only",1),("plain",0)):
+              obj=json.loads((p/(name+"-pe.json")).read_bytes())
+              ops=[x for m in obj["Methods"] for x in m["IL"]]
+              count=lambda prefix: sum(x["Op"]=="call" and str(x["Arg"]).startswith(prefix) for x in ops)
+              assert count("[RyuPy.Runtime]RyuPy.Runtime.PyStaticExec::AdmitCompiledSites[")==expected
+              assert count("[RyuPy.Runtime]RyuPy.Runtime.PyExecUnits::Register[")==0
+              assert not any(x["Arg"]=="@exec-callable-value" for x in ops)
+              if expected: assert count("[RyuPy.Runtime]RyuPy.Runtime.PyOps::LoadDeletedModuleName[")>=2
+              print("EXEC_ALIAS_PE",name,expected)
+          PY
+      - name: 原生单文件、移除源树并从空环境运行
+        run: |
+          set -euo pipefail
+          cli="$GITHUB_WORKSPACE/candidate/target/debug/ryupy"
+          cd "$RUNNER_TEMP/subject"
+          "$cli" --native build entry.py --onefile -o "$PWD/out"
+          grep -lE '(^|[/\\])RyuPy[.]Runtime[.]dll"?$' out/entry.build/attempt-*/ryupy-aot-*/host/obj/Release/net10.0/linux-x64/native/*.ilc.rsp
+          find out/entry.build -name '*.ilc.rsp' -exec grep -H -E '(^|[/\\])entry[.]dll"?$' {} +
+          test "$(ls -A out/entry.onefile | wc -l)" = 1; file out/entry.onefile/entry | grep 'ELF 64-bit'
+          mkdir -p "$RUNNER_TEMP/isolated"/{only,empty,home,tmp}
+          cp out/entry.onefile/entry "$RUNNER_TEMP/isolated/only/app"; sha256sum "$RUNNER_TEMP/isolated/only/app"
+          cd "$RUNNER_TEMP/isolated/empty"; rm -r "$RUNNER_TEMP/subject"
+          env -i PATH= HOME="$RUNNER_TEMP/isolated/home" TMPDIR="$RUNNER_TEMP/isolated/tmp" LC_ALL=C.UTF-8 DOTNET_ROOT=/absent PYTHONHOME=/absent PYTHONPATH=/absent LD_DEBUG=libs LD_DEBUG_OUTPUT="$RUNNER_TEMP/alias-loader" "$RUNNER_TEMP/isolated/only/app" >"$RUNNER_TEMP/only-native.out" 2>"$RUNNER_TEMP/only-native.err"
+          cmp "$RUNNER_TEMP/only-native.out" "$RUNNER_TEMP/entry-3.12.13.out"; test ! -s "$RUNNER_TEMP/only-native.err"
+          test "$(find "$RUNNER_TEMP" -maxdepth 1 -name 'alias-loader.*' -size +0c | wc -l)" -ge 2
+          if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$RUNNER_TEMP"/alias-loader.*; then exit 1; fi
+          echo EXEC_ALIAS_MOVED_ONEFILE_OK
+      - name: 不可变上一候选与当前关闭实验的真实红灯、编译器与全门
+        run: |
+          set -euo pipefail
+          cd old; cargo build --locked -p ryupy-cli --features native-exec-units
+          check_red() {
+            if "$1" --native run "$GITHUB_WORKSPACE/candidate/tests/validation/native_exec_alias/only.py" >"$RUNNER_TEMP/off.out" 2>"$RUNNER_TEMP/off.err"; then exit 1; fi
+            grep -E 'E0100' "$RUNNER_TEMP/off.err"; grep -E 'exec' "$RUNNER_TEMP/off.err"
+          }
+          check_red "$PWD/target/debug/ryupy"; cd ../candidate
+          cargo test --locked -p ryupy-driver -p ryupy-codegen-cil -p ryupy-hir -p ryupy-mir --features ryupy-driver/native-exec-units --lib
+          cargo clippy --locked -p ryupy-cli --features native-exec-units -- -D warnings
+          cargo build --locked -p ryupy-cli; check_red "$PWD/target/debug/ryupy"
+          make check
