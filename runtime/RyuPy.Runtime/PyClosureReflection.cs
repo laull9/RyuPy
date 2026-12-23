@@ -18,12 +18,18 @@ internal static class PyClosureReflection
     private static readonly ConditionalWeakTable<PyFunction, PyTuple> Tuples = new();
 
     // 普通Legacy/旧Instance只读cell不会初始化新域的表；实际签发才分配。
-    private static ConditionalWeakTable<TKey,TValue> OwnedTable<TKey,TValue>(
-        ref ConditionalWeakTable<TKey,TValue>? table) where TKey:class where TValue:class
+    private static ConditionalWeakTable<PySignature,OwnedLayout> OwnedLayoutTable()
     {
-        if(Volatile.Read(ref table) is { } existing)return existing;
-        var created=new ConditionalWeakTable<TKey,TValue>();
-        return Interlocked.CompareExchange(ref table,created,null) ?? created;
+        if(Volatile.Read(ref OwnedLayouts) is { } existing)return existing;
+        var created=new ConditionalWeakTable<PySignature,OwnedLayout>();
+        return Interlocked.CompareExchange(ref OwnedLayouts,created,null) ?? created;
+    }
+
+    private static ConditionalWeakTable<PyFunction,PyFunctionOwner> OwnedFunctionTable()
+    {
+        if(Volatile.Read(ref OwnedFunctions) is { } existing)return existing;
+        var created=new ConditionalWeakTable<PyFunction,PyFunctionOwner>();
+        return Interlocked.CompareExchange(ref OwnedFunctions,created,null) ?? created;
     }
 
     private static Layout CreateLayout(string[] names)
@@ -54,7 +60,7 @@ internal static class PyClosureReflection
     {
         if (!PyFunctionDefinition.IsInstanceSourceDefinition(signature,source) || names is null)
             throw new PyRuntimeError("owned closure layout requires a real instance definition");
-        try {OwnedTable(ref OwnedLayouts).Add(signature,new OwnedLayout(source,CreateLayout(names)));}
+        try {OwnedLayoutTable().Add(signature,new OwnedLayout(source,CreateLayout(names)));}
         catch(ArgumentException) {throw new PyRuntimeError("owned closure layout is already registered");}
     }
 
@@ -83,7 +89,7 @@ internal static class PyClosureReflection
         // 定义点真实State，而非当前sys.modules、模块名或是否已提交；失败旧代仍有自己的cell。
         // builtins重绑可能使捕获context变化，但绝不允许换成另一State。
         if(!ReferenceEquals(actual,state))return;
-        OwnedTable(ref OwnedFunctions).Add(f,owner);
+        OwnedFunctionTable().Add(f,owner);
     }
 
     internal static object Read(PyFunction f)
