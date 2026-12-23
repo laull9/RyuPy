@@ -1,4 +1,4 @@
-name: Isolate bytes decode keyword in CLI and relocated OneFile
+name: Verify native encoding keyword on dual Python oracles and all wheel members
 on:
   push:
     branches: [wip/main-perf-20261223-decode-repro]
@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 3467c364d6c8ac95401cde2a50c7626f25a19406
+          ref: 3d901198855332d013985a9aa4a9d2717991737b
           path: stock
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -38,7 +38,7 @@ jobs:
         working-directory: stock
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 3467c364d6c8ac95401cde2a50c7626f25a19406
+          test "$(git rev-parse HEAD)" = 3d901198855332d013985a9aa4a9d2717991737b
           sudo apt-get update
           sudo apt-get install -y clang zlib1g-dev patchelf binutils
           dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$GITHUB_WORKSPACE"
@@ -50,4 +50,46 @@ jobs:
           cargo build --locked --release -p ryupy-cli
       - name: 类型校准及项目真实数据；不采 CPU、不改权限、不计时
         working-directory: stock
-        run: '"$RUNNER_TEMP/cp/bin/python" -B ../harness/tests/validation/decode_repro/run.py'
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/cp/bin/python" -B ../harness/tests/validation/decode_repro/green.py
+          "$RUNNER_TEMP/cp/bin/python" -B ../harness/tests/validation/decode_repro/corpus.py
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3d901198855332d013985a9aa4a9d2717991737b
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: Native test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Release tag guard and portable download regressions
+        run: |
+          python -B scripts/test_release_tag.py
+          python -B tests/cpython/test_portable.py
+      - name: Check source and runtime
+        # 差分oracle要求绝对解释器路径；make在无uv时的python3回退不满足该合同。
+        env:
+          PYTHON: ${{ steps.python.outputs.python-path }}
+          RYUPY_FOREACH_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: make check
