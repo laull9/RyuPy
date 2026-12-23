@@ -88,6 +88,11 @@ pub(crate) fn build() {
         } else {
             "-p:NativeTypeFactory=false"
         })
+        .arg(if cfg!(feature = "native-bound-method-owner") {
+            "-p:NativeBoundMethodOwner=true"
+        } else {
+            "-p:NativeBoundMethodOwner=false"
+        })
         .arg(if cfg!(feature = "native-utf8-buffer-init") {
             "-p:NativeUtf8BufferInit=true"
         } else {

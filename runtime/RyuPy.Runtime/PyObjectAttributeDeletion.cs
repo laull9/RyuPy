@@ -39,6 +39,10 @@ public static partial class PyObject
             case PyNativeObject native:
                 native.DelAttr(name);
                 return;
+#if NATIVE_BOUND_METHOD_OWNER
+            case PyBoundMethod method when name is ("__self__" or "__func__") && PyBoundMethodOwner.Accepts(method):
+                throw new PyAttributeError("readonly attribute");
+#endif
             case PyFunction function:
                 function.DeleteMetadata(name);
                 return;

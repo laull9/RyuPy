@@ -141,6 +141,9 @@ public static partial class PyObject
 #if NATIVE_UTF8_BUFFER_SUBCLASS
         PyBoundMethod method when name == "__self__" && method.Self is PyUtf8Buffer { Subtype: not null } => method.Self,
 #endif
+#if NATIVE_BOUND_METHOD_OWNER
+        PyBoundMethod method when name == "__self__" && PyBoundMethodOwner.Accepts(method) => method.Self,
+#endif
         PyBoundMethod method when name == "__func__" => method.Target,
         PyBoundMethod method when name == "__self__" && PyAbc.IsRegistration(method.Target) => method.Self,
         PyStaticMethod method when name == "__func__" => method.Value,
@@ -181,6 +184,10 @@ public static partial class PyObject
             case PyNativeObject native:
                 native.SetAttr(name, value);
                 return;
+#if NATIVE_BOUND_METHOD_OWNER
+            case PyBoundMethod method when name is ("__self__" or "__func__") && PyBoundMethodOwner.Accepts(method):
+                throw new PyAttributeError("readonly attribute");
+#endif
             case PyFunction function:
                 function.SetMetadata(name, value);
                 return;

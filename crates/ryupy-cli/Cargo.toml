@@ -12,6 +12,7 @@ native-module-subclass = ["ryupy-driver/native-module-subclass"]
 # 整数派生布局使用独立的冷发布入口，默认关闭。
 native-type-factory = ["ryupy-driver/native-type-factory"]
 # 仅静态认证的内存二进制流，绝不授权外部流或用户类。
+native-bound-method-owner = ["ryupy-driver/native-bound-method-owner"]
 native-utf8-buffer-init = ["ryupy-driver/native-utf8-buffer-init"]
 native-utf8-buffer-subclass = ["ryupy-driver/native-utf8-buffer-subclass"]
 native-utf8-buffer = ["ryupy-driver/native-utf8-buffer"]
