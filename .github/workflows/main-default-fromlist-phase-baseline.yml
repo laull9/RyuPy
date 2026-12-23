@@ -1,0 +1,87 @@
+name: 原 main 默认的多项导入阶段与包路径边界
+on:
+  push:
+    branches: [wip/test-default-fromlist-phase-boundary-20261224-ci1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      PRODUCT: 757926843da92dffc09b4790a2c903e32e03d936
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/pair-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定未变产品和独立手写源
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse $PRODUCT~5)" = f6a7c36ac3e10e6d30ab3719e22656e4348bea1a
+          test "$(git rev-parse $PRODUCT^{tree})" = 87b5264e895bf1c29485619bc33125ad2588fb54
+          test -z "$(git diff --name-only $PRODUCT~5 $PRODUCT | grep -v -e '^tests/' -e '^runtime/RyuPy.Runtime.Tests/' || true)"
+          git worktree add --detach "$t/fixed" "$PRODUCT"
+          echo "DOTNET_ROOT=$DOTNET_INSTALL_DIR" >> "$GITHUB_ENV"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          uv venv --managed-python --python 3.12.13 "$t/cp312"
+          uv venv --managed-python --python 3.9.25 "$t/cp39"
+      - name: 实际旧 JIT 与三个删源 OneFile，记录清空公开路径能否阻止导入
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          cd "$t/fixed"
+          cargo build --locked -p ryupy-cli
+          "$t/cp312/bin/python" -IBS - "$t" <<'PY'
+          from pathlib import Path
+          import hashlib,os,shutil,subprocess,sys
+          t=Path(sys.argv[1]); repo=Path.cwd();cli=repo/'target/debug/ryupy'
+          def run(args,cwd,env=None):
+              a=subprocess.run(list(map(str,args)),cwd=cwd,capture_output=True,env=env,timeout=600)
+              return a.returncode,a.stdout,a.stderr
+          for case in ('phases','shadow','search_path'):
+              work=t/('old-'+case);work.mkdir();src=work/'src';shutil.copytree(repo/'tests/fixtures'/('native_default_fromlist_'+case),src);entry=src/'entry.py'
+              refs=[run([t/q/'bin/python','-BS',entry],work) for q in ('cp39','cp312')]
+              assert refs[0]==refs[1] and refs[0][0]==0 and not refs[0][2],refs
+              jit=run([cli,'run',entry],work);expected=refs[0]
+              if case=='phases':
+                  expected=(0,refs[0][1].replace(b'sentinel sentinel 1 False',b'old sentinel 1 False').replace(b'patch2 True 2 patch2',b'patch1 True 2 patch2'),b'')
+                  assert expected!=refs[0]
+              assert jit==expected,(case,refs,jit)
+              build=work/'o';pub=run([cli,'build',entry,'--onefile','-o',build],work)
+              assert pub[0]==0 and list(build.rglob('*.ilc.rsp')),(case,pub)
+              assert not [x for x in (build/'entry.dist').rglob('*') if x.is_file() and (x.suffix in ('.py','.pyc') or 'libpython' in x.name.lower())]
+              moved=work/'移';moved.mkdir();app=moved/'app';shutil.move(build/'entry.onefile/entry',app);shutil.rmtree(build);shutil.rmtree(src)
+              clean=work/'empty';clean.mkdir();env=dict(PATH='',HOME=str(clean),TMPDIR=str(clean),DOTNET_ROOT='/missing',PYTHONHOME='/missing',PYTHONPATH='/missing',LC_ALL='C.UTF-8',LD_DEBUG='files',LD_DEBUG_OUTPUT=str(work/'loader'))
+              actual=run([app],clean,env)
+              if case=='search_path':
+                  assert actual==expected or actual==(0,b'loaded 7 True\n',b''),(refs,actual)
+              else:assert actual==expected,(case,expected,actual)
+              logs=[p.read_bytes().lower() for p in work.glob('loader.*')]
+              assert sum(b'transferring control:' in x for x in logs)>=2 and not any(v in x for x in logs for v in (b'libcoreclr',b'libpython',b'libhostfxr',b'ryupy.cpython'))
+              assert not list(clean.iterdir())
+              print('PHASE_BASELINE',case,'CP',refs[0],'JIT',jit,'ONEFILE',actual,'BINARY',hashlib.sha256(app.read_bytes()).hexdigest(),flush=True)
+          PY
