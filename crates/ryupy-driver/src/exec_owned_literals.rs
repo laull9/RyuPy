@@ -18,6 +18,9 @@ impl Shape {
 
 pub(super) fn mark(mut hir: Module) -> Result<Module, NotStaged> {
     for (_, f) in hir.functions.iter_mut() {
+        if matches!(f.docstring, Some(ryupy_hir::FunctionDocstring::Unicode(_))) {
+            return Err(NotStaged::UnsupportedConstant);
+        }
         let body = &mut f.body.exprs;
         let original: Vec<_> = body.iter().map(|(i, e)| (i, e.clone())).collect();
         let mut shapes = HashMap::new();
@@ -28,9 +31,7 @@ pub(super) fn mark(mut hir: Module) -> Result<Module, NotStaged> {
                 E::Literal(L::Int(v)) => (Int(*v), !(-5..=256).contains(v)),
                 E::Literal(L::Float(_)) => (Immutable, true),
                 E::Literal(L::Str(text)) => {
-                    let shared = text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                        || (text.chars().count() == 1
-                            && text.chars().next().is_some_and(|c| c as u32 <= 255));
+                    let shared = ryupy_base::shared_code_string(text);
                     (Immutable, !shared)
                 }
                 E::Literal(L::None | L::Bool(_)) => (Immutable, false),

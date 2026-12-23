@@ -187,6 +187,25 @@ pub(crate) fn lower_rvalue(rval: &Rvalue, ins: &mut Vec<Instruction>, ctx: &Lowe
                 ins.push(Instruction::LoadConstantInt32(site));
             }
             for (index, arg) in args.iter().enumerate() {
+                // def 的文档字符串由编译器元数据实参持有，不经过普通 HIR 字面量节点。
+                #[cfg(feature = "native-exec-units")]
+                if index == 1
+                    && matches!(callee, Callee::Runtime(RuntimeFn::FunctionMetadata))
+                    && let Some((state, method)) = ctx.runtime_refs.exec_constant
+                    && let Operand::Const(MirConstant::Str(text)) = arg
+                    && !ryupy_base::shared_code_string(text)
+                {
+                    lower_operand(
+                        &Operand::Local(state),
+                        ins,
+                        ctx.param_slots,
+                        ctx.local_slots,
+                        ctx.runtime_refs,
+                    );
+                    lower_operand(arg, ins, ctx.param_slots, ctx.local_slots, ctx.runtime_refs);
+                    ins.push(Instruction::call(method));
+                    continue;
+                }
                 lower_operand(arg, ins, ctx.param_slots, ctx.local_slots, ctx.runtime_refs);
                 if index == 0
                     && matches!(

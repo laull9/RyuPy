@@ -16,3 +16,10 @@ pub mod source;
 pub use diagnostic::{Diagnostic, Diagnostics, Label, Severity};
 pub use ruff_text_size::{Ranged, TextRange, TextSize};
 pub use source::{FileId, SourceDb, SourceFile, Span};
+
+/// CPython 3.9/3.12 编译常量中的 ASCII 名字字符和单个 Latin-1 字符具有共享身份。
+/// 仅独立 exec 的代码常量所有权使用；不是运行期字符串驻留规则。
+pub fn shared_code_string(text: &str) -> bool {
+    text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        || (text.chars().count() == 1 && text.chars().next().is_some_and(|c| c as u32 <= 255))
+}
