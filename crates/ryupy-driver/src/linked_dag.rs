@@ -166,6 +166,7 @@ pub(super) fn plan<'a>(
         exports.offer(pkg);
     }
     let mut requirements = BTreeMap::new();
+    let mut unproved_imports = BTreeSet::new();
     let mut backward = Graph::new();
     let forward = raw
         .into_iter()
@@ -198,8 +199,12 @@ pub(super) fn plan<'a>(
                     graph.insert(key, edges);
                 }
             } else if let Some(actual) = exports.origins(edges.clone())
-                && let Some(sites) = exports.requirements(&s.name, &edges, &names, &by_name)
+                && let Some((sites, absolute)) =
+                    exports.requirements(&s.name, &edges, &names, &by_name)
             {
+                if !absolute {
+                    unproved_imports.insert(key.clone());
+                }
                 if !sites.is_empty() {
                     requirements.insert(key.clone(), sites);
                 }
@@ -213,6 +218,10 @@ pub(super) fn plan<'a>(
         let mut closed = BTreeSet::new();
         if close(&key, &graph, &mut closed, &mut BTreeSet::new(), &mut 0)
             && closed.iter().any(|c| graph[c].len() >= 2)
+            // 只限制新增包分量：其每条具名取得基类的边（含兄弟祖先）都须证明使用绝对导入。
+            // Legacy 历史路径丢弃 __package__ 的动态语义；终点对象/当前元数据不能反证中途重定向。
+            && (!closed.iter().any(|c| requirements.contains_key(c))
+                || closed.is_disjoint(&unproved_imports))
         {
             chosen.extend(closed);
         }

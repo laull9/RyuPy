@@ -108,6 +108,12 @@ pub(crate) fn eligible<'a>(cx: &Inputs<'a>) -> Vec<&'a SourceModule> {
         .collect()
 }
 
+/// 同一模块内的真正类名无需导入；若源码显式从自己导入，仍须有真实绝对来源。
+pub(crate) fn imports_key(source: &SourceModule, key: &Key) -> bool {
+    source.parsed.module.body.iter().any(|st| matches!(st, ast::Stmt::ImportFrom(f)
+        if ryupy_hir::imports::absolute_module(f.module.as_ref().map(|m|m.as_str()),f.level,&source.package).as_ref() == Some(&key.0)
+            && f.names.iter().any(|a|a.name.as_str()==key.1)))
+}
 /// 必须唯一命中准确绑定，不能把相同名字的另一位置（含多别名、私名、嵌套作用域）当成证据。
 pub(crate) fn site(
     source: &SourceModule,

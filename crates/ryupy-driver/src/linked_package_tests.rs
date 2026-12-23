@@ -9,6 +9,8 @@ fn plan(label: &str, pkg: &str, receiver: &str, entry: &str, aot: bool) -> anyho
     let root = Root::new(label);
     let files = [
         ("source.py", "class First: pass\nclass Another: pass\n"),
+        ("side.py", "import bundle\nbundle.__package__='alternate'\n"),
+        ("undo.py", "import bundle\nbundle.__package__='bundle'\n"),
         ("bundle/__init__.py", pkg),
         ("bundle/defs.py", "from source import First as Root\n"),
         ("demand.py", "def stamp(): return globals()['__name__']\n"),
@@ -65,7 +67,7 @@ fn plan(label: &str, pkg: &str, receiver: &str, entry: &str, aot: bool) -> anyho
     }
     Ok((cold, edges))
 }
-const PACKAGE: &str = "from .defs import Root as Public\n";
+const PACKAGE: &str = "from bundle.defs import Root as Public\n";
 const ONE: &str = "from bundle import Public as Pick\n";
 const ENTRY: &str =
     "import demand\nprint(demand.stamp())\nfrom leaf import Child\nprint(Child.__name__)\n";
@@ -95,6 +97,18 @@ fn true_anchored_ordinary_package_is_only_the_selected_single_name_conduit() {
 fn no_implicit_location_class_issuer_or_general_fromlist() {
     for (label, pkg, recv, entry) in [
         ("no-loc", PACKAGE, ONE, "from leaf import Child\n"),
+        (
+            "relative-initial",
+            "from .defs import Root as Public\n",
+            ONE,
+            ENTRY,
+        ),
+        (
+            "relative-transient",
+            "import side\nfrom .defs import Root as Public\nimport undo\n",
+            ONE,
+            ENTRY,
+        ),
         (
             "pkg-hook",
             "from source import First as Public\ndef __getattr__(name): return Public\n",

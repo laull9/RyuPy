@@ -103,19 +103,27 @@ impl<'a> Reexports<'a> {
         bases: &[Key],
         packages: &BTreeSet<&str>,
         sources: &BTreeMap<&str, &SourceModule>,
-    ) -> Option<super::super::transits::Captures> {
+    ) -> Option<(super::super::transits::Captures, bool)> {
         let mut captures = super::super::transits::Captures::new();
+        let mut absolute = true;
         for base in bases {
             let mut current = base;
             let mut receiver = from;
             for _ in 0..=MAX_HOPS {
-                if packages.contains(current.0.as_str()) {
-                    let site =
-                        super::super::transits::inputs::site(sources.get(receiver)?, current)?;
-                    captures
-                        .entry(receiver.to_owned())
-                        .or_default()
-                        .insert(site.0, site.1);
+                let source = *sources.get(receiver)?;
+                // 同模块真实类定义是唯一无需具名导入的位置；显式自导入不能借此通过。
+                if receiver != current.0
+                    || super::super::transits::inputs::imports_key(source, current)
+                {
+                    let site = super::super::transits::inputs::site(source, current);
+                    absolute &= site.is_some();
+                    if packages.contains(current.0.as_str()) {
+                        let site = site?;
+                        captures
+                            .entry(receiver.to_owned())
+                            .or_default()
+                            .insert(site.0, site.1);
+                    }
                 }
                 match self.edges.get(current) {
                     None => break,
@@ -126,7 +134,7 @@ impl<'a> Reexports<'a> {
                 }
             }
         }
-        Some(captures)
+        Some((captures, absolute))
     }
     pub(super) fn origins(&mut self, keys: Vec<Key>) -> Option<Vec<Key>> {
         if self.edges.is_empty() && self.pending.is_empty() {
