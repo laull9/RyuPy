@@ -69,6 +69,7 @@ impl StmtLowerCtx<'_> {
                 };
                 let mut names = Vec::new();
                 let mut star_explicit = None;
+                let mut star_ordinal = None;
                 for alias in &from.names {
                     let name = alias.name.as_str();
                     if name == "*" {
@@ -76,6 +77,11 @@ impl StmtLowerCtx<'_> {
                             && let Some(plan) = self.global_scope.star_imports.get(&from.range)
                         {
                             star_explicit = Some(plan.explicit);
+                            star_ordinal = plan
+                                .graph_sites
+                                .as_ref()
+                                .and_then(|s| s.get(&from.range))
+                                .copied();
                             for n in &plan.names {
                                 if let Some(bind) = self.resolve_binding(&Name::from(n.as_str())) {
                                     names.push((n.clone(), bind));
@@ -109,6 +115,7 @@ impl StmtLowerCtx<'_> {
                 let id = self.body.stmts.alloc(Stmt {
                     kind: StmtKind::ImportFrom {
                         star_explicit,
+                        star_ordinal,
                         module,
                         relative,
                         names,

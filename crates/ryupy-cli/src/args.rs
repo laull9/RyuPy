@@ -66,6 +66,9 @@ pub(super) struct Cli {
     /// 独立包内有序两边；值为依照真实源码语句顺序的两个直系子模块。
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_package_star_chain: Option<String>,
+    /// 按实际包源码建立有限个有序星号站点；参数是接收方包而不是手工列出的边。
+    #[arg(long, global = true, hide = true)]
+    pub(super) experimental_package_star_graph: Option<String>,
     /// 显式普通Instance的直接globals冷路；不支持推导式或间接builtin调用
     #[arg(long, global = true, hide = true)]
     pub(super) instance_direct_globals: bool,
@@ -247,14 +250,16 @@ impl Cli {
             !self.omit_compiled_sources || self.require_cil_import_plan,
             "--omit-compiled-sources 需要 --require-cil-import-plan"
         );
-        if self.experimental_package_star.is_some()
-            || self.experimental_package_star_chain.is_some()
-        {
-            anyhow::ensure!(
-                !(self.experimental_package_star.is_some()
-                    && self.experimental_package_star_chain.is_some()),
-                "单边与有序两边不可混用"
-            );
+        let star_modes = [
+            &self.experimental_package_star,
+            &self.experimental_package_star_chain,
+            &self.experimental_package_star_graph,
+        ]
+        .into_iter()
+        .filter(|v| v.is_some())
+        .count();
+        if star_modes != 0 {
+            anyhow::ensure!(star_modes == 1, "各包星号模式不可混用");
             anyhow::ensure!(
                 cfg!(feature = "native-ordinary-star")
                     && self.native

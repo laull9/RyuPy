@@ -20,6 +20,12 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
             MirType::Dynamic,
         ));
     }
+    if runtime == RuntimeFn::InstanceImportPackageGraphStar {
+        return Some((
+            &[MirType::Dynamic, MirType::Str, MirType::Str, MirType::I64],
+            MirType::Unit,
+        ));
+    }
     if runtime == RuntimeFn::ReadFrozenRelative {
         return Some((
             &[MirType::Dynamic, MirType::Dynamic, MirType::Str],

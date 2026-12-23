@@ -123,6 +123,21 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                     }
                 }
                 if let Statement::Assign { value, .. } | Statement::Eval(value) = stmt {
+                    if let Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::InstanceImportPackageGraphStar),
+                        args,
+                    } = value
+                        && (id != program.entry
+                            || !matches!(
+                                caps.stable_star,
+                                ryupy_base::StableStarRole::PackageGraphOwner(_)
+                            )
+                            || !caps.package_globals
+                            || !matches!(stmt, Statement::Eval(_))
+                            || !matches!(args.as_slice(),[Operand::Local(ctx),Operand::Const(Constant::Str(_)),Operand::Const(Constant::Str(_)),Operand::Const(Constant::I64(n))] if Some(*ctx)==function.module_state && *n>=0))
+                    {
+                        errors.push("包图站点必须用原生包入口、当前实例及常量序号".into());
+                    }
                     validate_frame_write(function, value, block_id, statement_index, errors);
                     crate::provider_import::validate(function, value, errors);
                     if let Rvalue::Call {
@@ -249,6 +264,7 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                                 | RuntimeFn::FrozenRelativeFromList
                                 | RuntimeFn::ReadFrozenRelative
                                 | RuntimeFn::InstanceImportPackagePairStar
+                                | RuntimeFn::InstanceImportPackageGraphStar
                                 | RuntimeFn::InstanceImportOrdinaryStar
                                 | RuntimeFn::InstanceImportGuard
                                 | RuntimeFn::InstanceImportStar

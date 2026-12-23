@@ -98,6 +98,7 @@ impl FunctionBuilder<'_> {
             }
             StmtKind::ImportFrom {
                 star_explicit,
+                star_ordinal,
                 module,
                 relative,
                 names,
@@ -116,7 +117,7 @@ impl FunctionBuilder<'_> {
                 });
                 if let Some(explicit) = star_explicit {
                     if let Some(state) = self.module_state {
-                        self.build_instance_star(state, module);
+                        self.build_instance_star(state, module, *star_ordinal);
                         return;
                     }
                     let package = if relative.is_some() {

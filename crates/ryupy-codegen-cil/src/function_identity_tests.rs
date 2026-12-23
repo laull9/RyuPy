@@ -119,6 +119,7 @@ fn original_function_identity_is_duplicated_at_definition() {
         distribution_metadata: None,
         trace_product: None,
         ordered_parent_read: None,
+        package_star_graph: None,
         functions,
         modules,
         classes: Arena::default(),

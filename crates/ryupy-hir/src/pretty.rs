@@ -124,6 +124,7 @@ fn dump_stmt(
         StmtKind::ImportFrom {
             module: imported,
             star_explicit,
+            star_ordinal: _,
             names,
             relative,
         } => {

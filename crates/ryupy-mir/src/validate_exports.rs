@@ -5,6 +5,8 @@ use crate::{ExportGuard, LinkedProgram, MirType};
 mod ordered_star;
 #[path = "validate_ordinary_star.rs"]
 mod ordinary_star;
+#[path = "validate_package_star_graph.rs"]
+mod star_graph;
 
 /// 验证导出槽与绑定守卫。错误由 driver 在阶段边界报告，不留给后端索引 panic。
 pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String>> {
@@ -142,6 +144,7 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
     let mut ordered = false;
     let mut ordinary_calls = 0;
     let mut package_calls = 0;
+    let mut graph_calls = 0;
     use crate::{
         Callee, Constant, InstanceStateSource, ModuleExecutionKind, Operand, RuntimeFn, Rvalue,
         Statement,
@@ -163,6 +166,16 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
                 let (Statement::Eval(v) | Statement::Assign { value: v, .. }) = s else {
                     continue;
                 };
+                if matches!(
+                    v,
+                    Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::InstanceImportPackageGraphStar),
+                        ..
+                    }
+                ) {
+                    graph_calls += 1;
+                    continue;
+                }
                 if matches!(
                     v,
                     Rvalue::Call {
@@ -255,6 +268,18 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
             || program.external_provider.is_some())
     {
         errors.push("实例安全覆盖只允许一个原生有向边".into());
+    }
+    if (graph_calls != 0
+        || program.package_star_graph.is_some()
+        || program.modules.iter().any(|(_, m)| {
+            matches!(
+                m.instance_capabilities.stable_star,
+                Role::PackageGraphOwner(_) | Role::PackageGraphLeaf
+            )
+        }))
+        && !star_graph::validate(program, graph_calls)
+    {
+        errors.push("包星号图的语句序号、来源实体或实际控制流与冻结源码图不一致".into());
     }
     let single = program.modules.iter().any(|(_, m)| {
         matches!(

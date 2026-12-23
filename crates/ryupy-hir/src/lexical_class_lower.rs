@@ -76,6 +76,7 @@ impl crate::lower::StmtLowerCtx<'_> {
             module,
             names,
             star_explicit: None,
+            star_ordinal: None,
             relative: None,
         } = &self.body.stmts[previous].kind
         else {

@@ -371,6 +371,8 @@ pub enum StmtKind {
     ImportFrom {
         /// None 为普通导入；Some 指明运行时是否必须有显式 __all__。
         star_explicit: Option<bool>,
+        /// 仅原生图证明填入：当前真实语句在源包中的零起始站点号。
+        star_ordinal: Option<u32>,
         /// 实例执行保留原始相对信息，静态发现不决定运行期包。
         relative: Option<(u32, String)>,
         /// 绝对模块名。

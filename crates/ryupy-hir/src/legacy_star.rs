@@ -1,8 +1,10 @@
 //! 只为原生 Legacy 普通源码叶子规划星号导入；真实值与模块初始化一律留到语句执行时。
 mod instance;
 mod ordinary;
+mod package_graph;
 mod package_pair;
 pub use ordinary::{ordinary_pair, ordinary_sites};
+pub use package_graph::PackageGraph;
 pub use package_pair::{package_pair, package_site};
 mod leaf;
 pub use leaf::{plan, plan_composed};
@@ -24,6 +26,7 @@ use ryupy_syntax::ast;
 
 #[derive(Debug, Clone)]
 pub struct StarExports {
+    pub(crate) graph_sites: Option<std::sync::Arc<rustc_hash::FxHashMap<TextRange, u32>>>,
     instance: Option<(String, TextRange, ryupy_base::StableStarRole)>,
     direct: overlap::Imports,
     pub(crate) facade: bool,
@@ -163,6 +166,7 @@ pub fn facade(
             .iter()
             .all(|n| names.contains(n) && allowed(n))
             .then_some(StarExports {
+                graph_sites: None,
                 instance: None,
                 direct: Default::default(),
                 facade: true,
@@ -182,6 +186,7 @@ pub fn facade(
         .iter()
         .all(|n| allowed(n) || reducer(n))
         .then(|| StarExports {
+            graph_sites: None,
             instance: None,
             direct: Default::default(),
             facade: true,

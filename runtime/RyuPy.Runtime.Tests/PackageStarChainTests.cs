@@ -3,6 +3,7 @@ using System;
 using RyuPy.Runtime;
 using Xunit;
 namespace RyuPy.Runtime.Tests;
+[Collection("生成器帧栈")]
 public class PackageStarChainTests
 {
     private static void Register(string p,string name,bool owner,PyModuleExecute body)

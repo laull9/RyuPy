@@ -8,7 +8,8 @@
 
 mod instance_capabilities;
 pub use instance_capabilities::{
-    InstanceCapabilities, PublicationSite, StableStarRole, ordered_private_member,
+    InstanceCapabilities, MAX_PACKAGE_STAR_SITES, PublicationSite, StableStarRole,
+    ordered_private_member,
 };
 pub mod diagnostic;
 pub mod source;

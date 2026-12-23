@@ -33,6 +33,7 @@ pub fn ordinary_pair(
         }
     }
     Some(StarExports {
+        graph_sites: None,
         instance: Some((target.to_owned(), *range, StableStarRole::OrdinaryOwner)),
         direct: Default::default(),
         facade: false,

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct Pair {
     pub(crate) owner: usize,
     endpoints: Vec<usize>,
+    graph_order: Option<Vec<usize>>,
     leaves: Leaves,
 }
 impl Pair {
@@ -19,10 +20,12 @@ impl Pair {
         sources: &[SourceModule],
         roots: &[PathBuf],
     ) -> Result<Option<Self>> {
+        let graph = s.experimental_package_star_graph.as_deref();
         let chosen: Vec<&str> = match (
             s.experimental_package_star.as_deref(),
             s.experimental_package_star_chain.as_deref(),
         ) {
+            (None, None) if graph.is_some() => vec![],
             (None, None) => return Ok(None),
             (Some(one), None) => vec![one],
             (None, Some(text)) => {
@@ -35,7 +38,7 @@ impl Pair {
             }
             _ => anyhow::bail!("有序两边和单边不能混用"),
         };
-        let from = chosen[0];
+        ensure!(graph.is_none() || chosen.is_empty(), "包星号选择不唯一");
         ensure!(
             cfg!(all(feature = "native-ordinary-star", target_os = "linux"))
                 && roots.len() == 1
@@ -49,9 +52,19 @@ impl Pair {
                 && !s.experimental_instance_star_overlap,
             "包星号需要单根独立原生域"
         );
-        let (name, _) = from
-            .rsplit_once('.')
-            .context("请选择包的直接普通源子模块")?;
+        let name = match graph {
+            Some(n) => n,
+            None => {
+                chosen[0]
+                    .rsplit_once('.')
+                    .context("请选择包的直接普通源子模块")?
+                    .0
+            }
+        };
+        ensure!(
+            !name.is_empty() && !name.contains(['.', ',']),
+            "只支持已认证的顶层包接收方"
+        );
         let endpoint = |n: &str, k: SourceKind| -> Result<(usize, &SourceModule)> {
             let mut it = sources.iter().enumerate().filter(|(_, m)| m.name == n);
             let (idx, m) = it.next().context("星号端点未被真实源码图加载")?;
@@ -102,6 +115,31 @@ impl Pair {
         let (owner, dest) = endpoint(name, SourceKind::Package)?;
         let mut leaves = Leaves::new();
         let mut endpoints = Vec::new();
+        if graph.is_some() {
+            let proof = ryupy_hir::legacy_star::PackageGraph::new(name, &dest.parsed)
+                .context("包图需要静态直系星号语句的真实来源")?;
+            let mut ids = std::collections::BTreeMap::new();
+            for from in proof.sources() {
+                let (id, src) = endpoint(from, SourceKind::ModuleFile)?;
+                let leaf = proof
+                    .leaf(from, &src.parsed)
+                    .context("包图来源需要独立封闭的普通原生模块")?;
+                endpoints.push(id);
+                ids.insert(from, id);
+                leaves.insert(from.to_owned(), leaf);
+            }
+            let order = proof
+                .ordered_sources()
+                .into_iter()
+                .map(|n| ids.get(n).copied().context("源码站点缺少来源"))
+                .collect::<Result<Vec<_>>>()?;
+            return Ok(Some(Self {
+                owner,
+                endpoints,
+                leaves,
+                graph_order: Some(order),
+            }));
+        }
         for (index, child) in chosen.iter().copied().enumerate() {
             ensure!(
                 child
@@ -124,12 +162,41 @@ impl Pair {
         Ok(Some(Self {
             owner,
             endpoints,
+            graph_order: None,
             leaves,
         }))
     }
+    /// 由编译器源映射冻结实体 ID，绝不由待验证的 MIR 操作反推计划。
+    pub(super) fn freeze(
+        &self,
+        p: &mut ryupy_mir::LinkedProgram,
+        sources: &[SourceModule],
+        map: &[Option<u32>],
+    ) -> Result<()> {
+        let Some(order) = &self.graph_order else {
+            return Ok(());
+        };
+        let emitted = p.modules.iter().collect::<Vec<_>>();
+        let id = |i: usize| -> Result<ryupy_mir::ModuleId> {
+            let index = map.get(i).and_then(|s| *s).context("包图端点未实际发射")? as usize;
+            let (mid, m) = emitted.get(index).context("包图映射无对应链接模块")?;
+            ensure!(
+                m.name == sources[i].name && m.package == sources[i].package,
+                "包图端点身份变化"
+            );
+            Ok(*mid)
+        };
+        p.package_star_graph = Some(Box::new(ryupy_mir::PackageStarGraph {
+            owner: id(self.owner)?,
+            sites: order.iter().map(|i| id(*i)).collect::<Result<_>>()?,
+        }));
+        Ok(())
+    }
     pub(super) fn shape(&self, plans: &mut [ModuleEnvironmentPlan]) {
         let two = self.endpoints.len() == 2;
-        plans[self.owner].capabilities.stable_star = if two {
+        plans[self.owner].capabilities.stable_star = if let Some(order) = &self.graph_order {
+            Role::PackageGraphOwner(order.len() as u32)
+        } else if two {
             Role::PackageChainOwner
         } else {
             Role::PackagePairOwner
@@ -140,7 +207,9 @@ impl Pair {
                 automatic: false,
                 reason: "explicit-package-star-leaf".into(),
                 capabilities: ryupy_base::InstanceCapabilities {
-                    stable_star: if two {
+                    stable_star: if self.graph_order.is_some() {
+                        Role::PackageGraphLeaf
+                    } else if two {
                         Role::PackageChainLeaf(index as u8)
                     } else {
                         Role::PackagePairLeaf
@@ -270,5 +339,68 @@ mod tests {
                 crate::compile_linked(&mut s, &root.join("entry.py"), &[], false, None).is_err()
             );
         }
+    }
+}
+
+#[cfg(all(test, feature = "native-ordinary-star", target_os = "linux"))]
+mod graph_tests {
+    use super::*;
+    fn graph(count: usize) -> (crate::test_temp::Root, Session) {
+        let r = crate::test_temp::Root::new("package-star-graph");
+        std::fs::create_dir(r.join("tree")).unwrap();
+        std::fs::write(r.join("entry.py"), "import tree").unwrap();
+        for name in ["left", "right", "cross"] {
+            std::fs::write(r.join(format!("tree/{name}.py")), "value=4").unwrap();
+        }
+        let mut body = String::from("def space():\n return globals()\n");
+        for i in 0..count {
+            let name = ["right", "left", "right", "cross"][i % 4];
+            body.push_str(&format!("from .{name} import *\n"));
+        }
+        std::fs::write(r.join("tree/__init__.py"), body).unwrap();
+        (
+            r,
+            Session {
+                experimental_package_star_graph: Some("tree".into()),
+                ..Default::default()
+            },
+        )
+    }
+    #[test]
+    fn many_sizes_map_repeated_sources_to_different_sites() {
+        for n in [1, 2, 3, 4, 5, 13, 37] {
+            let (r, mut s) = graph(n);
+            let (mut p, _, _) =
+                crate::compile_linked(&mut s, &r.join("entry.py"), &[], false, None).unwrap();
+            ryupy_mir::validate::validate_linked_exports(&p).unwrap();
+            let g = p.package_star_graph.as_mut().unwrap();
+            assert_eq!(g.sites.len(), n);
+            if n > 1 {
+                g.sites.swap(0, 1);
+                assert!(ryupy_mir::validate::validate_linked_exports(&p).is_err());
+            }
+        }
+    }
+    #[test]
+    fn receiver_and_source_fail_closed() {
+        let (r, mut s) = graph(4);
+        let owner = r.join("tree/__init__.py");
+        let saved = std::fs::read_to_string(&owner).unwrap();
+        for suffix in [
+            "if True:\n from .left import *",
+            "other = __import__('tree.left')",
+            "from ...right import *",
+            "from .nested.leaf import *",
+        ] {
+            std::fs::write(&owner, format!("{saved}\n{suffix}")).unwrap();
+            assert!(crate::compile_linked(&mut s, &r.join("entry.py"), &[], false, None).is_err());
+        }
+        std::fs::write(&owner, saved).unwrap();
+        for body in ["import tree\nv=5", "__all__=unknown()", "class X:\n pass"] {
+            std::fs::write(r.join("tree/cross.py"), body).unwrap();
+            assert!(crate::compile_linked(&mut s, &r.join("entry.py"), &[], false, None).is_err());
+        }
+        s.experimental_package_star_graph = Some("tree.left".into());
+        assert!(crate::compile_linked(&mut s, &r.join("entry.py"), &[], false, None).is_err());
     }
 }

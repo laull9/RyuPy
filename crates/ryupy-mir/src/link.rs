@@ -352,6 +352,7 @@ pub(crate) fn link_with_origins(
         distribution_metadata: None,
         trace_product: None,
         ordered_parent_read: None,
+        package_star_graph: None,
         functions,
         classes,
         globals,

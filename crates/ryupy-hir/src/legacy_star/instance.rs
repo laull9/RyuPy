@@ -94,6 +94,7 @@ fn check(
         return None;
     }
     Some(StarExports {
+        graph_sites: None,
         instance: Some((owner.to_owned(), from.range, role)),
         direct: Default::default(),
         facade: false,
@@ -114,7 +115,13 @@ pub(super) fn register(info: &ModuleInfo, leaves: &Leaves, globals: &mut GlobalS
             && *role == info.instance_capabilities.stable_star
             && owner == &info.name
         {
-            globals.star_imports.insert(*range, plan.clone());
+            if let Some(sites) = &plan.graph_sites {
+                for range in sites.keys() {
+                    globals.star_imports.insert(*range, plan.clone());
+                }
+            } else {
+                globals.star_imports.insert(*range, plan.clone());
+            }
         }
     }
 }

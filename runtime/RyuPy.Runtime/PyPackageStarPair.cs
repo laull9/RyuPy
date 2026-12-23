@@ -16,7 +16,7 @@ public static partial class PyModuleInstances
         var dst=PyModules.StarCode(owner,owner,true);
         var src=PyModules.StarCode(source,owner,false);
         packageStarPairs??=new();
-        if(StarChains?.TryGetValue(dst,out _)==true || !packageStarPairs.TryAdd(dst,src))throw RefuseStar("duplicate package star pair");
+        if(StarGraphs?.TryGetValue(dst,out _)==true || StarChains?.TryGetValue(dst,out _)==true || !packageStarPairs.TryAdd(dst,src))throw RefuseStar("duplicate package star pair");
     }
 
     /// <summary>验证真实包身份、缓存代际和父挂接；名单错误不撤销已写前缀。</summary>

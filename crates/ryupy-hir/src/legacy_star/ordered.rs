@@ -245,6 +245,7 @@ pub fn prove_ordered_sites(
         leaves.insert(
             source.to_owned(),
             StarExports {
+                graph_sites: None,
                 instance: Some((
                     owner.to_owned(),
                     from.range,

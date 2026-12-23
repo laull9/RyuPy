@@ -34,7 +34,12 @@ pub enum StableStarRole {
     PackagePairLeaf,
     PackageChainOwner,
     PackageChainLeaf(u8),
+    PackageGraphOwner(u32),
+    PackageGraphLeaf,
 }
+
+/// 保护编译资源；不是请求站点数，1 到此上限均走相同证明。
+pub const MAX_PACKAGE_STAR_SITES: usize = 1024;
 
 /// 用户选择的是来源序列与键；命名语句相对于同来源星号的位置只能由源码给出。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

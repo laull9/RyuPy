@@ -13,6 +13,7 @@ pub(crate) struct InstanceRefs {
     pub execution_source: MethodRefIndex,
     pub import_guard: MethodRefIndex,
     pub package_star: Option<(MethodRefIndex, MethodRefIndex)>,
+    pub package_graph: Option<(MethodRefIndex, MethodRefIndex)>,
     pub ordinary_star: Option<(MethodRefIndex, MethodRefIndex)>,
     pub import_star: Option<MethodRefIndex>,
     pub import_stable_star: Option<MethodRefIndex>,
@@ -61,6 +62,7 @@ impl InstanceRefs {
             import_attribute: res.push_method_reference(method_ref! { static object @instances::ImportAttribute(object, object, string) }),
             ordinary_star: None,
             package_star:None,
+            package_graph:None,
             import_star: None,
             import_stable_star: None,
             import_ordered_star: None,
@@ -136,6 +138,10 @@ pub(crate) fn for_program(
                 let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime}); let t:MethodType=BaseType::class(t).into();
                 refs.package_star=Some((res.push_method_reference(method_ref!{static void @t::BindPackageStarChain(string,string,string)}),res.push_method_reference(method_ref!{static void @t::ImportPackageStarChain(object,string,string)})));
             }
+            if program.package_star_graph.is_some(){
+                let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime});let t:MethodType=BaseType::class(t).into();
+                refs.package_graph=Some((res.push_method_reference(method_ref!{static void @t::BindPackageStarGraph(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportPackageStarGraph(object,string,string,long)})));
+            }
             // 普通实例程序不新增引用或改变现有 token。
             if program.functions.iter().any(|(_, f)| {
                 f.instance_capabilities.package_globals && f.body.blocks.iter().any(|(_, b)| {
@@ -190,6 +196,19 @@ pub(crate) fn bind_ordered_stars(
     refs: Option<&InstanceRefs>,
 ) {
     use ryupy_base::StableStarRole as Role;
+    if let Some((bind, _)) = refs.and_then(|r| r.package_graph)
+        && let Some(graph) = &program.package_star_graph
+    {
+        ins.push(Instruction::load_string(&program.modules[graph.owner].name));
+        let sequence = graph
+            .sites
+            .iter()
+            .map(|id| program.modules[*id].name.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        ins.push(Instruction::load_string(&sequence));
+        ins.push(Instruction::call(bind));
+    }
     if let Some((bind, _)) = refs.and_then(|r| r.ordinary_star) {
         for role in [Role::OrdinaryOwner, Role::OrdinarySource] {
             let (_, m) = program

@@ -45,40 +45,11 @@ pub fn package_site(
     if actual!=source || !owner.module.body.iter().any(|s|
         matches!(s,ast::Stmt::ImportFrom(i) if i.range==range && i.level==1 && i.module.as_ref().is_some_and(|m|m.as_str()==child)
             && matches!(&i.names[..],[a] if a.name.as_str()=="*" && a.asname.is_none()))) {return None;}
-    // 数据源无自定义调用或其它导入；有 def 仍需标准 AOT 语法验证。无 def 只接受明确的数据语句。
-    let mut closed = super::ordinary::Closed {
-        site: None,
-        valid: true,
-    };
-    closed.visit_body(&leaf.module.body);
-    if !closed.valid {
-        return None;
-    }
-    if leaf
-        .module
-        .body
-        .iter()
-        .any(|s| matches!(s, ast::Stmt::FunctionDef(_)))
-    {
-        if !crate::validate_instance_aot(leaf).is_empty() {
-            return None;
-        }
-    } else if !leaf.module.body.iter().all(|s| {
-        matches!(
-            s,
-            ast::Stmt::Pass(_) | ast::Stmt::Assign(_) | ast::Stmt::Expr(_)
-        )
-    }) || !crate::instance_ast_supported(
-        leaf,
-        ryupy_base::InstanceCapabilities {
-            relative_from_import: true,
-            ordinary_name_handlers: true,
-            ..Default::default()
-        },
-    ) {
+    if !closed_source(leaf) {
         return None;
     }
     Some(StarExports {
+        graph_sites: None,
         instance: Some((
             name.to_owned(),
             range,
@@ -93,4 +64,42 @@ pub fn package_site(
         explicit: false,
         names: Vec::new(),
     })
+}
+
+/// 每个不同来源独立证明一次。不从导出名称或正文值推定来源可执行。
+pub(super) fn closed_source(leaf: &ParsedModule) -> bool {
+    // 数据源无自定义调用或其它导入；有 def 仍需标准 AOT 语法验证。无 def 只接受明确的数据语句。
+    let mut closed = super::ordinary::Closed {
+        site: None,
+        valid: true,
+    };
+    closed.visit_body(&leaf.module.body);
+    if !closed.valid {
+        return false;
+    }
+    if leaf
+        .module
+        .body
+        .iter()
+        .any(|s| matches!(s, ast::Stmt::FunctionDef(_)))
+    {
+        if !crate::validate_instance_aot(leaf).is_empty() {
+            return false;
+        }
+    } else if !leaf.module.body.iter().all(|s| {
+        matches!(
+            s,
+            ast::Stmt::Pass(_) | ast::Stmt::Assign(_) | ast::Stmt::Expr(_)
+        )
+    }) || !crate::instance_ast_supported(
+        leaf,
+        ryupy_base::InstanceCapabilities {
+            relative_from_import: true,
+            ordinary_name_handlers: true,
+            ..Default::default()
+        },
+    ) {
+        return false;
+    }
+    true
 }

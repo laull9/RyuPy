@@ -124,6 +124,7 @@ fn scan(parsed: &ParsedModule, graph: Option<(&str, &Leaves)>) -> Option<StarExp
         names
     };
     names.iter().all(|n| allowed(n)).then_some(StarExports {
+        graph_sites: None,
         instance: None,
         // 星号可覆盖看似直接导入的名字，不能沿此中间层传递静态来源认证。
         direct: if explicit || reexported {

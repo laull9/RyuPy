@@ -50,9 +50,17 @@ pub struct OrderedParentRead {
     pub site: ryupy_base::PublicationSite,
 }
 
+/// 源图签发并通过实际发射映射冻结的实体顺序；同一子模块可以多次出现。
+#[derive(Debug)]
+pub struct PackageStarGraph {
+    pub owner: ModuleId,
+    pub sites: Vec<ModuleId>,
+}
+
 /// 合并后的程序：所有可达模块 + 入口模块。
 #[derive(Debug)]
 pub struct LinkedProgram {
+    pub package_star_graph: Option<Box<PackageStarGraph>>,
     pub ordered_parent_read: Option<Box<OrderedParentRead>>,
     /// driver冻结的可选原生模块需求；手工MIR保守默认保留完整宿主启动。
     pub native_modules: crate::NativeModuleRequirements,

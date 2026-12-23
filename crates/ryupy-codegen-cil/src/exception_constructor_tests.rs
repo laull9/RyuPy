@@ -79,6 +79,7 @@ fn serialized_warning_constructor_defers_message_policy_to_runtime() {
         distribution_metadata: None,
         trace_product: None,
         ordered_parent_read: None,
+        package_star_graph: None,
         functions,
         modules,
         classes,
