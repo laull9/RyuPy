@@ -44,7 +44,7 @@ pub(crate) fn for_program(
         let ops = res.push_type_reference(type_ref! { RyuPy.Runtime.PyOps in #runtime });
         let ops: MethodType = BaseType::class(ops).into();
         res.push_method_reference(
-            method_ref! { static object @ops::CaptureLinkedDescriptor(object, string) },
+            method_ref! { static object @ops::CaptureLinkedDescriptor(object, string, bool) },
         )
     });
     if !guard && !finish {

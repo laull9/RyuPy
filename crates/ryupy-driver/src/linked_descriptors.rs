@@ -9,6 +9,7 @@ pub(crate) fn mark_descriptors(
     hir: &mut ryupy_hir::Module,
     family: &BTreeMap<String, String>,
 ) -> anyhow::Result<()> {
+    let cached = ryupy_hir::linked_cached_aliases(&source.parsed.module.body);
     for stmt in &source.parsed.module.body {
         let ast::Stmt::ClassDef(c) = stmt else {
             continue;
@@ -61,7 +62,13 @@ pub(crate) fn mark_descriptors(
             );
             anyhow::ensure!(
                 hir.linked_descriptor_names
-                    .insert(*func, ryupy_hir::Name::from(n.id.as_str()))
+                    .insert(
+                        *func,
+                        (
+                            ryupy_hir::Name::from(n.id.as_str()),
+                            cached.contains(n.id.as_str())
+                        )
+                    )
                     .is_none(),
                 "duplicate descriptor capture"
             );

@@ -19,6 +19,30 @@ pub fn static_linked_candidates(
     candidates(package, body, true)
 }
 
+/// 仅从模块直属的绝对导入标出候选键；它不是对象证明，仍须按源码顺序验证绑定并在执行时核对。
+pub fn linked_cached_aliases(body: &[ast::Stmt]) -> FxHashSet<&str> {
+    let mut names = FxHashSet::default();
+    for stmt in body {
+        if let ast::Stmt::ImportFrom(import) = stmt
+            && import.level == 0
+            && import
+                .module
+                .as_ref()
+                .is_some_and(|m| m.as_str() == "functools")
+        {
+            for alias in &import.names {
+                if alias.name.as_str() == "cached_property" {
+                    let key = alias.asname.as_ref().unwrap_or(&alias.name).as_str();
+                    if !is_descriptor(key) {
+                        names.insert(key);
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
 fn candidates(
     package: &str,
     body: &[ast::Stmt],
@@ -28,6 +52,7 @@ fn candidates(
         return vec![];
     }
     let excluded = unstable_bindings(package, body);
+    let cached = linked_cached_aliases(body);
     let stable_builtins = !excluded.contains(&Name::from("__builtins__"));
     let mut aliases = FxHashMap::default();
     let mut result = Vec::new();
@@ -48,11 +73,24 @@ fn candidates(
         if excluded.contains(&Name::from(c.name.as_str()))
             || (plain
                 && !crate::aot_view_layout::plain_dictionary_class(c, |key| {
-                    stable_builtins
-                        && (is_descriptor(key)
-                            || aliases
-                                .get(key)
-                                .is_some_and(|(m, n)| m == "builtins" && is_descriptor(n)))
+                    if !stable_builtins {
+                        return None;
+                    }
+                    if is_descriptor(key)
+                        || aliases
+                            .get(key)
+                            .is_some_and(|(m, n)| m == "builtins" && is_descriptor(n))
+                    {
+                        Some(false)
+                    } else if cached.contains(key)
+                        && aliases
+                            .get(key)
+                            .is_some_and(|(m, n)| m == "functools" && n == "cached_property")
+                    {
+                        Some(true)
+                    } else {
+                        None
+                    }
                 }))
             || !c.decorator_list.is_empty()
             || c.type_params.is_some()
@@ -197,11 +235,54 @@ mod descriptor_tests {
                 false,
             ),
             ("__builtins__={}\n", "@classmethod", false),
+            (
+                "from functools import cached_property as memo\n",
+                "@memo",
+                true,
+            ),
+            (
+                "from functools import cached_property\n",
+                "@cached_property",
+                true,
+            ),
+            (
+                "from .functools import cached_property as memo\n",
+                "@memo",
+                false,
+            ),
+            (
+                "from other import cached_property as memo\n",
+                "@memo",
+                false,
+            ),
+            (
+                "from functools import cached_property as __memo\n",
+                "@__memo",
+                false,
+            ),
             ("", "@classmethod()", false),
             ("", "@staticmethod\n    @property", false),
         ] {
             let source =
                 format!("{preamble}class Owner:\n    {decorator}\n    def value(self): return 2\n");
+            let mut files = ryupy_base::SourceDb::default();
+            let file = files.add("m.py", source.as_str());
+            let (parsed, diags) = ryupy_syntax::parse(file, &source);
+            assert!(diags.is_empty(), "{diags:?}");
+            assert_eq!(
+                !static_linked_candidates("", &parsed.module.body).is_empty(),
+                yes,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn cached_descriptor_only_rejects_second_store_of_the_same_instance_before_set_name() {
+        for (method, yes) in [("memo", false), ("property", true)] {
+            let source = format!(
+                "from functools import cached_property as memo\nclass T:\n    @{method}\n    def first(self): return self\n    second=first\n"
+            );
             let mut files = ryupy_base::SourceDb::default();
             let file = files.add("m.py", source.as_str());
             let (parsed, diags) = ryupy_syntax::parse(file, &source);

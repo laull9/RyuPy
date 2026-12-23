@@ -6,6 +6,8 @@ namespace RyuPy.Runtime.Tests;
 public sealed class PyLinkedDescriptorTests
 {
     [Theory]
+    [InlineData("cached")]
+    [InlineData("cached-decoy")]
     [InlineData("builtin")]
     [InlineData("module-first")]
     [InlineData("class-first")]
@@ -19,6 +21,8 @@ public sealed class PyLinkedDescriptorTests
         object realProperty = PyOps.BuiltinFunction("property"), realClass = PyOps.BuiltinFunction("classmethod");
         var decoy = new PyBuiltinFunction("property"); // 同展示名字，不是规范对象。
         object? exported = mode is "module-first" or "class-first" ? realClass
+            : mode == "cached" ? PyCachedProperty.Type
+            : mode == "cached-decoy" ? new PyBuiltinFunction("cached_property")
             : mode == "decoy" ? decoy : null;
         object? Get(string key) => key == "__name__" ? module
             : key == "__builtins__" && mode == "other-builtins" ? new PyDict()
@@ -35,7 +39,11 @@ public sealed class PyLinkedDescriptorTests
                 var cls = (PyClass)PyOps.PrepareSiblingClass("Root", [], "@linked:@live:" + module + "#Root");
                 if (mode == "class-first") cls.SetAttr("property", realProperty);
                 if (mode == "dynamic-shadow") PyModules.Import(module).DynamicAttributes["property"] = decoy;
-                if (mode is "decoy" or "dynamic-shadow" or "other-builtins")
+                if (mode == "cached")
+                    Assert.Same(PyCachedProperty.Type, PyOps.CaptureLinkedDescriptor(cls, "property", true));
+                if (mode == "cached-decoy")
+                    Assert.Throws<PyNotImplementedError>(() => PyOps.CaptureLinkedDescriptor(cls, "property", true));
+                if (mode is "decoy" or "dynamic-shadow" or "other-builtins" or "cached" or "cached-decoy")
                     Assert.Throws<PyNotImplementedError>(() => PyOps.CaptureLinkedDescriptor(cls, "property"));
                 else Assert.Same(mode == "module-first" ? realClass : realProperty, PyOps.CaptureLinkedDescriptor(cls, "property"));
                 PyOps.FinalizeOrdinaryClass(cls);

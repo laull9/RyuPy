@@ -6,9 +6,13 @@ use ryupy_syntax::ast;
 enum Value {
     Data,
     Function,
+    Cached,
 }
 
-pub(crate) fn eligible_with(c: &ast::StmtClassDef, descriptor_name: impl Fn(&str) -> bool) -> bool {
+pub(crate) fn eligible_with(
+    c: &ast::StmtClassDef,
+    descriptor_name: impl Fn(&str) -> Option<bool>,
+) -> bool {
     if c.type_params.is_some() {
         return false;
     }
@@ -17,13 +21,25 @@ pub(crate) fn eligible_with(c: &ast::StmtClassDef, descriptor_name: impl Fn(&str
         match stmt {
             ast::Stmt::Pass(_) => {}
             ast::Stmt::Expr(e) if matches!(&*e.value, ast::Expr::StringLiteral(_)) => {}
-            ast::Stmt::FunctionDef(f)
-                if super::safe_method_signature(f)
-                    && (f.decorator_list.is_empty()
-                        || matches!(f.decorator_list.as_slice(),
-                        [d] if !f.name.as_str().starts_with("__") && matches!(&d.expression, ast::Expr::Name(n) if !n.id.as_str().starts_with("__") && descriptor_name(n.id.as_str())))) =>
-            {
-                if locals.insert(f.name.as_str(), Value::Function).is_some() {
+            ast::Stmt::FunctionDef(f) if super::safe_method_signature(f) => {
+                let value = match f.decorator_list.as_slice() {
+                    [] => Value::Function,
+                    [d] if !f.name.as_str().starts_with("__") => {
+                        let ast::Expr::Name(n) = &d.expression else {
+                            return false;
+                        };
+                        if n.id.as_str().starts_with("__") {
+                            return false;
+                        }
+                        match descriptor_name(n.id.as_str()) {
+                            Some(true) => Value::Cached,
+                            Some(false) => Value::Function,
+                            None => return false,
+                        }
+                    }
+                    _ => return false,
+                };
+                if locals.insert(f.name.as_str(), value).is_some() {
                     return false;
                 }
             }
@@ -45,6 +61,10 @@ pub(crate) fn eligible_with(c: &ast::StmtClassDef, descriptor_name: impl Fn(&str
                         let Some(&v) = locals.get(rhs.id.as_str()) else {
                             return false;
                         };
+                        // 同一缓存描述符在类体中有第二个名字会在 __set_name__ 失败，异常包装随 CPython 版本而异。
+                        if v == Value::Cached {
+                            return false;
+                        }
                         v
                     }
                     _ => return false,
@@ -94,7 +114,7 @@ mod tests {
             let ast::Stmt::ClassDef(class) = &module.module.body[0] else {
                 panic!("class")
             };
-            assert_eq!(eligible_with(class, |_| false), yes, "{src}");
+            assert_eq!(eligible_with(class, |_| None), yes, "{src}");
         }
     }
 }
