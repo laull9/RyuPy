@@ -1,0 +1,52 @@
+name: Original QR demo and indexed event workload admission
+on:
+  push:
+    branches: [wip/main-perf-20261223-heldout-nontext]
+permissions:
+  contents: read
+jobs:
+  Linux-holdout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3467c364d6c8ac95401cde2a50c7626f25a19406
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: 固定 SDK 路径
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/pinned-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 构建精确产品、复核固定依赖和运行资料
+        working-directory: stock
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 3467c364d6c8ac95401cde2a50c7626f25a19406
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
+          "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py
+          make runtime
+          cargo build --locked --release -p ryupy-cli
+      - name: 类型校准及项目真实数据；不采 CPU、不改权限、不计时
+        working-directory: stock
+        run: '"$RUNNER_TEMP/cp/bin/python" -B ../harness/tests/validation/nontext_types/profile.py'
