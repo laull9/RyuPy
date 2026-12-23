@@ -78,6 +78,7 @@ public static partial class PyOps
         "method" => PyExplicitMethod.Construct(args, kwNames),
         "hash" => WithKeywords(name, args, kwNames, () => (long)PyHash.Of(Single(name, args))),
         "repr" => WithKeywords(name, args, kwNames, () => PyRepr.ReprObject(Single(name, args))),
+        "ascii" => PyStringTemplateConversions.BuiltinAscii(args, kwNames),
         "str" => PyStringConstructor.Invoke(args, kwNames, kwValues),
         "bool" => BuiltinBool(args, kwNames),
         "int" => PyIntConstructor.Invoke(args, kwNames, kwValues),

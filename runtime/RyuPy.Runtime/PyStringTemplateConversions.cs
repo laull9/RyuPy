@@ -18,7 +18,16 @@ internal static class PyStringTemplateConversions
             (conversion <= char.MaxValue ? ((char)conversion).ToString() : char.ConvertFromUtf32(conversion))),
     };
 
-    private static object Ascii(object? value)
+    // ascii(value) 与已有模板!a复用同一真实repr及码点转义，不进入普通repr/format调用。
+    internal static object BuiltinAscii(object?[] args, string[] names)
+    {
+        if (names.Length != 0) throw (PyTypeError)PyErrors.PrepareRaise(new PyTypeError("ascii() takes no keyword arguments"));
+        if (args.Length != 1)
+            throw (PyTypeError)PyErrors.PrepareRaise(new PyTypeError($"ascii() takes exactly one argument ({args.Length} given)"));
+        return Ascii(args[0], "ascii");
+    }
+
+    private static object Ascii(object? value, string capacityOwner = "str.format")
     {
         object representation = PyRepr.ReprObject(value);
         string text = PyStringLayout.RequireRaw(representation);
@@ -35,7 +44,7 @@ internal static class PyStringTemplateConversions
                 nonAscii = true;
                 length += point <= 255 ? 4 : point <= 65535 ? 6 : 10;
             }
-            PyStringTemplateWriter.CheckCapacity(length);
+            PyStringTemplateWriter.CheckCapacity(length, capacityOwner);
         }
         if (!nonAscii) return representation;
         var builder = new StringBuilder((int)length);

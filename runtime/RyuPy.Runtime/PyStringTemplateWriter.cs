@@ -52,10 +52,10 @@ internal sealed class PyStringTemplateWriter
         return _buffer;
     }
 
-    internal static void CheckCapacity(long length)
+    internal static void CheckCapacity(long length, string owner = "str.format")
     {
         if (length > ManagedStringMaxLength)
-            throw PyStringTemplate.Error(new PyNotImplementedError("str.format: result exceeds managed string capacity"));
+            throw PyStringTemplate.Error(new PyNotImplementedError(owner + ": result exceeds managed string capacity"));
     }
 
     private void Reserve(int length)

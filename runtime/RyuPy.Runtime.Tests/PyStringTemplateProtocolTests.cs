@@ -95,6 +95,26 @@ public sealed partial class PyStringTemplateTests
     }
 
     [Fact]
+    public void AsciiBuiltinSharesTrueReprAndKeepsAsciiResultIdentity()
+    {
+        var value = Value(_ => throw new Exception("unexpected format"));
+        int calls = 0; object returned = Text("ASCII\n");
+        value.Class.SetAttr("__repr__", Fn("__repr__", _ => { calls++; return returned; }));
+        object? Call() => PyOps.CallBuiltin("ascii", [value], [], []);
+        Assert.Same(returned, Call()); Assert.Equal(1, calls);
+        returned = Text("é😀\ud800");
+        Assert.Equal("\\xe9\\U0001f600\\ud800", Assert.IsType<string>(Call())); Assert.Equal(2, calls);
+        var sentinel = new PyRuntimeError("repr sentinel");
+        value.Class.SetAttr("__repr__", Fn("__repr__", _ => throw sentinel));
+        Assert.Same(sentinel, Assert.Throws<PyRuntimeError>(() => Call()));
+        Assert.Equal("ascii() takes exactly one argument (0 given)",
+            Assert.Throws<PyTypeError>(() => PyOps.CallBuiltin("ascii", [], [], [])).PyMessage);
+        Assert.Equal("ascii() takes no keyword arguments",
+            Assert.Throws<PyTypeError>(() => PyOps.CallBuiltin("ascii", [value], ["value"], [value])).PyMessage);
+        Assert.Same(PyOps.BuiltinFunction("ascii"), PyModuleBuiltins.Default.Get("ascii"));
+    }
+
+    [Fact]
     public void ConversionReturningOrdinaryStringSubclassUsesInheritedValueFormat()
     {
         object returned = Text("value"); var value = Value(_ => returned);
