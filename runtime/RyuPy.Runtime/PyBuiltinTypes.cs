@@ -89,6 +89,11 @@ public static partial class PyOps
         PyNamedTupleInstance => expected is "tuple" or "object",
         PyUrlResult => expected is "tuple" or "object",
         IPyNativeMapping => expected is "dict" or "object",
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+        // 用户可以把文本流子类命名为 dict / Counter；显示名不是布局凭证。
+        // 原生文本家族与自己的 Python 子类由上层的实际类型对象判断。
+        PyUtf8Buffer { Subtype: not null } => expected == "object",
+#endif
         PyNativeObject native => PyNativeType.LookupByName(native.TypeName)?.IsSubclassOfBuiltin(expected)
             ?? (string.Equals(native.TypeName, expected, StringComparison.Ordinal)
                 // 仅补 Callable 的已证直接父边；原生类型登记与同名命中仍优先。

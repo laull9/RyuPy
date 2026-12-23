@@ -36,3 +36,16 @@ raw = r.buffer
 r.close()
 print(raw.closed, r.closed, type(r) is Reading, r.last, r.close())
 other.close()
+
+# 名字恰好是字典及注册的字典子类，不能让流冒领内建字典的布局或协议。
+from collections import Counter as Histogram
+class Counter(Writer):
+    pass
+class dict(Writer):
+    pass
+keymap = type({})
+for user_type in (Counter, dict):
+    raw = io.BytesIO()
+    item = user_type(raw, encoding="utf-8")
+    print(type(item) is user_type, isinstance(item, keymap), issubclass(user_type, keymap),
+          isinstance(item, Histogram), isinstance(item, Writer), item.detach() is raw)

@@ -29,6 +29,20 @@ public sealed class PyUtf8BufferSubclassTests
         Assert.False(PyObject.IsInstance(exact, a));
     }
 
+    [Theory]
+    [InlineData("dict")]
+    [InlineData("Counter")]
+    public void NativeContainerNamesCannotClaimStreamStorage(string name)
+    {
+        PyNativeModules.Register();
+        var cls = Candidate(name);
+        var obj = cls.Invoke([PyIO.CreateBytesIO([], [], []), "utf-8"], [], [])!;
+        Assert.Same(cls, PyObject.TypeOf(obj));
+        Assert.Equal(false, PyOps.CallBuiltin("isinstance", [obj, PyType.Get("dict")], [], []));
+        Assert.Equal(false, PyOps.CallBuiltin("issubclass", [cls, PyType.Get("dict")], [], []));
+        Assert.Equal(true, PyOps.CallBuiltin("isinstance", [obj, PyType.Get("object")], [], []));
+    }
+
     [Fact]
     public void IncompatibleClassMustNotAcquireNativeBufferOwnership()
     {
