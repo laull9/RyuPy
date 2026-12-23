@@ -92,7 +92,10 @@ fn static_linked_diamond_aot_only_records_the_four_ordered_source_origins() {
 #[test]
 fn static_linked_diamond_rejects_unproved_layouts_and_unstable_imports() {
     for (module, source) in [
-        ("first", "class Basis:\n    field = 1\n"),
+        (
+            "first",
+            "def make(): return 1\nclass Basis:\n    field = make()\n",
+        ),
         ("first", "class Basis:\n    __slots__ = ()\n"),
         (
             "left",
