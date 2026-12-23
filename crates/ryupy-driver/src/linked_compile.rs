@@ -212,19 +212,8 @@ pub(super) fn compile_linked_traced(
     } else {
         Default::default()
     };
-    // 规划与最终核销共用真实闭图选择。冷重试保护的 Legacy 注册不是实例来源，reason 也不签发。
-    let instance_function_provider = |i: usize| {
-        direct_globals.contains(&i)
-            || escaped.contains(&i)
-            || cycles.contains(&i)
-            || retries.contains(&i)
-    };
-    let mut linked_functions = ordinary_mi::linked_diamond::functions::plan(
-        &sources,
-        &plans,
-        &linked_classes,
-        instance_function_provider,
-    );
+    let mut linked_functions =
+        ordinary_mi::linked_diamond::functions::plan(&sources, &plans, &linked_classes);
     #[cfg(feature = "native-instance-factory")]
     let mut registrations = Vec::new();
     let mut mapping = vec![None; sources.len()];
@@ -328,9 +317,8 @@ pub(super) fn compile_linked_traced(
         }
         if let Some(sites) = linked_functions.remove(&module.name) {
             let instance_issuer = aot_locations
-                && plan.automatic
                 && sites.provider_only()
-                && instance_function_provider(index);
+                && plan.proves_file_definition(index, module);
             anyhow::ensure!(
                 trace_proof.is_none() && (!plan.instance_globals() || instance_issuer),
                 "普通函数凭据必须在原始硬源码及对应执行模式发射"

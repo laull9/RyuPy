@@ -23,7 +23,6 @@ pub(crate) fn plan(
     sources: &[SourceModule],
     envs: &[ModuleEnvironmentPlan],
     classes: &Plans,
-    proved_instance: impl Fn(usize) -> bool,
 ) -> BTreeMap<String, FunctionSites> {
     let mut result = BTreeMap::<String, FunctionSites>::new();
     if !classes
@@ -42,7 +41,7 @@ pub(crate) fn plan(
                 && s.catalog.is_none()
                 && s.parse_diagnostics.is_empty()
                 && s.kind == SourceKind::ModuleFile
-                && (!e.instance_globals() || e.automatic && proved_instance(*index))
+                && (!e.instance_globals() || e.proves_file_definition(*index, s))
         })
         .map(|(_, (s, _))| (s.name.as_str(), s))
         .collect();

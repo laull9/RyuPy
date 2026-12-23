@@ -65,6 +65,7 @@ fn foreach_selection_uses_real_plan_not_reason_or_policy_name() {
                         capabilities: Default::default(),
                         execution,
                         automatic,
+                        definition_issuer: None,
                         reason: reason.into(),
                     };
                     let s = session(selected);
