@@ -1,0 +1,250 @@
+//! 跨层源链接独立于旧的直系 DAG；逐模块核验已登记实体、来源路径、实际入口及其站点常量。
+use super::*;
+use crate::{ModuleId, PackageStarDag};
+use ryupy_base::mixed_fromlist::MixedFrom;
+use std::collections::{BTreeMap, BTreeSet};
+pub(super) fn check(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> bool {
+    proof(p, g, calls).is_some()
+}
+fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
+    if p.external_provider.is_some()
+        || p.package_star_graph.is_some()
+        || !(1..=1024).contains(&calls)
+        || g.nodes.len() > 1024
+        || p.entry == g.root
+    {
+        return None;
+    }
+    let all: BTreeMap<_, _> = p.modules.iter().collect();
+    let functions: BTreeMap<_, _> = p.functions.iter().collect();
+    let tags: BTreeMap<_, _> = g.mixed.as_ref()?.iter().map(|(i, k)| (*i, k)).collect();
+    let nodes: BTreeMap<_, _> = g.nodes.iter().map(|(i, ss, c)| (*i, (ss, *c))).collect();
+    let names: BTreeMap<_, _> = p
+        .modules
+        .iter()
+        .map(|(i, m)| (m.name.as_str(), i))
+        .collect();
+    let root = all.get(&g.root)?;
+    if names.len() != all.len()
+        || nodes.len() != g.nodes.len()
+        || tags.len() != nodes.len()
+        || tags.len() != g.mixed.as_ref()?.len()
+        || !root.is_package
+        || root.name.contains('.')
+        || !nodes.contains_key(&g.root)
+        || !valid(&root.name)
+        || nodes.contains_key(&p.entry)
+    {
+        return None;
+    }
+
+    let mut total = 0usize;
+    let mut parents = BTreeMap::new();
+    let mut inits = BTreeSet::new();
+    for (&id, &m) in &all {
+        if !inits.insert(m.init) {
+            return None;
+        }
+        let c = m.instance_capabilities;
+        let Some((sites, class)) = nodes.get(&id) else {
+            if c.stable_star != Role::None {
+                return None;
+            }
+            continue;
+        };
+        let keys = tags.get(&id)?;
+        total += sites.len();
+        if sites.len() != keys.len() || total > calls {
+            return None;
+        }
+        let parts: Vec<_> = m.name.split('.').collect();
+        if parts.len() > 64
+            || parts.first() != Some(&root.name.as_str())
+            || !parts.iter().all(|v| valid(v))
+        {
+            return None;
+        }
+        let parent = if let Some((n, _)) = m.name.rsplit_once('.') {
+            let a = *names.get(n)?;
+            if !nodes.contains_key(&a) || !all.get(&a)?.is_package {
+                return None;
+            }
+            Some(a)
+        } else {
+            if id != g.root {
+                return None;
+            }
+            None
+        };
+        parents.insert(id, parent);
+        let package = if m.is_package {
+            m.name.as_str()
+        } else {
+            m.name.rsplit_once('.')?.0
+        };
+        if m.package != package
+            || m.execution != ModuleExecutionKind::InstanceGlobals
+            || !m.file_backed_by_global
+            || p.candidate_modules.contains(&m.name)
+            || c.stable_star != Role::QualifiedOrigin(sites.len() as u32)
+            || c.provider_namespace
+            || c.entry_namespace
+            || c.package_globals != m.is_package
+            || c.direct_globals != m.is_package
+            || c.aot_class_guards != *class
+            || (*class && m.is_package)
+            || !c.relative_from_import
+            || !c.ordinary_name_handlers
+        {
+            return None;
+        }
+        fn path(loc: &ModuleLocation) -> Option<(&str, bool)> {
+            match loc {
+                ModuleLocation::SourceAbsolute(s) => Some((s, false)),
+                ModuleLocation::ExecutableRelative(s) => Some((s, true)),
+                _ => None,
+            }
+        }
+        let (path_root, kind) = path(&root.location)?;
+        let (actual, actual_kind) = path(&m.location)?;
+        let base = std::path::Path::new(path_root).parent()?.parent()?;
+        let tail = m.name.replace('.', "/");
+        let expected = if m.is_package {
+            base.join(tail).join("__init__.py")
+        } else {
+            base.join(tail).with_extension("py")
+        };
+        if kind != actual_kind || expected != std::path::Path::new(actual) {
+            return None;
+        }
+        for (&target, tag) in sites.iter().zip(keys.iter()) {
+            if !nodes.contains_key(&target)
+                || (!matches!(tag, MixedFrom::Star)
+                    && (tag.names().is_empty()
+                        || tag.names().len() > 256
+                        || !tag
+                            .names()
+                            .iter()
+                            .all(|(n, a)| MixedFrom::permits_key(n) && MixedFrom::permits_key(a))))
+            {
+                return None;
+            }
+            if matches!(tag, MixedFrom::Parent(_))
+                && (!all.get(&target)?.is_package
+                    || !m.name.starts_with(&(all.get(&target)?.name.clone() + ".")))
+            {
+                return None;
+            }
+        }
+        let f = *functions.get(&m.init)?;
+        if f.module_state_source != Some(InstanceStateSource::ModuleEntryParameter)
+            || f.instance_capabilities != c
+            || !f.body.regions.is_empty()
+        {
+            return None;
+        }
+        let bs: BTreeMap<_, _> = f.body.blocks.iter().collect();
+        let mut seen = BTreeSet::new();
+        let mut block = f.body.entry;
+        let mut flow = effects::Flow::new(p, m.init, f.module_state?)?;
+        let mut ord = 0;
+        loop {
+            if !seen.insert(block) {
+                return None;
+            }
+            let b = bs.get(&block)?;
+            for s in &b.stmts {
+                match s {
+                    Statement::Eval(Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::InstanceImportMixedSite),
+                        args,
+                    }) => {
+                        let t = all.get(sites.get(ord)?)?;
+                        let k = keys.get(ord)?;
+                        if !matches!(args.as_slice(),[Operand::Local(ctx),Operand::Const(Constant::Str(o)),Operand::Const(Constant::Str(src)),Operand::Const(Constant::I64(j)),Operand::Const(Constant::Str(recipe))] if Some(*ctx)==f.module_state && o==&m.name && src==&t.name && *j==ord as i64 && recipe==&k.tape())
+                        {
+                            return None;
+                        }
+                        flow.after_import();
+                        ord += 1;
+                    }
+                    Statement::Line(_) => {}
+                    Statement::Assign { dest, value } => flow.assign(*dest, value)?,
+                    Statement::Eval(value) => flow.eval(value)?,
+                    _ => return None,
+                }
+            }
+            match b.terminator {
+                Terminator::Goto(next) => block = next,
+                Terminator::Return(None) if ord == sites.len() && seen.len() == bs.len() => break,
+                _ => return None,
+            }
+        }
+    }
+    if total != calls {
+        return None;
+    }
+    // 身份与站点取自链接模块，独立于 source AST。冷绑定还会再次核对同一拓扑。
+    struct Walk<'a> {
+        rows: &'a BTreeMap<ModuleId, (&'a Vec<ModuleId>, bool)>,
+        tags: &'a BTreeMap<ModuleId, &'a Vec<MixedFrom>>,
+        parents: &'a BTreeMap<ModuleId, Option<ModuleId>>,
+        states: BTreeMap<ModuleId, u8>,
+        pubs: BTreeMap<ModuleId, BTreeSet<String>>,
+    }
+    impl Walk<'_> {
+        fn load(&mut self, id: ModuleId, depth: usize) -> Option<()> {
+            if depth > 64 {
+                return None;
+            }
+            if let Some(s) = self.states.get(&id) {
+                return (*s == 2).then_some(());
+            }
+            if let Some(up) = self.parents[&id]
+                && !self.states.contains_key(&up)
+            {
+                self.load(up, depth + 1)?;
+                if self.states.get(&id) == Some(&2) {
+                    return Some(());
+                }
+            }
+            self.states.insert(id, 1);
+            self.pubs.insert(id, BTreeSet::new());
+            for (&t, k) in self.rows[&id].0.iter().zip(self.tags[&id].iter()) {
+                if matches!(k, MixedFrom::Parent(_)) {
+                    if self.states.get(&t) != Some(&1)
+                        || !k.names().iter().all(|(n, _)| self.pubs[&t].contains(n))
+                    {
+                        return None;
+                    }
+                } else {
+                    self.load(t, depth + 1)?;
+                }
+                let pubs = self.pubs.get_mut(&id)?;
+                if matches!(k, MixedFrom::Star) {
+                    pubs.clear()
+                } else {
+                    pubs.extend(k.names().iter().map(|(_, a)| a.clone()));
+                }
+            }
+            self.states.insert(id, 2);
+            Some(())
+        }
+    }
+    let mut w = Walk {
+        rows: &nodes,
+        tags: &tags,
+        parents: &parents,
+        states: Default::default(),
+        pubs: Default::default(),
+    };
+    w.load(g.root, 0)?;
+    (w.states.len() == nodes.len()).then_some(())
+}
+fn valid(s: &str) -> bool {
+    !s.is_empty()
+        && !s.as_bytes()[0].is_ascii_digit()
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+#[path = "qualified_origin_effects.rs"]
+mod effects;

@@ -39,6 +39,8 @@ pub enum StableStarRole {
     PackageDagNode(u32),
     /// 冻结的命名/星号混合方案；不获得纯星号操作权限。
     PackageMixedNode(u32),
+    /// 跨层真实来源与独立初始化器。
+    QualifiedOrigin(u32),
     PackageGraphLeaf,
 }
 

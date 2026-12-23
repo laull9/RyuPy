@@ -5,10 +5,15 @@ use crate::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryupy_base::StableStarRole as Role;
+#[path = "validate_qualified_origins.rs"]
+mod qualified;
 pub(super) fn validate(p: &LinkedProgram, calls: usize) -> bool {
     let Some(g) = &p.package_star_dag else {
         return false;
     };
+    if g.qualified {
+        return qualified::check(p, g, calls);
+    }
     if p.external_provider.is_some()
         || p.package_star_graph.is_some()
         || !(1..=ryupy_base::MAX_PACKAGE_STAR_SITES).contains(&calls)

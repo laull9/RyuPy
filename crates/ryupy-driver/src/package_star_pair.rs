@@ -13,6 +13,9 @@ use std::{
 };
 #[path = "package_star_mixed.rs"]
 mod mixed;
+#[cfg(all(feature = "native-qualified-origins", target_os = "linux"))]
+#[path = "package_star_qualified.rs"]
+mod qualified;
 struct DagNode {
     kinds: Option<Vec<ryupy_base::mixed_fromlist::MixedFrom>>,
     sites: Vec<usize>,
@@ -20,6 +23,7 @@ struct DagNode {
     class: bool,
 }
 pub(super) struct Pair {
+    qualified_packages: BTreeSet<usize>,
     pub(crate) owner: usize,
     endpoints: Vec<usize>,
     graph_order: Option<Vec<usize>>,
@@ -27,11 +31,20 @@ pub(super) struct Pair {
     leaves: Leaves,
 }
 impl Pair {
+    pub(super) fn origin_package(&self, i: usize) -> bool {
+        self.qualified_packages.contains(&i)
+    }
     pub(super) fn check(
         s: &Session,
         sources: &[SourceModule],
         roots: &[PathBuf],
     ) -> Result<Option<Self>> {
+        if s.experimental_qualified_origins.is_some() {
+            #[cfg(all(feature = "native-qualified-origins", target_os = "linux"))]
+            return qualified::check(s, sources, roots).map(Some);
+            #[cfg(not(all(feature = "native-qualified-origins", target_os = "linux")))]
+            anyhow::bail!("缺少独立跨层来源实验构建");
+        }
         let dag = s.experimental_package_star_dag.as_deref();
         let mixed = s.experimental_package_star_mixed.as_deref();
         ensure!(
@@ -146,6 +159,7 @@ impl Pair {
                 &mut endpoints,
             )?;
             return Ok(Some(Self {
+                qualified_packages: BTreeSet::new(),
                 owner,
                 endpoints,
                 graph_order: None,
@@ -210,6 +224,7 @@ impl Pair {
             }
             ensure!(count == nodes.len(), "拒绝循环 DAG");
             return Ok(Some(Self {
+                qualified_packages: BTreeSet::new(),
                 owner,
                 endpoints,
                 graph_order: None,
@@ -236,6 +251,7 @@ impl Pair {
                 .map(|n| ids.get(n).copied().context("源码站点缺少来源"))
                 .collect::<Result<Vec<_>>>()?;
             return Ok(Some(Self {
+                qualified_packages: BTreeSet::new(),
                 owner,
                 endpoints,
                 leaves,
@@ -263,6 +279,7 @@ impl Pair {
             leaves.insert(child.to_owned(), site);
         }
         Ok(Some(Self {
+            qualified_packages: BTreeSet::new(),
             owner,
             endpoints,
             dag: None,
@@ -293,6 +310,7 @@ impl Pair {
         if let Some(dag) = &self.dag {
             p.package_star_dag = Some(Box::new(ryupy_mir::PackageStarDag {
                 root: id(self.owner)?,
+                qualified: !self.qualified_packages.is_empty(),
                 mixed: if dag[&self.owner].kinds.is_some() {
                     Some(
                         dag.iter()
@@ -327,12 +345,14 @@ impl Pair {
     pub(super) fn shape(&self, plans: &mut [ModuleEnvironmentPlan]) {
         if let Some(d) = &self.dag {
             for (i, n) in d {
-                let role = if n.kinds.is_some() {
+                let role = if !self.qualified_packages.is_empty() {
+                    Role::QualifiedOrigin(n.sites.len() as u32)
+                } else if n.kinds.is_some() {
                     Role::PackageMixedNode(n.sites.len() as u32)
                 } else {
                     Role::PackageDagNode(n.sites.len() as u32)
                 };
-                if *i == self.owner {
+                if *i == self.owner || self.origin_package(*i) {
                     plans[*i].capabilities.stable_star = role;
                 } else {
                     plans[*i] = ModuleEnvironmentPlan {

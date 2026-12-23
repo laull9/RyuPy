@@ -219,7 +219,7 @@ pub(crate) fn validate_aot(
             .then_some(i)
         })
         .collect();
-    let mut validated = validate_indices(sess, sources, entry, resources, &selected, &[])?;
+    let mut validated = validate_indices(sess, sources, entry, resources, &selected, &[], None)?;
     if sess.native_aot_package {
         let proof = package_aot::freeze(sess, sources, entry, resources)?;
         if let Some(value) = &mut validated {
@@ -237,6 +237,7 @@ pub(crate) fn validate_indices(
     resources: Option<&crate::resources::ResourcePlan>,
     selected: &[usize],
     automatic_direct_globals: &[usize],
+    origin: Option<&crate::package_star_pair::Pair>,
 ) -> Result<Option<ValidatedAot>> {
     let mut validated = ValidatedAot {
         package: None,
@@ -297,7 +298,11 @@ pub(crate) fn validate_indices(
                         anchor,
                     ),
                 );
-                ryupy_hir::validate_package_aot_direct_globals(&source.parsed)
+                if origin.is_some_and(|p| p.origin_package(index)) {
+                    ryupy_hir::validate_origin_aot(&source.parsed, true)
+                } else {
+                    ryupy_hir::validate_package_aot_direct_globals(&source.parsed)
+                }
             } else if let Some(site) = direct {
                 ryupy_hir::validate_instance_factory_aot(&source.parsed, site)
             } else if sess.experimental_stock_module_namespaces {

@@ -82,6 +82,8 @@ pub struct Session {
     pub experimental_package_star_dag: Option<String>,
     /// 证实名单、别名与活跃父包已发布键。
     pub experimental_package_star_mixed: Option<String>,
+    /// 仅链接已经核验的真实嵌套包来源；默认无此资格。
+    pub experimental_qualified_origins: Option<String>,
     /// 精确的有序来源请求；只在硬源码图逐点验证后生效。
     pub experimental_instance_star_plan: Option<Vec<String>>,
     /// 与实验 JIT 包分离的单包、单根、显式资源闭图模式。

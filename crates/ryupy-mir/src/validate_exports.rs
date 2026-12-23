@@ -290,7 +290,7 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
         || program.modules.iter().any(|(_, m)| {
             matches!(
                 m.instance_capabilities.stable_star,
-                Role::PackageDagNode(_) | Role::PackageMixedNode(_)
+                Role::PackageDagNode(_) | Role::PackageMixedNode(_) | Role::QualifiedOrigin(_)
             )
         }))
         && !star_dag::validate(program, dag_calls)

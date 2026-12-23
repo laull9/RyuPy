@@ -17,6 +17,7 @@ impl FunctionBuilder<'_> {
         if !matches!(
             self.hir.info.instance_capabilities.stable_star,
             ryupy_base::StableStarRole::PackageMixedNode(_)
+                | ryupy_base::StableStarRole::QualifiedOrigin(_)
         ) {
             return false;
         }

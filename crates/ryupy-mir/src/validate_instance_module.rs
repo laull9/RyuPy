@@ -154,7 +154,7 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                         args,
                     } = value
                         && (id != program.entry
-                            || !matches!(caps.stable_star,ryupy_base::StableStarRole::PackageMixedNode(n) if n>0)
+                            || !matches!(caps.stable_star,ryupy_base::StableStarRole::PackageMixedNode(n)|ryupy_base::StableStarRole::QualifiedOrigin(n) if n>0)
                             || !matches!(stmt, Statement::Eval(_))
                             || !matches!(args.as_slice(),[Operand::Local(c),Operand::Const(Constant::Str(_)),Operand::Const(Constant::Str(_)),Operand::Const(Constant::I64(n)),Operand::Const(Constant::Str(_))] if Some(*c)==function.module_state && *n>=0))
                     {

@@ -75,6 +75,9 @@ pub(super) struct Cli {
     /// 混合命名/星号来源及活跃父包发布键的独立试点。
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_package_star_mixed: Option<String>,
+    /// 独立核验真实源码树中的嵌套包、绝对路径和冷事务。
+    #[arg(long, global = true, hide = true)]
+    pub(super) experimental_qualified_origins: Option<String>,
     /// 显式普通Instance的直接globals冷路；不支持推导式或间接builtin调用
     #[arg(long, global = true, hide = true)]
     pub(super) instance_direct_globals: bool,
@@ -262,6 +265,7 @@ impl Cli {
             &self.experimental_package_star_graph,
             &self.experimental_package_star_dag,
             &self.experimental_package_star_mixed,
+            &self.experimental_qualified_origins,
         ]
         .into_iter()
         .filter(|v| v.is_some())

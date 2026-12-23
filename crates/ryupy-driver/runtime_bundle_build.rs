@@ -82,6 +82,11 @@ pub(crate) fn build() {
             "--artifacts-path",
         ])
         .arg(&artifacts)
+        .arg(if cfg!(feature = "native-qualified-origins") {
+            "-p:RyuPyNativeOrigin=true"
+        } else {
+            "-p:RyuPyNativeOrigin=false"
+        })
         .arg(records_diagnostics)
         .arg(if cfg!(feature = "native-type-factory") {
             "-p:NativeTypeFactory=true"

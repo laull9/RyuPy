@@ -57,7 +57,9 @@ pub(super) fn compile_linked_traced(
         .enumerate()
         .filter_map(|(i, source)| {
             (packages.contains(&i)
-                || package_pair.as_ref().is_some_and(|v| v.owner == i)
+                || package_pair
+                    .as_ref()
+                    .is_some_and(|v| v.owner == i || v.origin_package(i))
                 || module_environments::direct_globals_candidate(sess, source))
             .then_some(i)
         })
@@ -121,6 +123,7 @@ pub(super) fn compile_linked_traced(
             resource_plan.as_ref(),
             &selected,
             &direct_globals,
+            package_pair.as_ref(),
         )?
     } else {
         instance_modules::validate_aot(

@@ -13,7 +13,7 @@ pub fn validate_instance_aot_direct_globals(
     parsed: &ParsedModule,
     direct_globals: bool,
 ) -> Vec<Diagnostic> {
-    validate_profile(parsed, direct_globals, false, None, false)
+    validate_profile(parsed, direct_globals, false, None, false, true)
 }
 
 /// 显式inspect provider只放开急切注解语法；driver随后必须验证真实Dynamic ABI与context无逃逸。
@@ -21,7 +21,7 @@ pub fn validate_instance_aot_inspect_profile(
     parsed: &ParsedModule,
     direct_globals: bool,
 ) -> Vec<Diagnostic> {
-    validate_profile(parsed, direct_globals, true, None, false)
+    validate_profile(parsed, direct_globals, true, None, false, true)
 }
 
 #[doc(hidden)]
@@ -29,12 +29,17 @@ pub fn validate_instance_factory_aot(
     parsed: &ParsedModule,
     site: crate::instance_factory::Site<'_>,
 ) -> Vec<Diagnostic> {
-    validate_profile(parsed, false, false, Some(site), false)
+    validate_profile(parsed, false, false, Some(site), false, true)
 }
 
 /// 默认包允许急切推导式继承定义点环境，不借用 provider 或普通实例的类放行门。
 pub fn validate_package_aot_direct_globals(parsed: &ParsedModule) -> Vec<Diagnostic> {
-    validate_profile(parsed, true, false, None, true)
+    validate_profile(parsed, true, false, None, true, true)
+}
+
+/// 已由真实来源图选择的模块允许纯声明正文，其余完整 AST 约束仍生效。
+pub fn validate_origin_aot(p: &ParsedModule, package: bool) -> Vec<Diagnostic> {
+    validate_profile(p, package, false, None, package, false)
 }
 
 fn validate_profile(
@@ -43,6 +48,7 @@ fn validate_profile(
     introspection_profile: bool,
     direct: Option<crate::instance_factory::Site<'_>>,
     package_globals: bool,
+    require_function: bool,
 ) -> Vec<Diagnostic> {
     let mut errors = crate::instance_globals::validate_profile(
         &parsed.module.body,
@@ -67,7 +73,7 @@ fn validate_profile(
     for statement in &parsed.module.body {
         scan.visit_stmt(statement);
     }
-    if scan.functions == 0 {
+    if require_function && scan.functions == 0 {
         scan.reject(TextRange::default(), "NoFunction：至少需要一个普通动态 def");
     }
     errors.extend(scan.rejected.into_iter().map(|(range, reason)| {

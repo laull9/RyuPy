@@ -144,7 +144,7 @@ pub(crate) fn for_program(
             }
             if program.package_star_dag.as_ref().is_some_and(|g|g.mixed.is_some()){
                 let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime}); let t:MethodType=BaseType::class(t).into();
-                refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindPackageMixedDag(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportMixedSite(object,string,string,long,string)})));
+                if program.package_star_dag.as_ref().is_some_and(|g|g.qualified){refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindQualifiedOrigins(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));}else{refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindPackageMixedDag(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportMixedSite(object,string,string,long,string)})));}
             } else if program.package_star_dag.is_some(){
                 let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime});let t:MethodType=BaseType::class(t).into();
                 refs.package_dag=Some((res.push_method_reference(method_ref!{static void @t::BindPackageStarDag(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportPackageStarDag(object,string,string,long)})));
@@ -217,7 +217,16 @@ pub(crate) fn bind_ordered_stars(
             .iter()
             .map(|(i, s, _)| {
                 format!(
-                    "{}|{}",
+                    "{}{}|{}",
+                    if d.qualified {
+                        if program.modules[*i].is_package {
+                            "p|"
+                        } else {
+                            "m|"
+                        }
+                    } else {
+                        ""
+                    },
                     program.modules[*i].name,
                     s.iter()
                         .zip(&tags[i][..])

@@ -19,7 +19,7 @@ mod schedule;
 mod tests;
 
 #[derive(Debug, Serialize)]
-struct Origin {
+pub(crate) struct Origin {
     name: String,
     package: String,
     logical_source: String,
@@ -28,25 +28,25 @@ struct Origin {
     is_package: bool,
     // 由真正的 __init__.py 解析所得，绝非从路径文字假定对象已经存在。
     parent: Option<usize>,
-    sites: Vec<Site>,
+    pub(crate) sites: Vec<Site>,
 }
 #[derive(Debug, Serialize)]
-struct Site {
-    statement: usize,
+pub(crate) struct Site {
+    pub(crate) statement: usize,
     bytes: [usize; 2],
-    level: u32,
-    raw: Option<String>,
-    target: usize,
-    names: Vec<(String, String)>,
+    pub(crate) level: u32,
+    pub(crate) raw: Option<String>,
+    pub(crate) target: usize,
+    pub(crate) names: Vec<(String, String)>,
 }
 /// 输出只含编译期来源与递归加载轨迹；没有执行凭证，不用于启用导入。
 #[derive(Debug, Serialize)]
 pub struct Origins {
     module_effects_verified: bool,
     runtime_verified: bool,
-    root: usize,
+    pub(crate) root: usize,
     // 键只在本次真实 resolved SourceModule 图内有效，不是可序列化的代码句柄。
-    modules: BTreeMap<usize, Origin>,
+    pub(crate) modules: BTreeMap<usize, Origin>,
     path_events: Vec<schedule::Event>,
 }
 
@@ -124,7 +124,7 @@ pub fn inspect(entry: &Path, root_name: &str) -> Result<Origins> {
     );
     collect(&sources, &sess, root, root_name)
 }
-fn collect(
+pub(crate) fn collect(
     sources: &[SourceModule],
     sess: &Session,
     root: &Path,
@@ -141,7 +141,16 @@ fn collect(
             "源模块或文件 ID 不唯一"
         );
     }
-    let (owner, r) = one(sources, &names, root, root_name, sess)?;
+    // 同一个端点无论被多少条站点或祖先路径引用，只读取并解析一次。
+    let mut checked = BTreeSet::new();
+    let mut get = |name: &str| -> Result<(usize, &SourceModule)> {
+        let i = *names.get(name).context("来源不在实际硬模块图内")?;
+        if checked.insert(i) {
+            one(sources, &names, root, name, sess)?;
+        }
+        Ok((i, &sources[i]))
+    };
+    let (owner, r) = get(root_name)?;
     ensure!(r.kind == SourceKind::Package, "需要根包");
     let mut pending = vec![owner];
     let mut modules = BTreeMap::new();
@@ -150,9 +159,9 @@ fn collect(
             continue;
         }
         ensure!(modules.len() < 1024, "超出来源图预算");
-        let (_, m) = one(sources, &names, root, &sources[i].name, sess)?;
+        let (_, m) = get(&sources[i].name)?;
         let parent = if let Some((p, _)) = m.name.rsplit_once('.') {
-            let (j, parent) = one(sources, &names, root, p, sess)?;
+            let (j, parent) = get(p)?;
             ensure!(parent.kind == SourceKind::Package, "祖先不是普通源码包");
             pending.push(j);
             Some(j)
@@ -171,7 +180,7 @@ fn collect(
                 target.split('.').next() == Some(root_name),
                 "站点引用根外源：{target}"
             );
-            let (j, _) = one(sources, &names, root, &target, sess)?;
+            let (j, _) = get(&target)?;
             pending.push(j);
             let aliases = f
                 .names
