@@ -7,7 +7,8 @@ internal static class Payload
     private static readonly UTF8Encoding Utf8 = new(false, true);
     internal static string Extract(Stream compressed, string root, Func<bool> interrupted)
     {
-        using var stream = new DecodedPayloadStream(compressed);
+        // 将短路径、头字段和相邻小文件合并解码；大块文件读取仍由 BufferedStream 直通。
+        using var stream = new BufferedStream(new DecodedPayloadStream(compressed), 8192);
         using var reader = new BinaryReader(stream, Utf8, leaveOpen: true);
         Expect(reader, "RYUPYOF1"u8);
         string entry = ReadPath(reader);
