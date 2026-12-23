@@ -1,6 +1,9 @@
 //! 中性固定ABI的统一入口；分域签名留在专属模块，避免验证器继续堆叠并复制匹配表。
 use crate::{Constant, MirType, Operand, RuntimeFn};
 pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirType)> {
+    if runtime == RuntimeFn::ReadLinkedPackageMember {
+        return Some((&[MirType::Str, MirType::Str], MirType::Dynamic));
+    }
     if runtime == RuntimeFn::PrepareNativeFromList {
         return Some((
             &[MirType::Str, MirType::Dynamic, MirType::Dynamic],
@@ -70,6 +73,9 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
 }
 
 pub(crate) fn valid_values(runtime: RuntimeFn, args: &[Operand]) -> bool {
+    if runtime == RuntimeFn::ReadLinkedPackageMember {
+        return matches!(args,[Operand::Const(Constant::Str(package)),Operand::Const(Constant::Str(member))] if package.split('.').all(|part| !part.is_empty() && !part.contains('\0')) && !member.is_empty() && !member.starts_with("__") && !member.contains(['.','\0']));
+    }
     if runtime == RuntimeFn::CaptureLinkedFunctionValue {
         return matches!(args,[_,Operand::Const(Constant::Str(name)),Operand::Const(Constant::Str(module)),Operand::Const(Constant::Str(def))]
             if [name,module,def].iter().all(|s|!s.is_empty() && !s.contains('\0')) && !name.starts_with("__") && !def.starts_with("__"));

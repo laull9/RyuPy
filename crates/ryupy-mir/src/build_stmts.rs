@@ -184,6 +184,11 @@ impl FunctionBuilder<'_> {
                         return;
                     }
                 }
+                let cold_package = self
+                    .hir
+                    .linked_class_sites
+                    .package_members
+                    .contains_key(&stmt.range);
                 let module = module.clone();
                 let names = names.clone();
                 if self.hir.info.instance_capabilities.provider_namespace {
@@ -195,7 +200,7 @@ impl FunctionBuilder<'_> {
                     self.build_relative_import(&module, *level, raw, &names);
                 } else {
                     self.guard_instance_import();
-                    self.build_import_from(&module, &names, facade);
+                    self.build_import_from(&module, &names, facade, cold_package);
                 }
             }
             StmtKind::Assign { target, value } => match target {

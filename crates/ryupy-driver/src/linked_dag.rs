@@ -108,7 +108,11 @@ fn close(
     closed.insert(key.clone());
     true
 }
-pub(super) fn plan(inputs: &[&SourceModule]) -> Plans {
+pub(super) fn plan<'a>(
+    inputs: &[&'a SourceModule],
+    cx: &super::transits::inputs::Inputs<'a>,
+    captures: &mut super::transits::Captures,
+) -> Plans {
     let sources: Vec<_> = inputs
         .iter()
         .copied()
@@ -126,6 +130,42 @@ pub(super) fn plan(inputs: &[&SourceModule]) -> Plans {
     for s in &sources {
         hints(s, &mut raw, &mut exports, &mut seeds);
     }
+    // 包只放进透明转发表，不参与 hints()/候选类定义扫描。真正普通类始终由原路径证明。
+    let packages = if cx.resources.is_some() {
+        let possible: BTreeSet<_> = cx
+            .sources
+            .iter()
+            .filter(|s| s.kind == crate::modules::SourceKind::Package)
+            .map(|s| s.name.as_str())
+            .collect();
+        if !possible.is_empty()
+            && raw
+                .values()
+                .flatten()
+                .any(|k| exports.reaches_package(k, &possible))
+        {
+            super::transits::inputs::eligible(cx)
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+    let names: BTreeSet<&str> = packages.iter().map(|s| s.name.as_str()).collect();
+    let by_name = if packages.is_empty() {
+        BTreeMap::new()
+    } else {
+        BTreeMap::from_iter(
+            sources
+                .iter()
+                .chain(&packages)
+                .map(|s| (s.name.as_str(), *s)),
+        )
+    };
+    for pkg in packages {
+        exports.offer(pkg);
+    }
+    let mut requirements = BTreeMap::new();
     let mut backward = Graph::new();
     let forward = raw
         .into_iter()
@@ -150,10 +190,20 @@ pub(super) fn plan(inputs: &[&SourceModule]) -> Plans {
             ryupy_hir::linked_graph_candidates(&s.name, &s.package, &s.parsed.module.body)
         {
             let key = (s.name.clone(), name);
-            if relevant.contains(&key)
-                && let Some(edges) = exports.origins(edges)
+            if !relevant.contains(&key) {
+                continue;
+            }
+            if names.is_empty() {
+                if let Some(edges) = exports.origins(edges) {
+                    graph.insert(key, edges);
+                }
+            } else if let Some(actual) = exports.origins(edges.clone())
+                && let Some(sites) = exports.requirements(&s.name, &edges, &names, &by_name)
             {
-                graph.insert(key, edges);
+                if !sites.is_empty() {
+                    requirements.insert(key.clone(), sites);
+                }
+                graph.insert(key, actual);
             }
         }
     }
@@ -169,6 +219,11 @@ pub(super) fn plan(inputs: &[&SourceModule]) -> Plans {
     }
     let mut selected = Plans::new();
     for k in chosen {
+        if let Some(sites) = requirements.remove(&k) {
+            for (owner, ranges) in sites {
+                captures.entry(owner).or_default().extend(ranges);
+            }
+        }
         let ordered = std::iter::once(&k)
             .chain(graph[&k].iter())
             .map(|(m, n)| format!("{m}#{n}"))

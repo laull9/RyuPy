@@ -476,6 +476,8 @@ pub enum RuntimeFn {
     ModuleMetadata,
     /// `PyModules.ImportAttr(string, string) -> object`：`from m import name` 的取值。
     ImportAttr,
+    /// 已认证普通包的单个公开中转槽，不补读子模块。
+    ReadLinkedPackageMember,
     /// 名称表在捕获的源包上全部预处理后方可写入调用者。
     PrepareNativeFromList,
     ReadNativeFromList,

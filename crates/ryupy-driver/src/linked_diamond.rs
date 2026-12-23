@@ -2,6 +2,8 @@
 use std::collections::BTreeMap;
 #[path = "linked_descriptors.rs"]
 mod linked_descriptors;
+#[path = "linked_package_transits.rs"]
+pub(crate) mod transits;
 pub(crate) use linked_descriptors::mark_descriptors;
 #[path = "linked_function_sites.rs"]
 pub(crate) mod functions;
@@ -20,6 +22,9 @@ pub(crate) fn finish_plan(left: &Plans) -> anyhow::Result<()> {
 pub(crate) fn plan<'a>(
     _aot: bool,
     sources: impl Iterator<Item = &'a crate::modules::SourceModule>,
+    #[cfg(not(any(feature = "native-linked-diamond", feature = "native-declared-slots")))]
+    _packages: &transits::inputs::Inputs<'a>,
+    _captures: &mut transits::Captures,
 ) -> Plans {
     let mut selected = Plans::new();
     #[cfg(feature = "native-linked-diamond")]
@@ -27,7 +32,7 @@ pub(crate) fn plan<'a>(
     let inputs: Vec<_> = sources.collect();
     #[cfg(not(any(feature = "native-linked-diamond", feature = "native-declared-slots")))]
     if _aot {
-        return dag::plan(&inputs);
+        return dag::plan(&inputs, _packages, _captures);
     }
     #[cfg(not(feature = "native-linked-diamond"))]
     let nodes: BTreeMap<Key, Vec<Key>> = BTreeMap::new();
@@ -202,3 +207,11 @@ mod tests;
 ))]
 #[path = "linked_dag_tests.rs"]
 mod dag_tests;
+
+#[cfg(all(
+    test,
+    target_os = "linux",
+    not(any(feature = "native-linked-diamond", feature = "native-declared-slots"))
+))]
+#[path = "linked_package_tests.rs"]
+mod package_tests;
