@@ -87,6 +87,9 @@ pub(super) struct Cli {
     /// 实际登记的包搜索目录及纯别名，不推广任意 dotted 名。
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_origin_registry: Option<String>,
+    /// 普通 import 的真实模块对象、根绑定和父属性链，仅用于已证明硬源。
+    #[arg(long, global = true, hide = true)]
+    pub(super) experimental_origin_module_values: Option<String>,
     /// 以真实解析的硬源包为单位执行绝对和相对命名 fromlist。
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_origin_package_fromlist: Option<String>,
@@ -292,6 +295,7 @@ impl Cli {
             &self.experimental_origin_registry,
             &self.experimental_origin_registry_tree,
             &self.experimental_origin_package_fromlist,
+            &self.experimental_origin_module_values,
             &self.experimental_origin_values,
             &self.experimental_origin_parents,
         ]

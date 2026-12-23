@@ -17,6 +17,20 @@ def main():
         (audit/'audit.csproj').write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable></PropertyGroup></Project>')
         shutil.copy(here/'value_calls.cs',audit/'Program.cs')
         run(['dotnet','build','-p:NuGetAudit=false','--nologo'],audit)
+        if "--module-values" in sys.argv:
+            for case,owner,recipes in (("graph","saffron",[
+                ["O%branch~original","Ishadow~branch","I*"],
+                ["O%saffron~owner","O^saffron~saffron","O%branch~shadowed","O%leaf~leaf","Ioriginal~original"]]),
+                ("retry","berth",[["O%ferry~first","O%pier~last","I*"],["O%berth~original"]])):
+                src=root/case;shutil.copytree(fixture/("native_module_object_"+case),src,ignore=shutil.ignore_patterns("__pycache__"))
+                dst=root/(case+"-out");run([cli,"--native","--experimental-origin-module-values",owner,"build",src/"entry.py","-o",dst],root)
+                lines=run(["dotnet",audit/"bin/Debug/net10.0/audit.dll","--sites",dst/"internal/entry.dll"],root)
+                rows=[line.split()[1:] for line in lines]
+                assert sum(row.count("BindQualifiedModuleObjects") for row in rows)==1 and not any("BindQualifiedPackageFromList" in row for row in rows),lines
+                decoded=[[v.replace("ImportQualifiedModuleObject:","O").replace("ImportQualifiedSite:","I") for v in row] for row in rows]
+                assert all(r in decoded for r in recipes),(recipes,lines)
+                print("REAL_PE_MODULE_OBJECT",case,recipes,flush=True)
+            return
         if "--package-fromlist" in sys.argv:
             for case,owner,expected in (
                 ("graph","oriole",["nothing~shadow","shadow~alias+mint~fresh","*","voucher~card+issue~evidence","issue~again+voucher~other"]),

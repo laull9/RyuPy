@@ -21,6 +21,7 @@ def main():
     ap.add_argument("--graph",action="store_true")
     ap.add_argument("--dag",action="store_true")
     ap.add_argument("--mixed",action="store_true")
+    ap.add_argument("--module-values",action="store_true",help="普通 import 的真实根/父公开值/缓存与多项顺序绑定")
     ap.add_argument("--package-fromlist",action="store_true",help="真实解析包的绝对/相对命名两阶段语义")
     ap.add_argument("--registry-tree",action="store_true",help="实际登记的完整包祖先路径")
     ap.add_argument("--values",action="store_true",help="真实模块值只读一次，逐目标按序发布")
@@ -77,6 +78,10 @@ def main():
         import runpy
         runpy.run_path(str(Path(__file__).with_name("resolved_package_controls.py")))["controls"](cli,refs,FIXTURES,run)
         cases=(("native_resolved_fromlist_graph","oriole"),("native_resolved_fromlist_retry","tundra"))
+    if args.module_values:
+        import runpy
+        runpy.run_path(str(Path(__file__).with_name("module_object_controls.py")))["controls"](cli,refs,FIXTURES,run)
+        cases=(("native_module_object_graph","saffron"),("native_module_object_retry","berth"))
     for name,endpoint in cases:
         with tempfile.TemporaryDirectory(prefix="ryupy-package-star-") as tmp:
             root=Path(tmp); source=root/"src"
@@ -85,7 +90,12 @@ def main():
             a,b=[run([cp,"-BS",entry],root) for cp in refs]
             assert a==b and a[0]==0 and a[1] and not a[2],(a,b)
             default=run([cli,"--native","run",entry],root)
-            if args.package_fromlist:
+            if args.module_values:
+                if endpoint=="berth":assert default==a,default
+                else:assert default==(0,a[1].replace(b"True True False None",b"True False True <module 'saffron.branch'>"),b"") and default!=a,default
+                old=run([cli,"--native","--experimental-origin-package-fromlist",endpoint,"run",entry],root)
+                assert old[0]!=0 and not old[1] and ("先行发布" if endpoint=="saffron" else "源初始化器效果未证明").encode() in old[2],old
+            elif args.package_fromlist:
                 if endpoint=="oriole":assert default==a,default
                 else:assert default==(0,a[1].removesuffix(b"False True\n")+b"True True\n",b"") and a!=default,(default,a)
                 old=run([cli,"--native","--experimental-origin-registry-tree",endpoint,"run",entry],root)
@@ -155,7 +165,7 @@ def main():
                 for flag,names in [("--experimental-package-star",one),("--experimental-package-star-chain",two+","+one),("--experimental-package-star-chain",one+","+one)]:
                     rejected=run([cli,"--native",flag,names,"run",entry],root)
                     assert rejected[0]!=0 and not rejected[1] and ("合同内".encode() in rejected[2] or "不同".encode() in rejected[2]),rejected
-            pref=[cli,"--native","--experimental-origin-package-fromlist" if args.package_fromlist else "--experimental-origin-registry-tree" if args.registry_tree else "--experimental-origin-values" if args.values else "--experimental-origin-parents" if args.parents else "--experimental-origin-registry" if args.registry else "--experimental-origin-lineage" if args.lineage else "--experimental-origin-native-names" if args.interfaces else "--experimental-qualified-origins" if (args.qualified or args.publications or args.self_fromlist) else "--experimental-package-star-mixed" if args.mixed else "--experimental-package-star-dag" if args.dag else "--experimental-package-star-graph" if args.graph else "--experimental-package-star-chain" if args.chain else "--experimental-package-star",endpoint]
+            pref=[cli,"--native","--experimental-origin-module-values" if args.module_values else "--experimental-origin-package-fromlist" if args.package_fromlist else "--experimental-origin-registry-tree" if args.registry_tree else "--experimental-origin-values" if args.values else "--experimental-origin-parents" if args.parents else "--experimental-origin-registry" if args.registry else "--experimental-origin-lineage" if args.lineage else "--experimental-origin-native-names" if args.interfaces else "--experimental-qualified-origins" if (args.qualified or args.publications or args.self_fromlist) else "--experimental-package-star-mixed" if args.mixed else "--experimental-package-star-dag" if args.dag else "--experimental-package-star-graph" if args.graph else "--experimental-package-star-chain" if args.chain else "--experimental-package-star",endpoint]
             check=run([*pref,"run",entry],root)
             assert check==a,(check,a)
             if args.qualified:

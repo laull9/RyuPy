@@ -85,7 +85,33 @@ impl FunctionBuilder<'_> {
                 module,
                 bind,
                 bind_root,
+                object_site,
             } => {
+                if let (Some(site), Some(state), ryupy_hir::Binding::ModuleVar(v)) =
+                    (object_site, self.module_state, bind)
+                {
+                    let key = if *bind_root {
+                        module.split('.').next()
+                    } else {
+                        module.rsplit('.').next()
+                    }
+                    .unwrap_or_default();
+                    let kind = ryupy_base::mixed_fromlist::MixedFrom::Module {
+                        root: *bind_root,
+                        binding: [(key.to_owned(), self.hir.vars[*v].name.as_str().to_owned())],
+                    };
+                    self.push_stmt(Statement::Eval(Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::InstanceImportModuleObject),
+                        args: vec![
+                            Operand::Local(state),
+                            Operand::Const(Constant::Str(self.hir.info.name.clone())),
+                            Operand::Const(Constant::Str(module.clone())),
+                            Operand::Const(Constant::I64(*site as i64)),
+                            Operand::Const(Constant::Str(kind.tape())),
+                        ],
+                    }));
+                    return;
+                }
                 let module = module.clone();
                 let bind = *bind;
                 let bind_root = *bind_root;

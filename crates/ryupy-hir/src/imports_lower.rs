@@ -33,6 +33,16 @@ impl StmtLowerCtx<'_> {
                             module,
                             bind,
                             bind_root,
+                            object_site: if self.module_scope {
+                                self.global_scope
+                                    .star_imports
+                                    .get(&alias.range)
+                                    .and_then(|p| p.graph_sites.as_ref())
+                                    .and_then(|m| m.get(&alias.range))
+                                    .copied()
+                            } else {
+                                None
+                            },
                         },
                         range: alias.range,
                         line,

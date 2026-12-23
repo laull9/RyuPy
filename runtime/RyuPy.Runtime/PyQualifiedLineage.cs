@@ -62,7 +62,13 @@ public static partial class PyModuleInstances
         if(root.Contains('.'))BindLineageCore(root,payload,catalog,true,true,true,true);
         else BindOriginsCore(root,payload,true,catalog:catalog,ancestorSearch:true,valueFlow:true,tree:true,packageFromList:true);
     }
-    private static void BindLineageCore(string root,string payload,bool catalog,bool ancestorSearch=false,bool valueFlow=false,bool tree=false,bool packageFromList=false)
+    /// <summary>普通模块导入站点具有单独的 ABI，不能签发随后通过该变量进行的属性访问。</summary>
+    public static void BindQualifiedModuleObjects(string root,string payload){
+        bool catalog=PyNativeModules.RegistryTreePrepared;
+        if(root.Contains('.'))BindLineageCore(root,payload,catalog,true,true,true,true,true);
+        else BindOriginsCore(root,payload,true,catalog:catalog,ancestorSearch:true,valueFlow:true,tree:true,packageFromList:true,moduleValues:true);
+    }
+    private static void BindLineageCore(string root,string payload,bool catalog,bool ancestorSearch=false,bool valueFlow=false,bool tree=false,bool packageFromList=false,bool moduleValues=false)
     {
         if(PyProvider.Current is not null || payload.Length>1024*1024 || root.Length>4096)throw RefuseStar("invalid structural lineage");
         int slash=payload.IndexOf('/');
@@ -80,7 +86,7 @@ public static partial class PyModuleInstances
             if(ancestor.File!=Path.Combine(parentDir,"__init__.py"))throw RefuseStar("wrong structural ancestor location");
             lineage[i]=ancestor;
         }
-        BindOriginsCore(root,payload[(slash+1)..],true,lineage,catalog,ancestorSearch,valueFlow,tree,packageFromList);
+        BindOriginsCore(root,payload[(slash+1)..],true,lineage,catalog,ancestorSearch,valueFlow,tree,packageFromList,moduleValues);
     }
 
     // 只读原字典，不会触发 PEP562。祖先可有 __getattr__，但任何站点均不能据此读它的键。

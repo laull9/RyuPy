@@ -13,6 +13,7 @@ pub(crate) struct InstanceRefs {
     pub execution_source: MethodRefIndex,
     pub import_guard: MethodRefIndex,
     pub package_star: Option<(MethodRefIndex, MethodRefIndex)>,
+    pub import_object: Option<MethodRefIndex>,
     pub publish_value: Option<MethodRefIndex>,
     pub mixed_dag: Option<(MethodRefIndex, MethodRefIndex)>,
     pub package_dag: Option<(MethodRefIndex, MethodRefIndex)>,
@@ -67,6 +68,7 @@ impl InstanceRefs {
             package_star:None,
             package_graph:None,
             package_dag:None,
+            import_object:None,
             publish_value:None,
             mixed_dag:None,
             import_star: None,
@@ -147,8 +149,9 @@ pub(crate) fn for_program(
             if program.package_star_dag.as_ref().is_some_and(|g|g.mixed.is_some()){
                 let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime}); let t:MethodType=BaseType::class(t).into();
                 if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && g.value_flow){
+                    if program.package_star_dag.as_ref().is_some_and(|g|g.module_values){refs.import_object=Some(res.push_method_reference(method_ref!{static void @t::ImportQualifiedModuleObject(object,string,string,long,string)}));}
                     refs.publish_value=Some(res.push_method_reference(method_ref!{static void @t::PublishQualifiedValueSite(object,string,string,long,string)}));
-                    let bind=if program.package_star_dag.as_ref().is_some_and(|g|g.package_fromlist) {res.push_method_reference(method_ref!{static void @t::BindQualifiedPackageFromList(string,string)})} else if program.package_star_dag.as_ref().is_some_and(|g|g.registry_tree) {res.push_method_reference(method_ref!{static void @t::BindQualifiedRegistryTree(string,string)})} else {res.push_method_reference(method_ref!{static void @t::BindQualifiedValueFlow(string,string)})};
+                    let bind=if program.package_star_dag.as_ref().is_some_and(|g|g.module_values) {res.push_method_reference(method_ref!{static void @t::BindQualifiedModuleObjects(string,string)})} else if program.package_star_dag.as_ref().is_some_and(|g|g.package_fromlist) {res.push_method_reference(method_ref!{static void @t::BindQualifiedPackageFromList(string,string)})} else if program.package_star_dag.as_ref().is_some_and(|g|g.registry_tree) {res.push_method_reference(method_ref!{static void @t::BindQualifiedRegistryTree(string,string)})} else {res.push_method_reference(method_ref!{static void @t::BindQualifiedValueFlow(string,string)})};
                     refs.mixed_dag=Some((bind,res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));
                 }else if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && g.ancestor_search){
                     refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindQualifiedParentSearch(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));

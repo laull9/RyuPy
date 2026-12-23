@@ -32,7 +32,8 @@ pub(crate) struct Origin {
 }
 #[derive(Debug, Serialize)]
 pub(crate) enum Target {
-    Binding, // 本实例已有值的读取和发布，不是模块导入边。
+    Object(usize, bool), // 普通 import 的真实目标与 bind_root，绝不把缓存叶当作所有别名。
+    Binding,             // 本实例已有值的读取和发布，不是模块导入边。
     Source(usize),
     // 只表示磁盘及本次硬源图没找到同名文件；实际注册与键必须稍后由 Runtime 证明。
     NativeRequest(String),
@@ -40,7 +41,7 @@ pub(crate) enum Target {
 #[derive(Debug, Serialize)]
 pub(crate) struct Site {
     pub(crate) statement: usize,
-    bytes: [usize; 2],
+    pub(crate) bytes: [usize; 2],
     pub(crate) level: u32,
     pub(crate) raw: Option<String>,
     pub(crate) target: Target,
@@ -116,6 +117,37 @@ fn one<'a>(
     Ok((i, m))
 }
 
+// 只接受唯一真实磁盘子项；允许确实是普通文件的旁置类型存根，不遍历猜测扩展加载器。
+fn unique_child(
+    cache: &mut BTreeMap<std::path::PathBuf, BTreeSet<String>>,
+    dir: &Path,
+    key: &str,
+    kind: SourceKind,
+    full: &str,
+) -> Result<()> {
+    let entries = match cache.entry(dir.to_owned()) {
+        std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+        std::collections::btree_map::Entry::Vacant(e) => e.insert(
+            crate::default_package_globals::child_directory(dir).context("包目录扫描不完整")?,
+        ),
+    };
+    let spelling = if kind == SourceKind::Package {
+        key.to_owned()
+    } else {
+        format!("{key}.py")
+    };
+    let stub = format!("{key}.pyi");
+    let harmless = entries.contains(&stub)
+        && std::fs::symlink_metadata(dir.join(&stub)).is_ok_and(|meta| meta.is_file());
+    let mut alternatives = entries
+        .iter()
+        .filter(|v| v.split('.').next() == Some(key) && !(harmless && **v == stub));
+    ensure!(
+        alternatives.next() == Some(&spelling) && alternatives.next().is_none(),
+        "自包子项有其他运行时搜索候选：{full}"
+    );
+    Ok(())
+}
 /// 从实际项目入口重新加载编译器模块图，严格验证给定根包内每个涉及的源及其真实父包。
 /// 目前只描述顶层直接 from；其它语句原样留给未来的初始化器 MIR 效果证明，不将其视作无副作用。
 pub fn inspect(entry: &Path, root_name: &str) -> Result<Origins> {
@@ -144,7 +176,8 @@ pub(crate) fn collect(
     structural: bool,
     registry: bool,
 ) -> Result<Origins> {
-    let package_fromlist = sess.experimental_origin_package_fromlist.is_some();
+    let module_values = sess.experimental_origin_module_values.is_some();
+    let package_fromlist = module_values || sess.experimental_origin_package_fromlist.is_some();
     let track_values = package_fromlist
         || sess.experimental_origin_values.is_some()
         || sess.experimental_origin_registry_tree.is_some();
@@ -211,6 +244,70 @@ pub(crate) fn collect(
         let mut declared = BTreeSet::<String>::new();
         let mut wildcard = false;
         for (statement, stmt) in m.parsed.module.body.iter().enumerate() {
+            if module_values && let ast::Stmt::Import(im) = stmt {
+                let requests =
+                    ryupy_hir::imports::collect_imports(std::slice::from_ref(stmt), &m.package);
+                ensure!(
+                    im.names.len() == requests.len() && !im.names.is_empty(),
+                    "普通 import 别名列表身份不符"
+                );
+                // 混合未认证根的语句整条交回原资格检查，既不提前运行，也不因已知第一个 alias 而吞掉后继。
+                if root_name.contains('.')
+                    || requests.iter().any(|r| {
+                        r.module != root_name
+                            && !r.module.starts_with(&(root_name.to_owned() + "."))
+                    })
+                {
+                    continue;
+                }
+                for (alias, request) in im.names.iter().zip(requests) {
+                    let name = request.module;
+                    ensure!(
+                        !root_name.contains('.')
+                            && (name == root_name
+                                || name.starts_with(&(root_name.to_owned() + "."))),
+                        "普通 import 引用未经认证的根：{name}"
+                    );
+                    let mut piece = Some(name.as_str());
+                    while let Some(prefix) = piece {
+                        let (_, actual) = get(prefix)?;
+                        let mut dir = actual
+                            .resolved_source_path
+                            .parent()
+                            .context("无普通来源目录")?;
+                        if actual.kind == SourceKind::Package {
+                            dir = dir.parent().context("无包搜索根")?;
+                        }
+                        let key = prefix.rsplit('.').next().context("无源码键")?;
+                        unique_child(&mut dir_entries, dir, key, actual.kind, prefix)?;
+                        piece = prefix.rsplit_once('.').map(|(p, _)| p);
+                    }
+                    let (j, _) = get(&name)?;
+                    pending.push(j);
+                    let key = if request.bind_root {
+                        name.split('.').next()
+                    } else {
+                        name.rsplit('.').next()
+                    }
+                    .context("无实际导入组件")?;
+                    ensure!(
+                        ryupy_base::mixed_fromlist::MixedFrom::permits_key(key)
+                            && ryupy_base::mixed_fromlist::MixedFrom::permits_key(&request.bind),
+                        "非法导入绑定"
+                    );
+                    declared.insert(request.bind.clone());
+                    sites.push(Site {
+                        statement,
+                        bytes: [alias.range.start().to_usize(), alias.range.end().to_usize()],
+                        level: 0,
+                        raw: Some(name.clone()),
+                        target: Target::Object(j, request.bind_root),
+                        names: vec![(key.into(), request.bind)],
+                        children: vec![],
+                    });
+                }
+                continue;
+            }
             if track_values
                 && let ast::Stmt::Assign(a) = stmt
                 && let Some(names) = ryupy_hir::legacy_star::binding_names(a)
@@ -311,13 +408,6 @@ pub(crate) fn collect(
             {
                 let parent = &sources[up];
                 let dir = parent.resolved_source_path.parent().context("无包目录")?;
-                let entries = match dir_entries.entry(up) {
-                    std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::btree_map::Entry::Vacant(e) => e.insert(
-                        crate::default_package_globals::child_directory(dir)
-                            .context("包目录扫描不完整")?,
-                    ),
-                };
                 for alias in &f.names {
                     let key = alias.name.as_str();
                     let full = format!("{}.{}", parent.name, key);
@@ -328,24 +418,7 @@ pub(crate) fn collect(
                     }
                     let (j, child) = get(&full)
                         .with_context(|| format!("自包 fromlist 无唯一已编译硬源：{full}"))?;
-                    let spelling = if child.kind == SourceKind::Package {
-                        key.to_owned()
-                    } else {
-                        format!("{key}.py")
-                    };
-                    // 仅普通 .pyi 声明文件不是运行时源；自定义 finder 仍由实际加载事务拒绝。
-                    // 不用后缀推断正授权：真实 .py 或包身份已经由 get/one 独立核验。
-                    let stub = format!("{key}.pyi");
-                    let harmless = entries.contains(&stub)
-                        && std::fs::symlink_metadata(dir.join(&stub))
-                            .is_ok_and(|meta| meta.is_file());
-                    let mut alternatives = entries
-                        .iter()
-                        .filter(|v| v.split('.').next() == Some(key) && !(harmless && **v == stub));
-                    ensure!(
-                        alternatives.next() == Some(&spelling) && alternatives.next().is_none(),
-                        "自包子项有其他运行时搜索候选：{full}"
-                    );
+                    unique_child(&mut dir_entries, dir, key, child.kind, &full)?;
                     pending.push(j);
                     children.push(Some(j));
                 }

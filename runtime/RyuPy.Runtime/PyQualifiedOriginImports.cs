@@ -4,7 +4,7 @@ using System;
 namespace RyuPy.Runtime;
 public static partial class PyModuleInstances
 {
-    private static PyModule OriginLoad(OriginNode source,bool structural=false)
+    private static PyModule OriginLoad(OriginNode source,bool structural=false,bool objectRoute=false)
     {
         var code=source.Code;
         if(!ReferenceEquals(code,PyModules.StarCode(code.Name,code.Package,code.IsPackage)) || PyProvider.Current is not null)
@@ -14,11 +14,15 @@ public static partial class PyModuleInstances
             _=OriginValues(source,root,true);return root;
         }
         // 有缓存仍复核实际父链；只有结构性查父允许活跃实例，普通来源边不能重复进入。
-        var parent=OriginLoad(up,true);
+        var parent=OriginLoad(up,true,objectRoute);
         var dict=OriginValues(up,parent,true);string child=code.Name[(up.Code.Name.Length+1)..];
         if(PyModules.TryCached(code.Name,out var warm)){
             _=OriginValues(source,warm,structural);
-            if(dict.TryGet(child,out var before) && !ReferenceEquals(before,warm))throw RefuseStar("qualified warm source attachment changed");
+            if(dict.TryGet(child,out var before) && !ReferenceEquals(before,warm)){
+                // 普通 IMPORT_NAME 检查原缓存所得规范叶；后继绑定仍必须读真实父属性，不得伪造物理叶。
+                if(!objectRoute)throw RefuseStar("qualified warm source attachment changed");
+                _=ObservedPackageMember(up,parent,dict,child,before);
+            }
             return warm;
         }
         if(dict.TryGet(child,out _))throw RefuseStar("shadowed cold qualified source");
@@ -32,6 +36,11 @@ public static partial class PyModuleInstances
     }
     /// <summary>从本次真实初始化器按语句序号完成已认证的命名或星号导入。</summary>
     public static void ImportQualifiedSite(object context,string owner,string target,long site,string recipe)
+        => ImportQualifiedSiteCore(context,owner,target,site,recipe,false);
+    /// <summary>普通 import 只发布一个模块值或实际父属性；复合语句的每个 alias 独立完成。</summary>
+    public static void ImportQualifiedModuleObject(object context,string owner,string target,long site,string recipe)
+        => ImportQualifiedSiteCore(context,owner,target,site,recipe,true);
+    private static void ImportQualifiedSiteCore(object context,string owner,string target,long site,string recipe,bool moduleObject)
     {
         var ex=Context(context);
         var a=ActiveOrigin ?? throw RefuseStar("no qualified initializer");
@@ -40,10 +49,15 @@ public static partial class PyModuleInstances
         a.Busy=true;
         try{
             var row=a.Node.Sites[a.Next];var src=row.Source;var step=row.Step;
-            if(step.Copies || row.Target!=target || step.Text!=recipe || PyProvider.Current is not null)throw RefuseStar("qualified site changed");
+            if(step.Copies || step.ModuleObject!=moduleObject || row.Target!=target || step.Text!=recipe || PyProvider.Current is not null)throw RefuseStar("qualified site changed");
             var dest=StarGlobals(a.Node.Code,ex.State);ImportGuard(context);
             if(RelativePackage(ex.State)!=a.Node.Code.Package)throw RefuseStar("qualified source package changed");
-            if(row.Native is {} authority){
+            if(step.ModuleObject){
+                if(!a.Node.ModuleValues || src is null || row.Native is not null)throw RefuseStar("invalid ordinary import object");
+                var (value,proof)=ReadQualifiedModuleObject(a,src,step);
+                if(a.Poison || !ReferenceEquals(dest,StarGlobals(a.Node.Code,ex.State)))throw RefuseStar("ordinary import changed receiver");
+                ImportGuard(context);Write(step.Names[0].Alias,value,proof);
+            }else if(row.Native is {} authority){
                 if(src is not null || step.Parent || step.Star)throw RefuseStar("wrong native import shape");
                 var module=authority.Import();var generation=new WeakReference<PyModule>(module);
                 if(a.Poison || !ReferenceEquals(dest,StarGlobals(a.Node.Code,ex.State)))throw RefuseStar("native import changed receiver");
@@ -86,7 +100,7 @@ public static partial class PyModuleInstances
             }
             a.Next++;
             void Write(string key,object? value,OriginPublication receipt){
-                if(!dest.TryGet(key,out var old) || (row.ActiveChildren is not null && !ReferenceEquals(old,value) && IsPinnedQualifiedMember(old)) || (a.Node.ValueFlow && OldOriginStillHeld(a,dest,key,old)) || NeedsStarWrite(old,value))dest.Set(key,value);
+                if(!dest.TryGet(key,out var old) || ((row.ActiveChildren is not null || a.Node.ModuleValues) && !ReferenceEquals(old,value) && IsPinnedQualifiedMember(old)) || (a.Node.ValueFlow && OldOriginStillHeld(a,dest,key,old)) || NeedsStarWrite(old,value))dest.Set(key,value);
                 if(a.Node.Watched?.Contains(key)==true)a.Writes[key]=receipt;
             }
         }catch{a.Poison=true;throw;}finally{a.Busy=false;}

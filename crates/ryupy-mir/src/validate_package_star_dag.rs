@@ -14,6 +14,7 @@ pub(super) fn validate(p: &LinkedProgram, calls: usize) -> bool {
     if (g.value_flow && (!g.ancestor_search || !g.qualified))
         || (g.registry_tree && !g.value_flow)
         || (g.package_fromlist && !g.registry_tree)
+        || (g.module_values && !g.package_fromlist)
     {
         return false;
     }

@@ -64,6 +64,8 @@ pub struct PackageStarDag {
     pub registry_tree: bool,
     /// 具名操作仅对真正解析的源码包使用两阶段读取。
     pub package_fromlist: bool,
+    /// 独立普通导入的模块对象和值绑定，限定到真实硬源。
+    pub module_values: bool,
     pub value_flow: bool,
     pub ancestor_search: bool,
     /// 所选来源根中可竞争的模块名；只有此显式闭域才允许真正的 native 子模块或别名。

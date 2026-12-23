@@ -26,7 +26,7 @@ public static partial class PyModuleInstances
         }
         if(p.Issuer is not {} issuer || p.Source is null || !p.Source.TryGetTarget(out var old) ||
           !Origins.TryGetValue(issuer,out var issued) || !PyModules.TryCached(issuer.Name,out var origin) ||
-          !ReferenceEquals(old,OriginValues(issued,origin)) ||
+          !ReferenceEquals(old,OriginValues(issued,origin,p.Key is null && issued.ModuleValues)) ||
           (p.Key is null ? !ReferenceEquals(origin,value) : !old.TryGet(p.Key,out var live) || !ReferenceEquals(live,value)))
             throw RefuseStar("unpublished or stale active qualified parent binding");
         return value;

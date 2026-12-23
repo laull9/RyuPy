@@ -176,6 +176,7 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
                             RuntimeFn::InstanceImportPackageDagStar
                                 | RuntimeFn::InstanceImportMixedSite
                                 | RuntimeFn::InstancePublishQualifiedValue
+                                | RuntimeFn::InstanceImportModuleObject
                         ),
                         ..
                     }

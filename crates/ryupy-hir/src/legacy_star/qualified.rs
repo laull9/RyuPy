@@ -69,6 +69,7 @@ pub fn qualified_initializer(
     p: &ParsedModule,
     package: bool,
     value_sites: &std::collections::BTreeSet<usize>,
+    module_sites: &std::collections::BTreeSet<usize>,
 ) -> Result<bool, Option<TextRange>> {
     let mut all = Effects::default();
     all.visit_body(&p.module.body);
@@ -77,6 +78,10 @@ pub fn qualified_initializer(
     let mut list = false;
     for (position, s) in p.module.body.iter().enumerate() {
         match s {
+            ast::Stmt::Import(_) if module_sites.contains(&position) => {
+                count += 1;
+                list = false;
+            }
             ast::Stmt::ImportFrom(_) => {
                 count += 1;
                 list = false;

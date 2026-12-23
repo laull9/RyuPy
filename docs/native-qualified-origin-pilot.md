@@ -96,3 +96,9 @@ Linux 端 `package_pair_gate.py --registry --onefile` 验证两个独立原生�
 每条语句只准备一次，按 fromlist 顺序尝试缺失的真实子模块；全部准备成功后才逐个读值并立即绑定别名。键存在且值为 None 仍然遮蔽同名文件。阶段一失败不写别名，阶段二失败保留前缀，重试沿用真实缓存但不主动把旧子挂回新父。已完成的实例状态弱持有它自己的被观察发布凭据，拒绝来源被替换或缓存伪造。旧默认重试对照故意保留，以免把显式支持记成默认分数。
 
 `package_pair_gate.py --package-fromlist --onefile` 覆盖两份独立真实搬迁可执行文件与三种负图；`value_flow_pe.py --package-fromlist` 检查真正应用 PE 的直接调用和根上逐语句顺序。此试点不等于支持任意导入表达式、动态 finder、未知模块钩子、任意类或完整第三方应用，也没有时延或内存结论。
+
+### 普通 import：规范缓存对象与最终绑定不是同一概念
+
+`--native --experimental-origin-module-values ROOT` 仅试验真实闭合硬源树上模块级的普通导入。复用现有 `ImportRequest.bind_root`，每个源码 alias 有自己的位置、序号与 PE 直接调用。逗号左侧项成功就立即绑定，后项失败不回滚已持有的旧包或已完成子模块。普通 `import p.q` 绑定根；`import p.q as n` 先按真实源/缓存初始化目标，再从真实父对象取公开属性，属性缺失才可取已验证的子缓存。末端是已证明的 None/替代值时，不能擅自绑定规范叶。未知中间对象、自定义 hook、任意普通回边、已失效来源、真正根外的普通导入不在此许可内。读当前结构祖先的模块身份不等于授予其函数/类/装饰器的计算权。
+
+`package_pair_gate.py --module-values --onefile` 验两个无关项目和四个明确拒绝；`value_flow_pe.py --module-values` 检查真实应用方法体的模块对象/命名导入指令与准确顺序。此路径不会改变默认模式、Legacy 类别名或 provider。

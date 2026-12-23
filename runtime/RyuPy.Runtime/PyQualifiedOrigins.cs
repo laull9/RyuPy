@@ -12,7 +12,7 @@ public static partial class PyModuleInstances
         internal readonly PyCompiledModuleCode Code=code;
         // 仅跟踪图中后续活跃父读确实请求的键；不能因字典已有同名值自行签发。
         internal HashSet<string>? Watched;
-        internal bool ValueFlow,PackageFromList;
+        internal bool ValueFlow,PackageFromList,ModuleValues;
         internal OriginNode? Parent;
         internal PyCompiledModuleCode[] Lineage=[];
         internal OriginSite[] Sites=[];
@@ -43,7 +43,7 @@ public static partial class PyModuleInstances
 
     /// <summary>另一个显式入口接受带标记的原生逐键请求；旧来源模式始终拒绝该记录。</summary>
     public static void BindQualifiedNativeNames(string root,string tape)=>BindOriginsCore(root,tape,true);
-    private static void BindOriginsCore(string root,string tape,bool allowNative,PyCompiledModuleCode[]? lineage=null,bool catalog=false,bool ancestorSearch=false,bool valueFlow=false,bool tree=false,bool packageFromList=false)
+    private static void BindOriginsCore(string root,string tape,bool allowNative,PyCompiledModuleCode[]? lineage=null,bool catalog=false,bool ancestorSearch=false,bool valueFlow=false,bool tree=false,bool packageFromList=false,bool moduleValues=false)
     {
         if(PyProvider.Current is not null || (lineage is null ? root.Contains('.') || !Ident(root) : !root.Contains('.')) || root=="__main__" || tape.Length>1024*1024)
             throw RefuseStar("invalid qualified origin root");
@@ -65,7 +65,7 @@ public static partial class PyModuleInstances
             var code=PyModules.StarCode(name,owner,pkg);
             string tail=name==root?"":name[(root.Length+1)..].Replace('.',Path.DirectorySeparatorChar);
             string file=pkg?Path.Combine(rootDir,tail,"__init__.py"):Path.Combine(rootDir,tail+".py");
-            if(!string.Equals(file,code.File,StringComparison.Ordinal) || !nodes.TryAdd(name,new(code){ValueFlow=valueFlow,PackageFromList=packageFromList}))throw RefuseStar("noncanonical code location or duplicate source");
+            if(!string.Equals(file,code.File,StringComparison.Ordinal) || !nodes.TryAdd(name,new(code){ValueFlow=valueFlow,PackageFromList=packageFromList,ModuleValues=moduleValues}))throw RefuseStar("noncanonical code location or duplicate source");
             rows.Add(name,fields[2]);
         }
         if(!nodes.ContainsKey(root))throw RefuseStar("missing actual root");
@@ -80,7 +80,18 @@ public static partial class PyModuleInstances
             for(int i=0;i<sites.Length;i++){
                 var parts=sites[i].Split('!');
                 if(parts.Length!=2)throw RefuseStar("unknown qualified site source");
-                var step=MixedStep.Decode(parts[1],valueFlow);
+                var step=MixedStep.Decode(parts[1],valueFlow,moduleValues);
+                if(step.ModuleObject){
+                    if(!moduleValues || lineage is not null || !nodes.TryGetValue(parts[0],out var dependency))throw RefuseStar("unqualified ordinary import source");
+                    var path=parts[0].Split('.');var (key,alias)=step.Names[0];
+                    if(key!=(step.RootObject?path[0]:path[^1]) || (step.RootObject && (path.Length<2 || key!=alias)))throw RefuseStar("wrong module binding role");
+                    // 仅观察属性链的真实组成名；用于核验公开重绑，不把模块值当属性读取许可。
+                    for(int k=1;k<path.Length;k++){
+                        if(!nodes.TryGetValue(string.Join('.',path,0,k),out var up) || !up.Code.IsPackage)throw RefuseStar("uncertified ordinary import prefix");
+                        up.Watched??=new(StringComparer.Ordinal);up.Watched.Add(path[k]);
+                    }
+                    node.Sites[i]=new(parts[0],dependency,step,null);continue;
+                }
                 if(step.Copies){
                     if(parts[0]!=name || !valueFlow)throw RefuseStar("module value is not local to the actual owner");
                     node.Watched??=new(StringComparer.Ordinal);

@@ -6,13 +6,16 @@ public static partial class PyModuleInstances
 {
     private sealed record MixedStep(string Text,bool Parent,bool Star,(string Key,string Alias)[] Names)
     {
+        internal bool ModuleObject=>Text.StartsWith('^') || Text.StartsWith('%');
+        internal bool RootObject=>Text.StartsWith('^');
         internal bool Copies=>Text.StartsWith('=');
-        internal static MixedStep Decode(string text,bool allowCopy=false)
+        internal static MixedStep Decode(string text,bool allowCopy=false,bool allowModules=false)
         {
             if(text=="*")return new(text,false,true,[]);
             bool parent=text.StartsWith('@');
             bool copy=allowCopy && text.StartsWith('=');
-            var parts=(parent || copy?text[1..]:text).Split('+');
+            bool module=allowModules && (text.StartsWith('^') || text.StartsWith('%'));
+            var parts=(parent || copy || module?text[1..]:text).Split('+');
             if(parts.Length>256)throw RefuseStar("oversized fromlist");
             var names=new (string,string)[parts.Length];
             for(int i=0;i<parts.Length;i++)
@@ -23,6 +26,7 @@ public static partial class PyModuleInstances
                 if(!Valid(key) || !Valid(alias))throw RefuseStar("invalid named key");
                 names[i]=(key,alias);
             }
+            if(module && names.Length!=1)throw RefuseStar("one binding per ordinary import");
             if(copy && Array.Exists(names,p=>p.Item1!=names[0].Item1))throw RefuseStar("multiple RHS in one value publication");
             return new(text,parent,false,names);
         }

@@ -93,6 +93,8 @@ pub struct Session {
     pub experimental_origin_registry_tree: Option<String>,
     /// 仅对已解析的真实硬源包统一具名 fromlist 流程。
     pub experimental_origin_package_fromlist: Option<String>,
+    /// 普通 import 读真实模块值，绝不授予其属性或代码执行权。
+    pub experimental_origin_module_values: Option<String>,
     pub experimental_origin_values: Option<String>,
     pub experimental_origin_parents: Option<String>,
     /// 精确的有序来源请求；只在硬源码图逐点验证后生效。

@@ -4,6 +4,10 @@ use std::collections::BTreeMap;
 pub enum MixedFrom {
     Star,
     Copy(Vec<(String, String)>), // 单次读取本实例的实值，按顺序复制给各模块名。
+    Module {
+        root: bool,
+        binding: [(String, String); 1],
+    },
     Named(Vec<(String, String)>),
     Parent(Vec<(String, String)>),
 }
@@ -11,6 +15,12 @@ impl MixedFrom {
     pub fn tape(&self) -> String {
         match self {
             Self::Star => "*".into(),
+            Self::Module { root, binding } => format!(
+                "{}{}~{}",
+                if *root { "^" } else { "%" },
+                binding[0].0,
+                binding[0].1
+            ),
             Self::Copy(v) | Self::Named(v) | Self::Parent(v) => {
                 let prefix = if matches!(self, Self::Parent(_)) {
                     "@"
@@ -32,6 +42,7 @@ impl MixedFrom {
     pub fn names(&self) -> &[(String, String)] {
         match self {
             Self::Star => &[],
+            Self::Module { binding, .. } => binding,
             Self::Copy(v) | Self::Named(v) | Self::Parent(v) => v,
         }
     }
@@ -78,6 +89,9 @@ pub fn prove_mixed(root: usize, nodes: &MixedNodes, first: &BTreeMap<String, usi
             }
             edges += 1;
             if edges > crate::MAX_PACKAGE_STAR_SITES {
+                return false;
+            }
+            if matches!(kind, MixedFrom::Module { .. }) {
                 return false;
             }
             if !matches!(kind, MixedFrom::Star)

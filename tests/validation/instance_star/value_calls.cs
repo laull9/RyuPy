@@ -32,7 +32,7 @@ foreach(string path in recipes?args.Skip(1):args) {
     if(e.Kind!=HandleKind.MemberReference)continue;
     var mr=md.GetMemberReference((MemberReferenceHandle)e);
     string name=md.GetString(mr.Name);
-    if(name is "ImportQualifiedSite" or "PublishQualifiedValueSite" or "BindQualifiedRegistryTree" or "BindQualifiedPackageFromList" or "BindQualifiedValueFlow" or "BindQualifiedParentSearch"){
+    if(name is "ImportQualifiedSite" or "PublishQualifiedValueSite" or "BindQualifiedModuleObjects" or "ImportQualifiedModuleObject" or "BindQualifiedRegistryTree" or "BindQualifiedPackageFromList" or "BindQualifiedValueFlow" or "BindQualifiedParentSearch"){
       if (mr.Parent.Kind != HandleKind.TypeReference) throw new BadImageFormatException();
       var type=md.GetTypeReference((TypeReferenceHandle)mr.Parent);
       string parent=md.GetString(type.Name);
@@ -42,7 +42,7 @@ foreach(string path in recipes?args.Skip(1):args) {
       if(md.GetString(assembly.Name)!="RyuPy.Runtime" || md.GetString(type.Namespace)!="RyuPy.Runtime")
        throw new BadImageFormatException("unexpected reference owner");
       if(parent!="PyModuleInstances" || literal is null)throw new BadImageFormatException("wrong receiver or nonliteral final argument");
-      calls.Add((name=="PublishQualifiedValueSite" || (recipes && name=="ImportQualifiedSite"))?name+":"+literal:name);
+      calls.Add((name=="PublishQualifiedValueSite" || (recipes && (name=="ImportQualifiedSite" || name=="ImportQualifiedModuleObject")))?name+":"+literal:name);
     }
     continue;
    }

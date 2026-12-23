@@ -366,6 +366,8 @@ pub enum StmtKind {
         module: String,
         bind: Binding,
         bind_root: bool,
+        /// 普通硬源导入按每个 alias 的实际范围签署；非试点永远 None。
+        object_site: Option<u32>,
     },
     /// 普通 from 导入或经来源和槽位认证的模块级星号导入。
     PublishModuleNames {

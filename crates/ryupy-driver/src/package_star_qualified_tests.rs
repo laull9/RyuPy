@@ -522,3 +522,56 @@ fn named_package_sites_require_actual_resolved_owner_and_exact_recipe() {
         );
     }
 }
+
+#[test]
+fn module_object_sites_keep_ordinary_op_owner_component_and_alias_ordinal() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/native_module_object_graph/entry.py")
+        .canonicalize()
+        .unwrap();
+    for change in ["flag", "source", "raw", "binding", "order"] {
+        let mut s = Session {
+            experimental_origin_module_values: Some("saffron".into()),
+            ..Default::default()
+        };
+        let (mut p, _, _) = crate::compile_linked(&mut s, &path, &[], false, None).unwrap();
+        ryupy_mir::validate::validate_linked_exports(&p).unwrap();
+        let g = p.package_star_dag.as_mut().unwrap();
+        let owner = p
+            .modules
+            .iter()
+            .find(|(_, m)| m.name == "saffron.reader")
+            .unwrap()
+            .0;
+        let wrong = p
+            .modules
+            .iter()
+            .find(|(_, m)| m.name == "saffron.seed")
+            .unwrap()
+            .0;
+        let rows = &mut g
+            .mixed
+            .as_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|n| n.0 == owner)
+            .unwrap()
+            .1;
+        match change {
+            "flag" => g.module_values = false,
+            "source" => g.nodes.iter_mut().find(|n| n.0 == owner).unwrap().1[2] = wrong,
+            "order" => rows.swap(2, 3),
+            "binding" => {
+                let MixedFrom::Module { binding, .. } = &mut rows[2] else {
+                    panic!("ordinary import")
+                };
+                binding[0].1 = "changed".into();
+            }
+            _ => rows[2] = MixedFrom::Named(rows[2].names().to_vec()),
+        }
+        assert!(
+            ryupy_mir::validate::validate_linked_exports(&p).is_err(),
+            "{change}"
+        );
+    }
+}

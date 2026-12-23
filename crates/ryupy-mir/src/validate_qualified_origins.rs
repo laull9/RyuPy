@@ -198,6 +198,28 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
             {
                 return None;
             }
+            if let MixedFrom::Module {
+                root: root_binding,
+                binding,
+            } = tag
+            {
+                let QualifiedTarget::Source(t) = target else {
+                    return None;
+                };
+                let target_name = all.get(&t)?.name.as_str();
+                let key = if *root_binding {
+                    target_name.split('.').next()?
+                } else {
+                    target_name.rsplit('.').next()?
+                };
+                if !g.module_values
+                    || !g.structural_ancestors.is_empty()
+                    || binding[0].0 != key
+                    || (*root_binding && (!target_name.contains('.') || binding[0].1 != key))
+                {
+                    return None;
+                }
+            }
             match target {
                 QualifiedTarget::Source(t) => {
                     if !nodes.contains_key(&t)
@@ -258,7 +280,8 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
                         callee:
                             Callee::Runtime(
                                 op @ (RuntimeFn::InstanceImportMixedSite
-                                | RuntimeFn::InstancePublishQualifiedValue),
+                                | RuntimeFn::InstancePublishQualifiedValue
+                                | RuntimeFn::InstanceImportModuleObject),
                             ),
                         args,
                     }) => {
@@ -269,6 +292,8 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
                         let k = keys.get(ord)?;
                         if matches!(k, MixedFrom::Copy(_))
                             != (*op == RuntimeFn::InstancePublishQualifiedValue)
+                            || matches!(k, MixedFrom::Module { .. })
+                                != (*op == RuntimeFn::InstanceImportModuleObject)
                         {
                             return None;
                         }
@@ -327,7 +352,28 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
             self.states.insert(id, 1);
             self.pubs.insert(id, BTreeSet::new());
             for (&target, k) in self.rows[&id].iter().zip(self.tags[&id].iter()) {
-                if let MixedFrom::Copy(keys) = k {
+                if let MixedFrom::Module { .. } = k {
+                    let QualifiedTarget::Source(t) = target else {
+                        return None;
+                    };
+                    let mut route = Some(t);
+                    while let Some(prefix) = route {
+                        if self.states.get(&prefix) == Some(&1) {
+                            let mut up = Some(id);
+                            while up.is_some() && up != Some(prefix) {
+                                up = up.and_then(|n| self.parents[&n]);
+                            }
+                            up?;
+                            if !self.resolved_packages.contains(&prefix) {
+                                return None;
+                            }
+                        }
+                        route = self.parents[&prefix];
+                    }
+                    if self.states.get(&t) != Some(&1) {
+                        self.load(t, depth + 1)?;
+                    }
+                } else if let MixedFrom::Copy(keys) = k {
                     if !self.starred.contains(&id) && !self.pubs[&id].contains(&keys.first()?.0) {
                         return None;
                     }

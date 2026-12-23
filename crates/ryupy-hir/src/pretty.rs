@@ -125,6 +125,7 @@ fn dump_stmt(
             module: imported,
             bind,
             bind_root,
+            ..
         } => {
             if *bind_root {
                 writeln!(out, "{pad}import {imported}").unwrap();

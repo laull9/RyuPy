@@ -18,6 +18,7 @@ pub(super) fn check(
         .or(s.experimental_origin_values.as_ref())
         .or(s.experimental_origin_registry_tree.as_ref())
         .or(s.experimental_origin_package_fromlist.as_ref())
+        .or(s.experimental_origin_module_values.as_ref())
         .context("无认证根")?;
     ensure!(
         [
@@ -28,6 +29,7 @@ pub(super) fn check(
             &s.experimental_origin_parents,
             &s.experimental_origin_values,
             &s.experimental_origin_registry_tree,
+            &s.experimental_origin_module_values,
             &s.experimental_origin_package_fromlist
         ]
         .into_iter()
@@ -79,7 +81,8 @@ pub(super) fn check(
             && record.text == entry.text,
         "入口文件来源不唯一"
     );
-    let package_fromlist = s.experimental_origin_package_fromlist.is_some();
+    let module_values = s.experimental_origin_module_values.is_some();
+    let package_fromlist = s.experimental_origin_package_fromlist.is_some() || module_values;
     let registry_tree = s.experimental_origin_registry_tree.is_some() || package_fromlist;
     let value_flow = s.experimental_origin_values.is_some() || registry_tree;
     let ancestor_search = s.experimental_origin_parents.is_some() || value_flow;
@@ -116,24 +119,35 @@ pub(super) fn check(
             .filter(|s| matches!(s.target, crate::origin_graph::Target::Binding))
             .map(|s| s.statement)
             .collect();
-        let class = ryupy_hir::legacy_star::qualified_initializer(&m.parsed, package, &value_sites)
-            .map_err(|range| match range {
-                Some(span) => {
-                    let byte = usize::from(span.start());
-                    let line = m.text.as_bytes()[..byte]
-                        .iter()
-                        .filter(|b| **b == b'\n')
-                        .count()
-                        + 1;
-                    anyhow::anyhow!(
-                        "源初始化器效果未证明：{}:{} ({})",
-                        m.resolved_source_path.display(),
-                        line,
-                        m.name
-                    )
-                }
-                None => anyhow::anyhow!("源初始化器存在未证明的嵌套导入或动态操作：{}", m.name),
-            })?;
+        let module_sites = origin
+            .sites
+            .iter()
+            .filter(|s| matches!(s.target, crate::origin_graph::Target::Object(_, _)))
+            .map(|s| s.statement)
+            .collect();
+        let class = ryupy_hir::legacy_star::qualified_initializer(
+            &m.parsed,
+            package,
+            &value_sites,
+            &module_sites,
+        )
+        .map_err(|range| match range {
+            Some(span) => {
+                let byte = usize::from(span.start());
+                let line = m.text.as_bytes()[..byte]
+                    .iter()
+                    .filter(|b| **b == b'\n')
+                    .count()
+                    + 1;
+                anyhow::anyhow!(
+                    "源初始化器效果未证明：{}:{} ({})",
+                    m.resolved_source_path.display(),
+                    line,
+                    m.name
+                )
+            }
+            None => anyhow::anyhow!("源初始化器存在未证明的嵌套导入或动态操作：{}", m.name),
+        })?;
         let errors = ryupy_hir::validate_origin_aot(&m.parsed, package);
         ensure!(
             errors.is_empty(),
@@ -148,6 +162,41 @@ pub(super) fn check(
         let mut sites = Vec::new();
         let mut ranges = BTreeMap::<String, Vec<_>>::new();
         for (idx, row) in origin.sites.iter().enumerate() {
+            if let crate::origin_graph::Target::Object(j, root) = row.target {
+                let ast::Stmt::Import(stmt) = &m.parsed.module.body[row.statement] else {
+                    anyhow::bail!("模块来源站点不是普通 import")
+                };
+                let a = stmt
+                    .names
+                    .iter()
+                    .find(|a| [a.range.start().to_usize(), a.range.end().to_usize()] == row.bytes)
+                    .context("别名真实执行位置不符")?;
+                let n = a.name.as_str();
+                let k = if root {
+                    n.split('.').next()
+                } else {
+                    n.rsplit('.').next()
+                }
+                .context("无组件")?;
+                let alias = a.asname.as_ref().map_or(k, |s| s.as_str());
+                ensure!(
+                    module_values
+                        && n == sources[j].name
+                        && root == (a.asname.is_none() && n.contains('.'))
+                        && row.names == [(k.to_owned(), alias.to_owned())],
+                    "普通 import 来源/绑定不符"
+                );
+                sites.push(j);
+                ranges
+                    .entry(n.to_owned())
+                    .or_default()
+                    .push((a.range, idx as u32));
+                kinds.push(MixedFrom::Module {
+                    root,
+                    binding: [(k.into(), alias.into())],
+                });
+                continue;
+            }
             if let crate::origin_graph::Target::Binding = row.target {
                 let ast::Stmt::Assign(stmt) = &m.parsed.module.body[row.statement] else {
                     anyhow::bail!("来源操作不是赋值语句")
@@ -167,7 +216,8 @@ pub(super) fn check(
                 anyhow::bail!("实际 from 站点消失")
             };
             let src = match &row.target {
-                crate::origin_graph::Target::Binding => unreachable!(),
+                crate::origin_graph::Target::Binding
+                | crate::origin_graph::Target::Object(_, _) => unreachable!(),
                 crate::origin_graph::Target::Source(j) => {
                     sites.push(*j);
                     &sources[*j].name
@@ -224,6 +274,7 @@ pub(super) fn check(
     let owner = proof.root;
     let endpoints = dag.keys().copied().filter(|i| *i != owner).collect();
     Ok(Pair {
+        module_values,
         package_fromlist,
         registry_tree,
         value_flow,

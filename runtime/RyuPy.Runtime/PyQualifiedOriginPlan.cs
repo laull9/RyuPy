@@ -27,7 +27,15 @@ public static partial class PyModuleInstances
             foreach(var site in node.Sites){
                 var step=site.Step;var source=site.Source;
                 if(++edges>1024)throw RefuseStar("too many scheduled imports");
-                if(step.Copies){
+                if(step.ModuleObject){
+                    if(!node.ModuleValues || source is null || site.Native is not null)throw RefuseStar("unqualified module object");
+                    for(OriginNode? route=source;route is not null;route=route.Parent){
+                        if(state.GetValueOrDefault(route)!=1)continue;
+                        OriginNode? prior=node;while(prior is not null && !ReferenceEquals(prior,route))prior=prior.Parent;
+                        if(prior is null || !route.Code.IsPackage)throw RefuseStar("module-object non-structural cycle");
+                    }
+                    if(state.GetValueOrDefault(source)!=1)Load(source,depth+1);
+                }else if(step.Copies){
                     if(!node.ValueFlow || !ReferenceEquals(source,node) || site.Native is not null ||
                       !publications.Contains(step.Names[0].Key) && !starred.Contains(node))throw RefuseStar("earlier module value not proven");
                 }else if(site.Native is not null){

@@ -3,7 +3,9 @@ use crate::{Constant, MirType, Operand, RuntimeFn};
 pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirType)> {
     if matches!(
         runtime,
-        RuntimeFn::InstanceImportMixedSite | RuntimeFn::InstancePublishQualifiedValue
+        RuntimeFn::InstanceImportMixedSite
+            | RuntimeFn::InstancePublishQualifiedValue
+            | RuntimeFn::InstanceImportModuleObject
     ) {
         return Some((
             &[

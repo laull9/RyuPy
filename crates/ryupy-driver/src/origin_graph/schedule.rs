@@ -46,6 +46,30 @@ impl Walk<'_> {
         for (ordinal, site) in self.graph[&id].sites.iter().enumerate() {
             self.events.push(Event::Site(id, ordinal));
             let target = match &site.target {
+                Target::Object(t, _) => {
+                    let mut route = Some(*t);
+                    while let Some(prefix) = route {
+                        if self.state.get(&prefix) == Some(&1) {
+                            let mut up = Some(id);
+                            while up.is_some() && up != Some(prefix) {
+                                up = up.and_then(|n| self.graph[&n].parent);
+                            }
+                            ensure!(
+                                up.is_some() && self.graph[&prefix].is_package,
+                                "普通 import 不可途经正在初始化的非结构祖先"
+                            );
+                        }
+                        route = self.graph[&prefix].parent;
+                    }
+                    if self.state.get(t) != Some(&1) {
+                        self.load(*t, depth + 1)?;
+                    }
+                    self.bound
+                        .entry(id)
+                        .or_default()
+                        .insert(site.names[0].1.clone());
+                    continue;
+                }
                 Target::Binding => {
                     let (source, _) = site.names.first().context("无模块值 RHS")?;
                     ensure!(
