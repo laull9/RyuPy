@@ -237,6 +237,11 @@ impl FunctionChecker<'_> {
             StmtKind::Import { bind, .. } => {
                 self.check_import_binding(*bind);
             }
+            StmtKind::PublishModuleNames { targets, .. } => {
+                for b in targets {
+                    self.check_import_binding(*b);
+                }
+            }
             StmtKind::ImportFrom { names, .. } => {
                 for (_, bind) in names {
                     self.check_import_binding(*bind);

@@ -23,6 +23,7 @@ struct DagNode {
     class: bool,
 }
 pub(super) struct Pair {
+    value_flow: bool,
     ancestor_search: bool,
     occupied: Option<Vec<String>>,
     lineage: Vec<usize>,
@@ -48,6 +49,7 @@ impl Pair {
             || s.experimental_origin_native_names.is_some()
             || s.experimental_origin_lineage.is_some()
             || s.experimental_origin_registry.is_some()
+            || s.experimental_origin_values.is_some()
             || s.experimental_origin_parents.is_some()
         {
             #[cfg(all(feature = "native-qualified-origins", target_os = "linux"))]
@@ -169,6 +171,7 @@ impl Pair {
                 &mut endpoints,
             )?;
             return Ok(Some(Self {
+                value_flow: false,
                 ancestor_search: false,
                 occupied: None,
                 lineage: vec![],
@@ -238,6 +241,7 @@ impl Pair {
             }
             ensure!(count == nodes.len(), "拒绝循环 DAG");
             return Ok(Some(Self {
+                value_flow: false,
                 ancestor_search: false,
                 occupied: None,
                 lineage: vec![],
@@ -269,6 +273,7 @@ impl Pair {
                 .map(|n| ids.get(n).copied().context("源码站点缺少来源"))
                 .collect::<Result<Vec<_>>>()?;
             return Ok(Some(Self {
+                value_flow: false,
                 ancestor_search: false,
                 occupied: None,
                 lineage: vec![],
@@ -301,6 +306,7 @@ impl Pair {
             leaves.insert(child.to_owned(), site);
         }
         Ok(Some(Self {
+            value_flow: false,
             ancestor_search: false,
             occupied: None,
             lineage: vec![],
@@ -336,6 +342,7 @@ impl Pair {
         if let Some(dag) = &self.dag {
             p.package_star_dag = Some(Box::new(ryupy_mir::PackageStarDag {
                 root: id(self.owner)?,
+                value_flow: self.value_flow,
                 ancestor_search: self.ancestor_search,
                 registry_occupancy: self.occupied.clone(),
                 structural_ancestors: self.lineage.iter().map(|i| id(*i)).collect::<Result<_>>()?,

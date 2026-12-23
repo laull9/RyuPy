@@ -167,6 +167,28 @@ impl StmtLowerCtx<'_> {
                 let expr_id = self.lower_expr(&expr_stmt.value);
                 StmtKind::Expr(expr_id)
             }
+            ast::Stmt::Assign(a)
+                if self.module_scope && self.global_scope.star_imports.contains_key(&a.range) =>
+            {
+                let ordinal = *self
+                    .global_scope
+                    .star_imports
+                    .get(&a.range)?
+                    .graph_sites
+                    .as_ref()?
+                    .get(&a.range)?;
+                let sites = crate::legacy_star::binding_names(a)?;
+                let rhs = sites[0].0.clone();
+                let targets = sites
+                    .iter()
+                    .map(|(_, t)| self.resolve_binding(&Name::from(t.as_str())))
+                    .collect::<Option<Vec<_>>>()?;
+                StmtKind::PublishModuleNames {
+                    rhs,
+                    targets,
+                    ordinal,
+                }
+            }
             ast::Stmt::Assign(assign_stmt) => {
                 if assign_stmt.targets.len() > 1 {
                     return self.lower_chain_assign(assign_stmt);

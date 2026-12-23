@@ -27,7 +27,10 @@ public static partial class PyModuleInstances
             foreach(var site in node.Sites){
                 var step=site.Step;var source=site.Source;
                 if(++edges>1024)throw RefuseStar("too many scheduled imports");
-                if(site.Native is not null){
+                if(step.Copies){
+                    if(!node.ValueFlow || !ReferenceEquals(source,node) || site.Native is not null ||
+                      !publications.Contains(step.Names[0].Key) && !starred.Contains(node))throw RefuseStar("earlier module value not proven");
+                }else if(site.Native is not null){
                     if(source is not null || step.Star || step.Parent)throw RefuseStar("invalid native site");
                 }else if(source is null)throw RefuseStar("missing source");
                 else if(site.ActiveChildren is {} children){

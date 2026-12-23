@@ -191,6 +191,13 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
             {
                 return None;
             }
+            if let MixedFrom::Copy(keys) = tag
+                && (!g.value_flow
+                    || !matches!(target,QualifiedTarget::Source(t) if t==id)
+                    || keys.iter().any(|(key, _)| key != &keys[0].0))
+            {
+                return None;
+            }
             match target {
                 QualifiedTarget::Source(t) => {
                     if !nodes.contains_key(&t)
@@ -247,7 +254,11 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
             for s in &b.stmts {
                 match s {
                     Statement::Eval(Rvalue::Call {
-                        callee: Callee::Runtime(RuntimeFn::InstanceImportMixedSite),
+                        callee:
+                            Callee::Runtime(
+                                op @ (RuntimeFn::InstanceImportMixedSite
+                                | RuntimeFn::InstancePublishQualifiedValue),
+                            ),
                         args,
                     }) => {
                         let t = match resolved.get(ord)? {
@@ -255,6 +266,11 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
                             QualifiedTarget::Dictionary(n) => *n,
                         };
                         let k = keys.get(ord)?;
+                        if matches!(k, MixedFrom::Copy(_))
+                            != (*op == RuntimeFn::InstancePublishQualifiedValue)
+                        {
+                            return None;
+                        }
                         if !matches!(args.as_slice(),[Operand::Local(ctx),Operand::Const(Constant::Str(o)),Operand::Const(Constant::Str(src)),Operand::Const(Constant::I64(j)),Operand::Const(Constant::Str(recipe))] if Some(*ctx)==f.module_state && o==&m.name && src==t && *j==ord as i64 && recipe==&k.tape())
                         {
                             return None;
@@ -309,7 +325,11 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
             self.states.insert(id, 1);
             self.pubs.insert(id, BTreeSet::new());
             for (&target, k) in self.rows[&id].iter().zip(self.tags[&id].iter()) {
-                if matches!(k, MixedFrom::Parent(_)) {
+                if let MixedFrom::Copy(keys) = k {
+                    if !self.starred.contains(&id) && !self.pubs[&id].contains(&keys.first()?.0) {
+                        return None;
+                    }
+                } else if matches!(k, MixedFrom::Parent(_)) {
                     let QualifiedTarget::Source(t) = target else {
                         return None;
                     };

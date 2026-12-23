@@ -32,6 +32,7 @@ pub(crate) struct Origin {
 }
 #[derive(Debug, Serialize)]
 pub(crate) enum Target {
+    Binding, // 本实例已有值的读取和发布，不是模块导入边。
     Source(usize),
     // 只表示磁盘及本次硬源图没找到同名文件；实际注册与键必须稍后由 Runtime 证明。
     NativeRequest(String),
@@ -201,10 +202,47 @@ pub(crate) fn collect(
             None
         };
         let mut sites = Vec::new();
+        // 不把名字形状相似的普通赋值全部签成值复制；先在本模块找到可能真正发布过 RHS 的先行站点。
+        // 星号只是现场候选，后端仍需目标键确实被写入。无此条件的正文保留原有诊断。
+        let mut declared = BTreeSet::<String>::new();
+        let mut wildcard = false;
         for (statement, stmt) in m.parsed.module.body.iter().enumerate() {
+            if sess.experimental_origin_values.is_some()
+                && let ast::Stmt::Assign(a) = stmt
+                && let Some(names) = ryupy_hir::legacy_star::binding_names(a)
+                && (wildcard || declared.contains(&names[0].0))
+            {
+                declared.extend(names.iter().map(|(_, a)| a.clone()));
+                sites.push(Site {
+                    statement,
+                    bytes: [a.range.start().to_usize(), a.range.end().to_usize()],
+                    level: 0,
+                    raw: None,
+                    target: Target::Binding,
+                    names,
+                    children: Vec::new(),
+                });
+                continue;
+            }
             let ast::Stmt::ImportFrom(f) = stmt else {
                 continue;
             };
+            if sess.experimental_origin_values.is_some() {
+                for alias in &f.names {
+                    if alias.name.as_str() == "*" {
+                        wildcard = true
+                    } else {
+                        declared.insert(
+                            alias
+                                .asname
+                                .as_ref()
+                                .unwrap_or(&alias.name)
+                                .as_str()
+                                .to_owned(),
+                        );
+                    }
+                }
+            }
             let raw = f.module.as_ref().map(|n| n.as_str());
             let target = ryupy_hir::imports::absolute_module(raw, f.level, &m.package)
                 .context("相对导入越过根")?;
@@ -255,7 +293,8 @@ pub(crate) fn collect(
             if let Target::Source(up) = resolved
                 && sources[up].kind == SourceKind::Package
                 && (up == i
-                    || (sess.experimental_origin_parents.is_some()
+                    || ((sess.experimental_origin_parents.is_some()
+                        || sess.experimental_origin_values.is_some())
                         && m.name.starts_with(&(sources[up].name.clone() + "."))))
                 && raw.is_none()
                 && f.level > 0

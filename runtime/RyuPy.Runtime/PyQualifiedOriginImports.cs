@@ -40,7 +40,7 @@ public static partial class PyModuleInstances
         a.Busy=true;
         try{
             var row=a.Node.Sites[a.Next];var src=row.Source;var step=row.Step;
-            if(row.Target!=target || step.Text!=recipe || PyProvider.Current is not null)throw RefuseStar("qualified site changed");
+            if(step.Copies || row.Target!=target || step.Text!=recipe || PyProvider.Current is not null)throw RefuseStar("qualified site changed");
             var dest=StarGlobals(a.Node.Code,ex.State);ImportGuard(context);
             if(RelativePackage(ex.State)!=a.Node.Code.Package)throw RefuseStar("qualified source package changed");
             if(row.Native is {} authority){
@@ -86,7 +86,7 @@ public static partial class PyModuleInstances
             }
             a.Next++;
             void Write(string key,object? value,OriginPublication receipt){
-                if(!dest.TryGet(key,out var old) || (row.ActiveChildren is not null && !ReferenceEquals(old,value) && IsPinnedQualifiedMember(old)) || NeedsStarWrite(old,value))dest.Set(key,value);
+                if(!dest.TryGet(key,out var old) || (row.ActiveChildren is not null && !ReferenceEquals(old,value) && IsPinnedQualifiedMember(old)) || (a.Node.ValueFlow && OldOriginStillHeld(a,dest,key,old)) || NeedsStarWrite(old,value))dest.Set(key,value);
                 if(a.Node.Watched?.Contains(key)==true)a.Writes[key]=receipt;
             }
         }catch{a.Poison=true;throw;}finally{a.Busy=false;}

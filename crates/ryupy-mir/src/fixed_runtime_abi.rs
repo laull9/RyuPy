@@ -1,7 +1,10 @@
 //! 中性固定ABI的统一入口；分域签名留在专属模块，避免验证器继续堆叠并复制匹配表。
 use crate::{Constant, MirType, Operand, RuntimeFn};
 pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirType)> {
-    if runtime == RuntimeFn::InstanceImportMixedSite {
+    if matches!(
+        runtime,
+        RuntimeFn::InstanceImportMixedSite | RuntimeFn::InstancePublishQualifiedValue
+    ) {
         return Some((
             &[
                 MirType::Dynamic,

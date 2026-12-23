@@ -96,6 +96,40 @@ impl FunctionBuilder<'_> {
                     self.build_import(&module, bind, bind_root);
                 }
             }
+            StmtKind::PublishModuleNames {
+                rhs,
+                targets,
+                ordinal,
+            } => {
+                let Some(state) = self.module_state else {
+                    return;
+                };
+                let Some(names) = targets
+                    .iter()
+                    .map(|b| {
+                        if let ryupy_hir::Binding::ModuleVar(id) = b {
+                            Some((rhs.clone(), self.hir.vars[*id].name.as_str().to_owned()))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    return;
+                };
+                self.push_stmt(Statement::Eval(Rvalue::Call {
+                    callee: Callee::Runtime(RuntimeFn::InstancePublishQualifiedValue),
+                    args: vec![
+                        Operand::Local(state),
+                        Operand::Const(Constant::Str(self.hir.info.name.clone())),
+                        Operand::Const(Constant::Str(self.hir.info.name.clone())),
+                        Operand::Const(Constant::I64(*ordinal as i64)),
+                        Operand::Const(Constant::Str(
+                            ryupy_base::mixed_fromlist::MixedFrom::Copy(names).tape(),
+                        )),
+                    ],
+                }));
+            }
             StmtKind::ImportFrom {
                 star_explicit,
                 star_ordinal,

@@ -45,6 +45,23 @@ impl Walk<'_> {
         for (ordinal, site) in self.graph[&id].sites.iter().enumerate() {
             self.events.push(Event::Site(id, ordinal));
             let target = match &site.target {
+                Target::Binding => {
+                    let (source, _) = site.names.first().context("无模块值 RHS")?;
+                    ensure!(
+                        self.starred.contains(&id)
+                            || self
+                                .bound
+                                .get(&id)
+                                .is_some_and(|keys| keys.contains(source)),
+                        "模块 RHS 没有先行发布：{}.{source}",
+                        self.graph[&id].name
+                    );
+                    self.bound
+                        .entry(id)
+                        .or_default()
+                        .extend(site.names.iter().map(|(_, a)| a.clone()));
+                    continue;
+                }
                 Target::Source(t) => *t,
                 Target::NativeRequest(name) => {
                     self.events

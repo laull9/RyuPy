@@ -42,14 +42,40 @@ fn header(f: &ast::StmtFunctionDef) -> bool {
             .iter()
             .all(|p| p.annotation().is_none() && p.default().is_none())
 }
-/// 首个闭域不把可调用模块正文、装饰器或自定义 __all__ 序列视为已证明的执行效果。
-pub fn qualified_initializer(p: &ParsedModule, package: bool) -> Result<bool, Option<TextRange>> {
+/// 仅将真实模块作用域中的单个名字读取和有序的简单名字目标描述为值传递；不接受属性、调用或下标。
+pub fn binding_names(a: &ast::StmtAssign) -> Option<Vec<(String, String)>> {
+    let ast::Expr::Name(n) = a.value.as_ref() else {
+        return None;
+    };
+    let key = n.id.as_str();
+    if a.targets.is_empty()
+        || a.targets.len() > 256
+        || !ryupy_base::mixed_fromlist::MixedFrom::permits_key(key)
+    {
+        return None;
+    }
+    a.targets
+        .iter()
+        .map(|t| {
+            let ast::Expr::Name(to) = t else { return None };
+            let alias = to.id.as_str();
+            ryupy_base::mixed_fromlist::MixedFrom::permits_key(alias)
+                .then(|| (key.to_owned(), alias.to_owned()))
+        })
+        .collect()
+}
+/// 初始化时的运算效果独立于被转发值的身份；未知可调用对象不是可直接执行的凭据。
+pub fn qualified_initializer(
+    p: &ParsedModule,
+    package: bool,
+    value_sites: &std::collections::BTreeSet<usize>,
+) -> Result<bool, Option<TextRange>> {
     let mut all = Effects::default();
     all.visit_body(&p.module.body);
     let mut count = 0;
     let mut class = false;
     let mut list = false;
-    for s in &p.module.body {
+    for (position, s) in p.module.body.iter().enumerate() {
         match s {
             ast::Stmt::ImportFrom(_) => {
                 count += 1;
@@ -75,6 +101,8 @@ pub fn qualified_initializer(p: &ParsedModule, package: bool) -> Result<bool, Op
                     list = false;
                 }
             }
+            ast::Stmt::Assign(a)
+                if value_sites.contains(&position) && binding_names(a).is_some() => {}
             ast::Stmt::Assign(a)
                 if matches!(a.targets.as_slice(), [ast::Expr::Name(_)]) && literal(&a.value) =>
             {

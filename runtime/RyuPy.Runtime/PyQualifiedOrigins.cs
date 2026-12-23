@@ -12,6 +12,7 @@ public static partial class PyModuleInstances
         internal readonly PyCompiledModuleCode Code=code;
         // 仅跟踪图中后续活跃父读确实请求的键；不能因字典已有同名值自行签发。
         internal HashSet<string>? Watched;
+        internal bool ValueFlow;
         internal OriginNode? Parent;
         internal PyCompiledModuleCode[] Lineage=[];
         internal OriginSite[] Sites=[];
@@ -39,7 +40,7 @@ public static partial class PyModuleInstances
 
     /// <summary>另一个显式入口接受带标记的原生逐键请求；旧来源模式始终拒绝该记录。</summary>
     public static void BindQualifiedNativeNames(string root,string tape)=>BindOriginsCore(root,tape,true);
-    private static void BindOriginsCore(string root,string tape,bool allowNative,PyCompiledModuleCode[]? lineage=null,bool catalog=false,bool ancestorSearch=false)
+    private static void BindOriginsCore(string root,string tape,bool allowNative,PyCompiledModuleCode[]? lineage=null,bool catalog=false,bool ancestorSearch=false,bool valueFlow=false)
     {
         if(PyProvider.Current is not null || (lineage is null ? root.Contains('.') || !Ident(root) : !root.Contains('.')) || root=="__main__" || tape.Length>1024*1024)
             throw RefuseStar("invalid qualified origin root");
@@ -61,7 +62,7 @@ public static partial class PyModuleInstances
             var code=PyModules.StarCode(name,owner,pkg);
             string tail=name==root?"":name[(root.Length+1)..].Replace('.',Path.DirectorySeparatorChar);
             string file=pkg?Path.Combine(rootDir,tail,"__init__.py"):Path.Combine(rootDir,tail+".py");
-            if(!string.Equals(file,code.File,StringComparison.Ordinal) || !nodes.TryAdd(name,new(code)))throw RefuseStar("noncanonical code location or duplicate source");
+            if(!string.Equals(file,code.File,StringComparison.Ordinal) || !nodes.TryAdd(name,new(code){ValueFlow=valueFlow}))throw RefuseStar("noncanonical code location or duplicate source");
             rows.Add(name,fields[2]);
         }
         if(!nodes.ContainsKey(root))throw RefuseStar("missing actual root");
@@ -76,7 +77,13 @@ public static partial class PyModuleInstances
             for(int i=0;i<sites.Length;i++){
                 var parts=sites[i].Split('!');
                 if(parts.Length!=2)throw RefuseStar("unknown qualified site source");
-                var step=MixedStep.Decode(parts[1]);
+                var step=MixedStep.Decode(parts[1],valueFlow);
+                if(step.Copies){
+                    if(parts[0]!=name || !valueFlow)throw RefuseStar("module value is not local to the actual owner");
+                    node.Watched??=new(StringComparer.Ordinal);
+                    foreach(var (key,alias) in step.Names){node.Watched.Add(key);node.Watched.Add(alias);}
+                    node.Sites[i]=new(name,node,step,null);continue;
+                }
                 if(parts[0].StartsWith('#')){
                     var n=parts[0][1..];
                     if(!allowNative || nodes.ContainsKey(n) || step.Star || step.Parent)throw RefuseStar("unexpected native named source");

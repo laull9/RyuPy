@@ -150,7 +150,11 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                         errors.push("DAG 站点与实例入口或状态不一致".into());
                     }
                     if let Rvalue::Call {
-                        callee: Callee::Runtime(RuntimeFn::InstanceImportMixedSite),
+                        callee:
+                            Callee::Runtime(
+                                RuntimeFn::InstanceImportMixedSite
+                                | RuntimeFn::InstancePublishQualifiedValue,
+                            ),
                         args,
                     } = value
                         && (id != program.entry
@@ -287,6 +291,7 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                                 | RuntimeFn::ReadFrozenRelative
                                 | RuntimeFn::InstanceImportPackagePairStar
                                 | RuntimeFn::InstanceImportMixedSite
+                                | RuntimeFn::InstancePublishQualifiedValue
                                 | RuntimeFn::InstanceImportPackageDagStar
                                 | RuntimeFn::InstanceImportPackageGraphStar
                                 | RuntimeFn::InstanceImportOrdinaryStar

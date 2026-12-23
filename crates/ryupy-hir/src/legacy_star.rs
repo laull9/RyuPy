@@ -3,7 +3,7 @@ mod instance;
 mod ordinary;
 mod package_graph;
 mod qualified;
-pub use qualified::{qualified_initializer, qualified_sites};
+pub use qualified::{binding_names, qualified_initializer, qualified_sites};
 mod package_mixed;
 pub use package_mixed::MixedNode;
 mod package_pair;

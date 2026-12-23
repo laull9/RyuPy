@@ -107,6 +107,7 @@ pub enum RuntimeFn {
     InstanceImportPackageGraphStar,
     InstanceImportPackageDagStar,
     InstanceImportMixedSite,
+    InstancePublishQualifiedValue,
     /// 单条显式实验边；没有运行时可替换的授权参数。
     InstanceImportStableStar,
     /// 有序实例初始化专用；下一站由注册时的不可变代码序列决定。

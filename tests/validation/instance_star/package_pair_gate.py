@@ -21,6 +21,7 @@ def main():
     ap.add_argument("--graph",action="store_true")
     ap.add_argument("--dag",action="store_true")
     ap.add_argument("--mixed",action="store_true")
+    ap.add_argument("--values",action="store_true",help="真实模块值只读一次，逐目标按序发布")
     ap.add_argument("--parents",action="store_true",help="活跃祖先的命名凭据与已编译直接子源混合 fromlist")
     ap.add_argument("--self-fromlist",action="store_true",help="阶段一真实子发现，阶段二从同来源依次取值并绑定")
     ap.add_argument("--publications",action="store_true",help="显式跨星号逐键发布现场")
@@ -62,6 +63,10 @@ def main():
         import runpy
         runpy.run_path(str(Path(__file__).with_name("active_parent_controls.py")))["controls"](cli,refs,FIXTURES,run)
         cases=(("native_star_parent_children","plaza"),("native_star_parent_retry","pier"))
+    if args.values:
+        import runpy
+        runpy.run_path(str(Path(__file__).with_name("value_flow_controls.py")))["controls"](cli,refs,FIXTURES,run)
+        cases=(("native_origin_value_chain","larch"),("native_origin_value_retry","elm"))
     for name,endpoint in cases:
         with tempfile.TemporaryDirectory(prefix="ryupy-package-star-") as tmp:
             root=Path(tmp); source=root/"src"
@@ -70,7 +75,11 @@ def main():
             a,b=[run([cp,"-BS",entry],root) for cp in refs]
             assert a==b and a[0]==0 and a[1] and not a[2],(a,b)
             default=run([cli,"--native","run",entry],root)
-            if args.parents:
+            if args.values:
+                old=run([cli,"--native","--experimental-origin-parents",endpoint,"run",entry],root)
+                assert old[0]!=0 and not old[1] and ("先行命名发布".encode() if endpoint=="larch" else "初始化器效果未证明".encode()) in old[2],old
+                assert default==a,default  # 两个旧默认都正确；显式资格提升不是默认兼容性成绩。
+            elif args.parents:
                 if name=="native_star_parent_children":assert default==a,default
                 else:assert default==(0,a[1].replace(b"(5, 23, None) True False",b"(5, 23, None) True True"),b""),default
                 old=run([cli,"--native","--experimental-qualified-origins",endpoint,"run",entry],root)
@@ -126,7 +135,7 @@ def main():
                 for flag,names in [("--experimental-package-star",one),("--experimental-package-star-chain",two+","+one),("--experimental-package-star-chain",one+","+one)]:
                     rejected=run([cli,"--native",flag,names,"run",entry],root)
                     assert rejected[0]!=0 and not rejected[1] and ("合同内".encode() in rejected[2] or "不同".encode() in rejected[2]),rejected
-            pref=[cli,"--native","--experimental-origin-parents" if args.parents else "--experimental-origin-registry" if args.registry else "--experimental-origin-lineage" if args.lineage else "--experimental-origin-native-names" if args.interfaces else "--experimental-qualified-origins" if (args.qualified or args.publications or args.self_fromlist) else "--experimental-package-star-mixed" if args.mixed else "--experimental-package-star-dag" if args.dag else "--experimental-package-star-graph" if args.graph else "--experimental-package-star-chain" if args.chain else "--experimental-package-star",endpoint]
+            pref=[cli,"--native","--experimental-origin-values" if args.values else "--experimental-origin-parents" if args.parents else "--experimental-origin-registry" if args.registry else "--experimental-origin-lineage" if args.lineage else "--experimental-origin-native-names" if args.interfaces else "--experimental-qualified-origins" if (args.qualified or args.publications or args.self_fromlist) else "--experimental-package-star-mixed" if args.mixed else "--experimental-package-star-dag" if args.dag else "--experimental-package-star-graph" if args.graph else "--experimental-package-star-chain" if args.chain else "--experimental-package-star",endpoint]
             check=run([*pref,"run",entry],root)
             assert check==a,(check,a)
             if args.qualified:

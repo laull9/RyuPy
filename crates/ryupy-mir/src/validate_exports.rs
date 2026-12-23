@@ -175,6 +175,7 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
                         callee: Callee::Runtime(
                             RuntimeFn::InstanceImportPackageDagStar
                                 | RuntimeFn::InstanceImportMixedSite
+                                | RuntimeFn::InstancePublishQualifiedValue
                         ),
                         ..
                     }

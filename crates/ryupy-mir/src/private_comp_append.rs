@@ -176,6 +176,9 @@ fn stmt_writes_local(body: &ryupy_hir::Body, stmt: &ryupy_hir::Stmt, local_id: L
             assign_target_writes_local(target, local_id)
         }
         StmtKind::Import { bind, .. } => binding_writes_local(bind, local_id),
+        StmtKind::PublishModuleNames { targets, .. } => {
+            targets.iter().any(|b| binding_writes_local(b, local_id))
+        }
         StmtKind::ImportFrom { names, .. } => names
             .iter()
             .any(|(_, bind)| binding_writes_local(bind, local_id)),

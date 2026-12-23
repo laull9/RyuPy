@@ -229,6 +229,11 @@ public static partial class PyModuleInstances
     {
         var context=Context(state);
         context.State.Set(name,value);
+#if RYUPY_NATIVE_ORIGIN
+        // 普通源码写入不是导入/复制签收，即便对象相同，也不能沿用前一个定义的凭据。
+        if(ActiveOrigin is {Node.ValueFlow:true} origin && ReferenceEquals(origin.Context,context))
+            origin.Writes.Remove(name);
+#endif
         if(StarDags is not null && CurrentDag is {Watched:not null} active && ReferenceEquals(active.Context,context))
             NoteMixed(active,name,value,null,null,null);
     }

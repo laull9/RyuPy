@@ -102,6 +102,22 @@ fn dump_stmt(
     let pad = "    ".repeat(indent);
     let stmt = &body.stmts[stmt_id];
     match &stmt.kind {
+        StmtKind::PublishModuleNames {
+            rhs,
+            targets,
+            ordinal,
+        } => {
+            writeln!(
+                out,
+                "{pad}publish#{ordinal} {} <- {rhs}",
+                targets
+                    .iter()
+                    .map(|b| binding_name(module, body, *b))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )
+            .unwrap();
+        }
         StmtKind::Expr(e) => {
             writeln!(out, "{pad}{}", dump_expr(module, body, *e)).unwrap();
         }

@@ -90,6 +90,7 @@ pub struct Session {
     pub experimental_origin_lineage: Option<String>,
     /// 显式的真实原生包索引和已发布别名。
     pub experimental_origin_registry: Option<String>,
+    pub experimental_origin_values: Option<String>,
     pub experimental_origin_parents: Option<String>,
     /// 精确的有序来源请求；只在硬源码图逐点验证后生效。
     pub experimental_instance_star_plan: Option<Vec<String>>,

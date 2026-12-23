@@ -368,6 +368,11 @@ pub enum StmtKind {
         bind_root: bool,
     },
     /// 普通 from 导入或经来源和槽位认证的模块级星号导入。
+    PublishModuleNames {
+        rhs: String,
+        targets: Vec<Binding>,
+        ordinal: u32,
+    },
     ImportFrom {
         /// None 为普通导入；Some 指明运行时是否必须有显式 __all__。
         star_explicit: Option<bool>,

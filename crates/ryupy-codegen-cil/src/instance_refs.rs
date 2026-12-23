@@ -13,6 +13,7 @@ pub(crate) struct InstanceRefs {
     pub execution_source: MethodRefIndex,
     pub import_guard: MethodRefIndex,
     pub package_star: Option<(MethodRefIndex, MethodRefIndex)>,
+    pub publish_value: Option<MethodRefIndex>,
     pub mixed_dag: Option<(MethodRefIndex, MethodRefIndex)>,
     pub package_dag: Option<(MethodRefIndex, MethodRefIndex)>,
     pub package_graph: Option<(MethodRefIndex, MethodRefIndex)>,
@@ -66,6 +67,7 @@ impl InstanceRefs {
             package_star:None,
             package_graph:None,
             package_dag:None,
+            publish_value:None,
             mixed_dag:None,
             import_star: None,
             import_stable_star: None,
@@ -144,7 +146,10 @@ pub(crate) fn for_program(
             }
             if program.package_star_dag.as_ref().is_some_and(|g|g.mixed.is_some()){
                 let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime}); let t:MethodType=BaseType::class(t).into();
-                if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && g.ancestor_search){
+                if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && g.value_flow){
+                    refs.publish_value=Some(res.push_method_reference(method_ref!{static void @t::PublishQualifiedValueSite(object,string,string,long,string)}));
+                    refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindQualifiedValueFlow(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));
+                }else if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && g.ancestor_search){
                     refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindQualifiedParentSearch(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));
                 } else if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && g.registry_occupancy.is_some()){
                     refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindQualifiedRegistry(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));

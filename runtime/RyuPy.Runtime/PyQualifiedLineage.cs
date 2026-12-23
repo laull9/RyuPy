@@ -44,7 +44,13 @@ public static partial class PyModuleInstances
         bool catalog=PyNativeModules.RegistryPrepared;
         if(root.Contains('.'))BindLineageCore(root,payload,catalog,true);else BindOriginsCore(root,payload,true,catalog:catalog,ancestorSearch:true);
     }
-    private static void BindLineageCore(string root,string payload,bool catalog,bool ancestorSearch=false)
+    /// <summary>仅此模式消费源于同一真实模块实例的有序值发布。</summary>
+    public static void BindQualifiedValueFlow(string root,string payload){
+        bool catalog=PyNativeModules.RegistryPrepared;
+        if(root.Contains('.'))BindLineageCore(root,payload,catalog,true,true);
+        else BindOriginsCore(root,payload,true,catalog:catalog,ancestorSearch:true,valueFlow:true);
+    }
+    private static void BindLineageCore(string root,string payload,bool catalog,bool ancestorSearch=false,bool valueFlow=false)
     {
         if(PyProvider.Current is not null || payload.Length>1024*1024 || root.Length>4096)throw RefuseStar("invalid structural lineage");
         int slash=payload.IndexOf('/');
@@ -62,7 +68,7 @@ public static partial class PyModuleInstances
             if(ancestor.File!=Path.Combine(parentDir,"__init__.py"))throw RefuseStar("wrong structural ancestor location");
             lineage[i]=ancestor;
         }
-        BindOriginsCore(root,payload[(slash+1)..],true,lineage,catalog,ancestorSearch);
+        BindOriginsCore(root,payload[(slash+1)..],true,lineage,catalog,ancestorSearch,valueFlow);
     }
 
     // 只读原字典，不会触发 PEP562。祖先可有 __getattr__，但任何站点均不能据此读它的键。

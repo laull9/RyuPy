@@ -11,6 +11,9 @@ pub(super) fn validate(p: &LinkedProgram, calls: usize) -> bool {
     let Some(g) = &p.package_star_dag else {
         return false;
     };
+    if g.value_flow && (!g.ancestor_search || !g.qualified) {
+        return false;
+    }
     if g.qualified {
         return qualified::check(p, g, calls);
     }
