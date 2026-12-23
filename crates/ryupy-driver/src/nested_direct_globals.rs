@@ -141,9 +141,10 @@ mod tests {
             assert_eq!(plan.instance_globals(), want);
             assert!(!plan.proves_file_definition(index, source));
         }
-        let mut explicit = Session::default();
-        explicit.module_environment_policy =
-            module_environments::ModuleEnvironmentPolicy::ExplicitOnly;
+        let explicit = Session {
+            module_environment_policy: module_environments::ModuleEnvironmentPolicy::ExplicitOnly,
+            ..Default::default()
+        };
         assert!(select(&explicit, &sources, roots).is_empty());
     }
 }
