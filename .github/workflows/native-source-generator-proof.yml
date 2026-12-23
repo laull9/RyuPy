@@ -1,0 +1,257 @@
+name: Verify bounded real source generator proof
+on:
+  push:
+    branches: [wip/main-source-generator-proof-20261223-v2-entry-check]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '26ce4538d2ea9278aa7c5ffe794acd6b42e815a4', persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Fixed CP oracles and immutable source receipts
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 26ce4538d2ea9278aa7c5ffe794acd6b42e815a4
+          test "$(git rev-parse HEAD^{tree})" = d7c4607ed2967b8daf82ffc14889e36de51e1610
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          work="$RUNNER_TEMP/sourcegen";mkdir -p "$work/master" "$work/relocated/empty" "$work/relocated/home" "$work/relocated/tmp"
+          cp tests/validation/native_source_generator/*.py "$work/master/"
+          cp tests/validation/native_compile_object/tariff.py "$work/master/old_tariff.py"
+          cp tests/validation/native_compile_object/telemetry.py "$work/master/old_telemetry.py"
+          echo "5d4bfcdea6cf64d950fddca4acd9aafe7abe9e5c01ab2bbd419f881515d5563d  $work/master/billing.py"|sha256sum -c
+          echo "b46dcef143df4e7c03f7bef2a9327f5f318920c664e9cd165e9215867d76d9af  $work/master/telemetry.py"|sha256sum -c
+          cd "$work/master";sha256sum *.py >"$work/sources.sha"
+          for v in 3.9.25 3.12.13;do
+            py="$(uv python find --managed-python "$v")";"$py" --version
+            for label in billing telemetry old_tariff old_telemetry;do
+              LC_ALL=C.UTF-8 "$py" -EBS "$label.py" >"$work/$label.cp.$v" 2>"$work/$label.cp.$v.err";test ! -s "$work/$label.cp.$v.err"
+            done
+            "$py" -EBS - "$work" "$v" <<'PY'
+          import contextlib,io,runpy,pathlib,sys
+          work=pathlib.Path(sys.argv[1]);v=sys.argv[2]
+          for label,key in (("billing","expected"),("telemetry","text")):
+              with contextlib.redirect_stdout(io.StringIO()):
+                  ns=runpy.run_path(str(work/"master"/(label+".py")))
+              text=ns[key]
+              assert type(text) is str
+              (work/(label+".source."+v)).write_bytes(text.encode())
+          PY
+          done
+          for label in billing telemetry old_tariff old_telemetry;do cmp "$work/$label.cp.3.9.25" "$work/$label.cp.3.12.13";cat "$work/$label.cp.3.12.13";done
+          for label in billing telemetry;do cmp "$work/$label.source.3.9.25" "$work/$label.source.3.12.13";done
+          sha256sum "$work"/*.source.3.12.13
+      - name: Previous opt-in remains bounded and unsupported
+        run: |
+          set -euo pipefail
+          cargo fmt --all --check
+          cargo build --locked -p ryupy-cli --features native-compile-units
+          work="$RUNNER_TEMP/sourcegen";cli="$PWD/target/debug/ryupy";cp -a "$work/master" "$work/old-feature";cd "$work/old-feature"
+          for label in billing telemetry old_tariff old_telemetry;do
+            if LC_ALL=C.UTF-8 "$cli" --native run "$label.py" >"$work/$label.old-feature.out" 2>"$work/$label.old-feature.err";then status=0;else status=$?;fi
+            echo "$status" >"$work/$label.old-feature.exit";printf 'OLD_FEATURE %s %s\n' "$label" "$status";cat "$work/$label.old-feature.out" "$work/$label.old-feature.err"
+          done
+          for label in old_tariff old_telemetry;do test "$(cat "$work/$label.old-feature.exit")" = 0;test ! -s "$work/$label.old-feature.err";cmp "$work/$label.old-feature.out" "$work/$label.cp.3.12.13";done
+          for label in billing telemetry;do test "$(cat "$work/$label.old-feature.exit")" = 1;grep -F 'native compile requires a statically compiled source, filename and mode' "$work/$label.old-feature.err";done
+      - name: Actual new feature compiler, proof and runtime tests
+        run: |
+          set -euo pipefail
+          cargo clippy -p ryupy-hir -p ryupy-mir -p ryupy-driver -p ryupy-codegen-cil -p ryupy-cli --all-targets --features native-source-generator-proof -- -D warnings
+          cargo test -p ryupy-mir --features native-source-generator-proof source_generator_proof -- --nocapture
+          cargo test -p ryupy-hir --features native-source-generator-proof finite_source -- --nocapture
+          cargo build --locked -p ryupy-cli --features native-source-generator-proof
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release -p:NativeExecUnits=true -p:NativeCompileUnits=true -p:NativeSourceGeneratorProof=true --filter 'FullyQualifiedName~PyGeneratedSourceCompileTests|FullyQualifiedName~PyCompiledExecObjectTests|FullyQualifiedName~PyPersistentBuiltinAliasTests'
+      - name: True JIT for unrelated generators, replacement and negative provenance
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/sourcegen";cli="$PWD/target/debug/ryupy"
+          cat >"$work/unproven_equal.expected" <<'EOF'
+          same runtime text refused ['untrusted']
+          replacement preserved ['untrusted', 'untrusted', ('replacement', 'invoice.generated.py', 'exec')]
+          public dictionary equal text refused
+          EOF
+          cat >"$work/rebound_entry.expected" <<'EOF'
+          dynamic builder refused [('original', 'invoice')]
+          actual replacements [('original', 'invoice'), ('original', 'invoice'), ('replacement compile', 'invoice.generated.py', 'exec')]
+          dynamic builder refused [('replacement generator', 'invoice')]
+          actual replacements [('replacement generator', 'invoice'), ('replacement generator', 'invoice'), ('replacement compile', 'invoice.generated.py', 'exec')]
+          dynamic builder refused [('original', 'invoice')]
+          actual replacements [('original', 'invoice'), ('original', 'invoice'), ('replacement compile', 'invoice.generated.py', 'exec')]
+          EOF
+          cat >"$work/cross_module.expected" <<'EOF'
+          cross module refused ['project']
+          cross module replacement foreign.generated.py exec ['project', 'project']
+          EOF
+          cp -a "$work/master" "$work/jit";cd "$work/jit"
+          for label in billing telemetry old_tariff old_telemetry unproven_equal rebound_entry cross_module;do
+            input=/dev/null;if test "$label" = unproven_equal;then input="$work/billing.source.3.12.13";fi
+            if LC_ALL=C.UTF-8 "$cli" --native run "$label.py" <"$input" >"$work/$label.jit.out" 2>"$work/$label.jit.err";then status=0;else status=$?;fi
+            echo "$status" >"$work/$label.jit.exit";printf 'SOURCEGEN_JIT %s %s\n' "$label" "$status";cat "$work/$label.jit.out" "$work/$label.jit.err"
+          done
+          for label in billing telemetry old_tariff old_telemetry unproven_equal rebound_entry cross_module;do
+            test "$(cat "$work/$label.jit.exit")" = 0;test ! -s "$work/$label.jit.err"
+            case "$label" in unproven_equal|rebound_entry|cross_module) cmp "$work/$label.jit.out" "$work/$label.expected";; *) cmp "$work/$label.jit.out" "$work/$label.cp.3.12.13";; esac
+          done
+      - name: Exact PE linked source unit and true source-removed OneFile
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/sourcegen";root="$PWD";cli="$root/target/debug/ryupy"
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -v q
+          reader="$root/tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll"
+          py="$(uv python find --managed-python 3.12.13)"
+          for label in billing telemetry old_tariff old_telemetry unproven_equal rebound_entry cross_module;do
+            dir="$work/build-$label";mkdir "$dir";cp -a "$work/master" "$dir/src";cd "$dir/src";sha256sum -c "$work/sources.sha"
+            LC_ALL=C.UTF-8 "$cli" --native build "$label.py" --onefile -o "$dir/out"
+            test "$(find "$dir/out/$label.build" -name '*.ilc.rsp'|wc -l)" = 1
+            rsp="$(find "$dir/out/$label.build" -name '*.ilc.rsp')"
+            asm="$(awk -v target="$label.dll" 'index($0,"/"target)>0 && $0~/[.]dll"?$/ {sub(/^-r:/,"");gsub(/^"|"$/,"");print}' "$rsp")";test -f "$asm";sha256sum "$asm"
+            dotnet "$reader" "$asm" >"$work/$label.pe"
+            "$py" - "$root" "$work" "$label" "$dir/out" <<'PY'
+          import hashlib,json,pathlib,sys
+          root,work,label,out=map(pathlib.Path,sys.argv[1:])
+          label=str(label)
+          sys.path.insert(0,str(root/"tests/validation/native_compile_object"))
+          from audit import verify
+          pe=json.loads((work/(label+".pe")).read_bytes())
+          generated=[i["Arg"] for m in pe["Methods"] for i in m["IL"] if i["Op"]=="ldstr" and isinstance(i["Arg"],str) and i["Arg"].startswith("@compile-generated-unit")]
+          if label in ("billing","telemetry"):
+              manifest=json.loads(next(out.rglob("ryupy-artifact.json")).read_bytes())
+              desired={(hashlib.sha256((work/(label+".source.3.12.13")).read_bytes()).hexdigest(),
+                         "invoice.generated.py" if label=="billing" else "telemetry.generated.py")}
+              counts=verify(pe,manifest,desired)
+              assert generated and all(v=="@compile-generated-unit" for v in generated),generated
+              print("ACTUAL_GENERATED_SOURCE_PE",label,counts,len(generated))
+          else:
+              assert not generated,(label,generated)
+              print("NO_GENERATED_SOURCE_AUTHORITY",label)
+          PY
+            if test "$label" = billing;then
+              dll="$(awk 'index($0,"/RyuPy.Runtime.dll")>0 && $0~/[.]dll"?$/ {sub(/^-r:/,"");gsub(/^"|"$/,"");print}' "$rsp"|head -1)";test -f "$dll"
+              dotnet "$reader" "$dll" >"$work/runtime.pe"
+              "$py" - "$work/runtime.pe" <<'PY'
+          import json,sys
+          data=json.load(open(sys.argv[1]))
+          methods=[m for m in data["Methods"] if "PyCompiledExecObject::CompileGenerated[" in m["Name"]]
+          assert len(methods)==1,methods
+          calls=[i["Arg"] for i in methods[0]["IL"] if i["Op"]=="call" and isinstance(i["Arg"],str)]
+          for name in ("ReferenceEquals","String::Equals","PyOps::CallValue","PyCompiledExecObject::Compile"):
+              assert any(name in c for c in calls),(name,calls)
+          print("ACTUAL_GENERATOR_RUNTIME_GUARDS",len(calls))
+          PY
+            fi
+            test "$(ls -A "$dir/out/$label.onefile"|wc -l)" = 1
+            mkdir "$work/relocated/$label";cp "$dir/out/$label.onefile/$label" "$work/relocated/$label/app"
+            sha256sum -c "$work/sources.sha";cd "$work/relocated/empty";rm -r "$dir"
+          done
+          cd "$work/relocated/empty";rm -r "$work/master" "$work/jit" "$work/old-feature"
+          for label in billing telemetry old_tariff old_telemetry unproven_equal rebound_entry cross_module;do
+            app="$work/relocated/$label/app";file "$app"|grep 'ELF 64-bit';sha256sum "$app"
+            input=/dev/null;if test "$label" = unproven_equal;then input="$work/billing.source.3.12.13";fi
+            if env -i PATH= PYTHONHOME=/absent DOTNET_ROOT=/absent HOME="$work/relocated/home" TMPDIR="$work/relocated/tmp" LC_ALL=C.UTF-8 LD_DEBUG=libs LD_DEBUG_OUTPUT="$work/ld-$label" "$app" <"$input" >"$work/$label.aot.out" 2>"$work/$label.aot.err";then status=0;else status=$?;fi
+            echo "$status" >"$work/$label.aot.exit";printf 'SOURCEGEN_MOVED %s %s\n' "$label" "$status";cat "$work/$label.aot.out" "$work/$label.aot.err"
+            test "$(find "$work" -maxdepth 1 -name "ld-$label.*" -size +0c|wc -l)" -ge 2
+            if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$work/ld-$label".*;then exit 1;fi
+            cmp "$work/$label.aot.exit" "$work/$label.jit.exit";cmp "$work/$label.aot.out" "$work/$label.jit.out";cmp "$work/$label.aot.err" "$work/$label.jit.err"
+          done
+  default_il:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '26ce4538d2ea9278aa7c5ffe794acd6b42e815a4', path: product, persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '70f85f82983361fe2e254ae47ab7ae09de313f58', path: baseline, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Default ordinary runtime actual IL unchanged
+        run: |
+          set -euo pipefail
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          uv python install 3.12.13
+          for arm in baseline product;do dotnet build "$arm/runtime/RyuPy.Runtime" -c Release -v q;done
+          dotnet build product/tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -v q
+          reader="$PWD/product/tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll"
+          for arm in baseline product;do dotnet "$reader" "$arm/runtime/RyuPy.Runtime/bin/Release/net10.0/RyuPy.Runtime.dll" >"$RUNNER_TEMP/$arm.pe";done
+          "$(uv python find --managed-python 3.12.13)" product/tests/validation/native_persistent_alias/default_il.py "$RUNNER_TEMP/baseline.pe" "$RUNNER_TEMP/product.pe"
+          "$(uv python find --managed-python 3.12.13)" - "$RUNNER_TEMP/baseline.pe" "$RUNNER_TEMP/product.pe" <<'PY'
+          import json,sys
+          def extract(p):
+              methods=json.load(open(p))["Methods"];assert not any("CompileGenerated" in m["Name"] for m in methods)
+              return {m["Name"]:[(i["Op"],i["Arg"],i["Pop"],i["Push"],i["CallArgs"],i["CallReturns"]) for i in m["IL"]]
+                      for m in methods if "PyOps::BuiltinDispatch[" in m["Name"] or "PyOps::CallValue[" in m["Name"]}
+          a,b=map(extract,sys.argv[1:]);assert a and a==b
+          print("DEFAULT_CALL_IL_UNCHANGED",len(a))
+          PY
+  full:
+    needs: [proof,default_il]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '26ce4538d2ea9278aa7c5ffe794acd6b42e815a4',persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Default full gate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 26ce4538d2ea9278aa7c5ffe794acd6b42e815a4
+          test "$(git rev-parse HEAD^{tree})" = d7c4607ed2967b8daf82ffc14889e36de51e1610
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          uv python install 3.12.13
+          export PYTHON="$(uv python find --managed-python 3.12.13)"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          make check
+  feature_full:
+    needs: [proof,default_il]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '26ce4538d2ea9278aa7c5ffe794acd6b42e815a4',persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Optional feature full Rust and managed runtime contracts
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 26ce4538d2ea9278aa7c5ffe794acd6b42e815a4
+          test "$(git rev-parse HEAD^{tree})" = d7c4607ed2967b8daf82ffc14889e36de51e1610
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          uv python install 3.12.13
+          export PYTHON="$(uv python find --managed-python 3.12.13)"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          cargo test --locked -p ryupy-hir -p ryupy-mir -p ryupy-codegen-cil -p ryupy-driver -p ryupy-cli --features native-source-generator-proof
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release -p:NativeExecUnits=true -p:NativeCompileUnits=true -p:NativeSourceGeneratorProof=true
