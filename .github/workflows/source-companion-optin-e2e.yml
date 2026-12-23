@@ -1,0 +1,39 @@
+name: Exact native-source-companion dependency-feature e2e continuation
+on:
+  push:
+    branches: [wip/main-source-companion-20261223-optin-e2e-check]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  optin_e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '617fd079008af62627fbc3abdddd769488e3f2ad', fetch-depth: 3, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Actual same product dependency feature cases and e2e
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 617fd079008af62627fbc3abdddd769488e3f2ad
+          test "$(git rev-parse HEAD^{tree})" = 11082b6a23bf620b59fe6792a853153392b8a710
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.12.13
+          export PYTHON="$(uv python find --managed-python 3.12.13)"
+          cargo tree --locked -p ryupy-e2e --features ryupy-driver/native-source-companion -e features -i ryupy-driver | tee "$RUNNER_TEMP/feature-tree.log"
+          grep -F 'ryupy-driver feature "native-source-companion"' "$RUNNER_TEMP/feature-tree.log"
+          make cases-selftest e2e CARGO_FEATURES=ryupy-driver/native-source-companion
