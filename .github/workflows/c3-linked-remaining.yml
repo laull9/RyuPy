@@ -1,0 +1,97 @@
+name: 默认 C3：部分初始化、捕获与同名类实物门
+on:
+  push:
+    branches: [wip/main-c3-20261223-active-root-remaining-proof]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/c3-sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 精确产品编译、CPython 差分与无源码搬迁
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '2d7b9eaac7528d88f8b772248836d1f5078f9ce8'
+          gate="$GITHUB_WORKSPACE/tests/validation/c3_linked_identity_probe.py"
+          git worktree add --detach "$RUNNER_TEMP/product" '2d7b9eaac7528d88f8b772248836d1f5078f9ce8'
+          cd "$RUNNER_TEMP/product"
+          test "$(git rev-parse HEAD^{tree})" = 'dbc082376f4a797459958b54676b4ba92cb10d6d'
+          test -z "$(git status --porcelain)"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+          out="$RUNNER_TEMP/c3-proof"
+          mkdir "$out"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$RUNNER_TEMP/$v"
+            test "$("$RUNNER_TEMP/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$RUNNER_TEMP/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$RUNNER_TEMP/3.12.13/bin/python" CARGO_TARGET_DIR="$RUNNER_TEMP/c3-target"
+          unset RYUPY_RUNTIME_DIR
+          git worktree add --detach "$RUNNER_TEMP/old" '86f24a3cc4a80b444356a1b64e899de7eae02cb9'
+          test "$(git -C "$RUNNER_TEMP/old" rev-parse HEAD^{tree})" = '93f391485433664d30e45866c193258d0108aebd'
+          test "$(git rev-parse HEAD^^^)" = '86f24a3cc4a80b444356a1b64e899de7eae02cb9'
+          candidate="$CARGO_TARGET_DIR"
+          cd "$RUNNER_TEMP/old"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/c3-old-target"
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$out/old.jsonl"
+          cp "$CARGO_TARGET_DIR/debug/ryupy" "$RUNNER_TEMP/old-cli"
+          oldrt=("$CARGO_TARGET_DIR"/debug/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll)
+          test "${#oldrt[@]}" -eq 1 && test -f "${oldrt[0]}"
+          cd "$RUNNER_TEMP/product"
+          export CARGO_TARGET_DIR="$candidate"
+          cargo fmt --all --check
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$out/default.jsonl"
+          cp "$CARGO_TARGET_DIR/debug/ryupy" "$RUNNER_TEMP/default-cli"
+          python3 -IB -c 'import sys,json; assert all([r["features"] for r in map(json.loads,open(p)) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]] for p in sys.argv[1:])' "$out/old.jsonl" "$out/default.jsonl"
+          cargo test --locked -p ryupy-driver --lib static_linked | tee "$out/tests.log"
+          grep -Eq 'test result: ok. [1-9][0-9]* passed' "$out/tests.log"
+          sha256sum "$RUNNER_TEMP/"{old,default}-cli >"$out/cli.sha256"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyLinkedActiveOriginTests|FullyQualifiedName~PyNativeClassPublicationTests' | tee "$out/runtime.tests"
+          grep -Eq 'Passed:[[:space:]]+[1-9][0-9]*' "$out/runtime.tests"
+          export IO_FEED="$RUNNER_TEMP/c3-feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          runtime=("$CARGO_TARGET_DIR"/debug/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll)
+          test "${#runtime[@]}" -eq 1
+          failed=0
+          for C3_CASE in unfinished_arm expired_ancestor old_slot_after_retry deleted_by_owner; do
+            export C3_CASE
+            "$PYTHON" -IBS "$gate" "$PWD" "$RUNNER_TEMP/default-cli" "$RUNNER_TEMP/old-cli" "$RUNNER_TEMP/3.9.25/bin/python" "$PYTHON" "${runtime[0]}" "${oldrt[0]}" "$out" || failed=1
+          done
+          exit "$failed"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: c3-active-root-and-identity
+          path: ${{ runner.temp }}/c3-proof
+          retention-days: 5
+          if-no-files-found: warn
