@@ -139,7 +139,7 @@ public static partial class PyObject
         PyBoundMethod method when name == "__self__" && PyAbc.IsRegistration(method.Target) => method.Self,
         PyStaticMethod method when name == "__func__" => method.Value,
         PyClassMethod method when name == "__func__" => method.Value,
-        PyBoundMethod method => PyTypingIo.BoundMetadata(method, name),
+        PyBoundMethod method => PyBoundMethodOwner.ReadFallback(method, name),
         PyProperty property => property.GetAccessor(name),
         _ => throw new PyAttributeError(
             $"'{PyRepr.TypeName(obj)}' object has no attribute '{name}'"
@@ -203,9 +203,7 @@ public static partial class PyObject
                 exception.UserAttributes[name] = value;
                 return;
             default:
-                throw new PyAttributeError(
-                    $"'{PyRepr.TypeName(obj)}' object has no attribute '{name}'"
-                );
+                throw PyBoundMethodOwner.MutationError(obj, name);
         }
     }
 
