@@ -151,4 +151,32 @@ public sealed class PyExplicitSuperTests
         Assert.False(PyOps.RequiresEarlyMethodCapture(self));
         Assert.Same(self, PyOps.CaptureMethodTarget(self, "missing"));
     }
+
+    [Fact]
+    public void ConcurrentPrivateSitesFirstPublishSuperTableOnce()
+    {
+        const int count = 8;
+        var root = new PyClass("ConcurrentRoot"); var cls = Child("ConcurrentChild", root);
+        root.SetAttr("read", Function("read", (_, args, _, _) => args[0]));
+        var selves = new PyInstance[count]; var proxies = new object?[count];
+        var results = new object?[count]; var errors = new System.Exception?[count];
+        using var barrier = new System.Threading.Barrier(count);
+        var workers = new System.Threading.Thread[count];
+        for (int i = 0; i < count; i++)
+        {
+            int k = i; selves[k] = new PyInstance(cls); proxies[k] = Construct(false, [cls, selves[k]]);
+            workers[k] = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    if (!barrier.SignalAndWait(System.TimeSpan.FromSeconds(20))) throw new System.TimeoutException();
+                    results[k] = PyPic.CallMethod0(2400 + k, proxies[k], "read");
+                }
+                catch (System.Exception failure) { errors[k] = failure; }
+            }) { IsBackground = true };
+        }
+        foreach (var worker in workers) worker.Start();
+        foreach (var worker in workers) Assert.True(worker.Join(System.TimeSpan.FromSeconds(30)));
+        for (int i = 0; i < count; i++) { Assert.Null(errors[i]); Assert.Same(selves[i], results[i]); }
+    }
 }
