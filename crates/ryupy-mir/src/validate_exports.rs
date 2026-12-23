@@ -3,6 +3,8 @@ use crate::{ExportGuard, LinkedProgram, MirType};
 
 #[path = "validate_ordered_star.rs"]
 mod ordered_star;
+#[path = "validate_ordinary_star.rs"]
+mod ordinary_star;
 
 /// 验证导出槽与绑定守卫。错误由 driver 在阶段边界报告，不留给后端索引 panic。
 pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String>> {
@@ -138,6 +140,8 @@ pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String
 fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bool {
     // 利用原有遍历发现无端点的孤立新操作；默认程序不重复扫描全图指令。
     let mut ordered = false;
+    let mut ordinary_calls = 0;
+    let mut package_calls = 0;
     use crate::{
         Callee, Constant, InstanceStateSource, ModuleExecutionKind, Operand, RuntimeFn, Rvalue,
         Statement,
@@ -159,6 +163,26 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
                 let (Statement::Eval(v) | Statement::Assign { value: v, .. }) = s else {
                     continue;
                 };
+                if matches!(
+                    v,
+                    Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::InstanceImportPackagePairStar),
+                        ..
+                    }
+                ) {
+                    package_calls += 1;
+                    continue;
+                }
+                if matches!(
+                    v,
+                    Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::InstanceImportOrdinaryStar),
+                        ..
+                    }
+                ) {
+                    ordinary_calls += 1;
+                    continue;
+                }
                 if matches!(
                     v,
                     Rvalue::Call {
@@ -231,6 +255,28 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
             || program.external_provider.is_some())
     {
         errors.push("实例安全覆盖只允许一个原生有向边".into());
+    }
+    if (package_calls != 0
+        || program.modules.iter().any(|(_, m)| {
+            matches!(
+                m.instance_capabilities.stable_star,
+                Role::PackagePairOwner | Role::PackagePairLeaf
+            )
+        }))
+        && !ordinary_star::validate(program, package_calls, true)
+    {
+        errors.push("包星号无法验证真实实体、父子关系与操作".into());
+    }
+    if (ordinary_calls != 0
+        || program.modules.iter().any(|(_, m)| {
+            matches!(
+                m.instance_capabilities.stable_star,
+                Role::OrdinaryOwner | Role::OrdinarySource
+            )
+        }))
+        && !ordinary_star::validate(program, ordinary_calls, false)
+    {
+        errors.push("普通实例星号端点或运行操作不匹配".into());
     }
     ordered
 }

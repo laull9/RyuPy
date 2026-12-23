@@ -38,6 +38,8 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
     if matches!(
         runtime,
         RuntimeFn::InstanceImportStar
+            | RuntimeFn::InstanceImportPackagePairStar
+            | RuntimeFn::InstanceImportOrdinaryStar
             | RuntimeFn::InstanceImportStableStar
             | RuntimeFn::InstanceImportOrderedStar
             | RuntimeFn::InstancePublishOrderedName

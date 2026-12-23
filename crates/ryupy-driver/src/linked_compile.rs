@@ -51,12 +51,15 @@ pub(super) fn compile_linked_traced(
     trace.mark("end", "graph-load", "-");
     // 一次闭图只扫描一次。JIT/AOT 共用完整语法资格，AOT 另须确认部署位置。
     let packages = default_package_globals::select(sess, &sources, &roots);
+    let package_pair = package_star_pair::Pair::check(sess, &sources, &roots)?;
     let direct_globals: Vec<_> = sources
         .iter()
         .enumerate()
         .filter_map(|(i, source)| {
-            (packages.contains(&i) || module_environments::direct_globals_candidate(sess, source))
-                .then_some(i)
+            (packages.contains(&i)
+                || package_pair.as_ref().is_some_and(|v| v.owner == i)
+                || module_environments::direct_globals_candidate(sess, source))
+            .then_some(i)
         })
         .collect();
     let needs_glob_locations = aot_locations && !direct_globals.is_empty();
@@ -107,6 +110,9 @@ pub(super) fn compile_linked_traced(
             resource_plan = Some(resources::ResourcePlan::automatic(&sources)?);
         }
     }
+    if aot_locations && let Some(p) = &package_pair {
+        p.deployment(&sources, resource_plan.as_ref())?;
+    }
     let validated_aot = if automatic || needs_glob_locations {
         instance_modules::validate_indices(
             sess,
@@ -134,7 +140,7 @@ pub(super) fn compile_linked_traced(
     let mut units = Vec::new();
     let mut trace_proofs = Vec::new();
     let mut summaries = Vec::new();
-    let plans: Vec<_> = sources
+    let mut plans: Vec<_> = sources
         .iter()
         .enumerate()
         .map(|(index, source)| {
@@ -148,7 +154,16 @@ pub(super) fn compile_linked_traced(
             )
         })
         .collect();
-    let fromlist = packages.fromlist(&sources);
+    if let Some(pair) = &package_pair {
+        pair.shape(&mut plans);
+    }
+    let fromlist = packages.fromlist_with_star(&sources, package_pair.as_ref());
+    let pair = crate::ordinary_star_pair::Pair::check(sess, &sources, &plans)?;
+    if let Some(pair) = &pair {
+        for (m, p) in sources.iter().zip(&mut plans) {
+            pair.shape(&m.name, p);
+        }
+    }
     module_environments::record(sess, &sources, &plans);
     let candidate_names = sources
         .iter()
@@ -241,7 +256,11 @@ pub(super) fn compile_linked_traced(
                     &native_exceptions,
                     (
                         &plan,
-                        stars.for_module(&module.name),
+                        package_pair
+                            .as_ref()
+                            .and_then(|p| p.leaves(index))
+                            .or_else(|| pair.as_ref().and_then(|p| p.leaves(&module.name)))
+                            .unwrap_or_else(|| stars.for_module(&module.name)),
                         stars.package_key_guards(module),
                         direct,
                     ),

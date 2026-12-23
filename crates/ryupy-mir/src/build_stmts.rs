@@ -11,6 +11,9 @@ use ryupy_ty::{Ty, type_ref_to_ty};
 use crate::build::{FunctionBuilder, ty_to_mir};
 use crate::mir::{Callee, Constant, MirType, Operand, RuntimeFn, Rvalue, Statement, Terminator};
 
+#[path = "build_instance_star.rs"]
+mod instance_star;
+
 impl FunctionBuilder<'_> {
     /// 调用运行时导入一个模块，返回动态值。
     fn import_value(&mut self, module: &str) -> Operand {
@@ -113,24 +116,7 @@ impl FunctionBuilder<'_> {
                 });
                 if let Some(explicit) = star_explicit {
                     if let Some(state) = self.module_state {
-                        self.push_stmt(Statement::Eval(Rvalue::Call {
-                            callee: Callee::Runtime(
-                                match self.hir.info.instance_capabilities.stable_star {
-                                    ryupy_base::StableStarRole::OrderedOwner(_) => {
-                                        RuntimeFn::InstanceImportOrderedStar
-                                    }
-                                    ryupy_base::StableStarRole::Owner => {
-                                        RuntimeFn::InstanceImportStableStar
-                                    }
-                                    _ => RuntimeFn::InstanceImportStar,
-                                },
-                            ),
-                            args: vec![
-                                Operand::Local(state),
-                                Operand::Const(Constant::Str(self.hir.info.name.clone())),
-                                Operand::Const(Constant::Str(module.clone())),
-                            ],
-                        }));
+                        self.build_instance_star(state, module);
                         return;
                     }
                     let package = if relative.is_some() {

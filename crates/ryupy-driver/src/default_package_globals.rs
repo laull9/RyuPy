@@ -10,12 +10,17 @@ use std::path::{Path, PathBuf};
 #[derive(Default)]
 pub(crate) struct VerifiedPackages(BTreeSet<usize>);
 impl VerifiedPackages {
-    pub(crate) fn fromlist(&self, sources: &[SourceModule]) -> ryupy_hir::NativeFromListTargets {
-        if self.0.is_empty() {
+    pub(crate) fn fromlist_with_star(
+        &self,
+        sources: &[SourceModule],
+        pair: Option<&crate::package_star_pair::Pair>,
+    ) -> ryupy_hir::NativeFromListTargets {
+        if self.0.is_empty() && pair.is_none() {
             return None;
         }
         Some(std::sync::Arc::new(
             self.indices()
+                .chain(pair.map(|p| p.owner))
                 .map(|i| {
                     let src = &sources[i];
                     // 什么类型的同根文件/目录都保留为“可能存在”：包括扩展模块、pyc 和未认证的命名空间。

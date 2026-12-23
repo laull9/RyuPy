@@ -45,6 +45,8 @@ mod module_environments;
 mod module_factory;
 mod module_hints;
 mod ordinary_mi;
+mod ordinary_star_pair;
+mod package_star_pair;
 pub use module_environments::{ModuleEnvironmentDecision, ModuleEnvironmentPolicy};
 #[cfg(feature = "native-forward")]
 pub mod frozen_forward;

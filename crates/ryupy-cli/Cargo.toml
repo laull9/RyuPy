@@ -7,6 +7,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
+# 双普通源实例的显式有序星号仅在独立实验构建开放。
+native-ordinary-star = ["ryupy-driver/native-ordinary-star"]
 # 只签发真实 module 直接派生布局，与编译期私名机制独立。
 native-module-subclass = ["ryupy-driver/native-module-subclass"]
 # 整数派生布局使用独立的冷发布入口，默认关闭。

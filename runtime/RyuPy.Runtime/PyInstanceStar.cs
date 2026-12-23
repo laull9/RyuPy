@@ -21,7 +21,7 @@ public static partial class PyModuleInstances
 
     // 命名先行与原星号使用相同的实际导入、父挂接和缓存检查，冷加载不提前转移公开键。
     private static (PyDict Parent, PyModule Module, PyDict Source) LoadStarSource(
-        object context, string owner, string source, bool stableOverlap, OrderedCursor? ordered)
+        object context, string owner, string source, bool stableOverlap, OrderedCursor? ordered, bool explicitNames = false)
     {
         var execution = Context(context);
         if (PyProvider.Current is not null || !ReferenceEquals(execution.Builtins, PyModuleBuiltins.Default)
@@ -52,7 +52,7 @@ public static partial class PyModuleInstances
         if (attached ? !ReferenceEquals(loaded, child) : !ReferenceEquals(before, loaded))
             throw RefuseStar("changed parent binding");
         var src = StarGlobals(srcCode, null);
-        if (ReferenceEquals(dst, src) || src.TryGet("__all__", out _))
+        if (ReferenceEquals(dst, src) || (!explicitNames && src.TryGet("__all__", out _)))
             throw RefuseStar("expected distinct implicit namespaces");
         return (dst, loaded, src);
     }

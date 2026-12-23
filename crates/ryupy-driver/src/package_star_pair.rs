@@ -1,0 +1,197 @@
+//! 显式顶层包/普通子文件星号端点。两者均为本次唯一物理硬源；不更改普通祖先及 Legacy 证明。
+use crate::{
+    Session,
+    module_environments::ModuleEnvironmentPlan,
+    modules::{self, SourceKind, SourceModule},
+};
+use anyhow::{Context, Result, ensure};
+use ryupy_base::StableStarRole as Role;
+use ryupy_hir::legacy_star::Leaves;
+use std::path::{Path, PathBuf};
+pub(super) struct Pair {
+    pub(crate) owner: usize,
+    leaf: usize,
+    leaves: Leaves,
+}
+impl Pair {
+    pub(super) fn check(
+        s: &Session,
+        sources: &[SourceModule],
+        roots: &[PathBuf],
+    ) -> Result<Option<Self>> {
+        let Some(from) = s.experimental_package_star.as_deref() else {
+            return Ok(None);
+        };
+        ensure!(
+            cfg!(all(feature = "native-ordinary-star", target_os = "linux"))
+                && roots.len() == 1
+                && crate::module_environments::default_direct_allowed(s)
+                && !s.experimental_ordinary_star
+                && !s.experimental_package_globals
+                && !s.native_aot_package
+                && s.experimental_instance_star_plan.is_none()
+                && s.experimental_instance_star_source.is_none()
+                && !s.instance_direct_globals
+                && !s.experimental_instance_star_overlap,
+            "包星号需要单根独立原生域"
+        );
+        let (name, _) = from
+            .rsplit_once('.')
+            .context("请选择包的直接普通源子模块")?;
+        let endpoint = |n: &str, k: SourceKind| -> Result<(usize, &SourceModule)> {
+            let mut it = sources.iter().enumerate().filter(|(_, m)| m.name == n);
+            let (idx, m) = it.next().context("星号端点未被真实源码图加载")?;
+            let tail = n.replace('.', "/");
+            let expected = if k == SourceKind::Package {
+                format!("{tail}/__init__.py")
+            } else {
+                format!("{tail}.py")
+            };
+            let (path, kind) = modules::resolve_in(roots, n).context("端点找不到真实解析分支")?;
+            let absolute = std::path::absolute(path)?;
+            ensure!(
+                it.next().is_none()
+                    && m.kind == k
+                    && kind == k
+                    && m.hard
+                    && !m.candidate
+                    && m.catalog.is_none()
+                    && m.resource_discovery.is_none()
+                    && m.parse_diagnostics.is_empty()
+                    && m.package == name
+                    && m.logical_source == format!("modules/{expected}")
+                    && m.resolved_source_path == absolute
+                    && absolute == absolute.canonicalize()?
+                    && absolute.ends_with(Path::new(&expected))
+                    && absolute == std::path::absolute(roots[0].join(&expected))?
+                    && sources
+                        .iter()
+                        .filter(|v| v
+                            .resolved_source_path
+                            .canonicalize()
+                            .is_ok_and(|p| p == absolute))
+                        .count()
+                        == 1
+                    && std::fs::read(&absolute)? == m.text.as_bytes(),
+                "包星号端点不是唯一同根硬源"
+            );
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::unix::fs::MetadataExt;
+                ensure!(
+                    std::fs::symlink_metadata(absolute)?.nlink() == 1,
+                    "包星号拒绝多重硬链接"
+                )
+            }
+            Ok((idx, m))
+        };
+        let (owner, dest) = endpoint(name, SourceKind::Package)?;
+        let (leaf, src) = endpoint(from, SourceKind::ModuleFile)?;
+        let site = ryupy_hir::legacy_star::package_pair(&dest.parsed, name, &src.parsed, from)
+            .context("真实包星号语句或来源 AST 不在显式合同内")?;
+        Ok(Some(Self {
+            owner,
+            leaf,
+            leaves: [(from.to_owned(), site)].into(),
+        }))
+    }
+    pub(super) fn shape(&self, plans: &mut [ModuleEnvironmentPlan]) {
+        plans[self.owner].capabilities.stable_star = Role::PackagePairOwner;
+        plans[self.leaf] = ModuleEnvironmentPlan {
+            execution: ryupy_mir::ModuleExecutionKind::InstanceGlobals,
+            automatic: false,
+            reason: "explicit-package-star-leaf".into(),
+            capabilities: ryupy_base::InstanceCapabilities {
+                stable_star: Role::PackagePairLeaf,
+                relative_from_import: true,
+                ordinary_name_handlers: true,
+                ..Default::default()
+            },
+        };
+    }
+    // 对两个端点的注册相对锚点再核验一次，不能从目录或同名用户资源重新取得源码身份。
+    pub(super) fn deployment(
+        &self,
+        sources: &[SourceModule],
+        plan: Option<&crate::resources::ResourcePlan>,
+    ) -> Result<()> {
+        let plan = plan.context("包星号 AOT 缺冻结来源")?;
+        ensure!(plan.claims.is_empty(), "包星号试点不附加外部资源");
+        for i in [self.owner, self.leaf] {
+            let m = &sources[i];
+            ensure!(
+                plan.source_files.get(i) == Some(&m.resolved_source_path)
+                    && plan
+                        .source_bytes
+                        .get(i)
+                        .is_some_and(|b| b.as_slice() == m.text.as_bytes())
+                    && plan.module_location(u32::try_from(i)?)
+                        == Some(
+                            format!("{}{}", crate::resources::PREFIX, m.logical_source).as_str()
+                        ),
+                "包星号 AOT 端点锚点或内容变化"
+            );
+        }
+        Ok(())
+    }
+    pub(super) fn leaves(&self, index: usize) -> Option<&Leaves> {
+        (index == self.owner).then_some(&self.leaves)
+    }
+}
+#[cfg(all(test, feature = "native-ordinary-star", target_os = "linux"))]
+mod tests {
+    use super::*;
+    fn setup() -> crate::test_temp::Root {
+        let root = crate::test_temp::Root::new("package-star-pair");
+        std::fs::create_dir(root.join("box")).unwrap();
+        for (file, code) in [
+            ("entry.py", "import box"),
+            (
+                "box/__init__.py",
+                "from .rows import *\ndef state():\n return globals()",
+            ),
+            ("box/rows.py", "v=3\n__all__=['v']"),
+        ] {
+            std::fs::write(root.join(file), code).unwrap();
+        }
+        root
+    }
+    #[test]
+    fn role_tracks_real_package_leaf_and_canonical_source() {
+        let root = setup();
+        let mut session = Session {
+            experimental_package_star: Some("box.rows".into()),
+            ..Default::default()
+        };
+        let (mut p, _, _) =
+            crate::compile_linked(&mut session, &root.join("entry.py"), &[], false, None).unwrap();
+        ryupy_mir::validate::validate_linked_exports(&p).unwrap();
+        let (id, m) = p
+            .modules
+            .iter()
+            .find(|(_, m)| m.name == "box.rows")
+            .unwrap();
+        let init = m.init;
+        p.modules[id].instance_capabilities.stable_star = Role::OrdinarySource;
+        p.functions[init].instance_capabilities.stable_star = Role::OrdinarySource;
+        assert!(ryupy_mir::validate::validate_linked_exports(&p).is_err());
+        std::fs::hard_link(root.join("box/rows.py"), root.join("other.py")).unwrap();
+        assert!(
+            crate::compile_linked(&mut session, &root.join("entry.py"), &[], false, None).is_err()
+        );
+    }
+    #[test]
+    fn unproven_child_or_cycle_are_not_authorized() {
+        let root = setup();
+        for bad in ["import box\nv=3", "class X:\n pass", "__all__=foreign()"] {
+            std::fs::write(root.join("box/rows.py"), bad).unwrap();
+            let mut s = Session {
+                experimental_package_star: Some("box.rows".into()),
+                ..Default::default()
+            };
+            assert!(
+                crate::compile_linked(&mut s, &root.join("entry.py"), &[], false, None).is_err()
+            );
+        }
+    }
+}

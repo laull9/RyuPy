@@ -70,6 +70,10 @@ pub struct Session {
     pub experimental_instance_star_source: Option<String>,
     /// 同一条显式星号边的安全重绑实验；未声明边或其它执行域必须拒绝。
     pub experimental_instance_star_overlap: bool,
+    /// 两个普通源实例间的冷星号链接，不按名字或报告启用。
+    pub experimental_ordinary_star: bool,
+    /// 显式真实 package → 普通子模块的星号边。
+    pub experimental_package_star: Option<String>,
     /// 精确的有序来源请求；只在硬源码图逐点验证后生效。
     pub experimental_instance_star_plan: Option<Vec<String>>,
     /// 与实验 JIT 包分离的单包、单根、显式资源闭图模式。

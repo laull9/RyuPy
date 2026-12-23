@@ -99,6 +99,18 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
                 .read_parent
                 .expect("validated named reader"),
         )),
+        RuntimeFn::InstanceImportPackagePairStar => ins.push(Instruction::call(
+            crate::instance_refs::required(ctx.runtime_refs)
+                .package_star
+                .expect("proved package pair")
+                .1,
+        )),
+        RuntimeFn::InstanceImportOrdinaryStar => ins.push(Instruction::call(
+            crate::instance_refs::required(ctx.runtime_refs)
+                .ordinary_star
+                .expect("validated ordinary instance star")
+                .1,
+        )),
         RuntimeFn::InstanceImportOrderedStar => ins.push(Instruction::call(
             crate::instance_refs::required(ctx.runtime_refs)
                 .import_ordered_star
