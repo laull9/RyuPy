@@ -215,6 +215,9 @@ public static partial class PyPic
         static SuperCache()
         {
             Entries = new SuperEntry[MaxSites];
+            // 仅独立探针，用于验证实际第一次初始化；此构建不进入分配或峰值对照。
+            string? marker = Environment.GetEnvironmentVariable("RYUPY_TEST_SUPER_INIT");
+            if (marker is not null) System.IO.File.AppendAllText(marker, "super-table-initialized\\n".Replace("\\n", "\n"));
         }
     }
 
