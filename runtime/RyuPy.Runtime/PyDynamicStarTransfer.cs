@@ -64,6 +64,19 @@ internal sealed class PyDynamicStarTransfer
         {
             foreach (var name in tuple.Items) Publish(name, true);
         }
+        else if (all is string text)
+        {
+            // str 本身是导出名序列；按 Python 码点扫描而非逐 UTF-16 单元或每次重扫前缀。
+            for (int offset = 0; offset < text.Length;) Publish(PyText.ReadAt(text, ref offset), true);
+        }
+        // 三种精确序列的任意非空首元素都是 int，绝不需要计算可能溢出的 range 长度。
+        else if (all is PyBytes bytes) { if (bytes.Count != 0) Publish(bytes.GetItem(0), true); }
+        else if (all is PyByteArray buf) { if (buf.Count != 0) Publish(buf.GetItem(0), true); }
+        else if (all is PyRange range) { if (!range.IsEmpty) Publish(range.Start, true); }
+        // IMPORT_STAR 消费序列索引，不等价于一般订阅；精确 dict 的 mapping slot 不得运行。
+        else if (all is PyDict) throw (PyTypeError)PyErrors.PrepareRaise(new PyTypeError("dict is not a sequence"));
+        else if (all is null or PyNone or bool or int or long or System.Numerics.BigInteger or double or float or PySet or PyFrozenSet)
+            throw (PyTypeError)PyErrors.PrepareRaise(new PyTypeError($"'{PyRepr.TypeName(all)}' object does not support indexing"));
         else if (all is PyInstance instance && instance.GetType() == typeof(PyInstance)
             && instance.ForeignInstance is null && !instance.Class.HasForeignHierarchy)
         {
