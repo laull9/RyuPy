@@ -507,3 +507,50 @@ fn automatic_locations_accept_a_larger_graph_without_enlarging_resource_requests
         .collect();
     assert!(temp.plan(valid, serde_json::json!(modules)).is_err());
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+fn locked_resource_rejects_changed_data_and_late_same_size_mutation() {
+    use sha2::{Digest,Sha256};
+    let temp=Temp::new();
+    let sources=vec![temp.source("wheel","pkg","modules/pkg/__init__.py")];
+    let wheel=temp.0.join("wheel");
+    let asset=wheel.join("data");
+    fs::write(&asset,b"locked").unwrap();
+    let mut plan=temp.plan(&sources,request("pkg",&["data"])).unwrap();
+    plan.wheel_root=Some(wheel);
+    plan.wheel_hashes.insert(asset.clone(),format!("{:x}",Sha256::digest(b"locked")));
+    fs::write(&asset,b"change").unwrap();
+    assert!(plan.stage(&temp.dir("broken")).is_err());
+    fs::write(&asset,b"locked").unwrap();
+    let work=temp.dir("good");
+    let staged=plan.stage(&work).unwrap();
+    let frozen=work.join("resource-staging/0");
+    let before=fs::metadata(&frozen).unwrap().modified().unwrap();
+    fs::write(&frozen,b"change").unwrap();
+    fs::File::options().write(true).open(&frozen).unwrap().set_modified(before).unwrap();
+    let publish=temp.publish();
+    let error=staged.publish(&publish).unwrap_err().to_string();
+    assert!(error.contains("审核摘要"),"{error}");
+    assert!(!publish.join("_internal/resources/v1/modules/pkg/data").exists());
+    assert_sentinel(&publish);
+}
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+fn locked_source_freeze_refuses_alias_and_changed_bytes() {
+    use std::os::unix::fs::symlink;
+    let temp=Temp::new();
+    let sources=vec![temp.source("wheel","pkg","modules/pkg/__init__.py")];
+    let source=sources[0].resolved_source_path.clone();
+    fs::write(temp.0.join("wheel/data"),b"locked").unwrap();
+    let mut plan=temp.plan(&sources,request("pkg",&["data"])).unwrap();
+    plan.wheel_root=Some(temp.0.join("wheel"));
+    fs::write(&source,b"nope\n").unwrap();
+    assert!(plan.stage(&temp.dir("changed-source")).is_err());
+    fs::write(&source,b"pass\n").unwrap();
+    let control=temp.0.join("control.py");
+    fs::write(&control,b"pass\n").unwrap();
+    fs::remove_file(&source).unwrap();
+    symlink(&control,&source).unwrap();
+    assert!(plan.stage(&temp.dir("alias-source")).is_err());
+}

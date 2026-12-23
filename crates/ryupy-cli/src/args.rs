@@ -231,6 +231,10 @@ impl Cli {
             );
         }
         let command = self.resolve_command()?;
+        if matches!(&command,Command::Build{wheel_resources:Some(_),..}){
+            anyhow::ensure!(self.native && self.cpython_provider.is_none() && self.onefile_symbols.is_none()
+                && cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")), "--wheel-resources 仅支持 Linux glibc x64 显式 --native AOT");
+        }
         let argv: Vec<_> = argv.into_iter().collect();
         anyhow::ensure!(
             !self.omit_compiled_sources || self.require_cil_import_plan,
@@ -516,6 +520,7 @@ impl Cli {
             onefile: matches!(mode, Mode::Onefile),
             macos_app,
             resources: None,
+            wheel_resources: None,
             native_binding: None,
             search_paths: app.search_paths,
             include_modules: app.include_modules,
@@ -570,6 +575,9 @@ pub(super) enum Command {
         /// 显式资源清单（AOT / onefile；目标相对路径首切限 ASCII）
         #[arg(long, requires = "native_publication")]
         resources: Option<PathBuf>,
+        /// 单个可信纯 wheel 的显式锁 SHA256 与资源根（首切仅 Linux glibc x64）。
+        #[arg(long, requires = "native_publication", conflicts_with_all = ["resources","native_binding","search_paths","include_modules"])]
+        wheel_resources: Option<PathBuf>,
         /// 显式固定签名 C ABI 声明；AOT 可同时发布显式资源
         #[arg(long)]
         native_binding: Option<PathBuf>,

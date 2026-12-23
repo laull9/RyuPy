@@ -62,6 +62,8 @@ pub(crate) struct ResourcePlan {
     pub(super) selected: BTreeSet<usize>,
     pub(crate) automatic: Option<crate::default_aot::Audit>,
     pub(super) declared: bool,
+    pub(super) wheel_root: Option<PathBuf>,
+    pub(super) wheel_hashes: BTreeMap<PathBuf,String>,
     #[cfg(target_os = "linux")]
     evidence: Vec<(PathBuf, String)>,
 }
@@ -83,6 +85,14 @@ impl ResourcePlan {
         Self::from_request(request, sources)
     }
 
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    pub(crate) fn from_wheel(wheel:&crate::wheel_snapshot::Plan,sources:&[SourceModule])->Result<Self>{
+        let request=Request{schema_version:1,modules:wheel.selections().iter().map(|(module,files)|ModuleRequest{module:module.clone(),files:files.clone()}).collect()};
+        let mut result=Self::from_request(request,sources)?;
+        result.wheel_root=Some(wheel.root().to_path_buf());
+        result.wheel_hashes=wheel.resource_hashes()?;
+        Ok(result)
+    }
     fn from_request(request: Request, sources: &[SourceModule]) -> Result<Self> {
         ensure!(
             request.schema_version == 1 && request.modules.len() <= 256,
@@ -100,6 +110,8 @@ impl ResourcePlan {
             selected: BTreeSet::new(),
             automatic: None,
             declared: true,
+            wheel_root: None,
+            wheel_hashes: BTreeMap::new(),
             #[cfg(target_os = "linux")]
             evidence: Vec::new(),
         };
@@ -187,6 +199,8 @@ impl ResourcePlan {
             selected: (0..sources.len()).collect(),
             automatic: None,
             declared: false,
+            wheel_root: None,
+            wheel_hashes: BTreeMap::new(),
             #[cfg(target_os = "linux")]
             evidence: Vec::new(),
         })

@@ -56,6 +56,28 @@ mod native_binding;
 mod native_binding_manifest;
 pub mod python_selection;
 mod resources;
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod wheel_snapshot;
+/// 不透明本轮已认证 wheel 快照。不能由公开 API 构造认证权限。
+#[derive(Default)]
+pub struct WheelSnapshotState {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    pub(crate) plan: Option<wheel_snapshot::Plan>,
+}
+impl WheelSnapshotState {
+    fn active(&self) -> bool {
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        { self.plan.is_some() }
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
+        { false }
+    }
+    fn source_text(&self, name: &str, path: &Path, kind: modules::SourceKind) -> Result<Option<String>> {
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        if let Some(plan) = &self.plan { return plan.source_text(name,path,kind); }
+        let _ = (name,path,kind);
+        Ok(None)
+    }
+}
 pub mod runtime;
 mod stage_trace;
 mod trace_product;
@@ -362,6 +384,7 @@ pub fn build_configured(
         resources.is_none() || opts.aot,
         "--resources 仅可与 --aot 同用"
     );
+    anyhow::ensure!(sess.wheel_resources.is_none() || binding.is_none(), "--wheel-resources 不可与绑定入口组合");
     if let Some(path) = binding {
         return if opts.aot {
             aot_layout::build(opts, |inner, owned| {
@@ -385,6 +408,30 @@ pub fn build_with_resources(
         resource_request.is_none() || opts.aot,
         "--resources 仅可与 --aot 同用"
     );
+    if let Some(request) = sess.wheel_resources.clone() {
+        anyhow::ensure!(opts.aot && resource_request.is_none() && opts.search_paths.is_empty() && sess.include_modules.is_empty()
+            && sess.cpython_provider.is_none() && sess.cpython_modules.is_empty() && !sess.cpython_entry
+            && sess.cpython_dynamic_modules.is_empty() && sess.cpython_native_components.is_none()
+            && sess.bundle_data.is_none() && sess.distribution_metadata.is_none() && sess.native_locales.is_none()
+            && sess.instance_modules.is_empty() && !sess.native_aot_package && !sess.detached_onefile
+            && !sess.experimental_stock_module_namespaces && !sess.experimental_stock_thin_functions
+            && !sess.wheel_snapshot_state.active(), "--wheel-resources 首切仅支持独立纯原生 AOT，无其他来源/资源选项");
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
+        { let _=request; anyhow::bail!("--wheel-resources 仅支持 Linux glibc x64，其他平台使用显式 --resources"); }
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        return aot_layout::build(opts, |inner, owned| {
+            let plan=wheel_snapshot::prepare(&request,owned,&inner.out_dir)?;
+            let mut options=inner.clone();
+            options.search_paths.push(plan.root().to_path_buf());
+            plan.write_report(&inner.out_dir)?;
+            sess.include_modules=plan.anchors();
+            sess.wheel_snapshot_state.plan=Some(plan);
+            let result=build_with_resources_inner(sess,&options,None,Some(owned));
+            sess.wheel_snapshot_state=WheelSnapshotState::default();
+            sess.include_modules.clear();
+            result
+        });
+    }
     if opts.aot {
         return aot_layout::build(opts, |inner, owned| {
             build_with_resources_inner(sess, inner, resource_request, Some(owned))

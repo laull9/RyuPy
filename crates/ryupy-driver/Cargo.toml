@@ -70,3 +70,8 @@ workspace = true
 # 独立符号套件：复用锁中 CRC32 与 Linux 不覆盖原子 rename，不引入外部 objcopy。
 crc32fast = "1.5.3"
 rustix = { version = "1.1.6", features = ["fs"] }
+# 独立受限纯 wheel ZIP/RECORD 快照；不启用通用解包或额外压缩格式。
+rawzip = "=0.5.3"
+flate2 = { version = "=1.1.10", default-features = false, features = ["rust_backend"] }
+csv = "=1.4.0"
+base64 = "=0.22.1"
