@@ -81,6 +81,15 @@ public static class PyStats
         try
         {
             File.WriteAllText(path, json.ToString());
+            // 仅独立诊断构建：普通累计分配记录已经写完，不在业务快路加计数器。
+            string? inventory = Environment.GetEnvironmentVariable("RYUPY_TEST_PIC_INVENTORY");
+            if (inventory is not null)
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                var fact = PyPic.InspectExistingStorage();
+                long after = GC.GetAllocatedBytesForCurrentThread();
+                File.WriteAllText(inventory, FormattableString.Invariant($"{fact.Super},{fact.Args},{fact.Prepared},{fact.Getter},{fact.Pages},{fact.Width},{fact.Gen},{fact.Capacity},{after - before}"));
+            }
         }
         catch (IOException)
         {
