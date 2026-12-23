@@ -148,5 +148,8 @@ public static partial class PyModules
         PyLexicalClassFactory.ValidateFamily(cls);
         cls.ValidateMiStructuralMetadata();
         if (!current.Classes.TryAdd(name, new LinkedMember(cls, bases, plan))) throw InvalidLinked();
+        // 已成功真实签发后的无抛出冷状态位，仅保护通过纯字典权威验证的链接类。
+        if (plan.StartsWith("@live:", StringComparison.Ordinal) && cls.HasReflectedDictionaryOnlyLayout)
+            cls.ProtectLinkedReflectedDictionaryLayout();
     }
 }
