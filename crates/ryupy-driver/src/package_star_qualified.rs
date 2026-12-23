@@ -25,8 +25,34 @@ pub(super) fn check(s: &Session, sources: &[SourceModule], roots: &[PathBuf]) ->
             && !s.diagnostics.has_errors(),
         "跨层来源需要单独原生闭图"
     );
-    let base = std::path::absolute(&roots[0])?;
+    // 裸文件名 entry.py 的 Path::parent() 是空路径，Python 的 sys.path[0] 在此处就是当前目录。
+    let lexical = if roots[0].as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        &roots[0]
+    };
+    let base = std::path::absolute(lexical)?;
     ensure!(base == base.canonicalize()?, "跨层搜索根不是规范路径");
+    // 相对拼写只规范化 cwd，不追随入口别名；解析后的源文件与本次读取内容仍须一一对应。
+    let entry = sources.first().context("没有真实文件入口")?;
+    let actual = &entry.resolved_source_path;
+    let record = s.sources.get(entry.parsed.file);
+    use std::os::unix::fs::MetadataExt;
+    ensure!(
+        entry.kind == SourceKind::Entry
+            && entry.name == "__main__"
+            && entry.hard
+            && !entry.candidate
+            && entry.catalog.is_none()
+            && entry.parse_diagnostics.is_empty()
+            && actual.parent() == Some(base.as_path())
+            && *actual == actual.canonicalize()?
+            && *actual == std::path::absolute(&record.name)?
+            && std::fs::symlink_metadata(actual)?.nlink() == 1
+            && std::fs::read(actual)? == record.text.as_bytes()
+            && record.text == entry.text,
+        "入口文件来源不唯一"
+    );
     let proof = crate::origin_graph::collect(sources, s, &base, name)?;
     let mut packages = BTreeSet::new();
     let mut dag = BTreeMap::new();
@@ -149,7 +175,23 @@ mod tests {
                 }
                 "cross_function" => {
                     let root = p.package_star_dag.as_ref().unwrap().root;
-                    let root_fn = p.modules[root].init;
+                    let marker = ryupy_mir::source_provenance::for_function(
+                        &p.globals,
+                        p.modules[root].init,
+                    )
+                    .unwrap();
+                    // 故意换另一模块的真函数（同样捕获实例），不能靠排除模块入口冒充所有者证明。
+                    let root_fn = p
+                        .functions
+                        .iter()
+                        .find(|(i, f)| {
+                            f.module_state_source
+                                == Some(ryupy_mir::InstanceStateSource::FunctionParameter)
+                                && ryupy_mir::source_provenance::for_function(&p.globals, *i)
+                                    == Some(marker)
+                        })
+                        .map(|(i, _)| i)
+                        .unwrap();
                     let mut found = false;
                     for (_, b) in p.functions[init].body.blocks.iter_mut() {
                         for st in &mut b.stmts {

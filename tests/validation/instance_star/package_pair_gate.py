@@ -22,7 +22,10 @@ def main():
     ap.add_argument("--dag",action="store_true")
     ap.add_argument("--mixed",action="store_true")
     ap.add_argument("--qualified",action="store_true")
+    ap.add_argument("--qualified-relative-onefile",action="store_true",help="三图检查绝对/相对 JIT，另只重新发布一份以裸文件名构建的 OneFile。")
     args=ap.parse_args()
+    if args.qualified_relative_onefile and (not args.qualified or args.onefile):
+        ap.error("--qualified-relative-onefile 需要 --qualified 且与 --onefile 分开")
     cli=args.cli.resolve(); refs=[p.resolve() for p in (args.cp39,args.cp312)]
     cases=(("native_star_two_edges","pulley.zinc,pulley.amber"),("native_star_two_retry","lot.pre,lot.post")) if args.chain else (("native_star_membership","uno.exports"),("native_star_package_retry","neb.table"))
     if args.graph:cases=(("native_star_site_graph","pulley"),("native_star_site_retry","lot"))
@@ -62,10 +65,15 @@ def main():
             pref=[cli,"--native","--experimental-qualified-origins" if args.qualified else "--experimental-package-star-mixed" if args.mixed else "--experimental-package-star-dag" if args.dag else "--experimental-package-star-graph" if args.graph else "--experimental-package-star-chain" if args.chain else "--experimental-package-star",endpoint]
             check=run([*pref,"run",entry],root)
             assert check==a,(check,a)
+            if args.qualified:
+                for spelling in ("entry.py","./entry.py"):
+                    relative=run([*pref,"run",spelling],source)
+                    assert relative==a,(spelling,relative,a)
             print(name,"JIT",hashlib.sha256(a[1]).hexdigest(),flush=True)
-            if not args.onefile:continue
+            relative_aot=args.qualified_relative_onefile and name=="native_star_qualified_nested_parent"
+            if not args.onefile and not relative_aot:continue
             out=root/"build"
-            compiled=run([*pref,"build",entry,"--onefile","-o",out],root)
+            compiled=run([*pref,"build","entry.py" if relative_aot else entry,"--onefile","-o",out],source if relative_aot else root)
             assert compiled[0]==0,compiled
             assert list(out.rglob("*.ilc.rsp"))
             assert not any(p.is_file() and (p.suffix in {".py",".pyc"} or "libpython" in p.name.lower()) for p in (out/"entry.dist").rglob("*"))

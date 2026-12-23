@@ -86,7 +86,7 @@ fn one<'a>(
             && name == m.name
             && m.package == modules::module_package(name, actual)
             && m.logical_source == format!("modules/{}", suffix.display())
-            && actual.to_str() == Some(record.name.as_str()),
+            && *actual == std::path::absolute(&record.name)?,
         "来源路径或角色不一致：{name}"
     );
     let metadata = std::fs::symlink_metadata(actual)?;
