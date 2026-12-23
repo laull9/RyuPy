@@ -274,7 +274,7 @@ fn mixed_pe_keeps_location_identity_and_accessor_indices() {
     ] {
         let mut program = crate::exact_i64_tests::program();
         let mut instance = ryupy_mir::ModuleDef {
-            guard_failed_generation: false,
+            guard_failed_generation: Default::default(),
             name: "pkg".into(),
             package: "pkg".into(),
             file: "diagnostic.py".into(),

@@ -166,6 +166,7 @@ pub(super) fn bind_reentry_guard(
     session: &Session,
     sources: &[SourceModule],
     roots: &[PathBuf],
+    callable_units: &BTreeSet<String>,
     linked: &mut ryupy_mir::LinkedProgram,
 ) {
     if !cfg!(target_os = "linux") || !module_environments::default_direct_allowed(session) {
@@ -192,7 +193,11 @@ pub(super) fn bind_reentry_guard(
                 .iter()
                 .any(|s| s.name == m.name && s.file == m.file && genuine(s, roots))
         {
-            m.guard_failed_generation = true;
+            m.guard_failed_generation = if callable_units.contains(&m.name) {
+                ryupy_mir::FailedGenerationGuard::PossibleCallable
+            } else {
+                ryupy_mir::FailedGenerationGuard::ReturnedModule
+            };
         }
     }
 }

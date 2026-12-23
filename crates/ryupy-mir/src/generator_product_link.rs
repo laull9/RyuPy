@@ -213,7 +213,7 @@ pub(super) fn link(
         }
     }
     let expected = ModuleDef {
-        guard_failed_generation: false,
+        guard_failed_generation: Default::default(),
         instance_capabilities: expected_meta.instance_capabilities,
         execution: expected_meta.execution,
         environment_reason: expected_meta.environment_reason,

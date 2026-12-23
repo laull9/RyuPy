@@ -185,6 +185,7 @@ public static partial class PyModules
     {
         public bool NativeRegistration { get; } = nativeRegistration;
         public bool GuardsFailedGeneration { get; init; }
+        public bool GuardsCallableGeneration { get; init; }
 #if RYUPY_NATIVE_TEXT_ABI
         internal Dictionary<string, object?>? NativeStore { get; set; }
 #endif

@@ -146,6 +146,7 @@ pub(super) fn compile_linked_traced(
             .filter(|name| !cpython_provider::selected(sess, name))
             .collect();
     let mut units = Vec::new();
+    let mut callable_units = std::collections::BTreeSet::new();
     let mut trace_proofs = Vec::new();
     let mut summaries = Vec::new();
     let plans: Vec<_> = sources
@@ -421,6 +422,12 @@ pub(super) fn compile_linked_traced(
             )?;
             registrations.push(record);
         }
+        // 以真实生成的模块 MIR 为准；不从 Python 名称、回调形状或引用计数推测逃逸。
+        if program.functions.iter().any(|(id, _)| id != program.entry)
+            || !program.classes.is_empty()
+        {
+            callable_units.insert(module.name.clone());
+        }
         units.push((
             program,
             ryupy_mir::UnitMeta {
@@ -452,7 +459,13 @@ pub(super) fn compile_linked_traced(
     };
     let mut linked = trace_product::link(sess, entry_file, units, emitted_entry, trace_proofs)?;
     stars.link_publication(&mut linked)?;
-    escaping_initialization::bind_reentry_guard(sess, &sources, &roots, &mut linked);
+    escaping_initialization::bind_reentry_guard(
+        sess,
+        &sources,
+        &roots,
+        &callable_units,
+        &mut linked,
+    );
     linked.native_modules = native_module_requirements::freeze(sess, &sources, true);
     linked.external_provider = sess
         .cpython_provider_state

@@ -7,6 +7,7 @@ internal static class Program
     private static object? GetB(string name)=>name;
     private static void Set(PyModule module,string name,object? value){}
     private static object? GetC(string name)=>name;
+    private static object? GetD(string name)=>name;
     private static int runs;
     private static PyModule? old;
     private static readonly PyValueError First=new("first-real-exception");
@@ -38,6 +39,19 @@ internal static class Program
         catch(PyValueError e) when(ReferenceEquals(e,First)){}
         PyModules.Import("legacy");
         if(legacyRuns!=2)throw new Exception("old ABI changed");
-        Console.WriteLine("original-error, cached-empty, same-code-refused, independent-source-ok, old-abi-ok");return 0;
+        int callableRuns=0;
+        PyModules.RegisterCallableRetrySourceLocated("code","","separate.py",1,path,true,false,() => {
+            if(++callableRuns==1)throw First;
+        },GetD,Set);
+        try{PyModules.Import("code");throw new Exception("expected first callable failure");}
+        catch(PyValueError e) when(ReferenceEquals(e,First)){}
+        if(PyModules.TryCached("code",out _))throw new Exception("failed callable cached");
+        PyModules.Register("samecode","","alias.py",Start,GetD,Set);
+        foreach(string name in new[]{"code","samecode"}) {
+            try{PyModules.Import(name);throw new Exception("mixed callable generations");}
+            catch(PyNotImplementedError e) when(e.Message=="retry of a failed static module with unproven callable ownership requires independent execution state"){}
+        }
+        if(callableRuns!=1||runs!=2)throw new Exception("stale code executed");
+        Console.WriteLine("callable-guard-ok, original-error, cached-empty, same-code-refused, independent-source-ok, old-abi-ok");return 0;
     }
 }

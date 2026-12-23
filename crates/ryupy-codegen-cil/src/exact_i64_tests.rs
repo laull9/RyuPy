@@ -181,7 +181,7 @@ pub(super) fn program() -> LinkedProgram {
     ));
     let mut modules = Arena::default();
     let entry = modules.alloc(ModuleDef {
-        guard_failed_generation: false,
+        guard_failed_generation: Default::default(),
         instance_capabilities: Default::default(),
         execution: ryupy_mir::ModuleExecutionKind::LegacySingleton,
         environment_reason: "existing-contract".into(),

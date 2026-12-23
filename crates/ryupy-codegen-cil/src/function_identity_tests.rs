@@ -96,7 +96,7 @@ fn original_function_identity_is_duplicated_at_definition() {
     ];
     let mut modules = Arena::default();
     let entry = modules.alloc(ModuleDef {
-        guard_failed_generation: false,
+        guard_failed_generation: Default::default(),
         instance_capabilities: Default::default(),
         execution: ryupy_mir::ModuleExecutionKind::LegacySingleton,
         environment_reason: "existing-contract".into(),
