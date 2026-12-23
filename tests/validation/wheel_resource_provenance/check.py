@@ -24,7 +24,7 @@ for line in (root/'tests/projects/lock.tsv').read_text(encoding='utf-8').splitli
 
 # Test-only evidence from official pinned immutable wheel archives. No product changes, install hooks or setup code.
 pins={
- "pyfiglet":("1.0.2","pyfiglet-1.0.2-py3-none-any.whl","758788018ab8faaddc0984e1ea05ff330d3c64be663c513cc1f105f6a3066dab"),
+ "pyfiglet":("1.0.2","pyfiglet-1.0.2-py3-none-any.whl","889b351d79c99e50a3f619c8f8e6ffdb27fd8c939fc43ecbd7559bd57d5f93ea"),
  "certifi":("2024.8.30","certifi-2024.8.30-py3-none-any.whl","922820b53db7a7257ffbda3f597266d435245903d80737e34f8a45ff3e3230d8"),
  "tzdata":("2025.2","tzdata-2025.2-py2.py3-none-any.whl","1a403fada01ff9221ca8044d701868fa132215d84beb92242d9acd2147f667a8")}
 def portable(s):
@@ -90,8 +90,8 @@ def worker_env(home,allow_path):
 entries={
  'certifi':b'from certifi import contents\ntext=contents()\nprint(len(text),text.count("-----BEGIN CERTIFICATE-----"),text.count("-----END CERTIFICATE-----"))\n',
  'tzdata':b'from importlib.resources import files\nimport tzdata\nb=files("tzdata.zoneinfo").joinpath("UTC").read_bytes()\nprint(len(b),b[:4],b[-7:])\n'}
-def run_case(name):
-    case=top/name;case.mkdir();src=case/'s';src.mkdir();cwd=case/'cwd';cwd.mkdir();neutral=case/'neutral';neutral.mkdir();installed=src/'wheel'
+def run_case(name,recipe=None):
+    case=top/(name+('-explicit' if recipe else '-default'));case.mkdir();src=case/'s';src.mkdir();cwd=case/'cwd';cwd.mkdir();neutral=case/'neutral';neutral.mkdir();installed=src/'wheel'
     archive_files=wheel(name,installed)
     entry=src/'app.py'
     if name=='pyfiglet':
@@ -103,7 +103,14 @@ def run_case(name):
     print('WHEEL_ORACLE',name,{v:receipt(r) for v,r in refs.items()},flush=True);assert all(r.returncode==0 and r.stdout and not r.stderr for r in refs.values()) and eq(*refs.values())
     jit=invoke([cli,'--native','run',entry,'-I',installed],cwd,env,150);print('WHEEL_JIT',name,eq(jit,refs['3.12.13']),receipt(jit),flush=True)
     out=src/'out'
-    build=invoke([cli,'--native','build',entry,'--onefile','-I',installed,'-o',out],cwd,env,900)
+    options=[]
+    if recipe:
+        anchor,names=recipe;prefix=anchor.replace('.','/')+'/'
+        assert prefix+'__init__.py' in archive_files
+        for n in names:assert prefix+n in archive_files and n!= '__init__.py'
+        config=src/'resources.json';config.write_text(json.dumps({'schema_version':1,'modules':[{'module':anchor,'files':names}]}))
+        options=['--include-module',anchor,'--resources',config]
+    build=invoke([cli,'--native','build',entry,'--onefile','-I',installed,'-o',out,*options],cwd,env,900)
     if build.returncode:
         print('WHEEL_BUILD_FRONTIER',name,receipt(build),repr(build.stderr[-4500:]),flush=True);return False
     exe='app.exe' if win else 'app';dist=out/'app.dist';inner=dist/exe;shell=out/'app.onefile'/exe
@@ -111,7 +118,13 @@ def run_case(name):
     manifest,=dist.rglob('ryupy-artifact.json');mf=json.loads(manifest.read_bytes())
     assert not any(x.name.lower().startswith(('libpython','ryupy.cpython')) or x.name=='cpython-provider.json' for x in dist.rglob('*'))
     assert any(b'RyuPy.Runtime.dll' in p.read_bytes() for p in out.rglob('*.ilc.rsp'))
-    print('WHEEL_PUBLISHED_RESOURCE',name,[x['relative_path'] for x in mf['artifacts'] if x['role']=='declared_resource'],flush=True)
+    files=[x['relative_path'] for x in mf['artifacts'] if x['role']=='declared_resource']
+    print('WHEEL_PUBLISHED_RESOURCE',name,('explicit' if recipe else 'default'),files,flush=True)
+    if recipe:
+        assert len(files)==len(names)
+        for n in names:
+            target,=[r for r in files if r.endswith('/'+prefix+n)]
+            assert (dist/target).read_bytes()==archive_files[prefix+n]
     moved=case/'directory';shutil.copytree(dist,moved);alone=case/'alone';alone.mkdir();target=alone/exe;shutil.copy2(shell,target);assert target.read_bytes()==shell.read_bytes()
     if not win:
         for p in (moved/exe,target):sp.run(['/usr/bin/codesign','--verify',p],check=True,capture_output=True)
@@ -119,13 +132,20 @@ def run_case(name):
     ok=True
     for kind,path in [('directory',moved/exe),('onefile',target)]:
         r=invoke([path],cwd,clean,120);match=all(eq(r,v) for v in refs.values());ok=ok and match
-        print('WHEEL_RESULT',name,kind,match,receipt(r),flush=True)
+        print('WHEEL_RESULT',name,('explicit' if recipe else 'default'),kind,match,receipt(r),flush=True)
     assert list(alone.iterdir())==[target]
+    if recipe and ok:
+        missing=case/'missing';shutil.copytree(moved,missing);(missing/files[0]).unlink()
+        failure=invoke([missing/exe],cwd,clean,120);assert failure.returncode!=0 and failure.stderr
+        print('WHEEL_MISSING_RESOURCE',name,receipt(failure),flush=True)
     return ok
 results={}
+recipes={'pyfiglet':('pyfiglet.fonts',['standard.flf']),'certifi':('certifi',['cacert.pem']),'tzdata':('tzdata.zoneinfo',['UTC'])}
 for name in pins:
-    try:results[name]=run_case(name)
-    except Exception:
-        import traceback;traceback.print_exc();results[name]='INVALID'
+    for mode,recipe in [('default',None),('explicit',recipes[name])]:
+        label=name+'-'+mode
+        try:results[label]=run_case(name,recipe)
+        except Exception:
+            import traceback;traceback.print_exc();results[label]='INVALID'
 print('WHEEL_SUMMARY',rid,results,flush=True)
-assert all(x is not None and type(x)==bool for x in results.values()),results
+assert all(type(x)==bool for x in results.values()),results
