@@ -95,6 +95,7 @@ public static partial class PyObject
                 error.Delete(name);
                 return;
             case PyBaseException exception when exception.PythonClass is not null:
+                if (!fromObject && PyExceptionPropertyScope.TryDelete(exception, name)) return;
                 if (exception.UserAttributes.Remove(name))
                 {
                     return;

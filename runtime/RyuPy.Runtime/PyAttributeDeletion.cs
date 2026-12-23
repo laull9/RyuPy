@@ -72,6 +72,9 @@ internal static class PyAttributeDeletion
         owner.TryLookup(name, out _, out object? raw);
         if (raw is PyProperty property)
         {
+            // 仅真实本地异常的已供编译deleter；显式object入口、特殊元数据及其它形态保原拒绝。
+            if (!fromObject && value is PyBaseException nativeError
+                && PyExceptionPropertyScope.CanDelete(nativeError, name, property)) return;
             if (value is not PyInstance || property.Deleter is not null and not PyFunction)
                 throw Unsupported("this property deleter shape is not supported");
             return;

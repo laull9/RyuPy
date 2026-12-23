@@ -78,6 +78,8 @@ public static partial class PyObject
         if (exception.PythonClass is not null
             && exception.PythonClass.TryLookup(name, out PyClass owner, out object? raw))
         {
+            if (raw is PyProperty property && PyExceptionPropertyScope.Allows(exception, name))
+                return PyExceptionPropertyScope.Read(exception, owner, property);
             return Bind(raw, owner, exception);
         }
         if (exception.PythonClass is not null

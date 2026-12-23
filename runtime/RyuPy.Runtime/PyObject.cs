@@ -203,6 +203,7 @@ public static partial class PyObject
                 error.Write(name, value);
                 return;
             case PyBaseException exception when exception.PythonClass is not null:
+                if (PyExceptionPropertyScope.TryWrite(exception, name, value)) return;
                 exception.UserAttributes[name] = value;
                 return;
             default:
