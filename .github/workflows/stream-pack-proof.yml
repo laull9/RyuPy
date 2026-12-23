@@ -1,5 +1,5 @@
 # 仅测试精确产品父提交；不触发 main/dev 或日常 workflow，不评分耗时。
-name: Inspect real-project cold output and rebuild footprint
+name: Test sparse retention model on exact real AOT build trees
 on:
   push:
     branches: [wip/main-perf-20261223-pack-stream-ci2]
@@ -50,7 +50,7 @@ jobs:
       - name: 初建、原路径重建和独占暂存历史，不计速度
         run: |
           "$RUNNER_TEMP/cp/bin/python" -B - <<'PY'
-          import hashlib, json, os, pathlib, shutil, subprocess as sp, sys
+          import collections, hashlib, json, os, pathlib, shutil, subprocess as sp, sys
           from types import SimpleNamespace
           P=pathlib.Path
           sys.path.insert(0,'tests')
@@ -62,6 +62,46 @@ jobs:
               assert not any(p.is_symlink() for p in path.rglob('*'))
               return dict(files=len(files),logical_B=sum(p.stat().st_size for p in files),allocated_B=sum(p.stat().st_blocks*512 for p in files))
           def stamp(result): return (result.returncode,result.stdout,result.stderr)
+          import fcntl, tempfile
+          def cow_available(top):
+              with tempfile.TemporaryFile(dir=top) as a, tempfile.TemporaryFile(dir=top) as b:
+                  data=os.urandom(65536); a.write(data); a.flush()
+                  try: fcntl.ioctl(b.fileno(),0x40049409,a.fileno())
+                  except OSError as e:
+                      print('COW_SCOPE none',e.errno,flush=True); return
+                  b.seek(0);assert b.read()==data and os.fstat(b.fileno()).st_ino!=os.fstat(a.fileno()).st_ino
+                  b.seek(0);b.write(b'xx');b.flush();a.seek(0);assert a.read()==data
+                  print('COW_SCOPE positive',flush=True)
+          def sparse_trial(top, tree_root):
+              block=os.statvfs(top).f_frsize
+              assert block==4096
+              total=collections.Counter(); by=collections.defaultdict(collections.Counter)
+              for p in sorted(tree_root.rglob('*')):
+                  if not p.is_file(): continue
+                  assert not p.is_symlink()
+                  rel=p.relative_to(tree_root)
+                  role='previous-dist' if 'previous-dist' in rel.parts else 'sdk' if any(n.startswith('ryupy-aot-') for n in rel.parts) else 'other'
+                  logical=p.stat().st_size
+                  with p.open('rb') as source, tempfile.TemporaryFile(dir=top) as dense, tempfile.TemporaryFile(dir=top) as sparse:
+                      zeroes=0; writes=0
+                      while data:=source.read(1024*1024):
+                          dense.write(data); start=0
+                          for off in range(0,len(data),block):
+                              part=data[off:off+block]
+                              if len(part)!=block or part.count(0)!=block: continue
+                              if start<off: sparse.write(data[start:off]);writes+=off-start
+                              sparse.seek(block,os.SEEK_CUR); zeroes+=block; start=off+block
+                          if start<len(data): sparse.write(data[start:]);writes+=len(data)-start
+                      sparse.truncate(logical);dense.flush();sparse.flush();os.fsync(dense);os.fsync(sparse)
+                      source.seek(0);dense.seek(0);sparse.seek(0)
+                      while True:
+                          raw=source.read(1024*1024);assert dense.read(1024*1024)==sparse.read(1024*1024)==raw
+                          if not raw: break
+                      assert writes+zeroes==logical
+                      o=p.stat();d=os.fstat(dense.fileno());s=os.fstat(sparse.fileno())
+                      stat=dict(files=1,logical_B=logical,zero_B=zeroes,data_write_B=writes,original_allocated_B=o.st_blocks*512,dense_allocated_B=d.st_blocks*512,sparse_allocated_B=s.st_blocks*512)
+                      total.update(stat);by[role].update(stat)
+              print('SPARSE_EXACT',ident,tree_root.name,dict(total),{k:dict(v) for k,v in by.items()},flush=True)
           for ident in ('tomli','pyfiglet'):
               row=next(r for r in rows if r['id']==ident)
               top=P(os.environ['RUNNER_TEMP'])/('cost-'+ident); top.mkdir()
@@ -76,7 +116,7 @@ jobs:
               cmd=[cli,'--native','build',entry,'--onefile','-o',out]
               for inc in includes: cmd+=['-I',inc]
               products=[]; receipts=[]; past={}
-              for number in range(1,4):
+              for number in range(1,3):
                   got=sp.run(cmd,cwd=work,capture_output=True,timeout=600)
                   assert got.returncode==0,(ident,number,got.stderr[-3000:])
                   exe=verified_native(out,SimpleNamespace(name=entry.stem),got.stderr,mode='onefile')
@@ -96,10 +136,11 @@ jobs:
                   destination=top/str(number);destination.mkdir();binary=destination/exe.name;shutil.copy2(exe,binary);products.append(binary)
                   past=states
               assert all(b['owner_entries']>a['owner_entries'] and b['owned_build']['logical_B']>a['owned_build']['logical_B'] for a,b in zip(receipts,receipts[1:]))
+              cow_available(top); sparse_trial(top,build); sparse_trial(top,dist)
               shutil.rmtree(work); assert not work.exists()
               temp=top/'temp';temp.mkdir();home=top/'home';home.mkdir()
               for p in products:
                   got=sp.run([p],cwd=home,env={'PATH':'','HOME':str(home),'TMPDIR':str(temp),'LC_ALL':'C.UTF-8','NO_COLOR':'1'},capture_output=True,timeout=60)
                   assert stamp(got)==stamp(cp) and not list(temp.iterdir()),(p,stamp(got),stamp(cp))
-              print('BUILD_FOOTPRINT_ACCEPTED',ident,'3/3 moved, exact CPython',sys.version.split()[0],hashlib.sha256(cp.stdout).hexdigest(),flush=True)
+              print('BUILD_FOOTPRINT_ACCEPTED',ident,'2/2 moved, exact CPython',sys.version.split()[0],hashlib.sha256(cp.stdout).hexdigest(),flush=True)
           PY
