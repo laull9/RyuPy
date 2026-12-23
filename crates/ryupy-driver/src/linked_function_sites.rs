@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
 pub(crate) struct FunctionSites {
     declarations: BTreeMap<String, TextRange>,
-    reads: BTreeMap<TextRange, (String, String)>,
+    reads: Vec<(TextRange, (String, String))>,
 }
 pub(crate) fn plan(
     sources: &[SourceModule],
@@ -112,7 +112,7 @@ pub(crate) fn plan(
                         .entry(module.to_owned())
                         .or_default()
                         .reads
-                        .insert(a.range(), (m.clone(), n.clone()));
+                        .push((a.range(), (m.clone(), n.clone())));
                 }
             }
         }
@@ -141,14 +141,18 @@ pub(crate) fn mark(hir: &mut ryupy_hir::Module, sites: &FunctionSites) -> anyhow
             "ordinary function does not have one unconditional definition");
         hir.linked_class_sites.issued.insert(id);
     }
-    for (&range, (module, name)) in &sites.reads {
+    for (range, (module, name)) in &sites.reads {
         anyhow::ensure!(
-            hir.linked_class_sites.values.contains_key(&range),
+            hir.linked_class_sites.values.contains_key(range),
             "function receipt has no actual class value capture"
         );
-        hir.linked_class_sites
-            .function_reads
-            .insert(range, (module.clone(), name.clone()));
+        anyhow::ensure!(
+            hir.linked_class_sites
+                .function_reads
+                .insert(*range, (module.clone(), name.clone()))
+                .is_none(),
+            "repeated linked function source range"
+        );
     }
     Ok(())
 }
