@@ -1,4 +1,3 @@
-# ryupy: pending
 # 非 future 的模块目标注解要实际执行，不能复用字符串化路径静默忽略。
 log = []
 class Holder:
