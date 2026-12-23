@@ -53,6 +53,7 @@ pub(super) fn compile_linked_traced(
     let packages = default_package_globals::select(sess, &sources, &roots);
     let escaped = escaping_initialization::select(sess, &sources, &roots);
     let cycles = escaping_initialization::select_cycles(sess, &sources, &roots);
+    let retries = escaping_initialization::recoverable(sess, &sources, &roots);
     let direct_globals: Vec<_> = sources
         .iter()
         .enumerate()
@@ -61,8 +62,11 @@ pub(super) fn compile_linked_traced(
                 .then_some(i)
         })
         .collect();
-    let needs_glob_locations =
-        aot_locations && (!direct_globals.is_empty() || !escaped.is_empty() || !cycles.is_empty());
+    let needs_glob_locations = aot_locations
+        && (!direct_globals.is_empty()
+            || !escaped.is_empty()
+            || !cycles.is_empty()
+            || !retries.is_empty());
     let automatic = default_aot::needed(sess, &sources);
     anyhow::ensure!(
         !sess.native_aot_package || !automatic,
@@ -102,12 +106,13 @@ pub(super) fn compile_linked_traced(
     };
     if needs_glob_locations {
         selected.extend_from_slice(&direct_globals);
-        selected.extend(
-            escaped
-                .union(&cycles)
-                .filter(|i| !direct_globals.contains(i))
-                .copied(),
-        );
+        let owned: std::collections::BTreeSet<usize> = escaped
+            .iter()
+            .chain(&cycles)
+            .chain(&retries)
+            .copied()
+            .collect();
+        selected.extend(owned.into_iter().filter(|i| !direct_globals.contains(i)));
     }
     if automatic || needs_glob_locations {
         if let Some(plan) = resource_plan.as_mut() {
@@ -141,6 +146,7 @@ pub(super) fn compile_linked_traced(
             .filter(|name| !cpython_provider::selected(sess, name))
             .collect();
     let mut units = Vec::new();
+    let mut callable_units = std::collections::BTreeSet::new();
     let mut trace_proofs = Vec::new();
     let mut summaries = Vec::new();
     let plans: Vec<_> = sources
@@ -159,6 +165,8 @@ pub(super) fn compile_linked_traced(
                     module_environments::AutomaticOwner::EscapedExecution
                 } else if cycles.contains(&index) {
                     module_environments::AutomaticOwner::CyclicExecution
+                } else if retries.contains(&index) {
+                    module_environments::AutomaticOwner::RecoveredExecution
                 } else {
                     module_environments::AutomaticOwner::None
                 },
@@ -204,6 +212,10 @@ pub(super) fn compile_linked_traced(
     } else {
         Default::default()
     };
+    let mut linked_functions =
+        ordinary_mi::linked_diamond::functions::plan(&sources, &plans, &linked_classes, |i| {
+            direct_globals.contains(&i) || escaped.contains(&i) || cycles.contains(&i)
+        });
     #[cfg(feature = "native-instance-factory")]
     let mut registrations = Vec::new();
     let mut mapping = vec![None; sources.len()];
@@ -250,7 +262,7 @@ pub(super) fn compile_linked_traced(
                 sess,
                 &stub,
                 &native_exceptions,
-                (&plan, &Default::default(), false, None, None),
+                (&plan, &Default::default(), false, None, None, None),
                 trace,
                 trace_request,
                 (sources.len() > 1, &fromlist),
@@ -267,6 +279,7 @@ pub(super) fn compile_linked_traced(
                         stars.package_key_guards(module),
                         direct,
                         linked_classes.get(&module.name),
+                        linked_functions.get(&module.name),
                     ),
                     trace,
                     trace_request,
@@ -303,6 +316,18 @@ pub(super) fn compile_linked_traced(
                 );
                 stop_if_errors(sess)?;
             }
+        }
+        if let Some(sites) = linked_functions.remove(&module.name) {
+            let instance_issuer = aot_locations
+                && plan.automatic
+                && sites.provider_only()
+                && (direct_globals.contains(&index)
+                    || escaped.contains(&index)
+                    || cycles.contains(&index));
+            anyhow::ensure!(
+                trace_proof.is_none() && (!plan.instance_globals() || instance_issuer),
+                "普通函数凭据必须在原始硬源码及对应执行模式发射"
+            );
         }
         if let Some(family) = linked_classes.remove(&module.name) {
             anyhow::ensure!(trace_proof.is_none(), "普通类图不能借用 trace 构造");
@@ -422,6 +447,12 @@ pub(super) fn compile_linked_traced(
             )?;
             registrations.push(record);
         }
+        // 以真实生成的模块 MIR 为准；不从 Python 名称、回调形状或引用计数推测逃逸。
+        if program.functions.iter().any(|(id, _)| id != program.entry)
+            || !program.classes.is_empty()
+        {
+            callable_units.insert(module.name.clone());
+        }
         units.push((
             program,
             ryupy_mir::UnitMeta {
@@ -444,6 +475,10 @@ pub(super) fn compile_linked_traced(
         ));
     }
     ordinary_mi::linked_diamond::finish_plan(&linked_classes)?;
+    anyhow::ensure!(
+        linked_functions.is_empty(),
+        "ordinary function source not emitted"
+    );
     trace.mark("begin", "link", "-");
     let emitted_entry = if automatic {
         mapping[entry_index].context("入口不能延期")? as usize
@@ -452,6 +487,13 @@ pub(super) fn compile_linked_traced(
     };
     let mut linked = trace_product::link(sess, entry_file, units, emitted_entry, trace_proofs)?;
     stars.link_publication(&mut linked)?;
+    escaping_initialization::bind_reentry_guard(
+        sess,
+        &sources,
+        &roots,
+        &callable_units,
+        &mut linked,
+    );
     linked.native_modules = native_module_requirements::freeze(sess, &sources, true);
     linked.external_provider = sess
         .cpython_provider_state

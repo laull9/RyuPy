@@ -85,7 +85,7 @@ public static partial class PyRepr
         string s => s,
         // str(异常) 是消息本身，不含类型名（与 CPython 一致）
         PyBaseException exception => StrException(exception),
-        PyNamedTupleInstance instance => PyNamedTupleLayout.Repr(instance),
+        PyNamedTupleInstance instance => PyStringLayout.RequireRaw(NamedTupleObject(instance, true)),
         PyUrlResult result => result.Repr(),
         PyTuple tuple => ReprTuple(tuple),
         PyList list => ReprList(list),
@@ -121,7 +121,7 @@ public static partial class PyRepr
         PyNativeObject native => native.PythonRepr(),
         string s => Quote(s),
         PyBaseException exception => ReprException(exception),
-        PyNamedTupleInstance instance => PyNamedTupleLayout.Repr(instance),
+        PyNamedTupleInstance instance => PyStringLayout.RequireRaw(NamedTupleObject(instance, false)),
         PyUrlResult result => result.Repr(),
         PyTuple tuple => ReprTuple(tuple),
         PyList list => ReprList(list),

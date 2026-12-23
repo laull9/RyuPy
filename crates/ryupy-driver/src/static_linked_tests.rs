@@ -140,3 +140,134 @@ fn leftover_module_plan_is_an_error_even_with_no_experimental_features() {
     pending.remove("unemitted");
     assert!(super::finish_plan(&pending).is_ok());
 }
+
+#[test]
+fn ordinary_imported_definition_is_issued_at_its_source_only_for_the_actual_class_store() {
+    let root = files(
+        "direct-function-receipt",
+        &[(
+            "first",
+            "from provider import choose as take\nclass Basis:\n    target=take\n    alias=target\n",
+        )],
+    );
+    std::fs::write(
+        root.join("provider.py"),
+        "def choose(self): return self\ndef unrelated(self): return self\n",
+    )
+    .unwrap();
+    for aot in [false, true] {
+        let mut session = crate::Session::default();
+        let (linked, _, _) = crate::compile_linked_locations(
+            &mut session,
+            &root.join("entry.py"),
+            &[],
+            aot,
+            None,
+            aot,
+        )
+        .unwrap_or_else(|e| panic!("{e}: {:?}", session.diagnostics));
+        let mut receipts = Vec::new();
+        for (_, module) in linked.modules.iter() {
+            for (_, block) in linked.functions[module.init].body.blocks.iter() {
+                for stmt in &block.stmts {
+                    let val = match stmt {
+                        Statement::Eval(r) | Statement::Assign { value: r, .. } => r,
+                        _ => continue,
+                    };
+                    let Rvalue::Call {
+                        callee: Callee::Runtime(op),
+                        args,
+                    } = val
+                    else {
+                        continue;
+                    };
+                    if matches!(
+                        op,
+                        RuntimeFn::PublishLinkedFunction | RuntimeFn::CaptureLinkedFunctionValue
+                    ) {
+                        let consts: Vec<_> = args
+                            .iter()
+                            .filter_map(|v| match v {
+                                Operand::Const(Constant::Str(name)) => Some(name.clone()),
+                                _ => None,
+                            })
+                            .collect();
+                        receipts.push((module.name.as_str(), *op, consts));
+                    }
+                }
+            }
+        }
+        if aot {
+            assert_eq!(receipts.len(), 2);
+            assert!(receipts.contains(&(
+                "provider",
+                RuntimeFn::PublishLinkedFunction,
+                vec!["choose".into()]
+            )));
+            assert!(receipts.contains(&(
+                "first",
+                RuntimeFn::CaptureLinkedFunctionValue,
+                vec!["take".into(), "provider".into(), "choose".into()]
+            )));
+        } else {
+            assert!(receipts.is_empty());
+        }
+    }
+}
+
+#[test]
+fn automatic_instance_provider_issues_only_the_function_actually_stored_at_its_module_definition() {
+    let root = files(
+        "linked-generation",
+        &[(
+            "first",
+            "from provider import choose as use_value\nclass Basis:\n    field=use_value\n",
+        )],
+    );
+    std::fs::write(root.join("state.py"), "first=True\nold=None\n").unwrap();
+    std::fs::write(root.join("provider.py"),"import state\ndef choose(self): return self\ndef other(self):return self\nif state.first:\n    state.old=choose\n    state.first=False\n    raise ValueError('retry')\n").unwrap();
+    for aot in [false, true] {
+        let mut sess = crate::Session::default();
+        let (linked, _, _) =
+            crate::compile_linked_locations(&mut sess, &root.join("entry.py"), &[], aot, None, aot)
+                .unwrap_or_else(|e| panic!("{e}: {:?}", sess.diagnostics));
+        let mut got = Vec::new();
+        for (_, m) in linked.modules.iter() {
+            if m.name != "provider" {
+                continue;
+            }
+            assert_eq!(m.execution, ryupy_mir::ModuleExecutionKind::InstanceGlobals);
+            for (_, b) in linked.functions[m.init].body.blocks.iter() {
+                let mut stored = None;
+                for st in &b.stmts {
+                    let val = match st {
+                        Statement::Eval(r) | Statement::Assign { value: r, .. } => r,
+                        _ => continue,
+                    };
+                    let Rvalue::Call {
+                        callee: Callee::Runtime(op),
+                        args,
+                    } = val
+                    else {
+                        continue;
+                    };
+                    match (*op, args.as_slice()) {
+                        (
+                            RuntimeFn::InstanceStoreName,
+                            [_, Operand::Const(Constant::Str(n)), Operand::Local(val)],
+                        ) => stored = Some((n.as_str(), *val)),
+                        (
+                            RuntimeFn::PublishLinkedFunction,
+                            [Operand::Local(val), Operand::Const(Constant::Str(n))],
+                        ) => {
+                            assert_eq!(stored, Some((n.as_str(), *val)));
+                            got.push(n.as_str());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert_eq!(got, if aot { vec!["choose"] } else { vec![] });
+    }
+}

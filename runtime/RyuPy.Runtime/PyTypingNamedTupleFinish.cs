@@ -66,7 +66,9 @@ internal static partial class PyTypingNamedTuple
             if (Prohibited.Contains(name))
                 throw PyNamedTupleLayout.Error(new PyAttributeError("Cannot overwrite NamedTuple attribute " + name));
             if (name is "__module__" or "__name__" or "__annotations__" or "__orig_bases__" || fieldSet.Contains(name)) continue;
-            if (name.StartsWith("__", StringComparison.Ordinal) && name is not ("__doc__" or "__qualname__"))
+            if ((name is "__str__" or "__repr__") && value is PyFunction { UsesSuper: false } method)
+                prepared.Layout.SetDisplay(name, method);
+            else if (name.StartsWith("__", StringComparison.Ordinal) && name is not ("__doc__" or "__qualname__"))
                 throw PyNamedTupleLayout.Unsupported($"NamedTuple class slot {name} is not supported");
             if (name == "__qualname__")
                 PyClassNamespaceMetadata.ValidateQualname(shell, value, typed: true);

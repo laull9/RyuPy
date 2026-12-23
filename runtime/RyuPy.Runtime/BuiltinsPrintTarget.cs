@@ -15,8 +15,7 @@ public static partial class Builtins
     /// <summary>字符串输出到已固定目标。</summary>
     public static void WriteStr(object? target, string value) => PySystem.Write(target, value);
     /// <summary>动态值的str转换不会改变本次print固定的目标。</summary>
-    public static void WriteObject(object? target, object? value)
-    { if (target is not (null or PyNone)) PySystem.Write(target, PyRepr.Str(value)); }
+    public static void WriteObject(object? target, object? value) => PySystem.WritePrintedObject(target, value);
     /// <summary>默认分隔符。</summary>
     public static void WriteSep(object? target) => PySystem.Write(target, " ");
     /// <summary>默认行尾。</summary>

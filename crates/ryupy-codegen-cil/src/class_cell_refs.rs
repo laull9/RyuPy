@@ -9,6 +9,8 @@ pub(crate) struct ClassCells {
     pub finish: Option<MethodRefIndex>,
     pub descriptor: Option<MethodRefIndex>,
     pub value: Option<MethodRefIndex>,
+    pub function: Option<MethodRefIndex>,
+    pub publish_function: Option<MethodRefIndex>,
 }
 
 pub(crate) fn for_program(
@@ -18,6 +20,8 @@ pub(crate) fn for_program(
 ) -> ClassCells {
     let mut descriptor = false;
     let mut read_value = false;
+    let mut read_function = false;
+    let mut publish_function = false;
     let mut guard = false;
     let mut finish = false;
     for (_, function) in program.functions.iter() {
@@ -33,6 +37,7 @@ pub(crate) fn for_program(
                 } = statement
                 {
                     descriptor |= *op == RuntimeFn::CaptureLinkedDescriptor;
+                    read_function |= *op == RuntimeFn::CaptureLinkedFunctionValue;
                     read_value |= *op == RuntimeFn::CaptureLinkedNamespaceValue;
                 }
                 if let Statement::Eval(Rvalue::Call {
@@ -40,6 +45,7 @@ pub(crate) fn for_program(
                     ..
                 }) = statement
                 {
+                    publish_function |= *op == RuntimeFn::PublishLinkedFunction;
                     guard |= *op == RuntimeFn::InstanceClassCellGuard;
                     finish |= *op == RuntimeFn::InstanceFinishSubclassCell;
                 }
@@ -60,12 +66,26 @@ pub(crate) fn for_program(
             method_ref! { static object @ops::CaptureLinkedNamespaceValue(object,string) },
         )
     });
+    let function = read_function.then(||{
+        let t=res.push_type_reference(type_ref! { RyuPy.Runtime.PyOps in #runtime });
+        let t:MethodType=BaseType::class(t).into();
+        res.push_method_reference(method_ref! { static object @t::CaptureLinkedFunctionValue(object,string,string,string) })
+    });
+    let publish_function = publish_function.then(|| {
+        let t = res.push_type_reference(type_ref! { RyuPy.Runtime.PyOps in #runtime });
+        let t: MethodType = BaseType::class(t).into();
+        res.push_method_reference(
+            method_ref! { static void @t::PublishLinkedFunction(object,string) },
+        )
+    });
     if !guard && !finish {
         return ClassCells {
             guard: None,
             finish: None,
             descriptor: capture,
             value: read,
+            function,
+            publish_function,
         };
     }
     let owner = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleInstances in #runtime });
@@ -83,5 +103,7 @@ pub(crate) fn for_program(
         finish: complete,
         descriptor: capture,
         value: read,
+        function,
+        publish_function,
     }
 }

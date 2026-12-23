@@ -239,6 +239,24 @@ pub(crate) fn append_module_registration(
             crate::distribution_metadata::Snapshot::Locales,
         )
     });
+    // 只为实际选择的冷注册创建 MemberRef；普通 typed 程序的程序集不出现新令牌。
+    use ryupy_mir::FailedGenerationGuard as Guard;
+    let mut registration_for = |kind, name| {
+        program
+            .modules
+            .iter()
+            .any(|(_, m)| m.guard_failed_generation == kind)
+            .then(|| {
+                let mut method = res[refs.module_register_source_located].clone();
+                method.name = Cow::Borrowed(name);
+                res.push_method_reference(method)
+            })
+    };
+    let guarded = registration_for(Guard::ReturnedModule, "RegisterRetryAwareSourceLocated");
+    let callable = registration_for(
+        Guard::PossibleCallable,
+        "RegisterCallableRetrySourceLocated",
+    );
     let Some(method) = res[init_functions].body.as_mut() else {
         return;
     };
@@ -328,6 +346,10 @@ pub(crate) fn append_module_registration(
                 .register
         } else if candidate {
             candidates.as_ref().expect("candidate references").source
+        } else if located && module.guard_failed_generation == Guard::PossibleCallable {
+            callable.expect("callable source registration")
+        } else if located && module.guard_failed_generation == Guard::ReturnedModule {
+            guarded.expect("guarded source registration")
         } else if located {
             refs.module_register_source_located
         } else {

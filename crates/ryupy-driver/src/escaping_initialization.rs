@@ -125,6 +125,90 @@ pub(super) fn select_cycles(
     selected
 }
 
+// 发行默认与显式指定的普通动态试验是不同合同，后者自行签发来源与执行原因。
+fn default_reentry(session: &Session) -> bool {
+    cfg!(target_os = "linux")
+        && session.module_environment_policy
+            == module_environments::ModuleEnvironmentPolicy::CatalogOnly
+        && module_environments::default_direct_allowed(session)
+}
+
+// 捕获点和第二次请求来自真实消费者；不按目标的 raise、函数名或循环路径长度选路。
+pub(super) fn recoverable(
+    session: &Session,
+    sources: &[SourceModule],
+    roots: &[PathBuf],
+) -> BTreeSet<usize> {
+    if !default_reentry(session) {
+        return BTreeSet::new();
+    }
+    let requested: BTreeSet<_> = sources
+        .iter()
+        .filter(|s| {
+            s.hard
+                && !s.candidate
+                && s.catalog.is_none()
+                && s.parse_diagnostics.is_empty()
+                && s.text.contains("try")
+        })
+        .flat_map(|s| ryupy_hir::recoverable_imports(&s.parsed))
+        .collect();
+    if requested.is_empty() {
+        return BTreeSet::new();
+    }
+    let stars = default_package_globals::protected(sources);
+    sources
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| {
+            (requested.contains(&s.name)
+                && !stars.contains(&s.name)
+                && genuine(s, roots)
+                && ryupy_hir::validate_instance_aot_direct_globals(&s.parsed, false).is_empty())
+            .then_some(i)
+        })
+        .collect()
+}
+// 完整实际源码身份与最终 Legacy 单元同时成立；旧 ABI、包、入口、provider、候选均不授予。
+pub(super) fn bind_reentry_guard(
+    session: &Session,
+    sources: &[SourceModule],
+    roots: &[PathBuf],
+    callable_units: &BTreeSet<String>,
+    linked: &mut ryupy_mir::LinkedProgram,
+) {
+    if !default_reentry(session) {
+        return;
+    }
+    let targets: BTreeSet<_> = sources
+        .iter()
+        .filter(|s| {
+            s.hard
+                && !s.candidate
+                && s.catalog.is_none()
+                && s.parse_diagnostics.is_empty()
+                && (s.text.contains("try") || s.text.contains("def"))
+        })
+        .flat_map(|s| ryupy_hir::potential_reentry(&s.parsed))
+        .collect();
+    for (_, m) in linked.modules.iter_mut() {
+        if targets.contains(&m.name)
+            && !m.is_package
+            && m.package.is_empty()
+            && m.file_backed_by_global
+            && m.execution == ryupy_mir::ModuleExecutionKind::LegacySingleton
+            && sources
+                .iter()
+                .any(|s| s.name == m.name && s.file == m.file && genuine(s, roots))
+        {
+            m.guard_failed_generation = if callable_units.contains(&m.name) {
+                ryupy_mir::FailedGenerationGuard::PossibleCallable
+            } else {
+                ryupy_mir::FailedGenerationGuard::ReturnedModule
+            };
+        }
+    }
+}
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
@@ -163,6 +247,25 @@ mod tests {
         std::fs::rename(root.join("sink.py"), root.join("actual.py")).unwrap();
         std::os::unix::fs::symlink(root.join("actual.py"), root.join("sink.py")).unwrap();
         assert!(selected(Session::default()).is_empty());
+    }
+    #[test]
+    fn retry_frontier_is_not_applied_to_explicit_policies() {
+        use module_environments::ModuleEnvironmentPolicy::{
+            CatalogOnly, ExplicitOnly, OrdinaryDynamicPilot,
+        };
+        for (policy, enabled) in [
+            (CatalogOnly, true),
+            (ExplicitOnly, false),
+            (OrdinaryDynamicPilot, false),
+        ] {
+            assert_eq!(
+                default_reentry(&Session {
+                    module_environment_policy: policy,
+                    ..Default::default()
+                }),
+                enabled
+            );
+        }
     }
     #[test]
     fn incoming_and_outgoing_sources_must_be_the_same_real_pair() {

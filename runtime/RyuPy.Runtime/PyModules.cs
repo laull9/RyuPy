@@ -36,6 +36,7 @@ public sealed class PyModule
 
     /// <summary>0 = 未初始化，1 = 初始化中，2 = 已完成。</summary>
     internal int State;
+    internal bool ReturnedDuringInitialization;
     // 由内部注册签发，不从可改公开属性推断父包来源。
     internal bool IsNativeRegistration { get; }
 
@@ -183,6 +184,8 @@ public static partial class PyModules
     )
     {
         public bool NativeRegistration { get; } = nativeRegistration;
+        public bool GuardsFailedGeneration { get; init; }
+        public bool GuardsCallableGeneration { get; init; }
 #if RYUPY_NATIVE_TEXT_ABI
         internal Dictionary<string, object?>? NativeStore { get; set; }
 #endif
@@ -277,7 +280,7 @@ public static partial class PyModules
         if (PyProvider.Current is { } provider && provider.Owns(name)) return provider.Import(name);
         if (Cache.TryGetValue(name, out var cached))
         {
-            return cached;
+            return ReturnedModule(cached);
         }
 
         ActivateCandidates(name, finder: false);
@@ -291,7 +294,7 @@ public static partial class PyModules
             // 父包初始化时可能已经通过 `from . import child` 导入了本模块。
             if (Cache.TryGetValue(name, out var early))
             {
-                return early;
+                return ReturnedModule(early);
             }
         }
 
@@ -312,6 +315,7 @@ public static partial class PyModules
     private static PyModule InitializeRegisteredModule(string name, PyModule? parent,
         string? childName, Registration registration)
     {
+        RejectFailedGeneration(registration);
         var module = registration.InstanceCode is { } code ? PyModuleInstances.Create(code) : new PyModule(
             name,
             registration.Package,
@@ -345,6 +349,7 @@ public static partial class PyModules
         }
         catch
         {
+            RecordFailedGeneration(name, module, registration);
             // 失败模块不能留在缓存里；已经成功导入的依赖保留。
             if (Cache.TryGetValue(name, out var current) && ReferenceEquals(current, module)) Cache.Remove(name);
             PyProvider.Current?.Failed(name);
@@ -423,7 +428,7 @@ public static partial class PyModules
             // 离开missing的handler再读取，以免最终ImportError残留被抑制异常的context。
             try { return module.GetAttr(name); }
             catch (PyAttributeError) { }
-            if (Cache.TryGetValue(submodule, out PyModule? partial)) return partial;
+            if (Cache.TryGetValue(submodule, out PyModule? partial)) return ReturnedModule(partial);
         }
         throw ImportAttributeMissing(module, moduleName, name);
     }

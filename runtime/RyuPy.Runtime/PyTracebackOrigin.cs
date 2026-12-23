@@ -10,6 +10,8 @@ internal sealed class ModuleExecutionSource
     internal readonly object? Globals;
     // 只有具context的新来源捕获；旧构造器保持未知，不能从可变globals反推快照。
     internal readonly object? Builtins;
+    // 指向本次真实执行；同一实例也可能由 loader 原地执行多次，不能仅比较 globals。
+    internal readonly PyModuleExecutionContext? InstanceContext;
     internal readonly object EntryModule;
     // 只在本次实际执行的模块内复用首层序列子类，不依赖 __module__ 或其他可写元数据。
     internal System.Collections.Generic.HashSet<PyClass>? NativeSequenceBases;
@@ -25,7 +27,8 @@ internal sealed class ModuleExecutionSource
     internal ModuleExecutionSource(object module, CompiledCodeSource source, object? globals, object entry)
     { Module = module; Source = source; Globals = globals; EntryModule = entry; }
     internal ModuleExecutionSource(object module, CompiledCodeSource source, object globals, object entry,
-        object builtins) : this(module, source, globals, entry) => Builtins = builtins;
+        PyModuleExecutionContext context) : this(module, source, globals, entry)
+    { Builtins = context.Builtins; InstanceContext = context; }
 }
 
 public static partial class PyTraceback

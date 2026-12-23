@@ -26,6 +26,7 @@ pub(crate) fn fixture() -> (LinkedProgram, FixedI32Binding) {
         ty: MirType::Dynamic,
     });
     let module = program.modules.alloc(ModuleDef {
+        guard_failed_generation: Default::default(),
         instance_capabilities: Default::default(),
         execution: ryupy_mir::ModuleExecutionKind::LegacySingleton,
         environment_reason: "existing-contract".into(),

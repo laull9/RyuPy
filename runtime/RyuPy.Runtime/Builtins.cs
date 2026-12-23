@@ -65,7 +65,7 @@ public static partial class Builtins
     /// 写出动态值：等价于 <c>print(str(value))</c>。动态路径（M2.1）里
     /// 编译期不知道具体类型，统一走这里。
     /// </summary>
-    public static void WriteObject(object? value) => PySystem.WriteStdout(PyRepr.Str(value));
+    public static void WriteObject(object? value) => PySystem.WritePrintedObject(PySystem.Stdout, value);
 
     /// <summary><c>print</c> 参数之间的分隔符（默认 <c>sep=' '</c>）。</summary>
     public static void WriteSep() => PySystem.WriteStdout(" ");

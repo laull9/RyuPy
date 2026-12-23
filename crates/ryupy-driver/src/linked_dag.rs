@@ -1,0 +1,193 @@
+//! 静态图预筛不是权限。只为可能参与普通 MI 的源码求 HIR 证明，完整有限祖先图逐一核销。
+use super::{Key, Plans};
+use crate::modules::SourceModule;
+use ryupy_syntax::ast;
+use std::collections::{BTreeMap, BTreeSet};
+
+const MAX_NODES: usize = 128;
+const MAX_EDGES: usize = 256;
+type Graph = BTreeMap<Key, Vec<Key>>;
+
+fn named_bases(c: &ast::StmtClassDef) -> Option<&[ast::Expr]> {
+    let args = c.arguments.as_ref().map_or(&[][..], |a| a.args.as_ref());
+    if c.arguments.as_ref().is_some_and(|a| !a.keywords.is_empty())
+        || args.len() > ryupy_hir::ORDINARY_GRAPH_BASE_LIMIT
+        || args.iter().any(|a| !matches!(a, ast::Expr::Name(_)))
+    {
+        return None;
+    }
+    Some(args)
+}
+
+// 此层只为索引减少不相关模块扫描，包含重复/后来重绑也不会签发任何票据。
+fn hints(s: &SourceModule, out: &mut Graph, reverse: &mut Graph, seeds: &mut Vec<Key>) {
+    let mut bindings = BTreeMap::new();
+    for stmt in &s.parsed.module.body {
+        match stmt {
+            ast::Stmt::ImportFrom(_) => {
+                for r in ryupy_hir::imports::collect_imports(std::slice::from_ref(stmt), &s.package)
+                {
+                    if let Some(name) = r.name {
+                        bindings.insert(r.bind, (r.module, name));
+                    }
+                }
+            }
+            ast::Stmt::ClassDef(c) => {
+                let me = (s.name.clone(), c.name.to_string());
+                if let Some(args) = named_bases(c)
+                    && let Some(parents) = args
+                        .iter()
+                        .map(|a| {
+                            let ast::Expr::Name(n) = a else { return None };
+                            bindings.get(n.id.as_str()).cloned()
+                        })
+                        .collect::<Option<Vec<_>>>()
+                {
+                    for parent in &parents {
+                        reverse.entry(parent.clone()).or_default().push(me.clone());
+                    }
+                    if parents.len() >= 2 {
+                        seeds.push(me.clone());
+                    }
+                    out.insert(me.clone(), parents);
+                }
+                bindings.insert(c.name.to_string(), me);
+            }
+            _ => {}
+        }
+    }
+}
+fn reachable(graph: &Graph, seeds: &[Key]) -> BTreeSet<Key> {
+    let mut todo = seeds.to_vec();
+    let mut seen = BTreeSet::new();
+    while let Some(key) = todo.pop() {
+        if seen.insert(key.clone())
+            && let Some(next) = graph.get(&key)
+        {
+            todo.extend(next.iter().cloned());
+        }
+    }
+    seen
+}
+fn close(
+    key: &Key,
+    graph: &Graph,
+    closed: &mut BTreeSet<Key>,
+    active: &mut BTreeSet<Key>,
+    edges: &mut usize,
+) -> bool {
+    if closed.contains(key) {
+        return true;
+    }
+    let Some(parents) = graph.get(key) else {
+        return false;
+    };
+    if closed.len() + active.len() >= MAX_NODES || !active.insert(key.clone()) {
+        return false;
+    }
+    *edges += parents.len();
+    if *edges > MAX_EDGES
+        || !parents
+            .iter()
+            .all(|p| close(p, graph, closed, active, edges))
+    {
+        return false;
+    }
+    active.remove(key);
+    closed.insert(key.clone());
+    true
+}
+pub(super) fn plan(inputs: &[&SourceModule]) -> Plans {
+    let sources: Vec<_> = inputs
+        .iter()
+        .copied()
+        .filter(|s| s.name != "__main__" && !s.candidate && s.parse_diagnostics.is_empty())
+        .collect();
+    // 普通无多基项目不建立导入索引、完整绑定表或祖先图。
+    if !sources.iter().any(|s| {
+        s.parsed.module.body.iter().any(
+            |st| matches!(st,ast::Stmt::ClassDef(c) if named_bases(c).is_some_and(|b|b.len()>=2)),
+        )
+    }) {
+        return Plans::new();
+    }
+    let (mut forward, mut backward, mut seeds) = (Graph::new(), Graph::new(), vec![]);
+    for s in &sources {
+        hints(s, &mut forward, &mut backward, &mut seeds);
+    }
+    let descendants = reachable(&backward, &seeds);
+    let mut relevant = reachable(&forward, &seeds);
+    relevant.extend(descendants.iter().cloned());
+    let modules: BTreeSet<_> = relevant.iter().map(|(m, _)| m.as_str()).collect();
+    let mut graph = Graph::new();
+    for s in sources.iter().filter(|s| modules.contains(s.name.as_str())) {
+        for (name, edges) in
+            ryupy_hir::linked_graph_candidates(&s.name, &s.package, &s.parsed.module.body)
+        {
+            let key = (s.name.clone(), name);
+            if relevant.contains(&key) {
+                graph.insert(key, edges);
+            }
+        }
+    }
+    let mut chosen = BTreeSet::new();
+    // 每个完整连通祖先集独立预算。菱形的共享远祖按节点核一次，重边仍逐项计数。
+    for key in descendants {
+        let mut closed = BTreeSet::new();
+        if close(&key, &graph, &mut closed, &mut BTreeSet::new(), &mut 0)
+            && closed.iter().any(|c| graph[c].len() >= 2)
+        {
+            chosen.extend(closed);
+        }
+    }
+    let mut selected = Plans::new();
+    for k in chosen {
+        let ordered = std::iter::once(&k)
+            .chain(graph[&k].iter())
+            .map(|(m, n)| format!("{m}#{n}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        selected
+            .entry(k.0)
+            .or_default()
+            .insert(k.1, format!("@linked:@live:{ordered}"));
+    }
+    selected
+}
+
+#[cfg(test)]
+mod limits {
+    use super::*;
+    fn key(i: usize) -> Key {
+        ("owner".into(), i.to_string())
+    }
+    fn ok(graph: &Graph, tip: usize) -> bool {
+        close(
+            &key(tip),
+            graph,
+            &mut BTreeSet::new(),
+            &mut BTreeSet::new(),
+            &mut 0,
+        )
+    }
+    #[test]
+    fn count_unique_nodes_but_every_ordered_edge_and_never_follow_cycles() {
+        let mut g = Graph::new();
+        g.insert(key(0), vec![]);
+        for i in 1..129 {
+            g.insert(key(i), vec![key(i - 1)]);
+        }
+        assert!(ok(&g, 127));
+        assert!(!ok(&g, 128));
+        g.insert(key(1), vec![key(1)]);
+        assert!(!ok(&g, 2));
+        let mut g = Graph::new();
+        g.insert(key(0), vec![]);
+        for i in 1..=32 {
+            g.insert(key(i), vec![key(i - 1); 8]);
+        }
+        assert!(ok(&g, 32));
+        g.insert(key(33), vec![key(32)]);
+        assert!(!ok(&g, 33));
+    }
+}

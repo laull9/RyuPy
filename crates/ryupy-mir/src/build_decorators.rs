@@ -144,7 +144,22 @@ impl FunctionBuilder<'_> {
             _ => return,
         };
         // 只有整个装饰链成功之后才替换公开绑定。
-        self.store_binding(binding, value, &MirType::Dynamic);
+        if self.module_state.is_some()
+            && decorators.is_empty()
+            && self.hir.linked_class_sites.issued.contains(&func)
+        {
+            // 发射在实际字典写入之后，签发相同局部实物。不为未选定义增加调用或热检查。
+            self.store_binding(binding, value.clone(), &MirType::Dynamic);
+            self.push_stmt(Statement::Eval(Rvalue::Call {
+                callee: Callee::Runtime(RuntimeFn::PublishLinkedFunction),
+                args: vec![
+                    value,
+                    Operand::Const(Constant::Str(self.hir.functions[func].name.to_string())),
+                ],
+            }));
+        } else {
+            self.store_binding(binding, value, &MirType::Dynamic);
+        }
     }
 
     fn prepare_function_metadata(&mut self, func: FuncId) -> Option<PreparedFunctionMetadata> {

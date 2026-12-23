@@ -443,11 +443,17 @@ impl FunctionBuilder<'_> {
                 ClassItemKind::Attr { name, value } => {
                     let v = if let Some(key) = self.hir.linked_class_sites.values.get(&item.range) {
                         let name = Operand::Const(Constant::Str(key.to_string()));
-                        self.expr_builder().runtime_call(
-                            RuntimeFn::CaptureLinkedNamespaceValue,
-                            vec![class_object.clone(), name],
-                            MirType::Dynamic,
-                        )
+                        let mut args = vec![class_object.clone(), name];
+                        let op = if let Some((module, definition)) =
+                            self.hir.linked_class_sites.function_reads.get(&item.range)
+                        {
+                            args.push(Operand::Const(Constant::Str(module.clone())));
+                            args.push(Operand::Const(Constant::Str(definition.clone())));
+                            RuntimeFn::CaptureLinkedFunctionValue
+                        } else {
+                            RuntimeFn::CaptureLinkedNamespaceValue
+                        };
+                        self.expr_builder().runtime_call(op, args, MirType::Dynamic)
                     } else {
                         let raw = self.expr_builder().build_expr(value);
                         let ty = self.expr_builder().ty_of(value);

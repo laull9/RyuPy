@@ -309,6 +309,7 @@ pub(crate) fn link_with_origins(
             })
             .collect();
         module_ids.push(modules.alloc(ModuleDef {
+            guard_failed_generation: Default::default(),
             instance_capabilities: meta.instance_capabilities,
             execution: meta.execution,
             environment_reason: meta.environment_reason,
@@ -327,6 +328,7 @@ pub(crate) fn link_with_origins(
     let entry_module = module_ids.get(entry).copied().unwrap_or_else(|| {
         // 空程序（理论上不会出现）：补一个空入口模块，避免 panic。
         modules.alloc(ModuleDef {
+            guard_failed_generation: Default::default(),
             instance_capabilities: Default::default(),
             execution: crate::ModuleExecutionKind::LegacySingleton,
             environment_reason: "existing-contract".into(),

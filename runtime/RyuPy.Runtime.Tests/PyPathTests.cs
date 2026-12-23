@@ -55,7 +55,6 @@ public class PyPathTests
     [Fact]
     public void FilesystemOperationsStayInsideOwnedTemporaryDirectory()
     {
-        if (OperatingSystem.IsWindows()) { Assert.Throws<PyNotImplementedError>(() => new PyPath("a")); return; }
         string temp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ryupy-path-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
         try
@@ -137,7 +136,6 @@ public class PyPathTests
     [Fact]
     public void DirectoryIteratorReadsAtFirstAdvanceAndGlobUsesPythonWildcard()
     {
-        if (OperatingSystem.IsWindows()) { Assert.Throws<PyNotImplementedError>(() => new PyPath("a")); return; }
         string temp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ryupy-glob-" + Guid.NewGuid().ToString("N"));
         var root = new PyPath(temp);
         var iterator = Assert.IsAssignableFrom<IPyIterator>(Call(root, "iterdir"));

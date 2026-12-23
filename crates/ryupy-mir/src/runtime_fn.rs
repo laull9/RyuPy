@@ -463,6 +463,10 @@ pub enum RuntimeFn {
     CaptureLinkedDescriptor,
     /// 默认闭图中读取真实外层值；只接受无自定义描述符协议的受支持原生值。
     CaptureLinkedNamespaceValue,
+    /// 已选的真实顶层 def 完成求值后签发当次执行凭据。
+    PublishLinkedFunction,
+    /// 合法类域外层名字读取，普通 def 还须核指定源模块及其已提交的当次对象。
+    CaptureLinkedFunctionValue,
     // ── 模块系统（M2.7）──
     /// `PyModules.Import(string) -> object`：导入并返回模块对象（带缓存与循环处理）。
     ImportModule,

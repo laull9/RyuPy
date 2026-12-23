@@ -4,11 +4,14 @@ use crate::hir::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryupy_syntax::ast;
 
+/// 编译器各阶段共用的普通图直接父数上限；原生冷入口另核 ABI。
+pub const ORDINARY_GRAPH_BASE_LIMIT: usize = 8;
+
 pub fn linked_ordinary_candidates(
     package: &str,
     body: &[ast::Stmt],
 ) -> Vec<(String, Vec<(String, String)>)> {
-    candidates(package, body, false)
+    candidates(package, body, false, None)
 }
 
 /// 默认能力只接受隐式字典布局：不把装饰类/自定义槽/描述符或带定义期副作用的签名升格。
@@ -16,7 +19,16 @@ pub fn static_linked_candidates(
     package: &str,
     body: &[ast::Stmt],
 ) -> Vec<(String, Vec<(String, String)>)> {
-    candidates(package, body, true)
+    candidates(package, body, true, None)
+}
+
+/// 仍需运行时当前执行与冻结对象证明。此前合格的本地类只可用于父边，不能为任意类域值背书。
+pub fn linked_graph_candidates(
+    module: &str,
+    package: &str,
+    body: &[ast::Stmt],
+) -> Vec<(String, Vec<(String, String)>)> {
+    candidates(package, body, true, Some(module))
 }
 
 /// 仅从模块直属的绝对导入标出候选键；它不是对象证明，仍须按源码顺序验证绑定并在执行时核对。
@@ -47,6 +59,7 @@ fn candidates(
     package: &str,
     body: &[ast::Stmt],
     plain: bool,
+    local_module: Option<&str>,
 ) -> Vec<(String, Vec<(String, String)>)> {
     if has_open_bindings(body) {
         return vec![];
@@ -54,6 +67,7 @@ fn candidates(
     let excluded = unstable_bindings(package, body);
     let cached = linked_cached_aliases(body);
     let stable_builtins = !excluded.contains(&Name::from("__builtins__"));
+    let mut locals = FxHashSet::default();
     let mut aliases = FxHashMap::default();
     let mut result = Vec::new();
     for stmt in body {
@@ -104,9 +118,15 @@ fn candidates(
                 ))
             || !c.decorator_list.is_empty()
             || c.type_params.is_some()
-            || c.arguments
-                .as_ref()
-                .is_some_and(|a| !a.keywords.is_empty() || a.args.len() > 2)
+            || c.arguments.as_ref().is_some_and(|a| {
+                !a.keywords.is_empty()
+                    || a.args.len()
+                        > if local_module.is_some() {
+                            ORDINARY_GRAPH_BASE_LIMIT
+                        } else {
+                            2
+                        }
+            })
         {
             continue;
         }
@@ -117,12 +137,31 @@ fn candidates(
                 let ast::Expr::Name(id) = base else {
                     return None;
                 };
-                aliases.get(id.id.as_str()).cloned()
+                let name = id.id.as_str();
+                aliases.get(name).cloned().or_else(|| {
+                    local_module
+                        .filter(|_| locals.contains(name))
+                        .map(|module| (module.to_owned(), name.to_owned()))
+                })
             })
             .collect::<Option<Vec<_>>>()
         else {
             continue;
         };
+        // 两个不同源名字声称同一键仍沿用原拒绝；重复同一冻结表达式交给真正 C3 报错。
+        if local_module.is_some() {
+            let repeated_alias = args.iter().enumerate().any(|(i, base)| {
+                args[..i].iter().enumerate().any(|(j, previous)| {
+                    parents[j] == parents[i]
+                        && matches!((previous,base),
+                        (ast::Expr::Name(first),ast::Expr::Name(second)) if first.id != second.id)
+                })
+            });
+            if repeated_alias {
+                continue;
+            }
+            locals.insert(c.name.to_string());
+        }
         result.push((c.name.to_string(), parents));
     }
     result
