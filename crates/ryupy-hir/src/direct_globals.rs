@@ -19,6 +19,11 @@ pub fn ordinary_direct_globals_required(parsed: &ryupy_syntax::ParsedModule) -> 
     demand(parsed) && crate::validate_instance_aot_direct_globals(parsed, true).is_empty()
 }
 
+/// 新词法候选只扩大本来缺少直接globals运行语义的普通硬源，旧反射/重试/显式资格不变。
+pub fn ordinary_nested_direct_globals_required(parsed: &ryupy_syntax::ParsedModule) -> bool {
+    demand(parsed) && crate::validate_instance_aot_nested_direct_globals(parsed).is_empty()
+}
+
 /// 包角色及部署来源另由 driver 证明；语法准入只额外允许已有的包急切推导式环境。
 pub fn package_direct_globals_required(parsed: &ryupy_syntax::ParsedModule) -> bool {
     demand(parsed) && crate::validate_package_aot_direct_globals(parsed).is_empty()

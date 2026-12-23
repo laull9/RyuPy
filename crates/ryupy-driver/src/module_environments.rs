@@ -134,6 +134,7 @@ pub(crate) fn direct_globals_candidate(session: &Session, source: &SourceModule)
 pub(crate) enum AutomaticOwner<'a> {
     None,
     DirectGlobals,
+    NestedDirectGlobals(crate::nested_direct_globals::SelectedFile<'a>),
     EscapedExecution,
     CyclicExecution,
     RecoveredExecution,
@@ -148,7 +149,7 @@ impl AutomaticOwner<'_> {
         location: Option<&crate::instance_modules::ValidatedAot<'_>>,
     ) -> Option<RegisteredFileDefinitionIssuer<'a>> {
         match self {
-            Self::None => return None,
+            Self::None | Self::NestedDirectGlobals(_) => return None,
             Self::ReflectedNamespace(origin) if !origin.matches(index, source) => return None,
             Self::ReflectedNamespace(_)
             | Self::DirectGlobals
@@ -204,12 +205,22 @@ pub(crate) fn plan_validated<'a>(
             reason: "stock-entry-live-namespace-no-owned-callables".into(),
         };
     }
-    let admitted = !aot || validated.is_some_and(|v| v.selects(index));
+    let admitted = (!aot || validated.is_some_and(|v| v.selects(index)))
+        && match automatic_owner {
+            AutomaticOwner::NestedDirectGlobals(ticket) => {
+                ticket.matches(index, source)
+                    && (!aot || validated.is_some_and(|v| v.selects_nested_at(index, source)))
+            }
+            _ => true,
+        };
     if admitted && !matches!(automatic_owner, AutomaticOwner::None) {
         let package = source.kind == SourceKind::Package;
         return ModuleEnvironmentPlan {
             capabilities: ryupy_base::InstanceCapabilities {
-                direct_globals: matches!(automatic_owner, AutomaticOwner::DirectGlobals),
+                direct_globals: matches!(
+                    automatic_owner,
+                    AutomaticOwner::DirectGlobals | AutomaticOwner::NestedDirectGlobals(_)
+                ),
                 ordinary_name_handlers: true,
                 relative_from_import: true,
                 package_globals: package,
@@ -223,7 +234,9 @@ pub(crate) fn plan_validated<'a>(
             } else {
                 None
             },
-            reason: if matches!(automatic_owner, AutomaticOwner::ReflectedNamespace(_)) {
+            reason: if matches!(automatic_owner, AutomaticOwner::NestedDirectGlobals(_)) {
+                "ordinary-nested-direct-globals"
+            } else if matches!(automatic_owner, AutomaticOwner::ReflectedNamespace(_)) {
                 "ordinary-reflected-namespace"
             } else if matches!(automatic_owner, AutomaticOwner::RecoveredExecution) {
                 "ordinary-recovery-may-reexecute"

@@ -117,6 +117,7 @@ pub mod inspect_instance_contract;
 #[cfg(test)]
 mod inspect_instance_tests;
 mod instance_module;
+pub mod owned_nested_contract;
 pub mod source_provenance;
 #[cfg(test)]
 mod source_provenance_tests;
