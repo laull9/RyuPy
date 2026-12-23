@@ -20,3 +20,9 @@ MIR实际FuncId、普通Legacy静态函数的公开实例槽和私有origin同�
 分析域仅有界ASCII字符串/i64整数/不可变tuple、私有列表、有限foreach、append/join/简单格式；
 生成前缀效果只分析与源码数据流隔离的不可变入参形状，实际副作用和失败完整执行；
 私有容器逃逸、未知循环/属性/格式、closure/provider/trace/非Legacy域明确拒绝。
+
+
+首切只真实Legacy入口同模块普通直接FuncId，不给被导入模块及公共动态槽签发证据。
+rebound_entry.py 对入口动态生成别名更换并原值恢复，始终沿实际生成和compile替换；
+cross_module.py + foreign_builder.py 对普通导入模块生成来源明确拒绝，保替代调用及实时副作用。
+后续若普通模块需写代际许可另切，不由相同Python对象引用恢复权限。

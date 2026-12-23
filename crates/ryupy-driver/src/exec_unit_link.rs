@@ -172,6 +172,7 @@ pub(crate) fn append(
                     if generated {
                         ensure!(
                             meta.execution == ModuleExecutionKind::LegacySingleton
+                                && meta.name == "__main__"
                                 && !meta.is_package
                                 && f.module_state.is_none()
                                 && matches!(

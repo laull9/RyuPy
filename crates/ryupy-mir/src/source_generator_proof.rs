@@ -85,7 +85,8 @@ fn constant(body: &Body, id: ExprId, budget: &mut Budget, depth: u8) -> Option<V
 }
 
 pub(crate) fn prove(module: &Module, caller: FuncId, source: ExprId) -> Option<Proof> {
-    if module.info.instance_globals
+    if module.info.name != "__main__"
+        || module.info.instance_globals
         || module.info.stock_thin_functions
         || module.info.foreign_class_construction
         || module.info.instance_capabilities.provider_namespace

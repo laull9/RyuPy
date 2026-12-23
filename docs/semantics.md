@@ -2153,7 +2153,7 @@ schema，保留用户替换 API 后的实际对象；未启用 profile 的旧诊
 
 ### 独立实验：有限生成来源的原生 compile 单元
 
-`native-source-generator-proof` 显式叠加已有静态代码单元能力；仅普通Legacy静态FuncId、真实
+`native-source-generator-proof` 显式叠加已有静态代码单元能力；仅真实Legacy入口同模块普通静态FuncId、真实
 公开生成对象与私有definition origin、有限不可变字面参数和有界私有容器数据流可签发来源。
 真实生成函数与前缀副作用仍按原实参求值一次，不在编译进程执行任意callback；
 只在源码结果由独立proof得到、runtime实际生成对象/私有origin同一且实际字节一致后使用预编译正文。

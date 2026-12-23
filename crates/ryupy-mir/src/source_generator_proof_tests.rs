@@ -2,6 +2,10 @@
 use super::*;
 
 fn proof(source: &str) -> Option<String> {
+    proof_in("__main__", source)
+}
+
+fn proof_in(module_name: &str, source: &str) -> Option<String> {
     let mut db = ryupy_base::SourceDb::default();
     let file = db.add("sourcegen.py", source);
     let (parsed, diagnostics) = ryupy_syntax::parse(file, source);
@@ -9,7 +13,7 @@ fn proof(source: &str) -> Option<String> {
     let (module, diagnostics) = ryupy_hir::lower_module(
         &parsed,
         &ryupy_hir::ModuleInfo {
-            name: "__main__".into(),
+            name: module_name.into(),
             file: "sourcegen.py".into(),
             resolve_file_at_runtime: true,
             ..Default::default()
@@ -73,4 +77,10 @@ fn unknown_alias_escape_dynamic_parameter_and_other_loop_rejected() {
         ),
         None
     );
+}
+
+#[test]
+fn ordinary_imported_module_never_gets_entry_source_proof() {
+    let source = include_str!("../../../tests/validation/native_source_generator/billing.py");
+    assert_eq!(proof_in("billing_import", source), None);
 }
