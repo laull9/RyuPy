@@ -1,0 +1,70 @@
+name: d5b真实set关系旧红与固定原Markdown长文
+on:
+  push:
+    branches: [wip/main-set-relation-baseline-20261223-v1]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: e82854dd24b0008a2f5b5d4ba881cdd0cbdfa612
+          path: frozen-input
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/set-relation-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定旧产品、完整CP双版本与真实JIT/PE/OneFile及长Markdown
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = d5b296d0975028b4a8871b144b08d5df0ed14eb5
+          test "$(git rev-parse 'HEAD^^{tree}')" = 3006905a1839430706608fb17763eecca961fd08
+          test "$(git -C frozen-input rev-parse HEAD)" = e82854dd24b0008a2f5b5d4ba881cdd0cbdfa612
+          cp frozen-input/TODO.md "$t/locked-TODO.md"
+          test "$(sha256sum "$t/locked-TODO.md" | cut -d' ' -f1)" = ef123af76721e3d1b9abf744238c9ad3f714be7705f8854d66063cf67859daee
+          test "$(wc -c < "$t/locked-TODO.md")" = 156623
+          rm -rf frozen-input
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          test "$(dotnet --version)" = 10.0.403
+          cargo build --locked --release -p ryupy-cli --target-dir "$t/target"
+          sha256sum "$t/target/release/ryupy" "$t/3.12.13/bin/python" "$t/3.9.25/bin/python"
+          "$t/3.12.13/bin/python" -IBS tests/aot/set_relation_scope/baseline.py "$t/target/release/ryupy" "$t/3.9.25/bin/python" "$t/receipts"
+          "$t/3.12.13/bin/python" -IBS tests/aot/set_relation_scope/long_markdown.py "$t/target/release/ryupy" "$t/3.9.25/bin/python" "$t/locked-TODO.md" "$t/real" old
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: set-relation-old-receipts
+          path: |
+            ${{ runner.temp }}/receipts/**/evidence/*.*
+            ${{ runner.temp }}/real/*.stderr
