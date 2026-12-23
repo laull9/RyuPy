@@ -207,5 +207,7 @@ pub use escaping_initialization::published_before_raise;
 mod cycle_escape;
 pub use cycle_escape::{imports_before_raise, retains_active_origin};
 
+mod reentry_relay;
+pub use reentry_relay::{declarations_only, transparent_import_target};
 mod recoverable_imports;
 pub use recoverable_imports::{potential_reentry, recoverable_imports};

@@ -133,6 +133,58 @@ fn default_reentry(session: &Session) -> bool {
         && module_environments::default_direct_allowed(session)
 }
 
+// 只在当前解析器认证的真实顶层普通文件之间传播。已知重试沿透明边；不透明/分支边只给冷失败保护。
+// 每个源至多扩展一次，环不依赖最大深度；函数体中未执行的 import 不当作初始化边。
+fn execution_targets(
+    sources: &[SourceModule],
+    roots: &[PathBuf],
+    initial: BTreeSet<String>,
+    transparent_only: bool,
+) -> BTreeSet<String> {
+    if initial.is_empty() {
+        return initial;
+    }
+    let protected = default_package_globals::protected(sources);
+    let by_name: std::collections::BTreeMap<_, _> =
+        sources.iter().map(|s| (s.name.as_str(), s)).collect();
+    let mut queue = initial.iter().cloned().collect::<Vec<_>>();
+    let mut seen = BTreeSet::new();
+    let mut result = BTreeSet::new();
+    while let Some(name) = queue.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let Some(&s) = by_name.get(name.as_str()) else {
+            continue;
+        };
+        if !genuine(s, roots) {
+            continue;
+        }
+        if protected.contains(&name) {
+            // 既有明确根的冷保护不撤销，但不能穿过星号端点推导新的所有权。
+            if !transparent_only && initial.contains(&name) {
+                result.insert(name);
+            }
+            continue;
+        }
+        if initial.contains(&name) || !ryupy_hir::declarations_only(&s.parsed) {
+            result.insert(name);
+        }
+        if transparent_only {
+            if let Some(t) = ryupy_hir::transparent_import_target(&s.parsed) {
+                queue.push(t.to_owned());
+            }
+        } else {
+            queue.extend(
+                ryupy_hir::imports::collect_imports(&s.parsed.module.body, &s.package)
+                    .into_iter()
+                    .map(|r| r.module)
+                    .filter(|n| !n.contains('.')),
+            );
+        }
+    }
+    result
+}
 // 捕获点和第二次请求来自真实消费者；不按目标的 raise、函数名或循环路径长度选路。
 pub(super) fn recoverable(
     session: &Session,
@@ -153,17 +205,12 @@ pub(super) fn recoverable(
         })
         .flat_map(|s| ryupy_hir::recoverable_imports(&s.parsed))
         .collect();
-    if requested.is_empty() {
-        return BTreeSet::new();
-    }
-    let stars = default_package_globals::protected(sources);
+    let requested = execution_targets(sources, roots, requested, true);
     sources
         .iter()
         .enumerate()
         .filter_map(|(i, s)| {
             (requested.contains(&s.name)
-                && !stars.contains(&s.name)
-                && genuine(s, roots)
                 && ryupy_hir::validate_instance_aot_direct_globals(&s.parsed, false).is_empty())
             .then_some(i)
         })
@@ -191,6 +238,7 @@ pub(super) fn bind_reentry_guard(
         })
         .flat_map(|s| ryupy_hir::potential_reentry(&s.parsed))
         .collect();
+    let targets = execution_targets(sources, roots, targets, false);
     for (_, m) in linked.modules.iter_mut() {
         if targets.contains(&m.name)
             && !m.is_package
@@ -266,6 +314,45 @@ mod tests {
                 enabled
             );
         }
+    }
+    #[test]
+    fn eager_graph_respects_opaque_branches_and_does_not_enter_package_or_function_frames() {
+        let root = crate::test_temp::Root::new("eager-import-graph");
+        for (name, text) in [
+            ("entry", "import first\n"),
+            ("first", "import relay as inner\n"),
+            ("relay", "import active\n"),
+            (
+                "active",
+                "import gate\nif gate.on:\n import late\ndef later():\n import delayed\nimport parentpkg\n",
+            ),
+            ("gate", "on=True\n"),
+            ("late", "def callback(): return 9\nprint('late')\n"),
+            ("delayed", "def callback(): return 10\nprint('deferred')\n"),
+            ("outside", "def f(): return 2\nprint('outside')\n"),
+        ] {
+            std::fs::write(root.join(format!("{name}.py")), text).unwrap();
+        }
+        std::fs::create_dir(root.join("parentpkg")).unwrap();
+        std::fs::write(root.join("parentpkg/__init__.py"), "import outside\n").unwrap();
+        let (sources, _) =
+            modules::load_program(&mut Session::default(), &root.join("entry.py"), &[]).unwrap();
+        let expected = |items: &[&str]| {
+            items
+                .iter()
+                .map(|v| (*v).to_owned())
+                .collect::<BTreeSet<_>>()
+        };
+        let run = |known| {
+            execution_targets(
+                &sources,
+                std::slice::from_ref(&*root),
+                expected(&["first"]),
+                known,
+            )
+        };
+        assert_eq!(run(true), expected(&["first", "relay", "active"]));
+        assert_eq!(run(false), expected(&["first", "relay", "active", "late"]));
     }
     #[test]
     fn incoming_and_outgoing_sources_must_be_the_same_real_pair() {
