@@ -7,11 +7,20 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use ryupy_base::StableStarRole as Role;
 use ryupy_hir::legacy_star::Leaves;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+struct DagNode {
+    sites: Vec<usize>,
+    leaves: Leaves,
+    class: bool,
+}
 pub(super) struct Pair {
     pub(crate) owner: usize,
     endpoints: Vec<usize>,
     graph_order: Option<Vec<usize>>,
+    dag: Option<BTreeMap<usize, DagNode>>,
     leaves: Leaves,
 }
 impl Pair {
@@ -20,12 +29,14 @@ impl Pair {
         sources: &[SourceModule],
         roots: &[PathBuf],
     ) -> Result<Option<Self>> {
+        let dag = s.experimental_package_star_dag.as_deref();
         let graph = s.experimental_package_star_graph.as_deref();
+        ensure!(dag.is_none() || graph.is_none(), "不能混用图计划");
         let chosen: Vec<&str> = match (
             s.experimental_package_star.as_deref(),
             s.experimental_package_star_chain.as_deref(),
         ) {
-            (None, None) if graph.is_some() => vec![],
+            (None, None) if graph.is_some() || dag.is_some() => vec![],
             (None, None) => return Ok(None),
             (Some(one), None) => vec![one],
             (None, Some(text)) => {
@@ -38,7 +49,10 @@ impl Pair {
             }
             _ => anyhow::bail!("有序两边和单边不能混用"),
         };
-        ensure!(graph.is_none() || chosen.is_empty(), "包星号选择不唯一");
+        ensure!(
+            (graph.is_none() && dag.is_none()) || chosen.is_empty(),
+            "包星号选择不唯一"
+        );
         ensure!(
             cfg!(all(feature = "native-ordinary-star", target_os = "linux"))
                 && roots.len() == 1
@@ -52,7 +66,7 @@ impl Pair {
                 && !s.experimental_instance_star_overlap,
             "包星号需要单根独立原生域"
         );
-        let name = match graph {
+        let name = match graph.or(dag) {
             Some(n) => n,
             None => {
                 chosen[0]
@@ -115,6 +129,69 @@ impl Pair {
         let (owner, dest) = endpoint(name, SourceKind::Package)?;
         let mut leaves = Leaves::new();
         let mut endpoints = Vec::new();
+        if dag.is_some() {
+            let mut nodes = BTreeMap::new();
+            let mut work = vec![owner];
+            let mut seen = BTreeSet::from([owner]);
+            let mut total = 0usize;
+            while let Some(i) = work.pop() {
+                let m = &sources[i];
+                let (node, class) =
+                    ryupy_hir::legacy_star::PackageGraph::dag(name, &m.name, &m.parsed)
+                        .context("DAG 节点来源或初始化语法未证明")?;
+                total += node.count() as usize;
+                ensure!(
+                    total <= ryupy_base::MAX_PACKAGE_STAR_SITES,
+                    "超过 DAG 总边预算"
+                );
+                let mut ids = BTreeMap::new();
+                let mut l = Leaves::new();
+                for n in node.sources() {
+                    let (j, _) = endpoint(n, SourceKind::ModuleFile)?;
+                    if seen.insert(j) {
+                        work.push(j);
+                        endpoints.push(j);
+                    }
+                    ids.insert(n, j);
+                    l.insert(n.to_owned(), node.dag_target(n).context("DAG 非法来源")?);
+                }
+                let sites = node.ordered_sources().into_iter().map(|n| ids[n]).collect();
+                nodes.insert(
+                    i,
+                    DagNode {
+                        sites,
+                        leaves: l,
+                        class,
+                    },
+                );
+            }
+            let mut degrees: BTreeMap<_, usize> = nodes.keys().map(|i| (*i, 0)).collect();
+            for n in nodes.values() {
+                for t in &n.sites {
+                    *degrees.get_mut(t).context("未知节点")? += 1;
+                }
+            }
+            let mut work = vec![owner];
+            let mut count = 0;
+            while let Some(i) = work.pop() {
+                count += 1;
+                for t in &nodes[&i].sites {
+                    let d = degrees.get_mut(t).context("未知边")?;
+                    *d -= 1;
+                    if *d == 0 {
+                        work.push(*t);
+                    }
+                }
+            }
+            ensure!(count == nodes.len(), "拒绝循环 DAG");
+            return Ok(Some(Self {
+                owner,
+                endpoints,
+                graph_order: None,
+                dag: Some(nodes),
+                leaves,
+            }));
+        }
         if graph.is_some() {
             let proof = ryupy_hir::legacy_star::PackageGraph::new(name, &dest.parsed)
                 .context("包图需要静态直系星号语句的真实来源")?;
@@ -137,6 +214,7 @@ impl Pair {
                 owner,
                 endpoints,
                 leaves,
+                dag: None,
                 graph_order: Some(order),
             }));
         }
@@ -162,6 +240,7 @@ impl Pair {
         Ok(Some(Self {
             owner,
             endpoints,
+            dag: None,
             graph_order: None,
             leaves,
         }))
@@ -173,9 +252,9 @@ impl Pair {
         sources: &[SourceModule],
         map: &[Option<u32>],
     ) -> Result<()> {
-        let Some(order) = &self.graph_order else {
+        if self.dag.is_none() && self.graph_order.is_none() {
             return Ok(());
-        };
+        }
         let emitted = p.modules.iter().collect::<Vec<_>>();
         let id = |i: usize| -> Result<ryupy_mir::ModuleId> {
             let index = map.get(i).and_then(|s| *s).context("包图端点未实际发射")? as usize;
@@ -186,6 +265,23 @@ impl Pair {
             );
             Ok(*mid)
         };
+        if let Some(dag) = &self.dag {
+            p.package_star_dag = Some(Box::new(ryupy_mir::PackageStarDag {
+                root: id(self.owner)?,
+                nodes: dag
+                    .iter()
+                    .map(|(i, n)| {
+                        Ok((
+                            id(*i)?,
+                            n.sites.iter().map(|s| id(*s)).collect::<Result<_>>()?,
+                            n.class,
+                        ))
+                    })
+                    .collect::<Result<_>>()?,
+            }));
+            return Ok(());
+        }
+        let order = self.graph_order.as_ref().context("缺站点")?;
         p.package_star_graph = Some(Box::new(ryupy_mir::PackageStarGraph {
             owner: id(self.owner)?,
             sites: order.iter().map(|i| id(*i)).collect::<Result<_>>()?,
@@ -193,6 +289,27 @@ impl Pair {
         Ok(())
     }
     pub(super) fn shape(&self, plans: &mut [ModuleEnvironmentPlan]) {
+        if let Some(d) = &self.dag {
+            for (i, n) in d {
+                if *i == self.owner {
+                    plans[*i].capabilities.stable_star = Role::PackageDagNode(n.sites.len() as u32);
+                } else {
+                    plans[*i] = ModuleEnvironmentPlan {
+                        execution: ryupy_mir::ModuleExecutionKind::InstanceGlobals,
+                        automatic: false,
+                        reason: "explicit-package-star-dag".into(),
+                        capabilities: ryupy_base::InstanceCapabilities {
+                            stable_star: Role::PackageDagNode(n.sites.len() as u32),
+                            relative_from_import: true,
+                            ordinary_name_handlers: true,
+                            aot_class_guards: n.class,
+                            ..Default::default()
+                        },
+                    };
+                }
+            }
+            return;
+        }
         let two = self.endpoints.len() == 2;
         plans[self.owner].capabilities.stable_star = if let Some(order) = &self.graph_order {
             Role::PackageGraphOwner(order.len() as u32)
@@ -247,6 +364,9 @@ impl Pair {
         Ok(())
     }
     pub(super) fn leaves(&self, index: usize) -> Option<&Leaves> {
+        if let Some(d) = &self.dag {
+            return d.get(&index).map(|n| &n.leaves);
+        }
         (index == self.owner).then_some(&self.leaves)
     }
 }
@@ -404,3 +524,7 @@ mod graph_tests {
         assert!(crate::compile_linked(&mut s, &r.join("entry.py"), &[], false, None).is_err());
     }
 }
+
+#[cfg(all(test, feature = "native-ordinary-star", target_os = "linux"))]
+#[path = "package_star_dag_tests.rs"]
+mod dag_tests;

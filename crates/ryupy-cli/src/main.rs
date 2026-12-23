@@ -83,6 +83,7 @@ fn main() -> ExitCode {
         experimental_instance_star_source: cli.experimental_instance_star_source,
         experimental_package_star: cli.experimental_package_star.clone(),
         experimental_package_star_chain: cli.experimental_package_star_chain.clone(),
+        experimental_package_star_dag: cli.experimental_package_star_dag.clone(),
         experimental_package_star_graph: cli.experimental_package_star_graph.clone(),
         experimental_ordinary_star: cli.experimental_ordinary_star,
         experimental_instance_star_overlap: cli.experimental_instance_star_overlap,

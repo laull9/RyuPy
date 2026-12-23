@@ -138,6 +138,17 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                     {
                         errors.push("包图站点必须用原生包入口、当前实例及常量序号".into());
                     }
+                    if let Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::InstanceImportPackageDagStar),
+                        args,
+                    } = value
+                        && (id != program.entry
+                            || !matches!(caps.stable_star,ryupy_base::StableStarRole::PackageDagNode(n) if n>0)
+                            || !matches!(stmt, Statement::Eval(_))
+                            || !matches!(args.as_slice(),[Operand::Local(c),Operand::Const(Constant::Str(_)),Operand::Const(Constant::Str(_)),Operand::Const(Constant::I64(n))] if Some(*c)==function.module_state && *n>=0))
+                    {
+                        errors.push("DAG 站点与实例入口或状态不一致".into());
+                    }
                     validate_frame_write(function, value, block_id, statement_index, errors);
                     crate::provider_import::validate(function, value, errors);
                     if let Rvalue::Call {
@@ -264,6 +275,7 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                                 | RuntimeFn::FrozenRelativeFromList
                                 | RuntimeFn::ReadFrozenRelative
                                 | RuntimeFn::InstanceImportPackagePairStar
+                                | RuntimeFn::InstanceImportPackageDagStar
                                 | RuntimeFn::InstanceImportPackageGraphStar
                                 | RuntimeFn::InstanceImportOrdinaryStar
                                 | RuntimeFn::InstanceImportGuard

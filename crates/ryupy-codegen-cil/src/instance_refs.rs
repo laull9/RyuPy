@@ -13,6 +13,7 @@ pub(crate) struct InstanceRefs {
     pub execution_source: MethodRefIndex,
     pub import_guard: MethodRefIndex,
     pub package_star: Option<(MethodRefIndex, MethodRefIndex)>,
+    pub package_dag: Option<(MethodRefIndex, MethodRefIndex)>,
     pub package_graph: Option<(MethodRefIndex, MethodRefIndex)>,
     pub ordinary_star: Option<(MethodRefIndex, MethodRefIndex)>,
     pub import_star: Option<MethodRefIndex>,
@@ -63,6 +64,7 @@ impl InstanceRefs {
             ordinary_star: None,
             package_star:None,
             package_graph:None,
+            package_dag:None,
             import_star: None,
             import_stable_star: None,
             import_ordered_star: None,
@@ -138,6 +140,10 @@ pub(crate) fn for_program(
                 let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime}); let t:MethodType=BaseType::class(t).into();
                 refs.package_star=Some((res.push_method_reference(method_ref!{static void @t::BindPackageStarChain(string,string,string)}),res.push_method_reference(method_ref!{static void @t::ImportPackageStarChain(object,string,string)})));
             }
+            if program.package_star_dag.is_some(){
+                let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime});let t:MethodType=BaseType::class(t).into();
+                refs.package_dag=Some((res.push_method_reference(method_ref!{static void @t::BindPackageStarDag(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportPackageStarDag(object,string,string,long)})));
+            }
             if program.package_star_graph.is_some(){
                 let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime});let t:MethodType=BaseType::class(t).into();
                 refs.package_graph=Some((res.push_method_reference(method_ref!{static void @t::BindPackageStarGraph(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportPackageStarGraph(object,string,string,long)})));
@@ -196,6 +202,28 @@ pub(crate) fn bind_ordered_stars(
     refs: Option<&InstanceRefs>,
 ) {
     use ryupy_base::StableStarRole as Role;
+    if let Some((bind, _)) = refs.and_then(|r| r.package_dag)
+        && let Some(dag) = &program.package_star_dag
+    {
+        ins.push(Instruction::load_string(&program.modules[dag.root].name));
+        let tape = dag
+            .nodes
+            .iter()
+            .map(|(i, s, _)| {
+                format!(
+                    "{}|{}",
+                    program.modules[*i].name,
+                    s.iter()
+                        .map(|j| program.modules[*j].name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(";");
+        ins.push(Instruction::load_string(&tape));
+        ins.push(Instruction::call(bind));
+    }
     if let Some((bind, _)) = refs.and_then(|r| r.package_graph)
         && let Some(graph) = &program.package_star_graph
     {

@@ -274,6 +274,18 @@ public static partial class PyModules
     /// </remarks>
     public static PyModule Import(string name)
     {
+        PyModuleInstances.CheckUnplannedDagImport();
+        return ImportCore(name,null);
+    }
+    // 单个已认证站点给出缓存中的原父包；实际注册、来源路径、初始化和失败清理仍只有一条实现。
+    internal static PyModule ImportDagSource(string name,string root,PyCompiledModuleCode rootCode)
+    {
+        if(PyProvider.Current is not null || !Cache.TryGetValue(root,out var parent) || !PyModuleInstances.OwnsNativePackageCode(parent,rootCode))
+            throw new PyNotImplementedError("instance star: wrong DAG import root");
+        return ImportCore(name,parent);
+    }
+    private static PyModule ImportCore(string name,PyModule? authenticatedParent)
+    {
         if (PyProvider.Current is { } provider && provider.Owns(name)) return provider.Import(name);
         if (Cache.TryGetValue(name, out var cached))
         {
@@ -286,7 +298,7 @@ public static partial class PyModules
         int dot = name.LastIndexOf('.');
         if (dot > 0)
         {
-            parent = Import(name[..dot]);
+            parent = authenticatedParent ?? Import(name[..dot]);
             childName = name[(dot + 1)..];
             // 父包初始化时可能已经通过 `from . import child` 导入了本模块。
             if (Cache.TryGetValue(name, out var early))

@@ -16,7 +16,7 @@ public static partial class PyModuleInstances
         var dst=PyModules.StarCode(owner,owner,true);
         var src=PyModules.StarCode(source,owner,false);
         packageStarPairs??=new();
-        if(StarGraphs?.TryGetValue(dst,out _)==true || StarChains?.TryGetValue(dst,out _)==true || !packageStarPairs.TryAdd(dst,src))throw RefuseStar("duplicate package star pair");
+        if(HasStarDag(dst) || StarGraphs?.TryGetValue(dst,out _)==true || StarChains?.TryGetValue(dst,out _)==true || !packageStarPairs.TryAdd(dst,src))throw RefuseStar("duplicate package star pair");
     }
 
     /// <summary>验证真实包身份、缓存代际和父挂接；名单错误不撤销已写前缀。</summary>
@@ -34,6 +34,10 @@ public static partial class PyModuleInstances
         if(PyModules.TryCached(source,out _)) _=StarGlobals(s,null);
         var (dst,loaded,src)=LoadStarSource(context,owner,source,true,null,explicitNames:true);
         if(active?.Failed==true)throw RefuseStar("reentered child before transfer");
+        TransferPackageExports(dst,loaded,src,source);
+    }
+    private static void TransferPackageExports(PyDict dst,PyModule loaded,PyDict src,string source)
+    {
         if(!src.TryGet("__all__",out var all))
         {
             TransferStar(dst,loaded,src,true);

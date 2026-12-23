@@ -36,6 +36,7 @@ public static partial class PyModuleInstances
         if (PyProvider.Current is not null || owner.Length == 0 || owner.Contains('.')
             || PyModules.TryCached(owner, out _)) throw RefuseStar("invalid ordered owner");
         var code = PyModules.StarCode(owner, owner, package: true);
+        if(HasStarDag(code))throw RefuseStar("conflicting package DAG");
         var names = sourceList.Split(',');
         var unique = new HashSet<string>(StringComparer.Ordinal);
         if (names.Length < 2) throw RefuseStar("incomplete ordered source list");

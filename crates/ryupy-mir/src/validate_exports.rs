@@ -5,6 +5,8 @@ use crate::{ExportGuard, LinkedProgram, MirType};
 mod ordered_star;
 #[path = "validate_ordinary_star.rs"]
 mod ordinary_star;
+#[path = "validate_package_star_dag.rs"]
+mod star_dag;
 #[path = "validate_package_star_graph.rs"]
 mod star_graph;
 
@@ -145,6 +147,7 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
     let mut ordinary_calls = 0;
     let mut package_calls = 0;
     let mut graph_calls = 0;
+    let mut dag_calls = 0;
     use crate::{
         Callee, Constant, InstanceStateSource, ModuleExecutionKind, Operand, RuntimeFn, Rvalue,
         Statement,
@@ -166,6 +169,16 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
                 let (Statement::Eval(v) | Statement::Assign { value: v, .. }) = s else {
                     continue;
                 };
+                if matches!(
+                    v,
+                    Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::InstanceImportPackageDagStar),
+                        ..
+                    }
+                ) {
+                    dag_calls += 1;
+                    continue;
+                }
                 if matches!(
                     v,
                     Rvalue::Call {
@@ -268,6 +281,16 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
             || program.external_provider.is_some())
     {
         errors.push("实例安全覆盖只允许一个原生有向边".into());
+    }
+    if (dag_calls > 0
+        || program.package_star_dag.is_some()
+        || program
+            .modules
+            .iter()
+            .any(|(_, m)| matches!(m.instance_capabilities.stable_star, Role::PackageDagNode(_))))
+        && !star_dag::validate(program, dag_calls)
+    {
+        errors.push("DAG 来源、位置或控制流与冻结节点不一致".into());
     }
     if (graph_calls != 0
         || program.package_star_graph.is_some()

@@ -35,6 +35,8 @@ pub enum StableStarRole {
     PackageChainOwner,
     PackageChainLeaf(u8),
     PackageGraphOwner(u32),
+    /// 单个已冻结 DAG 成员的真实出边数，零为纯来源。
+    PackageDagNode(u32),
     PackageGraphLeaf,
 }
 

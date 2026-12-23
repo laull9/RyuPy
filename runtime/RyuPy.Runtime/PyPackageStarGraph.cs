@@ -13,7 +13,7 @@ public static partial class PyModuleInstances
         if(PyProvider.Current is not null || owner.Length==0 || owner.Contains('.') || owner.Contains(',') || owner=="__main__" || PyModules.TryCached(owner,out _))
             throw RefuseStar("expected cold top-level owner");
         var dst=PyModules.StarCode(owner,owner,true);
-        if(packageStarPairs?.TryGetValue(dst,out _)==true || StarChains?.TryGetValue(dst,out _)==true || StarGraphs?.TryGetValue(dst,out _)==true)
+        if(HasStarDag(dst) || packageStarPairs?.TryGetValue(dst,out _)==true || StarChains?.TryGetValue(dst,out _)==true || StarGraphs?.TryGetValue(dst,out _)==true)
             throw RefuseStar("other package star registration");
         var names=tape.Split(',');
         if(names.Length>1024)throw RefuseStar("package star graph exceeds limit");

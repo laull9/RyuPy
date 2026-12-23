@@ -78,6 +78,8 @@ pub struct Session {
     pub experimental_package_star_chain: Option<String>,
     /// 由硬源包正文自动取得有序站点。
     pub experimental_package_star_graph: Option<String>,
+    /// 普通子模块可独立接收其它兄弟模块星号的同根 DAG。
+    pub experimental_package_star_dag: Option<String>,
     /// 精确的有序来源请求；只在硬源码图逐点验证后生效。
     pub experimental_instance_star_plan: Option<Vec<String>>,
     /// 与实验 JIT 包分离的单包、单根、显式资源闭图模式。

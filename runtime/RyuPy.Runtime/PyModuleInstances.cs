@@ -207,7 +207,7 @@ public static partial class PyModuleInstances
         }
         else if (publishedEdges is not null && publishedEdges.TryGetValue(code, out var reader))
             ExecuteReader(context, reader, registered);
-        else code.Execute(context);
+        else if (StarDags is null || !StartDag(code,context,registered)) code.Execute(context);
     }
     private static PyModuleExecutionContext Context(object state) => state as PyModuleExecutionContext
         ?? throw new PyRuntimeError("invalid compiled module execution context");

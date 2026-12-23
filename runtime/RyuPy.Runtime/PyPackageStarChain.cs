@@ -18,7 +18,7 @@ public static partial class PyModuleInstances
             throw RefuseStar("expected two cold direct children");
         var code=PyModules.StarCode(owner,owner,true);
         StarChains??=new();
-        if(StarGraphs?.TryGetValue(code,out _)==true || packageStarPairs?.TryGetValue(code,out _)==true || !StarChains.TryAdd(code,new(PyModules.StarCode(first,owner,false),PyModules.StarCode(second,owner,false))))
+        if(HasStarDag(code) || StarGraphs?.TryGetValue(code,out _)==true || packageStarPairs?.TryGetValue(code,out _)==true || !StarChains.TryAdd(code,new(PyModules.StarCode(first,owner,false),PyModules.StarCode(second,owner,false))))
             throw RefuseStar("incompatible package star registration");
     }
     /// <summary>在当前包的受证明站点执行下一个子模块星号导入。</summary>

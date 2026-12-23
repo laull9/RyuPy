@@ -9,7 +9,16 @@ impl FunctionBuilder<'_> {
     ) {
         if let Some(index) = site {
             self.push_stmt(Statement::Eval(Rvalue::Call {
-                callee: Callee::Runtime(RuntimeFn::InstanceImportPackageGraphStar),
+                callee: Callee::Runtime(
+                    if matches!(
+                        self.hir.info.instance_capabilities.stable_star,
+                        ryupy_base::StableStarRole::PackageDagNode(_)
+                    ) {
+                        RuntimeFn::InstanceImportPackageDagStar
+                    } else {
+                        RuntimeFn::InstanceImportPackageGraphStar
+                    },
+                ),
                 args: vec![
                     Operand::Local(state),
                     Operand::Const(Constant::Str(self.hir.info.name.clone())),

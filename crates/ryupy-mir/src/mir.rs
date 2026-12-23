@@ -57,9 +57,17 @@ pub struct PackageStarGraph {
     pub sites: Vec<ModuleId>,
 }
 
+/// 凭本次硬源实体签发，每个接收方有独立顺序，类能力亦以源证据冻结。
+#[derive(Debug)]
+pub struct PackageStarDag {
+    pub root: ModuleId,
+    pub nodes: Vec<(ModuleId, Vec<ModuleId>, bool)>,
+}
+
 /// 合并后的程序：所有可达模块 + 入口模块。
 #[derive(Debug)]
 pub struct LinkedProgram {
+    pub package_star_dag: Option<Box<PackageStarDag>>,
     pub package_star_graph: Option<Box<PackageStarGraph>>,
     pub ordered_parent_read: Option<Box<OrderedParentRead>>,
     /// driver冻结的可选原生模块需求；手工MIR保守默认保留完整宿主启动。
