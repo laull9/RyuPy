@@ -508,11 +508,13 @@ fn automatic_locations_accept_a_larger_graph_without_enlarging_resource_requests
     assert!(temp.plan(valid, serde_json::json!(modules)).is_err());
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_arch = "aarch64")))]
 #[test]
 fn locked_resource_rejects_changed_data_and_late_same_size_mutation() {
     use sha2::{Digest, Sha256};
-    let temp = Temp::new();
+    let mut temp = Temp::new();
+    // macOS /var 与 /tmp 可为别名；测试只使用已知自有目录实路径，不令产品跟随输入链接。
+    temp.0 = temp.0.canonicalize().unwrap();
     let sources = vec![temp.source("wheel", "pkg", "modules/pkg/__init__.py")];
     let wheel = temp.0.join("wheel");
     let asset = wheel.join("data");
@@ -545,11 +547,13 @@ fn locked_resource_rejects_changed_data_and_late_same_size_mutation() {
     );
     assert_sentinel(&publish);
 }
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_arch = "aarch64")))]
 #[test]
 fn locked_source_freeze_refuses_alias_and_changed_bytes() {
     use std::os::unix::fs::symlink;
-    let temp = Temp::new();
+    let mut temp = Temp::new();
+    // macOS /var 与 /tmp 可为别名；测试只使用已知自有目录实路径，不令产品跟随输入链接。
+    temp.0 = temp.0.canonicalize().unwrap();
     let sources = vec![temp.source("wheel", "pkg", "modules/pkg/__init__.py")];
     let source = sources[0].resolved_source_path.clone();
     fs::write(temp.0.join("wheel/data"), b"locked").unwrap();

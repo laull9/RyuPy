@@ -1,6 +1,6 @@
 //! 用户显式 wheel snapshot 与已有 AOT transaction 的独立入口（其它模式保持原路）。
 use crate::{Artifacts, BuildOptions, Session, modules};
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_arch = "aarch64")))]
 use crate::{aot_layout, build_with_resources_inner, wheel_snapshot};
 use anyhow::{Context, Result};
 use std::path::Path;
@@ -8,16 +8,16 @@ use std::path::Path;
 /// 不透明本轮已认证 wheel 快照。不能由公开 API 构造认证权限。
 #[derive(Default)]
 pub struct WheelSnapshotState {
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_arch = "aarch64")))]
     pub(crate) plan: Option<wheel_snapshot::Plan>,
 }
 impl WheelSnapshotState {
     pub(crate) fn active(&self) -> bool {
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_arch = "aarch64")))]
         {
             self.plan.is_some()
         }
-        #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_arch = "aarch64"))))]
         {
             false
         }
@@ -28,7 +28,7 @@ impl WheelSnapshotState {
         path: &Path,
         kind: modules::SourceKind,
     ) -> Result<Option<String>> {
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_arch = "aarch64")))]
         if let Some(plan) = &self.plan {
             return plan.source_text(name, path, kind);
         }
@@ -64,12 +64,12 @@ pub(super) fn build(
             && !sess.wheel_snapshot_state.active(),
         "--wheel-resources 首切仅支持独立纯原生 AOT，无其他来源/资源选项"
     );
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_arch = "aarch64"))))]
     {
         let _ = request;
-        anyhow::bail!("--wheel-resources 仅支持 Linux glibc x64，其他平台使用显式 --resources");
+        anyhow::bail!("--wheel-resources 仅支持 Linux glibc x64 / macOS arm64，其他平台使用显式 --resources");
     }
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_arch = "aarch64")))]
     {
         aot_layout::build(opts, |inner, owned| {
             let plan = wheel_snapshot::prepare(&request, owned, &inner.out_dir)?;

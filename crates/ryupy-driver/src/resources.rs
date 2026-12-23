@@ -85,7 +85,7 @@ impl ResourcePlan {
         Self::from_request(request, sources)
     }
 
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_arch = "aarch64")))]
     pub(crate) fn from_wheel(
         wheel: &crate::wheel_snapshot::Plan,
         sources: &[SourceModule],

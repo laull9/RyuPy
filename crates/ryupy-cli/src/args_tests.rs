@@ -509,11 +509,7 @@ fn wheel_resources_is_a_separate_native_aot_intent() {
             "--wheel-resources",
             "lock.json"
         ]),
-        cfg!(all(
-            target_os = "linux",
-            target_arch = "x86_64",
-            target_env = "gnu"
-        ))
+        cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_arch = "aarch64")))
     );
     assert!(!check(&[
         "build",
