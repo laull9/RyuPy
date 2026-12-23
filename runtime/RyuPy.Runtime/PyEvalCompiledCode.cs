@@ -22,22 +22,26 @@ public sealed partial class PyCompiledExecObject
             || args[1] is not PyDict g || args.Length == 3 && args[2] is not (PyNone or PyDict))
             throw new PyNotImplementedError("native eval requires a certified exec-mode code object and explicit plain dictionary namespaces");
 
-        int kind = PyTraceback.CompiledNativeCallSite(out var callerGlobals, out var callerBuiltins, out _);
-        if (kind is not (1 or 2))
-            throw new PyNotImplementedError("native eval has no certified caller frame");
+        var l = args.Length == 3 && args[2] is PyDict local ? local : g;
+        return code.EvaluateNamespaces(g, l);
+    }
+
+    internal object EvaluateNamespaces(PyDict g, PyDict l)
+    {
         if (!g.TryGet("__builtins__", out var builtins))
         {
-            // Legacy 静态槽不是 Python 字典，也没有权威的 caller builtins；不能填入进程默认表。
-            if (kind != 1 || callerBuiltins is not PyDict captured)
+            // 只有缺键才读取本次调用者。Legacy 静态槽无权威捕获，不能伪造进程默认表。
+            if (PyTraceback.CompiledNativeCallSite(out _, out var callerBuiltins, out _) != 1
+                || callerBuiltins is not PyDict captured)
                 throw new PyNotImplementedError("native eval cannot inherit unproven caller builtins");
             g.Set("__builtins__", builtins = captured);
         }
-        if (builtins is not PyDict b || (kind == 1 && ReferenceEquals(g, callerGlobals)
-            && !ReferenceEquals(b, callerBuiltins)))
-            throw new PyNotImplementedError("native eval requires a stable native builtins dictionary");
-        var l = args.Length == 3 && args[2] is PyDict local ? local : g;
+        // 即使 g 就是调用方 globals，显式 eval(code, g) 也选实际的新 builtins。
+        // 这与 3.9 对比 3.12 的 implicit exec(string) 分叉不同。
+        if (builtins is not PyDict b)
+            throw new PyNotImplementedError("native eval requires a native builtins dictionary");
         // 与 exec(code) 同一委托、常量池与根身份；重复调用只更新本次执行的环境。
-        return PyExecUnits.Execute(code._body, code._constants, g, l, b, code);
+        return PyExecUnits.Execute(_body, _constants, g, l, b, this);
     }
 }
 #endif

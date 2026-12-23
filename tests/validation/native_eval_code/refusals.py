@@ -21,6 +21,6 @@ owner["__builtins__"]={"token":81}
 try:
     owner["apply"](operation,code,owner)
 except NotImplementedError:
-    print("divergence refused","prefix" in owner,"value" in owner)
+    print("unexpected refusal","prefix" in owner,"value" in owner)
 else:
-    print("divergence selected",owner["value"])
+    print("explicit selected",owner["value"])
