@@ -1,0 +1,85 @@
+# 仅本验收分支触发；分别编译新 main 和候选，验收结果不视为主分支门禁。
+name: 独立重读实际 ILC 输入 PE 的静态 exec 注册与名称归属
+on:
+  push:
+    branches: [wip/main-exec-20261223-delegate-pe-check]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {path: audit, persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '87cadb3dad9f8461a246ecae06f4e6afc76c5f35', path: candidate, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 核验身份、双版本对照及各自预期
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = '87cadb3dad9f8461a246ecae06f4e6afc76c5f35'
+          test "$(git -C candidate rev-parse HEAD^{tree})" = 'b771056792d8b6b2c8248e342f5d0f04fe26c9aa'
+          sudo apt-get update -qq && sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          for location in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do (cd "$location" && dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable); done
+          uv python install 3.9.25 3.12.13
+          export PYTHON="$(uv python find --managed-python 3.12.13)"
+          echo "PYTHON=$PYTHON" >> "$GITHUB_ENV"
+          echo "RYUPY_FOREACH_PYTHON=$PYTHON" >> "$GITHUB_ENV"
+          mkdir "$RUNNER_TEMP/subject"
+          cp candidate/tests/validation/native_exec_unit_link/{entry,version,reject}.py "$RUNNER_TEMP/subject/"
+          cd "$RUNNER_TEMP/subject"
+          for ver in 3.9.25 3.12.13; do
+            py="$(uv python find --managed-python "$ver")"
+            test "$("$py" -c 'import platform;print(platform.python_version())')" = "$ver"
+            "$py" -EBS entry.py > "$RUNNER_TEMP/$ver.out" 2> "$RUNNER_TEMP/$ver.err"
+            test ! -s "$RUNNER_TEMP/$ver.err"
+          done
+          cmp "$RUNNER_TEMP"/{3.9.25,3.12.13}.out
+          test "$(sha256sum "$RUNNER_TEMP/3.12.13.out" | cut -d' ' -f1)" = e0a050c5e919ea576d514d9b8ba6004cc5804e4c9df6500f63a03ad1124dfbff
+          cat entry.py version.py > all.py
+          "$PYTHON" -EBS all.py > "$RUNNER_TEMP/p312.full" 2>"$RUNNER_TEMP/p312.err"
+          test ! -s "$RUNNER_TEMP/p312.err"
+      - name: 编译候选并核对真实 CLI / 独立 CIL 委托
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          cargo fmt --all --check
+          cargo build --locked -p ryupy-cli --features native-exec-units
+          cli="$PWD/target/debug/ryupy"
+          cd "$RUNNER_TEMP/subject"
+          "$cli" --native run entry.py >"$RUNNER_TEMP/native.out"
+          diff -u "$RUNNER_TEMP/3.12.13.out" "$RUNNER_TEMP/native.out"
+          "$cli" --native run all.py >"$RUNNER_TEMP/native.all"
+          diff -u "$RUNNER_TEMP/p312.full" "$RUNNER_TEMP/native.all"
+          "$cli" --native run reject.py > "$RUNNER_TEMP/denied"
+          test "$(cat "$RUNNER_TEMP/denied")" = "5 False False"
+      - name: 从 ILC 响应文件选出真正输入，独立解析 PE 并检验错槽负对照
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/subject"
+          "$GITHUB_WORKSPACE/candidate/target/debug/ryupy" --native build all.py --onefile -o "$PWD/out"
+          mapfile -t inputs < <(grep -hE '^-r:.*[/]all[.]dll"?$' out/all.build/attempt-*/ryupy-aot-*/host/obj/Release/net10.0/linux-x64/native/*.ilc.rsp | sed -e 's/^-r://' -e 's/^"//' -e 's/"$//' | sort -u)
+          test "${#inputs[@]}" = 1
+          image="${inputs[0]}"
+          test -s "$image"
+          mapfile -t manifests < <(find out/all.dist -type f -name ryupy-artifact.json)
+          test "${#manifests[@]}" = 1
+          dotnet build "$GITHUB_WORKSPACE/candidate/tests/validation/foreach_pe_audit/PeAudit.csproj" -c Release -v:q
+          dotnet "$GITHUB_WORKSPACE/candidate/tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll" "$image" >"$RUNNER_TEMP/actual-pe.json"
+          "$PYTHON" "$GITHUB_WORKSPACE/audit/tests/validation/native_exec_unit_link/pe_check.py" "${manifests[0]}" "$RUNNER_TEMP/actual-pe.json"
