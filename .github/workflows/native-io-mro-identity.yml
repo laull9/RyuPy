@@ -1,0 +1,56 @@
+name: 原生MRO绑定方法身份旧红
+on:
+  push:
+    branches: [wip/main-native-io-declaration-20261223-mro-identity-probe]
+permissions: {contents: read}
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: 'd0e032a70a79c876057fe1aa1bb5b77073a008b0', persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 精确产品与真实双CP/JIT
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = d0e032a70a79c876057fe1aa1bb5b77073a008b0
+          test "$(git rev-parse HEAD^{tree})" = 897e44ca4ffadd62fb3478c7dc1964396dddad3d
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          uv python install 3.9.25 3.12.13
+          cli="$PWD/target/debug/ryupy"; cargo build --locked -p ryupy-cli
+          cd "$RUNNER_TEMP";cat > mro_identity.py <<'PY'
+          import io
+          class Facade(io.TextIOWrapper):
+              pass
+          for owner in (io.TextIOWrapper, io.StringIO, io.TextIOBase, Facade):
+              first = owner.mro
+              second = owner.mro
+              print(first is second, first == second, first.__self__ is owner,
+                    first.__name__, first.__qualname__, getattr(first, "__class__", None) is type(first))
+          saved = Facade.mro
+          Facade.__qualname__ = "Renamed"
+          print(saved.__qualname__, Facade.mro.__qualname__)
+          PY
+          for v in 3.9.25 3.12.13;do py="$(uv python find --managed-python "$v")";"$py" -EBS mro_identity.py >"$v.out" 2>"$v.err";test ! -s "$v.err";done
+          cmp 3.9.25.out 3.12.13.out;cat 3.12.13.out
+          if "$cli" --native run mro_identity.py >native.out 2>native.err;then status=0;else status=$?;fi
+          cat native.out native.err;echo "ACTUAL_MRO_IDENTITY_OLD_EXIT $status"
+          test "$status" = 0
+          test ! -s native.err
+          if cmp native.out 3.12.13.out;then echo "unexpected preexisting success";exit 1;fi
+          echo "ACTUAL_MRO_BINDING_IDENTITY_OLD_RED"
