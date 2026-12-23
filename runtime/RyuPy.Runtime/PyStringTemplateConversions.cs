@@ -37,7 +37,7 @@ internal static class PyStringTemplateConversions
         // 先检查实际容量，避免builder扩容途中才发现理论结果超出CLR表示上限。
         while (cursor < text.Length)
         {
-            int point = PyStringTemplateParser.Point(text, ref cursor, text.Length);
+            int point = NextPoint(text, ref cursor);
             if (point < 128) length++;
             else
             {
@@ -51,11 +51,20 @@ internal static class PyStringTemplateConversions
         cursor = 0;
         while (cursor < text.Length)
         {
-            int point = PyStringTemplateParser.Point(text, ref cursor, text.Length);
+            int point = NextPoint(text, ref cursor);
             if (point < 128) { builder.Append((char)point); continue; }
             builder.Append(point <= 255 ? "\\x" : point <= 65535 ? "\\u" : "\\U");
             builder.Append(point.ToString(point <= 255 ? "x2" : point <= 65535 ? "x4" : "x8", CultureInfo.InvariantCulture));
         }
         return builder.ToString();
+    }
+
+    // 相邻的独立代理项可有相同UTF16字节；复用真实文本载体的side table，不能仅看high/low。
+    private static int NextPoint(string text, ref int cursor)
+    {
+        int width = PyText.CodePointWidth(text, cursor);
+        int point = width == 2 ? char.ConvertToUtf32(text, cursor) : text[cursor];
+        cursor += width;
+        return point;
     }
 }

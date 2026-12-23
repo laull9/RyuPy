@@ -115,6 +115,27 @@ public sealed partial class PyStringTemplateTests
     }
 
     [Fact]
+    public void AsciiAndTemplateKeepIndependentSurrogatesDistinctFromAstral()
+    {
+        string split = PyUnicodePoints.Concat("\ud800", "\udc00");
+        string astral = "\U00010000";
+        Assert.Equal(split, astral); // 相同CLR字节，Python码点身份不同。
+        Assert.Equal(2L, PyText.Length(split)); Assert.Equal(1L, PyText.Length(astral));
+        var value = Value(_ => throw new Exception("unexpected format"));
+        foreach (var item in new[] { (Raw: split, Escaped: "\\ud800\\udc00"),
+                     (Raw: astral, Escaped: "\\U00010000") })
+        {
+            foreach (object returned in new[] { (object)item.Raw, Text(item.Raw) })
+            {
+                value.Class.SetAttr("__repr__", Fn("__repr__", _ => returned));
+                Assert.Same(returned, PyRepr.ReprObject(value));
+                Assert.Equal(item.Escaped, PyOps.CallBuiltin("ascii", [value], [], []));
+                Assert.Equal(item.Escaped, Render("{0!a}", value));
+            }
+        }
+    }
+
+    [Fact]
     public void ConversionReturningOrdinaryStringSubclassUsesInheritedValueFormat()
     {
         object returned = Text("value"); var value = Value(_ => returned);
