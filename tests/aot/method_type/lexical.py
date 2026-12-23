@@ -1,0 +1,19 @@
+"""显式切：声明超类来自函数定义，接收者只能由实际实参决定。"""
+import types
+class Root:
+    def mark(self): return "root",self.key
+class Middle(Root):
+    def mark(self): return "middle",self.key
+    def cause(self): return super().mark()
+class Child(Middle):
+    def mark(self): return "child",self.key
+class Stranger:
+    def mark(self): return "stranger",self.key
+def examine(f):
+    try: return f()
+    except (RuntimeError,TypeError) as e: return type(e).__name__,str(e)
+try: make=types.MethodType
+except AttributeError: print("method constructor absent")
+else:
+    a=Child();a.key="C";b=Stranger();b.key="S"
+    print(examine(make(Middle.cause,a)),examine(make(Middle.cause,b)))
