@@ -106,6 +106,7 @@ pub(crate) enum AutomaticOwner {
     DirectGlobals,
     EscapedExecution,
     CyclicExecution,
+    RecoveredExecution,
 }
 pub(crate) fn plan_validated(
     session: &Session,
@@ -157,7 +158,9 @@ pub(crate) fn plan_validated(
             },
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: true,
-            reason: if automatic_owner == AutomaticOwner::CyclicExecution {
+            reason: if automatic_owner == AutomaticOwner::RecoveredExecution {
+                "ordinary-recovery-may-reexecute"
+            } else if automatic_owner == AutomaticOwner::CyclicExecution {
                 "ordinary-retained-during-failing-cycle"
             } else if automatic_owner == AutomaticOwner::EscapedExecution {
                 "ordinary-published-before-failure"
