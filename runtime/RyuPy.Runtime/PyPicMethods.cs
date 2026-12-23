@@ -172,26 +172,32 @@ public static partial class PyPic
     )
     {
         object? attribute = PyObject.GetAttr(instance, name);
-        if (attribute is PyBoundMethod bound && bound.Target is PyFunction)
-        {
-            byte selfKind = bound.Self is PyClass selfClass ? (byte)2 : (byte)1;
-            int slot = NextVictim(MethodVictims, site);
-            MethodEntries[slot] = new MethodEntry
-            {
-                Valid = 1,
-                Name = name,
-                Class = instance.Class,
-                ClassVersion = classVersion,
-                ShadowSlot = instance.Class.TryGetInstanceSlot(name, out int shadowSlot)
-                    ? shadowSlot
-                    : -1,
-                Owner = bound.Owner,
-                Target = bound.Target,
-                SelfKind = selfKind,
-                SelfClass = selfKind == 2 ? bound.Self as PyClass : null,
-            };
-        }
+        FillMethodEntry(site, instance, name, classVersion, attribute);
         return PyOps.CallValue(attribute, args, PyOps.EmptyArray(), PyOps.EmptyArray());
+    }
+
+    // 值看似绑定方法不等于类上的函数产生了它：实例字段、property、__getattr__ 或直接
+    // 存在类上的回调均可返回任意已绑定对象。本证据只在填充冷路采集，不再执行用户代码。
+    private static void FillMethodEntry(int site, PyInstance instance, string name, long version, object? value)
+    {
+        if (value is not PyBoundMethod { Target: PyFunction function } bound
+            || version != PyClass.GlobalVersion) return;
+        PyClass cls = instance.Class;
+        int slot = cls.TryGetInstanceSlot(name, out int shadow) ? shadow : -1;
+        if (slot >= 0 && instance.IsSlotSet(slot)) return;
+        if (!cls.TryLookup(name, out PyClass owner, out object? raw)
+            || !ReferenceEquals(bound.Owner, owner)) return;
+
+        // 普通函数才使用访问实例；真实 classmethod 才可复用该站点实际访问类。
+        bool classMethod = raw is PyClassMethod method && ReferenceEquals(method.Value, function)
+            && ReferenceEquals(bound.Self, cls);
+        if (!classMethod && !(ReferenceEquals(raw, function) && ReferenceEquals(bound.Self, instance))) return;
+        MethodEntries[NextVictim(MethodVictims, site)] = new MethodEntry
+        {
+            Valid = 1, Name = name, Class = cls, ClassVersion = version, ShadowSlot = slot,
+            Owner = owner, Target = function, SelfKind = classMethod ? (byte)2 : (byte)1,
+            SelfClass = classMethod ? cls : null,
+        };
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -305,25 +311,7 @@ public static partial class PyPic
         }
 
         object? attribute = PyObject.GetAttr(obj, name);
-        if (attribute is PyBoundMethod bound && bound.Target is PyFunction)
-        {
-            byte selfKind = bound.Self is PyClass selfClass ? (byte)2 : (byte)1;
-            int slot = NextVictim(MethodVictims, site);
-            MethodEntries[slot] = new MethodEntry
-            {
-                Valid = 1,
-                Name = name,
-                Class = instance.Class,
-                ClassVersion = classVersion,
-                ShadowSlot = instance.Class.TryGetInstanceSlot(name, out int shadowSlot)
-                    ? shadowSlot
-                    : -1,
-                Owner = bound.Owner,
-                Target = bound.Target,
-                SelfKind = selfKind,
-                SelfClass = selfKind == 2 ? bound.Self as PyClass : null,
-            };
-        }
+        FillMethodEntry(site, instance, name, classVersion, attribute);
         return PyOps.CallValue(attribute, rawArgs, rawNames, rawValues);
     }
 }

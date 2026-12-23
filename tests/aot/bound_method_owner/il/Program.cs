@@ -3,7 +3,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.Loader;
 
-if (args.Length != 1) throw new ArgumentException("需要实际 Runtime 程序集");
+if (args.Length is < 1 or > 2 || (args.Length == 2 && args[1] != "--method-cache")) throw new ArgumentException("需要实际 Runtime 程序集");
 string path = Path.GetFullPath(args[0]);
 AssemblyLoadContext.Default.Resolving += (_, name) => {
     string candidate = Path.Combine(Path.GetDirectoryName(path)!, name.Name + ".dll");
@@ -18,6 +18,10 @@ var targets = new (string type, string method)[] {
     ("PyClass","Invoke"), ("PyFunction","Invoke"), ("PyOps","CallValue"), ("PyOps","CallMethod"),
     ("PyPic","CallMethodFallback"), ("PyPic","GetAttr"),
 };
+if (args.Length == 2) targets = [..targets,
+    ("PyPic","CallMethod0"), ("PyPic","CallMethod1"), ("PyPic","CallMethod2"), ("PyPic","CallMethod3"),
+    ("PyPic","CallMethodFast"), ("PyPic","TryGetMethodEntry"), ("PyPic","MethodEntryMatches"),
+    ("PyPic","PreparedFor"), ("PyPic","InvokePreparedMethod")];
 foreach (var target in targets)
 {
     Type t = assembly.GetType("RyuPy.Runtime." + target.type, true)!;
