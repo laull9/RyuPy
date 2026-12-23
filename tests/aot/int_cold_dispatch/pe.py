@@ -17,9 +17,10 @@ def main():
     selected="""var m=r.GetMethodDefinition(h);
             var owner=r.GetString(r.GetTypeDefinition(m.GetDeclaringType()).Name);
             var name=r.GetString(m.Name);
-            if(args.Length==2 && !((owner=="PyOps" && name is ("Binary" or "BinaryCore" or "Compare" or "Unary" or "Order" or "Truthy" or "TryBinaryMagic"))
+            if(args.Length==2 && !((owner=="PyOps" && name is ("Binary" or "BinaryCore" or "Compare" or "Unary" or "Order" or "Truthy" or "TryBinaryMagic" or "CompareValue" or "TryRichCompare"))
               || (owner=="PyHash" && name is ("EqualCore" or "GeneralEqual" or "GeneralHash" or "Of"))
               || (owner=="PyInt" && name is ("IsInt" or "TryI64" or "ToBigInteger" or "Add" or "Compare"))
+              || (owner=="PyPic" && name is ("Binary" or "Compare" or "Unary" or "KindOf" or "BinarySlow" or "CompareSlow"))
               || (owner=="PyObject" && name is ("TryMethod" or "TryMethod1" or "TryGetNativeSpecial")))) continue;
             var b="""
     (tool/"Program.cs").write_text(body.replace(anchor,selected))
@@ -38,7 +39,8 @@ def main():
     keys=[key for key in base if not any("::"+x+"[" in key for x in ("Order","TryMethod","TryGetNativeSpecial"))]
     assert len(keys)>=15 and all(base[key]==new[key] for key in keys),[(k,base[k]==new[k]) for k in keys]
     for name in ("Binary","Compare","Order","GeneralEqual"):
-        key,=[k for k in old if "::"+name+"[" in k]
+        owner = "PyHash" if name == "GeneralEqual" else "PyOps"
+        key,=[k for k in old if "RyuPy.Runtime."+owner+"::"+name+"[" in k]
         assert any("NormalizePair[" in str(i[-1]) for i in old[key][-1])
         assert not any("NormalizePair[" in str(i[-1]) for i in new[key][-1])
     key,=[k for k in new if "::TryMethod[" in k]
@@ -46,6 +48,21 @@ def main():
     native=[idx for idx,(_,op,v) in enumerate(il) if op=="isinst" and str(v).endswith(".PyNativeObject")]
     gate=[idx for idx,(_,op,v) in enumerate(il) if op in ("call","callvirt") and "TryNumericSlot[" in str(v)]
     assert native and len(gate)==1 and native[0]<gate[0],(native,gate)
+    # 确认真正静态叶子与动态 PIC 在实际用户 PE 中存在，不把注解当作静态证据。
+    typed,=[row for k,row in user.items() if "::m0_total[" in k]
+    dynamic,=[row for k,row in user.items() if "::m0_dynamic[" in k]
+    assert typed[0].endswith("(Int64)->Int64") and any(op=="mul.ovf" for _,op,_ in typed[-1])
+    assert any(op=="add.ovf" for _,op,_ in typed[-1])
+    assert any("PyPic::Binary[" in str(v) for _,op,v in dynamic[-1] if op=="call")
+    assert any("PyOps::CompareValue[" in str(v) for _,op,v in dynamic[-1] if op=="call")
+    for case in ("numeric","poly"):
+        source=out/(case+".py");shutil.copyfile(HERE/source.name,source)
+        sides=[]
+        for arm,cli in (("old",old_exp),("new",new_exp)):
+            target=out/(arm+"-"+case);run(cli,"--native","build",source,"-o",target)
+            sides.append(norm(target/"internal"/(case+".dll")))
+        assert sides[0]==sides[1],case
+        print("派生数值和用户回调实际程序 PE 不变",case)
     calls=[v for row in user.values() for _,op,v in row[-1] if op in ("call","callvirt")]
     print("真实用户 PE 不变；动态 Binary/Compare/Unary/GeneralHash 及普通数值路径同默认",len(keys),
           hashlib.sha256(json.dumps([new[k] for k in sorted(keys)],sort_keys=True).encode()).hexdigest())
