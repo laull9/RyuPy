@@ -7,8 +7,8 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, io::Read};
 pub(super) const ARCHIVE_MAX: usize = 16 * 1024 * 1024;
 const ENTRY_MAX: u64 = 16 * 1024 * 1024;
-const TOTAL_MAX: u64 = 64 * 1024 * 1024;
-const COUNT_MAX: u64 = 4096;
+pub(super) const TOTAL_MAX: u64 = 64 * 1024 * 1024;
+pub(super) const COUNT_MAX: u64 = 4096;
 fn u16le(bytes: &[u8]) -> u16 {
     u16::from_le_bytes(bytes.try_into().expect("fixed length"))
 }
@@ -18,7 +18,12 @@ fn u32le(bytes: &[u8]) -> u32 {
 pub(super) fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
-pub(super) fn inspect(data: &[u8], hash: &str) -> Result<BTreeMap<String, Vec<u8>>> {
+pub(super) fn inspect(
+    data: &[u8],
+    hash: &str,
+    remaining_decoded: u64,
+    remaining_entries: u64,
+) -> Result<BTreeMap<String, Vec<u8>>> {
     ensure!(
         data.len() <= ARCHIVE_MAX && sha256(data) == hash,
         "wheel 摘要或最大压缩大小不符"
@@ -40,7 +45,7 @@ pub(super) fn inspect(data: &[u8], hash: &str) -> Result<BTreeMap<String, Vec<u8
         "仅接受无注释/无 ZIP64/单卷规范 EOCD"
     );
     ensure!(
-        (1..=COUNT_MAX).contains(&archive.entries_hint()),
+        (1..=COUNT_MAX.min(remaining_entries)).contains(&archive.entries_hint()),
         "wheel 文件数量超限"
     );
     let mut files = BTreeMap::new();
@@ -141,7 +146,10 @@ pub(super) fn inspect(data: &[u8], hash: &str) -> Result<BTreeMap<String, Vec<u8
             "文件大小/压缩倍率超限"
         );
         total = total.checked_add(size).context("总大小溢出")?;
-        ensure!(total <= TOTAL_MAX, "wheel 解压总量超限");
+        ensure!(
+            total <= TOTAL_MAX.min(remaining_decoded),
+            "wheel 解压总量超限"
+        );
         ranges.push((raw, end));
         let mut bytes = Vec::new();
         match e.compression_method() {

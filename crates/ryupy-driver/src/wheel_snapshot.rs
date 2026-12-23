@@ -8,9 +8,8 @@ use rustix::{
     fd::OwnedFd,
     fs::{self, AtFlags, Mode, OFlags},
 };
-use serde::Deserialize;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs::{File, Metadata, OpenOptions},
     io::{Read, Write},
     os::unix::fs::MetadataExt,
@@ -19,26 +18,12 @@ use std::{
 #[path = "wheel_snapshot_archive.rs"]
 mod archive;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Lock {
-    schema_version: u32,
-    wheel: PathBuf,
-    sha256: String,
-    packages: Vec<Package>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Package {
-    anchor: String,
-    roots: Vec<String>,
-}
+#[path = "wheel_snapshot_lock.rs"]
+mod lock;
+
 pub(crate) struct Plan {
     root: PathBuf,
-    top: String,
-    hash: String,
-    bytes: BTreeMap<String, Vec<u8>>,
-    selections: Vec<(String, Vec<String>)>,
+    inputs: lock::VerifiedInputs,
 }
 fn absolute(path: &Path) -> Result<PathBuf> {
     let p = if path.is_absolute() {
@@ -174,128 +159,11 @@ pub(crate) fn create_private_root(attempt: &Path) -> Result<(PathBuf, OwnedFd)> 
     Ok((p.join("ryupy-wheel-0"), fd))
 }
 pub(crate) fn prepare(lock_path: &Path, owned: &OwnedAttempt, attempt: &Path) -> Result<Plan> {
-    let lock_path = absolute(lock_path)?;
-    let lock: Lock = serde_json::from_slice(&read_snapshot(&lock_path, 1024 * 1024)?)?;
-    ensure!(
-        lock.schema_version == 1
-            && (1..=256).contains(&lock.packages.len())
-            && lock.sha256.len() == 64
-            && lock
-                .sha256
-                .bytes()
-                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')),
-        "wheel lock 版本/摘要/声明数不符"
-    );
-    let wheel = if lock.wheel.is_absolute() {
-        lock.wheel
-    } else {
-        lock_path
-            .parent()
-            .context("wheel lock 缺父级")?
-            .join(lock.wheel)
-    };
-    ensure!(
-        wheel.extension().is_some_and(|x| x == "whl"),
-        "必须显式选择 .whl"
-    );
-    let raw = read_snapshot(&wheel, archive::ARCHIVE_MAX)?;
-    let all = archive::inspect(&raw, &lock.sha256)?;
-    let top = lock.packages[0]
-        .anchor
-        .split('.')
-        .next()
-        .context("缺首个包")?
-        .to_owned();
-    ensure!(
-        ordinary_name(&top) && all.contains_key(&format!("{top}/__init__.py")),
-        "仅支持普通硬顶级包"
-    );
-    let record = all
-        .keys()
-        .find(|n| n.ends_with(".dist-info/RECORD") && n.matches('/').count() == 1)
-        .context("缺分发根")?;
-    let meta = record.split('/').next().context("缺分发根")?;
-    ensure!(
-        all.keys()
-            .all(|n| n.starts_with(&format!("{top}/")) || n.starts_with(&format!("{meta}/"))),
-        "仅支持单独顶级包，不接受其它 wheel 安装根"
-    );
-    let mut bytes = BTreeMap::new();
-    // 所有可编译 package .py 仅来自同一审核 archive；不导出其它数据或分发元数据。
-    for (p, b) in all
-        .iter()
-        .filter(|(p, _)| p.starts_with(&format!("{top}/")) && p.ends_with(".py"))
-    {
-        bytes.insert(p.clone(), b.clone());
-    }
-    let mut roots = BTreeSet::<String>::new();
-    let mut anchors = BTreeSet::<String>::new();
-    let mut resource_count = 0;
-    let mut total = 0u64;
-    let mut selections = Vec::new();
-    for package in lock.packages {
-        let anchor = package.anchor;
-        ensure!(
-            ordinary_name(&anchor)
-                && anchor.split('.').next() == Some(top.as_str())
-                && anchors.insert(anchor.clone()),
-            "wheel anchor 无效/重复"
-        );
-        let prefix = format!("{}/", anchor.replace('.', "/"));
-        ensure!(
-            bytes.contains_key(&format!("{prefix}__init__.py"))
-                && !package.roots.is_empty()
-                && package.roots.len() <= 256,
-            "wheel anchor 或资源根无效"
-        );
-        let mut selected = Vec::<String>::new();
-        for requested in package.roots {
-            if requested != "." {
-                crate::resources::validate_layout_artifact_path(&requested)?;
-            }
-            let subroot = if requested == "." {
-                prefix.clone()
-            } else {
-                format!("{prefix}{requested}/")
-            };
-            ensure!(
-                !roots
-                    .iter()
-                    .any(|r| r.starts_with(&subroot) || subroot.starts_with(r))
-                    && roots.insert(subroot.clone()),
-                "wheel 资源根重叠/重复"
-            );
-            let prior = selected.len();
-            for (p, b) in all.iter().filter(|(p, _)| p.starts_with(&subroot)) {
-                // Python 源码、类型声明不是数据；不按项目名或数据扩展名挑选。
-                let lower = p.to_ascii_lowercase();
-                if lower.ends_with(".py") || lower.ends_with(".pyi") {
-                    continue;
-                }
-                let rel = p.strip_prefix(&prefix).context("资源不在 anchor 下")?;
-                crate::resources::validate_layout_artifact_path(rel)?;
-                ensure!(
-                    bytes.insert(p.clone(), b.clone()).is_none(),
-                    "资源与已有数据/源码冲突"
-                );
-                selected.push(rel.to_owned());
-                resource_count += 1;
-                total = total.checked_add(b.len() as u64).context("资源总量溢出")?;
-                ensure!(
-                    resource_count <= 1024
-                        && total <= 64 * 1024 * 1024
-                        && b.len() <= 16 * 1024 * 1024,
-                    "资源限额"
-                );
-            }
-            ensure!(selected.len() > prior, "明示 wheel 资源根无有效数据");
-        }
-        selected.sort();
-        selections.push((anchor, selected));
-    }
+    // 验证整份锁和全部分发来源、聚合限额后才创建本轮私有快照。
+    let inputs = lock::verify(lock_path)?;
     let (root, root_fd) = owned.create_private_wheel_root(attempt)?;
     let mut dirs = BTreeMap::from([(String::new(), root_fd)]);
-    for (rel, b) in &bytes {
+    for (rel, b) in &inputs.bytes {
         let mut parts: Vec<_> = rel.split('/').collect();
         let leaf = parts.pop().context("空快照文件名")?;
         let mut parent = String::new();
@@ -324,23 +192,21 @@ pub(crate) fn prepare(lock_path: &Path, owned: &OwnedAttempt, attempt: &Path) ->
         file.write_all(b)?;
         file.sync_all()?;
     }
-    Ok(Plan {
-        root,
-        top,
-        hash: lock.sha256,
-        bytes,
-        selections,
-    })
+    Ok(Plan { root, inputs })
 }
 impl Plan {
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }
     pub(crate) fn anchors(&self) -> Vec<String> {
-        self.selections.iter().map(|(a, _)| a.clone()).collect()
+        self.inputs
+            .selections
+            .iter()
+            .map(|(a, _)| a.clone())
+            .collect()
     }
     pub(crate) fn selections(&self) -> &[(String, Vec<String>)] {
-        &self.selections
+        &self.inputs.selections
     }
     pub(crate) fn source_text(
         &self,
@@ -349,7 +215,7 @@ impl Plan {
         kind: SourceKind,
     ) -> Result<Option<String>> {
         let absolute = absolute(path)?;
-        if name.split('.').next() != Some(self.top.as_str()) {
+        if !self.inputs.owns(name)? {
             ensure!(
                 !absolute.starts_with(&self.root),
                 "未授权模块使用 wheel 快照根"
@@ -361,7 +227,11 @@ impl Plan {
             absolute == self.root.join(&rel),
             "wheel 源码被其他搜索根遮蔽"
         );
-        let bytes = self.bytes.get(&rel).context("wheel 源码不在审核快照")?;
+        let bytes = self
+            .inputs
+            .bytes
+            .get(&rel)
+            .context("wheel 源码不在审核快照")?;
         Ok(Some(String::from_utf8(bytes.clone())?))
     }
     pub(crate) fn validate_sources(&self, sources: &[SourceModule]) -> Result<()> {
@@ -375,7 +245,7 @@ impl Plan {
                 );
             }
         }
-        for (anchor, _) in &self.selections {
+        for (anchor, _) in &self.inputs.selections {
             ensure!(
                 sources
                     .iter()
@@ -387,10 +257,11 @@ impl Plan {
     }
     pub(crate) fn resource_hashes(&self) -> Result<BTreeMap<PathBuf, String>> {
         let mut result = BTreeMap::new();
-        for (anchor, files) in &self.selections {
+        for (anchor, files) in &self.inputs.selections {
             for file in files {
                 let rel = format!("{}/{file}", anchor.replace('.', "/"));
-                let hash = archive::sha256(self.bytes.get(&rel).context("资源没有审核字节")?);
+                let hash =
+                    archive::sha256(self.inputs.bytes.get(&rel).context("资源没有审核字节")?);
                 ensure!(
                     result.insert(self.root.join(rel), hash).is_none(),
                     "重复资源路径"
@@ -400,8 +271,7 @@ impl Plan {
         Ok(result)
     }
     pub(crate) fn write_report(&self, out: &Path) -> Result<()> {
-        let report = serde_json::json!({"schema_version":1,"wheel_sha256":self.hash,"top_level":self.top,
-            "resource_anchors":self.selections,"source_authority":"locked_archive_bytes","format":"strict-pure-wheel-zip32"});
+        let report = self.inputs.report()?;
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -419,16 +289,30 @@ mod tests {
         let temp = std::env::current_dir().unwrap().join("known-wheel");
         let plan = Plan {
             root: temp.clone(),
-            top: "pkg".into(),
-            hash: "0".repeat(64),
-            bytes: BTreeMap::from([("pkg/__init__.py".into(), b"pass\n".to_vec())]),
-            selections: vec![],
+            inputs: lock::VerifiedInputs::test_fixture(BTreeMap::from([
+                ("pkg/__init__.py".into(), b"pass\n".to_vec()),
+                ("other_pkg/__init__.py".into(), b"other = 1\n".to_vec()),
+            ])),
         };
         assert_eq!(
             plan.source_text("pkg", &temp.join("pkg/__init__.py"), SourceKind::Package)
                 .unwrap()
                 .as_deref(),
             Some("pass\n")
+        );
+        assert_eq!(
+            plan.source_text(
+                "other_pkg",
+                &temp.join("other_pkg/__init__.py"),
+                SourceKind::Package
+            )
+            .unwrap()
+            .as_deref(),
+            Some("other = 1\n")
+        );
+        assert!(
+            plan.source_text("PKG", &temp.join("PKG/__init__.py"), SourceKind::Package)
+                .is_err()
         );
         assert!(
             plan.source_text("pkg", &temp.join("other/__init__.py"), SourceKind::Package)
