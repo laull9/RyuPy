@@ -50,6 +50,9 @@ pub struct GlobalScope {
     pub(crate) int_subclass: FxHashSet<TextRange>,
     /// 同模块MI族定义只获得延后公开入口；实际基值仍必须逐值验证。
     pub(crate) ordinary_mi: FxHashSet<TextRange>,
+    /// 仅真实模块槽延后发布的普通根类候选位置，不代表运行期 descriptor 权限。
+    #[cfg(feature = "native-ordinary-set-name")]
+    pub(crate) ordinary_set_name_roots: FxHashSet<TextRange>,
     /// TypedDict仅登记候选语法，真实根/父身份仍在执行定义时验证。
     pub(crate) typed_dict_roots: FxHashSet<Name>,
     pub(crate) typed_dict_modules: FxHashSet<Name>,

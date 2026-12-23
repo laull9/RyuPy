@@ -64,7 +64,20 @@ impl FunctionBuilder<'_> {
             ));
         // 冷发布合同不代表实际布局：动态单基由独立运行时入口保留旧单继承能力。
         let template = cls.dataclass_template.clone();
-        let deferred_publication = ordinary_mi || deferred_runtime_base || template.is_some();
+        #[cfg(feature = "native-ordinary-set-name")]
+        let named_root = cls.ordinary_set_name_root
+            && cls.decorated_binding.is_some()
+            && base.is_none()
+            && !cls.has_class_cell
+            && !cls.has_annotations
+            && !ordinary_mi
+            && !deferred_runtime_base
+            && template.is_none()
+            && self.module_state.is_none();
+        #[cfg(not(feature = "native-ordinary-set-name"))]
+        let named_root = false;
+        let deferred_publication =
+            ordinary_mi || deferred_runtime_base || template.is_some() || named_root;
         let is_exception = cls.is_exception;
         let items = cls.body.clone();
         let mir_cls = self.class_map[&cls_id];
@@ -262,8 +275,15 @@ impl FunctionBuilder<'_> {
             && enum_members.is_none()
             && !matches!(base, Some(ClassBase::TypedDict { .. }))
         {
+            let finalize = RuntimeFn::FinalizeOrdinaryClass;
+            #[cfg(feature = "native-ordinary-set-name")]
+            let finalize = if named_root {
+                RuntimeFn::FinalizeOrdinarySetNameRoot
+            } else {
+                finalize
+            };
             self.push_stmt(Statement::Eval(Rvalue::Call {
-                callee: Callee::Runtime(RuntimeFn::FinalizeOrdinaryClass),
+                callee: Callee::Runtime(finalize),
                 args: vec![class_object.clone()],
             }));
         }
@@ -275,6 +295,7 @@ impl FunctionBuilder<'_> {
             && class_cell.is_some()
             && permits_subclass_cell(self.hir.info.instance_capabilities);
         if !subclass_cell
+            && !named_root
             && (deferred_publication
                 || class_cell.is_some()
                 || self.hir.info.instance_capabilities.aot_class_guards)

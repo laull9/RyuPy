@@ -70,6 +70,8 @@ mod lexical_private_tests;
 mod lower_stmts;
 mod module_definition_bindings;
 mod module_deletions;
+#[cfg(feature = "native-ordinary-set-name")]
+mod ordinary_set_name;
 pub use module_deletions::uses_deleted_builtin_fallback;
 mod module_definitions;
 mod module_vars;

@@ -107,6 +107,8 @@ impl<'a> Visitor<'a> for Registry<'_> {
                         #[cfg(feature = "native-type-factory")]
                         factory_meta: None,
                         deferred_runtime_base: false,
+                        #[cfg(feature = "native-ordinary-set-name")]
+                        ordinary_set_name_root: false,
                         #[cfg(feature = "native-int-subclass")]
                         int_subclass: false,
                         dataclass_template: None,

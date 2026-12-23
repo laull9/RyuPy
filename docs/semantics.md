@@ -288,6 +288,18 @@ NaN/Inf/±0短结果保符号规则，非零有限值复用固定.NET10显式有
 现有直接方法捕获时序或 traceback 报告格式化。见
 [固定版本对照](../tests/aot/exception_notes/README.md)。
 
+### 显式普通根类的命名描述符冷生命周期（默认关闭）
+
+`native-ordinary-set-name` 只选择真实公开模块变量的无基、无装饰、无词法cell需求、
+无注解普通根类。潜在描述符表达式的实际求值不变，不根据名字选择 factory 或布局。
+类体和真实普通布局完成后按 own 字典快照次序，从每个真实普通 descriptor 的类型链
+查已登记真实代码来源的普通函数；回调先于内部类字段和公开模块变量写入。
+失败保留此前公开值和已逃逸的实际类；CP3.12 在真实原异常追加 note，若追加失败其
+新错误 context 为原异常。CP3.9 的包装 RuntimeError 为独立版本对照。
+非本地、任意 callable、混合 cached_property/slot/data descriptor、元类和实验继承
+布局不扩准入；旧 GuardCellDescriptors 保持。见
+[显式根类验收](../tests/aot/ordinary_set_name/README.md)。
+
 ### Linux 目录 JIT：内置候选的公开来源
 
 普通目录 JIT 发布时，只有本次令牌和实际交付字节均已验证、已有编译代码的 catalog

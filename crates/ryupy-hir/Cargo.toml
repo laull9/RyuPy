@@ -10,6 +10,8 @@ publish.workspace = true
 # 整数派生布局使用独立的冷发布入口，默认关闭。
 native-type-factory = []
 native-int-subclass = []
+# 显式普通根类定义冷生命周期；默认关闭。
+native-ordinary-set-name = []
 native-class-private = []
 native-forward = []
 # 仅实验：保留空字段插槽模板的真实装饰器与子类回调。

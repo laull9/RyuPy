@@ -10,6 +10,8 @@ publish.workspace = true
 # 整数派生布局使用独立的冷发布入口，默认关闭。
 native-type-factory = ["ryupy-mir/native-type-factory"]
 native-int-subclass = ["ryupy-mir/native-int-subclass"]
+# 显式普通根类定义冷生命周期；默认关闭。
+native-ordinary-set-name = ["ryupy-mir/native-ordinary-set-name"]
 # 只组合固定 ABI 的独立实验入口，默认无参数、无导入权限。
 native-text-abi = []
 # 显式实验的 Mapping / Set 视图构造，不改变默认 AOT 准入。

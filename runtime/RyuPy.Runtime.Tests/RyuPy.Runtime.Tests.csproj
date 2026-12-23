@@ -13,6 +13,7 @@
     <DefineConstants Condition="'$(CilEntryProbe)' == 'true'">$(DefineConstants);CIL_ENTRY_PROBE</DefineConstants>
     <DefineConstants Condition="'$(RyuPyNativeCodecFile)' == 'true'">$(DefineConstants);RYUPY_NATIVE_CODEC_FILE</DefineConstants>
     <DefineConstants Condition="'$(NativeIntSubclass)' == 'true'">$(DefineConstants);NATIVE_INT_SUBCLASS</DefineConstants>
+    <DefineConstants Condition="'$(NativeOrdinarySetName)' == 'true'">$(DefineConstants);NATIVE_ORDINARY_SET_NAME</DefineConstants>
     <DefineConstants Condition="'$(TraceAdapterTest)' == 'true'">$(DefineConstants);TRACE_ADAPTER_TEST</DefineConstants>
     <!-- 真实冻结dev ABI门仅在专用CI显式编译；默认套件不追加跳过项。 -->
     <DefineConstants Condition="'$(GeneratorAbiBaselineTest)' == 'true'">$(DefineConstants);GENERATOR_ABI_BASELINE_TEST</DefineConstants>

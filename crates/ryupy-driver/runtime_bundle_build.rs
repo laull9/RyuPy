@@ -93,6 +93,11 @@ pub(crate) fn build() {
         } else {
             "-p:NativeIntSubclass=false"
         })
+        .arg(if cfg!(feature = "native-ordinary-set-name") {
+            "-p:NativeOrdinarySetName=true"
+        } else {
+            "-p:NativeOrdinarySetName=false"
+        })
         .arg(local_reduction)
         .arg(
             if std::env::var_os("CARGO_FEATURE_NATIVE_UUID_VALUES").is_some() {

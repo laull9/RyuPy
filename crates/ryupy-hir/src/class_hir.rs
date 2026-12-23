@@ -26,6 +26,9 @@ pub struct Class {
     #[cfg(feature = "native-type-factory")]
     pub factory_meta: Option<(ModuleVarId, ClassId)>,
     pub deferred_runtime_base: bool,
+    /// 潜在 descriptor 的普通静态根类，拥有真实公开模块变量。
+    #[cfg(feature = "native-ordinary-set-name")]
+    pub ordinary_set_name_root: bool,
     #[cfg(feature = "native-int-subclass")]
     pub int_subclass: bool,
     /// 空字段模板：空串表示根，否则为同模块静态父键与可选的单一字面量布尔关键字。

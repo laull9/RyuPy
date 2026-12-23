@@ -484,6 +484,8 @@ pub fn parse_class_def(
         #[cfg(feature = "native-type-factory")]
         factory_meta,
         deferred_runtime_base,
+        #[cfg(feature = "native-ordinary-set-name")]
+        ordinary_set_name_root: globals.ordinary_set_name_roots.contains(&class_def.range),
         #[cfg(feature = "native-int-subclass")]
         int_subclass: globals.int_subclass.contains(&class_def.range),
         dataclass_template: template.map(|plan| plan.0),

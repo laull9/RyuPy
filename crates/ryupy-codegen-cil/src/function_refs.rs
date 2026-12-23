@@ -16,6 +16,8 @@ pub(crate) struct FunctionRefs {
     pub class_namespace_get: MethodRefIndex,
     pub declare_dataclass: MethodRefIndex,
     pub finalize_ordinary_class: MethodRefIndex,
+    #[cfg(feature = "native-ordinary-set-name")]
+    pub finalize_ordinary_set_name_root: MethodRefIndex,
     pub apply_dataclass: MethodRefIndex,
 }
 impl FunctionRefs {
@@ -29,6 +31,8 @@ impl FunctionRefs {
             generic_register: res.push_method_reference(method_ref! { static void @ops::RegisterGenericFunction(object, @call) }),
             generic_call: res.push_method_reference(method_ref! { static object @ops::CallValueGeneric(object, object[], object[], object[]) }),
             finalize_ordinary_class: res.push_method_reference(method_ref! { static void @ops::FinalizeOrdinaryClass(object) }),
+            #[cfg(feature = "native-ordinary-set-name")]
+            finalize_ordinary_set_name_root: res.push_method_reference(method_ref! { static void @ops::FinalizeOrdinarySetNameRoot(object) }),
             class_namespace_get: res.push_method_reference(method_ref! { static object @ops::ClassNamespaceGet(object, string) }),
             declare_dataclass: res.push_method_reference(method_ref! { static void @ops::DeclareDataclass(object, object[], bool) }),
             apply_dataclass: res.push_method_reference(method_ref! { static object @ops::ApplyDataclass(object, bool) }),

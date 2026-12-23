@@ -12,6 +12,8 @@ native-module-subclass = []
 # 整数派生布局使用独立的冷发布入口，默认关闭。
 native-type-factory = ["ryupy-mir/native-type-factory", "ryupy-codegen-cil/native-type-factory"]
 native-int-subclass = ["ryupy-mir/native-int-subclass", "ryupy-codegen-cil/native-int-subclass"]
+# 显式普通根类定义冷生命周期；默认关闭。
+native-ordinary-set-name = ["ryupy-mir/native-ordinary-set-name", "ryupy-codegen-cil/native-ordinary-set-name"]
 # 仅实验：保留空字段插槽模板的真实装饰器与子类回调。
 native-dataclass-templates = ["ryupy-mir/native-dataclass-templates"]
 # 只组合固定 ABI 的独立实验入口，默认无参数、无导入权限。

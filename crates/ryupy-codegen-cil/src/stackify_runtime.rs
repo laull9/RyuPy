@@ -299,6 +299,12 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         RuntimeFn::FinalizeOrdinaryClass => ins.push(Instruction::call(
             ctx.runtime_refs.function_objects.finalize_ordinary_class,
         )),
+        #[cfg(feature = "native-ordinary-set-name")]
+        RuntimeFn::FinalizeOrdinarySetNameRoot => ins.push(Instruction::call(
+            ctx.runtime_refs
+                .function_objects
+                .finalize_ordinary_set_name_root,
+        )),
         RuntimeFn::DeclareDataclass => ins.push(Instruction::call(
             ctx.runtime_refs.function_objects.declare_dataclass,
         )),
