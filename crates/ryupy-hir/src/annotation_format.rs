@@ -30,6 +30,11 @@ pub(crate) fn lower(
     })
 }
 
+/// 类图签发只能接受已有正规字符串化边界，既不借 AST 名字求值也不猜格式。
+pub(crate) fn supports(expr: &ast::Expr) -> bool {
+    render(expr, 0).is_some()
+}
+
 fn render(expr: &ast::Expr, parent: u8) -> Option<String> {
     let (text, precedence) = match expr {
         ast::Expr::Name(value) => (value.id.to_string(), 3),

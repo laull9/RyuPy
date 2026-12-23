@@ -12,6 +12,7 @@ enum Value {
 
 pub(crate) fn eligible_with(
     c: &ast::StmtClassDef,
+    postponed: bool,
     descriptor_name: impl Fn(&str) -> Option<bool>,
     external_name: impl Fn(&str) -> bool,
 ) -> bool {
@@ -23,7 +24,7 @@ pub(crate) fn eligible_with(
         match stmt {
             ast::Stmt::Pass(_) => {}
             ast::Stmt::Expr(e) if matches!(&*e.value, ast::Expr::StringLiteral(_)) => {}
-            ast::Stmt::FunctionDef(f) if super::safe_method_signature(f) => {
+            ast::Stmt::FunctionDef(f) if super::safe_method_signature(f, postponed) => {
                 let value = match f.decorator_list.as_slice() {
                     [] => Value::Function,
                     [d] if !f.name.as_str().starts_with("__") => {
@@ -119,7 +120,11 @@ mod tests {
             let ast::Stmt::ClassDef(class) = &module.module.body[0] else {
                 panic!("class")
             };
-            assert_eq!(eligible_with(class, |_| None, |_| false), yes, "{src}");
+            assert_eq!(
+                eligible_with(class, false, |_| None, |_| false),
+                yes,
+                "{src}"
+            );
         }
     }
 }
