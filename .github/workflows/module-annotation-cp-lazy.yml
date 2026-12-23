@@ -1,0 +1,20 @@
+name: CPython module annotation lazy attribute contract
+on:
+  push:
+    branches: [wip/module-annotations-cp-lazy-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  cpython:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9.25'
+      - run: echo "CP39=$(which python)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: tests/pinned-python.txt
+      - run: python -B tests/validation/ordinary_annotation_frontier/lazy.py "$CP39" "$(which python)"
