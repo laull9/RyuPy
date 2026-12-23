@@ -1,0 +1,85 @@
+name: v13 and v14 actual root descriptor ownership cross
+on:
+  push:
+    branches: [wip/main-v14-root-descriptor-cross-20261223-v1]
+permissions:
+  contents: read
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arm: v13
+            product: 911f8f17b78be8995175f1986f2deb3cc48a56e2
+            tree: a02af1e5ad801628cd842db3bb2ddf635b3e9445
+          - arm: v14
+            product: 35156c9a1574c191551b87a04ea7df08cfc60a8c
+            tree: 6a3903471f1dbbfe759728b92699d9f515355de9
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BASE: ${{ matrix.product }}
+      ARM: ${{ matrix.arm }}
+      TREE: ${{ matrix.tree }}
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/zip-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pin exact old/new source and oracle
+        run: |
+          set -euxo pipefail
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 35156c9a1574c191551b87a04ea7df08cfc60a8c
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          printf '%s\n' .github/workflows/v14-root-descriptor23.yml tools/v14-root-descriptor23/check.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/oracle39"
+          "$RUNNER_TEMP/oracle/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,12,13)'
+          "$RUNNER_TEMP/oracle39/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,9,25)'
+      - name: Build exact product and measure unchanged original program
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          git worktree add --detach "$t/product" "$BASE"
+          (
+            cd "$t/product"
+            test "$(dotnet --version)" = 10.0.403
+            cargo fmt --all --check
+            export PYTHON="$t/oracle/bin/python"
+            CARGO_TARGET_DIR="$t/target-product" cargo build --locked --release -p ryupy-cli
+          )
+          find "$t/target-product/release/build" -path '*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll' -exec sha256sum {} + | cut -d' ' -f1 | sort -u > "$t/product.sha256"
+          test "$(wc -l < "$t/product.sha256")" = 1
+          unset RYUPY_RUNTIME_DIR
+          "$t/oracle/bin/python" -IBS tools/v14-root-descriptor23/check.py "$t/target-product/release/ryupy" "$t/oracle39/bin/python" "$(cut -d' ' -f1 "$t/product.sha256")"
+      - name: Managed existing ordinary, IO and foreign guards
+        if: ${{ always() && matrix.arm == 'v14' }}
+        run: |
+          cd "$RUNNER_TEMP/product"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(dotnet --version)" = 10.0.403
+          dotnet test runtime/RyuPy.Runtime.Tests -nologo -v q --filter 'FullyQualifiedName~PyBoundMethodOwnerTests|FullyQualifiedName~PyTypingIoTests|FullyQualifiedName~PyExplicitMethodTests'
