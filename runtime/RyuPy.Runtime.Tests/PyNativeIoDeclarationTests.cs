@@ -27,6 +27,8 @@ public class PyNativeIoDeclarationTests
         Assert.Throws<PyTypeError>(() => PyOps.CallValue(method, [1L], [], []));
         Assert.True(root.IsSubclassOf(abc));
         Assert.False(physical.IsSubclassOf(abc));
+        Assert.Equal(false, PyOps.CallBuiltin("issubclass", [PyBaseObject.Type, root], [], []));
+        Assert.Equal(false, PyOps.CallBuiltin("issubclass", [PyBaseObject.Type, physical], [], []));
         Assert.Throws<PyNotImplementedError>(() => PyRuntimeBases.Validate(root));
         Assert.Same(root, PyRuntimeBases.ValidatePreparedSingleBase(root));
         Assert.Throws<PyNotImplementedError>(() => PyOps.MakeClass("Wrong", [root], null));

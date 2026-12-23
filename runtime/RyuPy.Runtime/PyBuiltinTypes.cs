@@ -183,6 +183,8 @@ public static partial class PyOps
         (_, PyClass abc) when PyAbc.IsAbc(abc) => PyAbc.IsSubclass(child, abc),
         (PyNativeType derived, PyClass protocol) when derived.IsIdentitySubclassOf(protocol) => true,
         (PyNativeType derived, PyNativeType baseType) => derived.IsSubclassOf(baseType),
+        // 真正驻留的object是合法class，但不可能派生任何已冻原生I/O类型；其它PyType边界保留。
+        (PyType builtin, PyNativeType target) when ReferenceEquals(builtin, PyBaseObject.Type) && target.HasExactHierarchy => false,
 #if NATIVE_MODULE_SUBCLASS
         (PyClass { HasModuleLayout: true }, PyType moduleRoot) when ReferenceEquals(moduleRoot, PyModuleIdentity.Root) => true,
 #endif
