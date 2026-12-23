@@ -30,6 +30,8 @@ pub fn runtime_licenses() -> &'static str {
 mod dump;
 pub use dump::dump;
 mod default_aot;
+#[cfg(target_os = "linux")]
+mod hard_package_locations;
 mod legacy_star;
 mod linked_compile;
 mod native_locales;
