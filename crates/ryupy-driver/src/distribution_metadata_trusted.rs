@@ -263,7 +263,11 @@ mod tests {
     #[test]
     fn identity_rejects_folded_or_duplicate_headers() {
         assert_eq!(
-            identity_header("Metadata-Version: 2.1\nName: Demo\nVersion: 1.0\n\nbody", "Name").unwrap(),
+            identity_header(
+                "Metadata-Version: 2.1\nName: Demo\nVersion: 1.0\n\nbody",
+                "Name"
+            )
+            .unwrap(),
             "Demo"
         );
         assert!(identity_header("Name: Demo\n extra\n\n", "Name").is_err());
