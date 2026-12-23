@@ -75,3 +75,12 @@ rawzip = "=0.5.3"
 flate2 = { version = "=1.1.10", default-features = false, features = ["rust_backend"] }
 csv = "=1.4.0"
 base64 = "=0.22.1"
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+# 原生POSIX wheel快照显式入口；不开放Linux专用detached符号路径。
+crc32fast = "1.5.3"
+rustix = { version = "1.1.6", features = ["fs"] }
+rawzip = "=0.5.3"
+flate2 = { version = "=1.1.10", default-features = false, features = ["rust_backend"] }
+csv = "=1.4.0"
+base64 = "=0.22.1"

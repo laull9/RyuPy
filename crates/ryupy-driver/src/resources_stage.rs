@@ -56,7 +56,10 @@ fn open_plain(path: &Path) -> Result<Handle> {
     Ok(Handle::from_file(file)?)
 }
 fn open_for_plan(plan: &ResourcePlan, path: &Path) -> Result<Handle> {
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     if plan
         .wheel_root
         .as_ref()
@@ -328,7 +331,10 @@ fn copy_snapshot(
 ) -> Result<()> {
     use sha2::{Digest, Sha256};
     let open = |path: &Path| -> Result<Handle> {
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         if expected.is_some() {
             return Ok(Handle::from_file(crate::wheel_snapshot::open_regular(
                 path,

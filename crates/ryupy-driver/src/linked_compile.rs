@@ -89,7 +89,10 @@ pub(super) fn compile_linked_traced(
     let mut resource_plan = resource_request
         .map(|path| resources::ResourcePlan::read(path, &sources))
         .transpose()?;
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     if let Some(plan) = &sess.wheel_snapshot_state.plan {
         plan.validate_sources(&sources)?;
         resource_plan = Some(resources::ResourcePlan::from_wheel(plan, &sources)?);

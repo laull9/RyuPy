@@ -83,10 +83,15 @@ pub(crate) fn open_regular(path: &Path) -> Result<File> {
         Mode::empty(),
     )?);
     let after = file.metadata()?;
+    // Darwin dev_t 为有符号32位，MetadataExt提供同一设备的u64表示；Linux已经是u64。
+    #[cfg(target_os = "macos")]
+    let before_dev = before.st_dev as u64;
+    #[cfg(target_os = "linux")]
+    let before_dev = before.st_dev;
     ensure!(
         after.is_file()
             && after.nlink() == 1
-            && after.dev() == before.st_dev
+            && after.dev() == before_dev
             && after.ino() == before.st_ino,
         "wheel 输入身份变化"
     );

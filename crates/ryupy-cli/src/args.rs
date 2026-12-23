@@ -244,12 +244,15 @@ impl Cli {
                 self.native
                     && self.cpython_provider.is_none()
                     && self.onefile_symbols.is_none()
-                    && cfg!(all(
-                        target_os = "linux",
-                        target_arch = "x86_64",
-                        target_env = "gnu"
+                    && cfg!(any(
+                        all(
+                            target_os = "linux",
+                            target_arch = "x86_64",
+                            target_env = "gnu"
+                        ),
+                        all(target_os = "macos", target_arch = "aarch64")
                     )),
-                "--wheel-resources 仅支持 Linux glibc x64 显式 --native AOT"
+                "--wheel-resources 仅支持 Linux glibc x64 / macOS arm64 显式 --native AOT"
             );
         }
         let argv: Vec<_> = argv.into_iter().collect();
