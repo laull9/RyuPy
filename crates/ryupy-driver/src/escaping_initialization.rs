@@ -125,13 +125,21 @@ pub(super) fn select_cycles(
     selected
 }
 
+// 发行默认与显式指定的普通动态试验是不同合同，后者自行签发来源与执行原因。
+fn default_reentry(session: &Session) -> bool {
+    cfg!(target_os = "linux")
+        && session.module_environment_policy
+            == module_environments::ModuleEnvironmentPolicy::CatalogOnly
+        && module_environments::default_direct_allowed(session)
+}
+
 // 捕获点和第二次请求来自真实消费者；不按目标的 raise、函数名或循环路径长度选路。
 pub(super) fn recoverable(
     session: &Session,
     sources: &[SourceModule],
     roots: &[PathBuf],
 ) -> BTreeSet<usize> {
-    if !cfg!(target_os = "linux") || !module_environments::default_direct_allowed(session) {
+    if !default_reentry(session) {
         return BTreeSet::new();
     }
     let requested: BTreeSet<_> = sources
@@ -169,7 +177,7 @@ pub(super) fn bind_reentry_guard(
     callable_units: &BTreeSet<String>,
     linked: &mut ryupy_mir::LinkedProgram,
 ) {
-    if !cfg!(target_os = "linux") || !module_environments::default_direct_allowed(session) {
+    if !default_reentry(session) {
         return;
     }
     let targets: BTreeSet<_> = sources
@@ -239,6 +247,25 @@ mod tests {
         std::fs::rename(root.join("sink.py"), root.join("actual.py")).unwrap();
         std::os::unix::fs::symlink(root.join("actual.py"), root.join("sink.py")).unwrap();
         assert!(selected(Session::default()).is_empty());
+    }
+    #[test]
+    fn retry_frontier_is_not_applied_to_explicit_policies() {
+        use module_environments::ModuleEnvironmentPolicy::{
+            CatalogOnly, ExplicitOnly, OrdinaryDynamicPilot,
+        };
+        for (policy, enabled) in [
+            (CatalogOnly, true),
+            (ExplicitOnly, false),
+            (OrdinaryDynamicPilot, false),
+        ] {
+            assert_eq!(
+                default_reentry(&Session {
+                    module_environment_policy: policy,
+                    ..Default::default()
+                }),
+                enabled
+            );
+        }
     }
     #[test]
     fn incoming_and_outgoing_sources_must_be_the_same_real_pair() {
