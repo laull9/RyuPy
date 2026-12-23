@@ -1,0 +1,97 @@
+name: Exact Windows argv and prior stage path diagnostic
+on:
+  push:
+    branches: [wip/main-run-argv-20261223-v1-windows-diagnostic]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  old_stage_diagnostic:
+    runs-on: windows-2022
+    timeout-minutes: 65
+    env:
+      CARGO_HOME: 'D:\c'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '911f8f17b78be8995175f1986f2deb3cc48a56e2', persist-credentials: false}
+      - run: git config --global core.longpaths true
+      - uses: ilammy/msvc-dev-cmd@v1
+        with: {arch: x64}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: '"DOTNET_INSTALL_DIR=$env:RUNNER_TEMP\sdk" >> $env:GITHUB_ENV'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: exact old stage_diagnostics实际Windows原红（不改门）
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD).Trim() -ne '911f8f17b78be8995175f1986f2deb3cc48a56e2') { throw 'wrong SHA' }
+          if ((git rev-parse 'HEAD^{tree}').Trim() -ne 'a02af1e5ad801628cd842db3bb2ddf635b3e9445') { throw 'wrong tree' }
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'requires Windows x64' }
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$env:RUNNER_TEMP"
+          $PSNativeCommandUseErrorActionPreference = $false
+          $log = Join-Path $env:RUNNER_TEMP 'old-stage-diagnostics.txt'
+          cargo test --locked -p ryupy-cli --test stage_diagnostics 2>&1 | Tee-Object -FilePath $log
+          $status = $LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $true
+          Write-Output "ACTUAL_OLD_WINDOWS_STAGE_STATUS $status"
+          if ($status -ne 101) { throw "expected actual former path-report mismatch, got $status" }
+          $text = Get-Content $log -Raw
+          foreach ($name in 'stage_diagnostics_default_unchanged_and_enabled_ordered','stage_diagnostics_trace_results_are_single_points_for_each_path') {
+            if ($text -notmatch [regex]::Escape("$name ... FAILED")) { throw "missing raw old failed test $name" }
+          }
+          if ($text -notmatch '4 passed; 2 failed') { throw 'unexpected old failure count' }
+          if (-not $text.Contains('internal/main.dll') -or -not $text.Contains('internal\\main.dll')) { throw 'missing actual old slash discrepancy' }
+          Write-Output 'OLD_WINDOWS_STAGE_PATH_MISMATCH_CONFIRMED'
+  candidate_physical:
+    runs-on: windows-2022
+    timeout-minutes: 65
+    env:
+      CARGO_HOME: 'D:\c'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '52e66165beb467739772b59126e0adb08f6fbb2b', persist-credentials: false}
+      - run: git config --global core.longpaths true
+      - uses: ilammy/msvc-dev-cmd@v1
+        with: {arch: x64}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: '"DOTNET_INSTALL_DIR=$env:RUNNER_TEMP\sdk" >> $env:GITHUB_ENV'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 独立候选实际Windows argv（旧全门红保留）
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD).Trim() -ne '52e66165beb467739772b59126e0adb08f6fbb2b') { throw 'wrong SHA' }
+          if ((git rev-parse 'HEAD^{tree}').Trim() -ne '69f1aaa7f6f67bad496fb753c0dc526af84cc8e3') { throw 'wrong tree' }
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'requires Windows x64' }
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$env:RUNNER_TEMP"
+          uv python install 3.9.25 3.12.13
+          cargo test --locked -p ryupy-cli --bin ryupy
+          cargo build --locked -p ryupy-cli
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -v q
+          $py39 = (uv python find --managed-python 3.9.25).Trim()
+          $py312 = (uv python find --managed-python 3.12.13).Trim()
+          & $py39 --version
+          & $py312 --version
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'target/debug/ryupy.exe'
+          $reader = Join-Path $env:GITHUB_WORKSPACE 'tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll'
+          $entry = Join-Path $env:GITHUB_WORKSPACE 'tests/validation/run_argv/entry.py'
+          $dotnet = (Get-Command dotnet).Source
+          & $py312 -EBS tests/validation/run_argv/probe.py $exe $py39 $py312 $dotnet $reader $entry new
