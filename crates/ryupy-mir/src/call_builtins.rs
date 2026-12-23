@@ -18,6 +18,43 @@ impl ExprBuilder<'_> {
         call_ty: &Ty,
     ) -> Operand {
         match builtin {
+            // 仅由 HIR 产生的不可变来源；不能从普通动态参数的临时槽倒推源码。
+            #[cfg(feature = "native-exec-units")]
+            Builtin::Dynamic("@exec-unit") => {
+                if let [
+                    CallArg::Positional(key),
+                    target,
+                    CallArg::Positional(raw),
+                    tail @ ..,
+                ] = args
+                    && let ryupy_hir::ExprKind::Literal(ryupy_hir::Literal::Str(source)) =
+                        &self.hir.functions[self.current_hir_fn].body.exprs[*key].kind
+                    && matches!(&self.hir.functions[self.current_hir_fn].body.exprs[*raw].kind,
+                        ryupy_hir::ExprKind::Literal(ryupy_hir::Literal::Str(original)) if source==original)
+                {
+                    let text = source.to_string();
+                    let rest: Vec<_> = std::iter::once(target)
+                        .chain(tail.iter())
+                        .cloned()
+                        .collect();
+                    let (mut pos, names, values) = self.build_call_arrays(&rest);
+                    // 对目标和命名空间的求值完全沿用普通调用路径。字符串常量自身没有副作用。
+                    pos.insert(1, Operand::Const(Constant::Str(text.clone())));
+                    pos.insert(0, Operand::Const(Constant::Str(text)));
+                    self.runtime_call(
+                        RuntimeFn::DynBuiltin,
+                        vec![
+                            Operand::Const(Constant::Str("@exec-unit".into())),
+                            Operand::Array(pos),
+                            Operand::Array(names),
+                            Operand::Array(values),
+                        ],
+                        MirType::Dynamic,
+                    )
+                } else {
+                    self.call_builtin_by_name("@exec-unit-refused", args)
+                }
+            }
             Builtin::Print => self.call_builtin_by_name("print", args),
             Builtin::Dynamic("locals") if self.supports_function_locals() => {
                 self.build_function_locals(args)
