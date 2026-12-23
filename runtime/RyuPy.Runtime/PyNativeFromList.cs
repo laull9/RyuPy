@@ -55,21 +55,30 @@ public static partial class PyModules
     /// <summary>IMPORT_FROM 的每次读取仅用第一阶段返回的原对象；中途失败时已经写入的扩展名不回滚。</summary>
     public static object? ReadNativeFromList(object imported, string name)
     {
-        if (imported is not PyModule module || !PyModuleInstances.TryNativePackageGlobals(module, out _))
+        if (imported is not PyModule module || !PyModuleInstances.TryNativePackageGlobals(module, out var globals))
             throw new PyRuntimeError("invalid prepared native package");
         try { return module.GetAttr(name); }
         catch (PyAttributeError) { }
-        if (module.GetAttr("__name__") is not string publicName)
-            throw new PyNotImplementedError("named fromlist: non-string module name");
-        if (Cache.TryGetValue(publicName + "." + name, out PyModule? child)) return child;
-        if (module.State == 2 && publicName == module.Name && module.Metadata is { HasSourceLocation: true }
-            && ResourceLocations.TryGetValue(module, out var source) && source.Kind is 1 or 2)
+        string? publicName = null;
+        try { publicName = module.GetAttr("__name__") as string; }
+        catch (PyBaseException) { }
+        if (publicName is not null && Cache.TryGetValue(publicName + "." + name, out PyModule? child)) return child;
+        // CP 从模块实际字典读取 __file__，不触发模块的 __getattr__，也不回退到构建来源。
+        string? path = globals.TryGet("__file__", out var file) ? file as string : null;
+        bool initializing = false;
+        if (path is not null)
         {
-            var error = new PyImportError($"cannot import name '{name}' from '{publicName}' ({source.Anchor})");
-            error.UserAttributes["name"] = publicName;
-            error.UserAttributes["path"] = source.Anchor;
-            throw ImportPathError(error);
+            // spec 及其 _initializing 的读取/真值查询仍可能有副作用；这些读失败不覆盖原 ImportError。
+            try { initializing = PyOps.Truthy(PyObject.GetAttr(module.GetAttr("__spec__"), "_initializing")); }
+            catch (PyBaseException) { }
         }
-        throw ImportAttributeMissing(module, publicName, name);
+        string source = PyRepr.Repr(publicName ?? "<unknown module name>");
+        string detail = initializing
+            ? $"partially initialized module {source} (most likely due to a circular import)"
+            : source;
+        var error = new PyImportError($"cannot import name {PyRepr.Repr(name)} from {detail} ({path ?? "unknown location"})");
+        error.UserAttributes["name"] = (object?)publicName ?? PyNone.Instance;
+        error.UserAttributes["path"] = (object?)path ?? PyNone.Instance;
+        throw ImportPathError(error);
     }
 }
