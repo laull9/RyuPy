@@ -28,7 +28,8 @@ public static partial class PyOps
 #endif
         // 公共runtime调用已取得参数值，仍须先读super属性，再展开其star参数。
         if (obj is PyType && (ReferenceEquals(obj, PyModuleIdentity.Root)
-            || (name == "__init__" && ReferenceEquals(obj, PyType.Get("ValueError")))))
+            || (name == "__init__" && ReferenceEquals(obj, PyType.Get("ValueError")))
+            || (name == "add_note" && PyExceptionMatch.IsLocalExceptionClass(obj))))
             return CallValue(PyObject.GetAttr(obj, name), rawArgs, rawNames, rawValues);
         if (obj is PySuper)
             return CallValue(CaptureMethodTarget(obj, name), rawArgs, rawNames, rawValues);
@@ -50,7 +51,8 @@ public static partial class PyOps
         if (obj is PyNamedTupleInstance || obj is PyClass { NamedTupleLayout: not null })
             return CallValue(CaptureModuleTarget(obj, name), rawArgs, rawNames, rawValues);
         // URL 结果扩展 tuple，HTTPError 扩展异常；先解析真实属性以保留关键字与绑定语义。
-        if (obj is PyUrlResult && name is not ("count" or "index" or "__len__") || obj is PyHTTPError)
+        if (obj is PyUrlResult && name is not ("count" or "index" or "__len__") || obj is PyHTTPError
+            || (obj is PyBaseException && name == "add_note"))
             return CallValue(PyObject.GetAttr(obj, name), rawArgs, rawNames, rawValues);
         var (args, kwNames, kwValues) = FlattenArgs(rawArgs, rawNames, rawValues);
         if (obj is PyBytes or PyByteArray && name == "translate")

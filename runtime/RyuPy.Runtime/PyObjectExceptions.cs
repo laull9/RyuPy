@@ -29,6 +29,7 @@ public static partial class PyObject
                 => PyIntSubclass.Unbound(name),
 #endif
             "from_bytes" when PyOps.IsByteIntegerRoot(type) => PyOps.BindIntFromBytes(type),
+            "add_note" when PyExceptionNotes.IsRoot(type) => PyExceptionNotes.Unbound,
             "__init__" when ReferenceEquals(type, PyType.Get("ValueError")) => ValueErrorInitializer.Instance,
             "__class__" => PyType.Get("type"), // PyType载体的真实元类固定点，不扩展实例反射。
             "__name__" or "__qualname__" when type.Name == "zlib.error" => "error",
@@ -70,6 +71,7 @@ public static partial class PyObject
                 throw new PyNotImplementedError("native exception traceback overrides are not supported");
             return PyErrors.ExceptionTraceback(exception);
         }
+        if (PyExceptionNotes.IsName(name)) return PyExceptionNotes.Read(exception, name);
         if (name == "__suppress_context__") return exception.SuppressContextFlag;
         if (name == "name" && exception is PyImportError importError) return ReadImportErrorName(importError);
         // 用户异常类上定义的方法 / 属性优先（`e.describe()` 之类）。

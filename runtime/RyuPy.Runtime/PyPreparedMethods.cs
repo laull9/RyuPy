@@ -32,6 +32,7 @@ public sealed class PyBuiltinMethod
         "__module__" when !IsMethodWrapper => PyNone.Instance,
         "__objclass__" when IsMethodWrapper => _receiver is PyNamedTupleInstance ? PyType.Get("tuple") : PyObject.TypeOf(_receiver),
         "__class__" when IsMethodWrapper => PyType.Get("method-wrapper"),
+        "__class__" when _name == "add_note" && _receiver is PyBaseException => PyType.Get("builtin_function_or_method"),
         _ => throw new PyAttributeError($"'{(IsMethodWrapper ? "method-wrapper" : "builtin_function_or_method")}' object has no attribute '{name}'"),
     };
 
@@ -203,6 +204,8 @@ public static partial class PyOps
             (PyGenerator, "__iter__" or "__next__" or "close") => (0, 0),
             (PyGenerator, "send" or "throw") => (1, 1),
             (PyProperty, "getter" or "setter" or "deleter") => (1, 1),
+            // 备注根方法自己校验关键字、参数顺序及实际接收者的名称。
+            (PyBaseException, "add_note") => (0, int.MaxValue),
             _ => throw new PyRuntimeError("missing prepared method signature"),
         };
         if (count < min || count > max)

@@ -13,6 +13,9 @@ public static partial class PyObject
         {
             case PyBaseException { ForeignObject: PyNativeObject origin } error:
                 origin.DelAttr(name); error.ForeignObject.SynchronizeException(error, false); return;
+            case PyBaseException exception when PyExceptionNotes.IsName(name):
+                PyExceptionNotes.Delete(exception, name);
+                return;
             case PyBaseException when name == "__traceback__":
                 throw new PyNotImplementedError("native exception traceback deletion is not supported");
             case PyModule { ForeignObject: PyNativeObject foreign } module when !PyModuleInstances.IsInstance(module):
