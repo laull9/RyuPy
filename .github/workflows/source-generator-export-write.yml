@@ -1,0 +1,75 @@
+name: Exact accepted direct generated source export restoration diagnosis
+on:
+  push:
+    branches: [wip/main-source-generator-20261223-export-write-probe]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  old:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {fetch-depth: 2, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Actual module setter mutation and same-object restoration
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 26ce4538d2ea9278aa7c5ffe794acd6b42e815a4
+          test "$(git rev-parse HEAD^^{tree})" = d7c4607ed2967b8daf82ffc14889e36de51e1610
+          git diff --exit-code HEAD^ HEAD -- crates runtime Cargo.lock
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          cargo build --locked -p ryupy-cli --features native-source-generator-proof
+          root="$PWD";work="$RUNNER_TEMP/export-write";mkdir -p "$work/empty" "$work/home" "$work/tmp"
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$work/audit"
+          cli="$root/target/debug/ryupy";py="$(uv python find --managed-python 3.12.13)"
+          for label in generator;do
+            d="$work/$label";mkdir -p "$d/source" "$d/moved";cp "$root/tests/validation/native_source_generator_export/$label.py" "$d/source/entry.py";cd "$d/source"
+            sha256sum entry.py
+            for v in 3.9.25 3.12.13;do c="$(uv python find --managed-python "$v")";"$c" -EBS entry.py >"$d/cp.$v.out" 2>"$d/cp.$v.err";test ! -s "$d/cp.$v.err";cat "$d/cp.$v.out";done
+            cmp "$d/cp.3.9.25.out" "$d/cp.3.12.13.out"
+            if "$cli" --native run entry.py >"$d/jit.out" 2>"$d/jit.err";then status=0;else status=$?;fi
+            echo "$status" >"$d/jit.exit";echo "ACTUAL_EXPORT_JIT $label $status";cat "$d/jit.out" "$d/jit.err"
+            "$cli" --native build entry.py --onefile -o "$d/build"
+            rsp="$(find "$d/build/entry.build" -name '*.ilc.rsp')";test -f "$rsp"
+            asm="$(awk '/\/entry[.]dll"?$/ {sub(/^-r:/,"");gsub(/^"|"$/,"");print}' "$rsp")";test -f "$asm";sha256sum "$rsp" "$asm"
+            dotnet "$work/audit/PeAudit.dll" "$asm" >"$d/pe"
+            "$py" - "$d/pe" "$label" <<'PY'
+          import json,sys
+          rows=json.load(open(sys.argv[1]))["Methods"];label=sys.argv[2]
+          variants=[m for m in rows if "$source_proof$" in m["Name"]]
+          assert not variants
+          generated=[m["Name"] for m in rows for i in m["IL"] if i["Op"]=="ldstr" and i["Arg"]=="@compile-generated-unit"]
+          print("ACTUAL_DIRECT_GENERATED_SITES",label,generated)
+          assert len(generated)==1 and "m0_issue" in generated[0]
+          stores=[m for m in rows if "__mod_set_0" in m["Name"]]
+          assert len(stores)==1
+          il=stores[0]["IL"]
+          for name in ("bridge","builder"):
+              hits=[i for i,u in enumerate(il) if u["Op"]=="ldstr" and u["Arg"]==name]
+              for i in hits:
+                  print("ACTUAL_SETTER",label,name,[(x["Offset"],x["Op"],x["Arg"]) for x in il[max(0,i-1):i+12]])
+          PY
+            test "$(ls -A "$d/build/entry.onefile"|wc -l)" = 1;cp "$d/build/entry.onefile/entry" "$d/moved/app";cd "$work/empty";rm -r "$d/source" "$d/build"
+            file "$d/moved/app"|grep 'ELF 64-bit';sha256sum "$d/moved/app"
+            if env -i PATH= LC_ALL=C.UTF-8 HOME="$work/home" TMPDIR="$work/tmp" PYTHONHOME=/absent DOTNET_ROOT=/absent LD_DEBUG=libs LD_DEBUG_OUTPUT="$d/ld" "$d/moved/app" >"$d/aot.out" 2>"$d/aot.err";then status=0;else status=$?;fi
+            echo "$status" >"$d/aot.exit";echo "ACTUAL_EXPORT_MOVED $label $status";cat "$d/aot.out" "$d/aot.err"
+            cmp "$d/aot.out" "$d/jit.out";cmp "$d/aot.err" "$d/jit.err";cmp "$d/aot.exit" "$d/jit.exit"
+            test "$(find "$d" -maxdepth 1 -name 'ld.*' -size +0c|wc -l)" -ge 2
+            if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$d/ld".*;then exit 1;fi
+          done
