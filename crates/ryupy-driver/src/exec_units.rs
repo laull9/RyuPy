@@ -14,6 +14,10 @@ pub struct UnlinkedUnit {
 
 impl UnlinkedUnit {
     /// 只读检查，不提供移走暂存体/按普通模块自动注册的接口。
+    #[cfg(feature = "native-exec-units")]
+    pub(crate) fn into_link_input(self) -> ryupy_mir::Program {
+        self.mir
+    }
     pub fn mir(&self) -> &ryupy_mir::Program {
         &self.mir
     }

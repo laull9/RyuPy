@@ -102,6 +102,70 @@ impl ExprLowerCtx<'_> {
         Some(self.body.exprs[result].kind.clone())
     }
 
+    #[cfg(feature = "native-exec-units")]
+    pub(crate) fn exec_unit_site(&mut self, call: &ast::ExprCall) -> Option<ExprKind> {
+        if !self.global_scope.exec_units_enabled {
+            return None;
+        }
+        let ast::Expr::Name(callee) = &*call.func else {
+            return None;
+        };
+        let [ast::Expr::StringLiteral(lit), rest @ ..] = &*call.arguments.args else {
+            return None;
+        };
+        if !(1..=2).contains(&rest.len())
+            || !call.arguments.keywords.is_empty()
+            || self.class_names.is_some()
+            || self.global_scope.instance_globals
+            || self.global_scope.foreign_class_construction
+            || self.global_scope.postponed_annotations
+            || crate::generator_scan::call_suspends(call)
+            || rest.iter().any(|v| matches!(v, ast::Expr::Starred(_)))
+        {
+            return None;
+        }
+        let source = lit.value.to_str();
+        if !source.is_ascii() || source.len() > 16384 || source.contains(['\r', '\0']) {
+            return None;
+        }
+        let name = Name::from(callee.id.as_str());
+        let builtin = name.as_str() == "exec"
+            && !self.global_scope.names.contains_key(&name)
+            && !self.func_scope.locals.contains_key(&name)
+            && !self.func_scope.free.contains_key(&name);
+        // 其它可调用对象只守卫参数；模块中的大批普通字符串调用不进入冻结集合。
+        if !builtin
+            && !self
+                .func_scope
+                .locals
+                .get(&name)
+                .is_some_and(|id| self.body.locals[*id].is_param)
+        {
+            return None;
+        }
+        let target = if builtin {
+            self.module_vars.get(&name).map_or_else(
+                || ExprKind::UnresolvedGlobal(name.clone()),
+                |slot| ExprKind::ModuleVar(*slot),
+            )
+        } else {
+            self.lower_name(callee)
+        };
+        let at = call.range();
+        let token = self.static_exec_literal(Literal::Str(source.into()), at);
+        let target = self.body.exprs.alloc(Expr {
+            kind: target,
+            range: call.func.range(),
+        });
+        let raw = self.static_exec_literal(Literal::Str(source.into()), at);
+        let mut args = vec![token, target, raw];
+        for value in rest {
+            args.push(self.lower_expr(value));
+        }
+        let result = self.static_exec_call("@exec-unit", args, at);
+        Some(self.body.exprs[result].kind.clone())
+    }
+
     fn static_exec_literal(&mut self, value: Literal, range: TextRange) -> ExprId {
         self.body.exprs.alloc(Expr {
             kind: ExprKind::Literal(value),

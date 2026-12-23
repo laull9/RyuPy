@@ -498,6 +498,10 @@ impl<'a> ExprLowerCtx<'a> {
         if let Some(kind) = self.static_exec(call) {
             return kind;
         }
+        #[cfg(feature = "native-exec-units")]
+        if let Some(kind) = self.exec_unit_site(call) {
+            return kind;
+        }
         let suspends = crate::generator_scan::call_suspends(call);
         if suspends && call.arguments.keywords.iter().any(|arg| arg.arg.is_none()) {
             self.diagnostics.push(

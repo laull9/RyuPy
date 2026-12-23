@@ -70,6 +70,11 @@ pub(crate) fn build() {
                 "-p:NativeFrozenForward=false"
             },
         )
+        .arg(if cfg!(feature = "native-exec-units") {
+            "-p:NativeExecUnits=true"
+        } else {
+            "-p:NativeExecUnits=false"
+        })
         .arg(workspace.join("runtime/RyuPy.CPython/RyuPy.CPython.csproj"))
         .args([
             "-c",

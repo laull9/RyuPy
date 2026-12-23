@@ -64,7 +64,7 @@ pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String
                 module.name
             ));
         }
-        let instance = module.execution == crate::ModuleExecutionKind::InstanceGlobals;
+        let instance = module.execution.has_instance_storage();
         let state = program
             .functions
             .iter()

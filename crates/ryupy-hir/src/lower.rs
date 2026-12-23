@@ -85,6 +85,8 @@ pub fn lower_with_factory(
             && !info.instance_capabilities.provider_namespace
             && !info.package.is_empty()
             && info.name == info.package,
+        #[cfg(feature = "native-exec-units")]
+        exec_units_enabled: info.resolve_file_at_runtime,
         instance_globals: info.instance_globals,
         provider_namespace: info.instance_capabilities.provider_namespace,
         foreign_class_construction: info.foreign_class_construction,

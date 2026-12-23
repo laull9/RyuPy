@@ -43,7 +43,7 @@ pub(crate) fn emit_module_accessors(
     let mut setters = Vec::new();
 
     for (index, (_, module)) in program.modules.iter().enumerate() {
-        if module.execution == ryupy_mir::ModuleExecutionKind::InstanceGlobals {
+        if module.execution.has_instance_storage() {
             getters.push(None);
             setters.push(None);
             continue;
@@ -202,6 +202,7 @@ pub(crate) fn append_module_registration(
     init_functions: MethodIndex,
     accessors: &ModuleAccessors,
     deployment_owner: (TypeIndex, AssemblyRefIndex, AssemblyRefIndex),
+    #[cfg(feature = "native-exec-units")] exec_units: Option<&crate::unit_scope_refs::Refs>,
     binding_context: Option<(
         &[crate::fixed_bindings::FixedI32Binding],
         &crate::fixed_binding_refs::BindingRefs,
@@ -254,6 +255,22 @@ pub(crate) fn append_module_registration(
     }
     for (index, (module_id, module)) in program.modules.iter().enumerate() {
         // provider全图是显式硬选择，不能再通过候选注册替换真实字典factory。
+        #[cfg(feature = "native-exec-units")]
+        if let ryupy_mir::ModuleExecutionKind::CompiledExec(slot) = module.execution {
+            let exec = exec_units.expect("linked exec-unit references");
+            instructions.extend([
+                Instruction::load_string(slot.to_string()),
+                Instruction::LoadNull,
+                Instruction::LoadMethodPointer(MethodSource::User(UserMethod::Definition(
+                    fn_indices[&module.init],
+                ))),
+                Instruction::NewObject(UserMethod::Reference(
+                    refs.instances.as_ref().expect("instance ABI").execute_ctor,
+                )),
+                Instruction::call(exec.register),
+            ]);
+            continue;
+        }
         let candidate = program.candidate_modules.contains(&module.name)
             && !module.instance_capabilities.provider_namespace;
         if module.execution == ryupy_mir::ModuleExecutionKind::InstanceGlobals {

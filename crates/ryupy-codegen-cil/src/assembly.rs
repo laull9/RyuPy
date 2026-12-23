@@ -81,6 +81,9 @@ fn build_resolution_core(
 
     let (mut runtime_refs, extras) = build_runtime_refs(&mut res);
     crate::program_refs::initialize(&mut res, program, extras.ryupy_runtime, &mut runtime_refs);
+    #[cfg(feature = "native-exec-units")]
+    let mut exec_units =
+        crate::unit_scope_refs::Refs::build(&mut res, program, extras.ryupy_runtime);
     let RefExtras {
         object_ref,
         object_ctor_ref,
@@ -450,6 +453,8 @@ fn build_resolution_core(
         init_functions,
         &accessors,
         (module_class, sys_runtime, ryupy_runtime),
+        #[cfg(feature = "native-exec-units")]
+        exec_units.as_ref(),
         binding_refs.as_ref().map(|refs| (bindings, refs)),
     );
 
@@ -503,6 +508,8 @@ fn build_resolution_core(
             }
             continue;
         }
+        #[cfg(feature = "native-exec-units")]
+        crate::unit_scope_refs::toggle(&mut exec_units, &mut runtime_refs, fn_id);
         let compiled = lower_function(
             func,
             &program.functions,
@@ -513,6 +520,8 @@ fn build_resolution_core(
             &class_info,
             &site_counter,
         );
+        #[cfg(feature = "native-exec-units")]
+        crate::unit_scope_refs::toggle(&mut exec_units, &mut runtime_refs, fn_id);
         let mut method_body = body::Method::with_locals(compiled.locals, compiled.instructions);
         method_body.header.maximum_stack_size = compiled.max_stack_size;
         if !compiled.exceptions.is_empty() {

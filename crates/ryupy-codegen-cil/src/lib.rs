@@ -56,6 +56,8 @@ pub mod runtimeconfig;
 mod source_provenance;
 mod static_exec_refs;
 mod stock_thin;
+#[cfg(feature = "native-exec-units")]
+mod unit_scope_refs;
 pub use source_provenance::SourceModules;
 #[cfg(test)]
 mod source_provenance_tests;

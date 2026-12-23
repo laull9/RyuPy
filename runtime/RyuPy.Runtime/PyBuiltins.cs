@@ -29,6 +29,9 @@ public static partial class PyOps
         "@frozen-forward-exec" when kwNames.Length == 0 => PyFrozenForward.Publish(args),
         "@frozen-forward-update" when kwNames.Length == 0 => PyFrozenForward.Merge(args),
 #endif
+#if NATIVE_EXEC_UNITS
+        "@exec-unit" or "@exec-unit-refused" or "@exec-unit-syntax" => PyExecUnits.Dispatch(name, args),
+#endif
         "@exec-begin" or "@exec-copy" or "@exec-store" or "@exec-end"
             => PyStaticExec.Invoke(name, args),
         "exec" => throw new PyNotImplementedError("native exec requires a statically compiled call site"),

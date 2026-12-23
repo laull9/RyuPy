@@ -11,7 +11,11 @@ public class PySyntaxError : PyException
     /// <inheritdoc />
     public override string PyMessage => Args.Length == 0 ? "None" : (string)Args[0]!;
 
-    internal object? Field(string name) => name switch
+    internal object? Field(string name) =>
+#if NATIVE_EXEC_UNITS
+        this is PyExecSyntaxError located && located.Location(name) is { } field ? field :
+#endif
+        name switch
     {
         "msg" => Args.Length == 0 ? PyNone.Instance : Args[0],
         "filename" or "lineno" or "offset" or "text" or "end_lineno" or "end_offset" => PyNone.Instance,

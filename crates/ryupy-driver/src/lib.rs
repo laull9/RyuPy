@@ -12,6 +12,8 @@ mod cpython_inventory;
 mod cpython_jit;
 mod cpython_provider;
 mod embedded_runtime;
+#[cfg(feature = "native-exec-units")]
+mod exec_unit_link;
 #[cfg(feature = "experimental-exec-units")]
 pub mod exec_units;
 pub mod onefile;

@@ -5,6 +5,21 @@ pub enum ModuleExecutionKind {
     #[default]
     LegacySingleton,
     InstanceGlobals,
+    /// 不可导入的独立正文。槽号是此次链接器分配的能力，而不是模块名称推断。
+    #[cfg(feature = "native-exec-units")]
+    CompiledExec(u32),
+}
+
+impl ModuleExecutionKind {
+    /// 两种主体使用实例寄存器，但只有正常模块能进入导入注册表。
+    pub fn has_instance_storage(self) -> bool {
+        match self {
+            Self::LegacySingleton => false,
+            Self::InstanceGlobals => true,
+            #[cfg(feature = "native-exec-units")]
+            Self::CompiledExec(_) => true,
+        }
+    }
 }
 
 /// 实例环境的可信来源；生成器恢复只能从指定帧槽装载。

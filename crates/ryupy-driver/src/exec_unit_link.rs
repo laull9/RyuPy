@@ -1,0 +1,228 @@
+//! 从编译器已经编好的调用点冻结正文，不读外部清单，不登记为 Python 模块。
+//! 顶层/函数仍使用同一 MIR 所有者不变式。最终 CIL 只对独立顶层的方法 ID 选择 locals ABI。
+use super::{
+    Session,
+    exec_units::{self, Staging},
+};
+use anyhow::{Result, ensure};
+use ryupy_mir::{
+    Callee, Constant, ModuleExecutionKind, Operand, Program, RuntimeFn, Rvalue, Statement, UnitMeta,
+};
+use ryupy_syntax::ast::{self, PythonVersion};
+use std::collections::BTreeMap;
+#[derive(Clone)]
+enum Site {
+    Compiled(u32),
+    Syntax(usize),
+    Refused,
+}
+
+pub(crate) fn append(
+    sess: &mut Session,
+    modules: &mut Vec<(Program, UnitMeta)>,
+    trace: bool,
+) -> Result<()> {
+    let mut plans = BTreeMap::<String, Site>::new();
+    let mut append = Vec::new();
+    let mut total = 0;
+    for (program, _) in modules.iter_mut() {
+        for (_, f) in program.functions.iter_mut() {
+            for (_, block) in f.body.blocks.iter_mut() {
+                for stmt in &mut block.stmts {
+                    let (Statement::Assign { value, .. } | Statement::Eval(value)) = stmt else {
+                        continue;
+                    };
+                    let Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::DynBuiltin),
+                        args,
+                    } = value
+                    else {
+                        continue;
+                    };
+                    let [
+                        Operand::Const(Constant::Str(op)),
+                        Operand::Array(pos),
+                        Operand::Array(kw),
+                        Operand::Array(vals),
+                    ] = args.as_mut_slice()
+                    else {
+                        continue;
+                    };
+                    if op != "@exec-unit" {
+                        continue;
+                    }
+                    ensure!(
+                        !trace
+                            && sess.cpython_provider.is_none()
+                            && sess.cpython_provider_state.plan.is_none(),
+                        "独立 exec 单元未准入 provider / trace"
+                    );
+                    ensure!(
+                        kw.is_empty() && vals.is_empty() && (4..=5).contains(&pos.len()),
+                        "无效的编译器 exec 调用形状"
+                    );
+                    let [
+                        Operand::Const(Constant::Str(token)),
+                        _,
+                        Operand::Const(Constant::Str(source)),
+                        ..,
+                    ] = pos.as_mut_slice()
+                    else {
+                        anyhow::bail!("静态 exec 单元失去不可变来源");
+                    };
+                    ensure!(token == source, "静态 exec 原文不一致");
+                    let plan = if let Some(plan) = plans.get(source) {
+                        plan.clone()
+                    } else if plans.len() >= 128 || total + source.len() > 131072 {
+                        Site::Refused
+                    } else {
+                        total += source.len();
+                        let plan = match exec_units::stage_literal_exec(
+                            &mut sess.sources,
+                            source,
+                            PythonVersion::PY312,
+                            0,
+                        ) {
+                            Ok(Staging::Unlinked(unit)) if permitted(&mut sess.sources, source) => {
+                                let slot = u32::try_from(append.len())?;
+                                append.push((
+                                    unit.into_link_input(),
+                                    UnitMeta {
+                                        instance_capabilities: Default::default(),
+                                        execution: ModuleExecutionKind::CompiledExec(slot),
+                                        environment_reason: "immutable-exec-unit".into(),
+                                        location: ryupy_mir::ModuleLocation::LegacyDiagnostic,
+                                        file_backed_by_global: false,
+                                        is_package: false,
+                                        protected_exports: vec![],
+                                        name: format!("<exec-unit:{slot}>"),
+                                        package: String::new(),
+                                        file: "<string>".into(),
+                                        exports: vec![],
+                                    },
+                                ));
+                                Site::Compiled(slot)
+                            }
+                            Ok(Staging::ParseRejected { diagnostics, .. })
+                                if diagnostics.len() == 1 =>
+                            {
+                                syntax_line(&mut sess.sources, source)
+                                    .map_or(Site::Refused, Site::Syntax)
+                            }
+                            _ => Site::Refused,
+                        };
+                        plans.insert(source.clone(), plan.clone());
+                        plan
+                    };
+                    match plan {
+                        Site::Compiled(slot) => *token = slot.to_string(),
+                        Site::Syntax(line) => {
+                            *op = "@exec-unit-syntax".into();
+                            *token = line.to_string();
+                        }
+                        Site::Refused => {
+                            *op = "@exec-unit-refused".into();
+                            token.clear();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    modules.extend(append);
+    Ok(())
+}
+
+fn permitted(db: &mut ryupy_base::SourceDb, source: &str) -> bool {
+    use ryupy_syntax::ast::visitor::{Visitor, walk_stmt};
+    struct Check(bool);
+    impl<'a> Visitor<'a> for Check {
+        fn visit_stmt(&mut self, s: &'a ast::Stmt) {
+            if matches!(
+                s,
+                ast::Stmt::Global(_)
+                    | ast::Stmt::Nonlocal(_)
+                    | ast::Stmt::ClassDef(_)
+                    | ast::Stmt::Import(_)
+                    | ast::Stmt::ImportFrom(_)
+            ) {
+                self.0 = false;
+            }
+            walk_stmt(self, s);
+        }
+    }
+    let file = db.add("<string>", source);
+    let (parsed, errors) = ryupy_syntax::parse_for_version(
+        file,
+        source,
+        ast::PySourceType::Python,
+        PythonVersion::PY312,
+    );
+    if !errors.is_empty() {
+        return false;
+    }
+    let mut check = Check(true);
+    for s in &parsed.module.body {
+        match s {
+            ast::Stmt::Assign(a) if matches!(&a.targets[..], [ast::Expr::Name(_)]) => {}
+            ast::Stmt::FunctionDef(f)
+                if !f.is_async && f.decorator_list.is_empty() && f.type_params.is_none() => {}
+            ast::Stmt::Pass(_) => {}
+            _ => return false,
+        }
+        check.visit_stmt(s);
+    }
+    check.0
+}
+
+/// 仅认已实测的 ASCII 简单赋值末尾缺 RHS；其它语法错误暂不承诺 CPython 错误对象。
+fn syntax_line(db: &mut ryupy_base::SourceDb, source: &str) -> Option<usize> {
+    let mut lines = source
+        .strip_suffix('\n')
+        .unwrap_or(source)
+        .split('\n')
+        .collect::<Vec<_>>();
+    let last = lines.pop()?;
+    fn id(s: &str) -> bool {
+        !s.is_empty()
+            && s.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    }
+    let (name, tail) = last.split_once('=')?;
+    if !tail.trim_matches(' ').is_empty()
+        || !id(name.trim_end_matches(' '))
+        || !name.starts_with(|c: char| c.is_ascii_alphabetic())
+    {
+        return None;
+    }
+    if !lines.iter().all(|l| {
+        l.split_once('=').is_some_and(|(k, v)| {
+            id(k.trim_end_matches(' '))
+                && !v.trim().is_empty()
+                && v.trim().bytes().all(|c| c.is_ascii_digit())
+        })
+    }) {
+        return None;
+    }
+    // 最后一行的标识符可能是关键字，前面的语句也可能并非简单赋值。
+    // 用同一目标解析器修补缺失的操作数，确认没有更早的真正语法错误。
+    let repaired = format!("{}0", source.strip_suffix('\n').unwrap_or(source));
+    let fid = db.add("<exec-syntax-check>", repaired.as_str());
+    let (parsed, errors) = ryupy_syntax::parse_for_version(
+        fid,
+        &repaired,
+        ast::PySourceType::Python,
+        PythonVersion::PY312,
+    );
+    if !errors.is_empty()
+        || !parsed.module.body.iter().all(|s| match s {
+            ast::Stmt::Assign(a) => {
+                matches!(&a.targets[..],[ast::Expr::Name(n)] if n.id.as_str()!="__debug__")
+            }
+            _ => false,
+        })
+    {
+        return None;
+    }
+    Some(lines.len() + 1)
+}

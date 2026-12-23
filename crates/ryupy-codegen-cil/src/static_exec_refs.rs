@@ -12,7 +12,7 @@ pub(crate) fn for_program(
             b.stmts.iter().any(|stmt| {
                 let (Statement::Assign {value, ..} | Statement::Eval(value)) = stmt else { return false; };
                 matches!(value, Rvalue::Call{callee: Callee::Runtime(RuntimeFn::DynBuiltin),args}
-                    if matches!(args.first(), Some(Operand::Const(Constant::Str(name))) if name == "@exec-begin"))
+                    if matches!(args.first(), Some(Operand::Const(Constant::Str(name))) if matches!(name.as_str(), "@exec-begin" | "@exec-unit" | "@exec-unit-syntax" | "@exec-unit-refused")))
             })));
     if !admitted {
         return None;

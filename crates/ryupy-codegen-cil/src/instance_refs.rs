@@ -116,7 +116,7 @@ pub(crate) fn for_program(
     program
         .modules
         .iter()
-        .any(|(_, module)| module.execution == ryupy_mir::ModuleExecutionKind::InstanceGlobals)
+        .any(|(_, module)| module.execution.has_instance_storage())
         .then(|| {
             let mut refs = InstanceRefs::build(res, runtime);
             // 普通实例程序不新增引用或改变现有 token。

@@ -28,6 +28,8 @@ pub enum Resolution {
 /// 模块级名字表：第一遍收集所有顶层 `def` / `class`，因此函数之间可以前向引用。
 #[derive(Debug, Default)]
 pub struct GlobalScope {
+    #[cfg(feature = "native-exec-units")]
+    pub(crate) exec_units_enabled: bool,
     #[cfg(feature = "native-forward")]
     pub(crate) forward_sites: Option<crate::lower::ForwardSites>,
     pub(crate) package_key_guards: bool,

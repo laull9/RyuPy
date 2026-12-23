@@ -408,6 +408,8 @@ pub(super) fn compile_linked_traced(
     } else {
         entry_index
     };
+    #[cfg(feature = "native-exec-units")]
+    crate::exec_unit_link::append(sess, &mut units, !trace_proofs.is_empty())?;
     let mut linked = trace_product::link(sess, entry_file, units, emitted_entry, trace_proofs)?;
     stars.link_publication(&mut linked)?;
     linked.native_modules = native_module_requirements::freeze(sess, &sources, true);

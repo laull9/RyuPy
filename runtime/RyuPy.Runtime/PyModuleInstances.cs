@@ -19,6 +19,10 @@ internal sealed class PyModuleInstanceState
     internal WeakReference<PyModule>? Peer;
     // 仅外来Exec事务使用：0未开始，1执行中，2成功，3失败终态。
     internal int BoundStatus;
+#if NATIVE_EXEC_UNITS
+    internal static PyModuleInstanceState ForExec(PyDict globals) => new(globals, true);
+    private PyModuleInstanceState(PyDict globals, bool _) { NativeGlobals = globals; }
+#endif
     internal PyModuleInstanceState(PyCompiledModuleCode? code, IPyModuleNamespace? foreign = null,
         IPyForeignObject? module = null)
     { Code = code; ForeignGlobals = foreign; ForeignModule = module; if (foreign is null) NativeGlobals = new(); }
