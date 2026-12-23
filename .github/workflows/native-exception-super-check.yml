@@ -1,0 +1,243 @@
+name: Native exception super initializer full differential
+on:
+  push:
+    branches: [wip/main-exception-super-20261223-v3-check]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '0ef489ece236fe88220c9cd60ce6f541efb8d33b', fetch-depth: 4, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 精确候选源码与原fixture、双固定CP
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 0ef489ece236fe88220c9cd60ce6f541efb8d33b
+          test "$(git rev-parse HEAD^{tree})" = 50fcaf95face616e86d633cddf1bf3588f687207
+          test "$(git rev-parse HEAD^)" = 5627626e9043dfb598309a00c4acdb7945927539
+          test "$(git rev-parse HEAD^^{tree})" = 5f5ad4980d1342c2482ccc51b6bdce28611b8da8
+          test "$(git rev-parse HEAD~2)" = 571baf7cbac91108a6d849c7fbd358cffd184c26
+          test "$(git rev-parse HEAD~3)" = 8562b5fd76f21961f6d9cfaac5ec2855a0fc4337
+          test "$(git rev-parse HEAD~3^{tree})" = b6045b643ff8638997f6d0ce603afa30e5d0c360
+          git diff --exit-code HEAD~3 HEAD -- tests/validation/native_exception_init_super/entry.py
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          work="$RUNNER_TEMP/exception-super";mkdir -p "$work/master" "$work/relocated/empty" "$work/relocated/home" "$work/relocated/tmp"
+          cp tests/validation/native_exception_init_super/entry.py "$work/master/"
+          cd "$work/master";sha256sum entry.py >"$work/source.sha";cat "$work/source.sha"
+          for v in 3.9.25 3.12.13;do
+            "$(uv python find --managed-python "$v")" -EBS entry.py >"$work/cp.$v.out" 2>"$work/cp.$v.err"
+            test ! -s "$work/cp.$v.err";cat "$work/cp.$v.out"
+          done
+          cmp "$work/cp.3.9.25.out" "$work/cp.3.12.13.out"
+          test "$(wc -l <"$work/cp.3.12.13.out")" = 20
+          if grep -E '^failed |^wrong exception ' "$work/cp.3.12.13.out";then exit 1;fi
+      - name: 真候选Runtime专项与原JIT完整差分
+        run: |
+          set -euo pipefail
+          cargo fmt --all --check;cargo build --locked -p ryupy-cli
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyExceptionInitializerTests|FullyQualifiedName~PyValueErrorInitializerTests|FullyQualifiedName~PyExceptionNotesTests|FullyQualifiedName~PyDynamicExceptionMatchTests|FullyQualifiedName~PyExplicitSuperTests|FullyQualifiedName~PyLexicalSuperTests|FullyQualifiedName~PySuperAllocationTests|FullyQualifiedName~PyExceptionTypeCallTests|FullyQualifiedName~PyContextDescriptorTests|FullyQualifiedName~PyExceptionSuppressionTests|FullyQualifiedName~PyBoundMethodOwnerTests'
+          work="$RUNNER_TEMP/exception-super";cli="$PWD/target/debug/ryupy";cp -a "$work/master" "$work/jit";cd "$work/jit";sha256sum -c "$work/source.sha"
+          if LC_ALL=C.UTF-8 "$cli" --native run entry.py >"$work/jit.out" 2>"$work/jit.err";then status=0;else status=$?;fi
+          echo "$status" >"$work/jit.exit";echo "ACTUAL_NEW_EXCEPTION_SUPER_JIT $status";cat "$work/jit.out" "$work/jit.err"
+          test "$status" = 0;test ! -s "$work/jit.err";cmp "$work/jit.out" "$work/cp.3.12.13.out"
+      - name: 真候选ILC PE与删除源后移动ELF原始差分
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/exception-super";root="$PWD";cli="$root/target/debug/ryupy"
+          cp -a "$work/master" "$work/build";cd "$work/build";sha256sum -c "$work/source.sha"
+          "$cli" --native build entry.py --onefile -o "$work/out"
+          rsp="$(find "$work/out/entry.build" -name '*.ilc.rsp')";test -f "$rsp"
+          asm="$(awk 'index($0,"/entry.dll")>0 && $0~/[.]dll"?$/ {sub(/^-r:/,"");gsub(/^"|"$/,"");print}' "$rsp")";test -f "$asm";sha256sum "$asm"
+          cd "$root";dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -v q
+          dotnet tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll "$asm" >"$work/entry.pe"
+          "$(uv python find --managed-python 3.12.13)" - "$work/entry.pe" <<'PY'
+          import json,sys
+          data=json.load(open(sys.argv[1]));calls=[i["Arg"] for m in data["Methods"] for i in m["IL"] if i["Op"] in ("call","callvirt") and isinstance(i["Arg"],str)]
+          assert calls and not any("RyuPy.CPython" in c for c in calls),calls
+          factories=[i["Arg"] for m in data["Methods"] for i in m["IL"] if i["Op"]=="newobj" and isinstance(i["Arg"],str) and "PyExceptionFactory::.ctor" in i["Arg"]]
+          assert len(factories)>=5,factories
+          print("ACTUAL_NEW_EXCEPTION_SUPER_PE",len(calls),"actual CLR factory delegates",len(factories))
+          PY
+          runtime="$(awk 'index($0,"/RyuPy.Runtime.dll")>0 && $0~/[.]dll"?$/ {sub(/^-r:/,"");gsub(/^"|"$/,"");print}' "$rsp"|head -1)";test -f "$runtime";sha256sum "$runtime"
+          dotnet tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll "$runtime" >"$work/runtime.pe"
+          "$(uv python find --managed-python 3.12.13)" - "$work/runtime.pe" <<'PY'
+          import json,sys
+          data=json.load(open(sys.argv[1]))
+          def method(prefix,suffix):
+              hits=[m for m in data["Methods"] if prefix in m["Name"] and suffix in m["Name"]]
+              assert len(hits)==1,[m["Name"] for m in hits]
+              return hits[0]
+          def require(m,*names):
+              calls=[i["Arg"] for i in m["IL"] if i["Op"] in ("call","callvirt") and isinstance(i["Arg"],str)]
+              for n in names:assert any(n in c for c in calls),(m["Name"],n,calls)
+              print("ACTUAL_EXCEPTION_ROOT_RUNTIME_PE",m["Name"],len(calls))
+          require(method("PyExceptionInitializer","::ClassRoot["),"IsLocalExceptionClass","get_ExceptionFactory","get_BaseClass","get_HasForeignHierarchy","get_HasMultipleInheritance","get_DataclassActive","get_IsExportedExceptionFrozen")
+          require(method("PyExceptionInitializer","::ReceiverRoot["),"ClassRoot","get_ForeignObject","get_PythonClass")
+          # PeAudit只记录nested type的短名；以实际Invoke的私有根校验/真实更新调用共同定位，不能凭短名授权。
+          invocations=[m for m in data["Methods"] if "::Invoke[" in m["Name"] and any(i["Op"] in ("call","callvirt") and isinstance(i["Arg"],str) and "PyExceptionInitializer::ReceiverRoot[" in i["Arg"] for i in m["IL"]) and any(i["Op"] in ("call","callvirt") and isinstance(i["Arg"],str) and "PyBaseException::InitializePositionalArguments[" in i["Arg"] for i in m["IL"])]
+          assert len(invocations)==1,[m["Name"] for m in invocations]
+          require(invocations[0],"ReceiverRoot","InitializePositionalArguments")
+          require(method("PyExceptionInitializer","::IsBoundOwner["),"ReceiverRoot")
+          require(method("PyBoundMethodOwner","::Accepts["),"IsBoundOwner")
+          require(method("PyObject::GetSuperAttr[","GetSuperAttr"),"TrySuperInitializer")
+          require(method("PyExplicitSuper::Construct[","Construct"),"TryCreateSuper")
+          require(method("PyLexicalSuper::Construct[","Construct"),"TryCreateSuper")
+          PY
+          test "$(ls -A "$work/out/entry.onefile"|wc -l)" = 1;cp "$work/out/entry.onefile/entry" "$work/relocated/app"
+          cd "$work/relocated/empty";rm -r "$work/master" "$work/build" "$work/out" "$work/jit"
+          app="$work/relocated/app";file "$app"|grep 'ELF 64-bit';sha256sum "$app"
+          if env -i PATH= PYTHONHOME=/absent DOTNET_ROOT=/absent HOME="$work/relocated/home" TMPDIR="$work/relocated/tmp" LC_ALL=C.UTF-8 LD_DEBUG=libs LD_DEBUG_OUTPUT="$work/ld" "$app" >"$work/aot.out" 2>"$work/aot.err";then status=0;else status=$?;fi
+          echo "$status" >"$work/aot.exit";echo "ACTUAL_NEW_EXCEPTION_SUPER_MOVED $status";cat "$work/aot.out" "$work/aot.err"
+          test "$(find "$work" -maxdepth 1 -name 'ld.*' -size +0c|wc -l)" -ge 2
+          if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$work"/ld.*;then exit 1;fi
+          cmp "$work/aot.exit" "$work/jit.exit";cmp "$work/aot.out" "$work/jit.out";cmp "$work/aot.err" "$work/jit.err"
+          test "$status" = 0;test ! -s "$work/aot.err";cmp "$work/aot.out" "$work/cp.3.12.13.out"
+  shell_probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '0ef489ece236fe88220c9cd60ce6f541efb8d33b', persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 精确产品树、锁定原Click和独立真实shell入口
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 0ef489ece236fe88220c9cd60ce6f541efb8d33b
+          test "$(git rev-parse HEAD^{tree})" = 50fcaf95face616e86d633cddf1bf3588f687207
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          work="$RUNNER_TEMP/click-shell";mkdir -p "$work/master/click" "$work/empty" "$work/home" "$work/tmp"
+          url="$(awk -F '\t' '$1=="click" && $2=="8.1.7" {print $5}' tests/projects/lock.tsv)"
+          test -n "$url";curl -fsSL "$url" -o "$work/click.tar.gz"
+          sha="$(awk -F '\t' '$1=="click" && $2=="8.1.7" {print $4}' tests/projects/lock.tsv)";test "$sha" = ca9853ad459e787e2192211578cc907e7594e294c7ccc834310722b41b9ca6de;echo "$sha  $work/click.tar.gz"|sha256sum -c -
+          "$(uv python find --managed-python 3.12.13)" - "$work" tests/projects/entries/click_sample.py <<'PY'
+          import hashlib,pathlib,sys,tarfile
+          work,entry=map(pathlib.Path,sys.argv[1:])
+          src=entry.read_bytes();print("LOCKED_ORIGINAL_FIXED_ENTRY",hashlib.sha256(src).hexdigest())
+          assert hashlib.sha256(src).hexdigest()=="24188f49ee6c51fc3fec0e9e0eb295ba5163005fcb9c46f61d9df6bea1667eb9"
+          ending=b'greet.main(["--count", "2", "world"], standalone_mode=False)\nprint(greet.name)\n'
+          assert src.endswith(ending),src
+          held=src[:-len(ending)]+b'greet.main(prog_name="greet", terminal_width=80)\n'
+          (work/"master"/"greet.py").write_bytes(held)
+          original=[]
+          with tarfile.open(work/"click.tar.gz","r:gz") as archive:
+              for item in archive:
+                  prefix="click-8.1.7/src/click/"
+                  if not (item.name.startswith(prefix) and item.name.endswith(".py")):continue
+                  name=item.name[len(prefix):]
+                  assert item.isfile() and pathlib.Path(name).name==name
+                  data=archive.extractfile(item).read();original.append((name,hashlib.sha256(data).hexdigest()))
+                  (work/"master"/"click"/name).write_bytes(data)
+          assert len(original)==16,original
+          print("LOCKED_CLICK_SOURCES",original,"SHELL_ENTRY",hashlib.sha256(held).hexdigest())
+          PY
+          (cd "$work/master";find . -type f -name '*.py' -print0|sort -z|xargs -0 sha256sum >"$work/source.sha")
+      - name: dual CP 真正shell参数与退出状态
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/click-shell"
+          cat >"$work/compare.py" <<'PY'
+          import os,pathlib,subprocess,sys,json,hashlib
+          work=pathlib.Path(sys.argv[1]);mode=sys.argv[2];cwd=pathlib.Path(sys.argv[3]);cmd=sys.argv[4:]
+          cases={"unicode":["--count","2","湘江"],"help":["--help"],"invalid":["--count","bad","湘江"],"missing":[]}
+          env={"PATH":os.environ["PATH"] if mode.startswith("jit") or mode.startswith("cp") or mode=="wrapper" else "",
+               "HOME":str(work/"home"),"TMPDIR":str(work/"tmp"),"LC_ALL":"C.UTF-8","TERM":"dumb","NO_COLOR":"1"}
+          if mode=="moved":env.update(PYTHONHOME="/absent",DOTNET_ROOT="/absent",LD_DEBUG="libs",LD_DEBUG_OUTPUT=str(work/"ld"))
+          for label,args in cases.items():
+              r=subprocess.run(cmd+args,cwd=cwd,env=env,stdin=subprocess.DEVNULL,capture_output=True,timeout=60)
+              prefix=work/f"{mode}.{label}"
+              prefix.with_suffix(prefix.suffix+".out").write_bytes(r.stdout);prefix.with_suffix(prefix.suffix+".err").write_bytes(r.stderr);prefix.with_suffix(prefix.suffix+".exit").write_text(str(r.returncode))
+              print("REAL_SHELL",mode,label,r.returncode,"OUT",repr(r.stdout),"ERR",repr(r.stderr),flush=True)
+              if mode not in ("cp39","cp312"):
+                  match=(r.stdout==(work/f"cp312.{label}.out").read_bytes() and r.stderr==(work/f"cp312.{label}.err").read_bytes() and str(r.returncode)==(work/f"cp312.{label}.exit").read_text())
+                  print("CP_EXACT",mode,label,match,flush=True)
+          PY
+          cd "$work/master"
+          "$(uv python find --managed-python 3.12.13)" "$work/compare.py" "$work" cp39 "$PWD" "$(uv python find --managed-python 3.9.25)" -EBS greet.py
+          "$(uv python find --managed-python 3.12.13)" "$work/compare.py" "$work" cp312 "$PWD" "$(uv python find --managed-python 3.12.13)" -EBS greet.py
+          for case in unicode help invalid missing;do for part in out err exit;do cmp "$work/cp39.$case.$part" "$work/cp312.$case.$part";done;done
+          test "$(cat "$work/cp312.unicode.exit")" = 0;test "$(cat "$work/cp312.help.exit")" = 0;test "$(cat "$work/cp312.invalid.exit")" = 2;test "$(cat "$work/cp312.missing.exit")" = 2
+      - name: CLI wrapper真实参数与独立已编译JIT artifact
+        run: |
+          set -euo pipefail
+          cargo build --locked -p ryupy-cli
+          work="$RUNNER_TEMP/click-shell";cli="$PWD/target/debug/ryupy";py="$(uv python find --managed-python 3.12.13)";cp -a "$work/master" "$work/jit";cd "$work/jit"
+          "$py" "$work/compare.py" "$work" wrapper "$PWD" "$cli" --native run greet.py --
+          "$cli" --native build greet.py -o "$work/jit-out"
+          asm="$(find "$work/jit-out" -type f -name greet.dll)";test -f "$asm";sha256sum "$asm"
+          "$py" "$work/compare.py" "$work" jit "$PWD" "$DOTNET_ROOT/dotnet" "$asm"
+      - name: 实际ILC、真实PE、删完整源后仅ELF shell诊断
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/click-shell";root="$PWD";cli="$root/target/debug/ryupy";py="$(uv python find --managed-python 3.12.13)";cp -a "$work/master" "$work/aot";cd "$work/aot"
+          sha256sum -c "$work/source.sha"
+          "$cli" --native build greet.py --onefile -o "$work/aot-out"
+          rsp="$(find "$work/aot-out/greet.build" -name '*.ilc.rsp')";test -f "$rsp"
+          asm="$(awk 'index($0,"/greet.dll")>0 && $0~/[.]dll"?$/ {sub(/^-r:/,"");gsub(/^"|"$/,"");print}' "$rsp")";test -f "$asm";sha256sum "$asm"
+          cd "$root";dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -v q
+          dotnet tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll "$asm" >"$work/greet.pe"
+          "$py" - "$work/greet.pe" <<'PY'
+          import json,sys
+          data=json.load(open(sys.argv[1]));calls=[i["Arg"] for m in data["Methods"] for i in m["IL"] if i["Op"] in ("call","callvirt") and isinstance(i["Arg"],str)]
+          assert calls and not any("RyuPy.CPython" in c for c in calls),calls
+          print("ACTUAL_SHELL_PE",len(calls))
+          PY
+          test "$(ls -A "$work/aot-out/greet.onefile"|wc -l)" = 1
+          mkdir "$work/relocated";cp "$work/aot-out/greet.onefile/greet" "$work/relocated/greet"
+          cd "$work/empty";rm -r "$work/master" "$work/jit" "$work/jit-out" "$work/aot" "$work/aot-out" "$work/click.tar.gz"
+          app="$work/relocated/greet";file "$app"|grep 'ELF 64-bit';sha256sum "$app"
+          "$py" "$work/compare.py" "$work" moved "$PWD" "$app"
+          test "$(find "$work" -maxdepth 1 -name 'ld.*' -size +0c|wc -l)" -ge 8
+          if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$work"/ld.*;then exit 1;fi
+          # v1真实四对已通过，v3不得退化；wrapper仍独立记录，不计业务。
+          for mode in jit moved;do for case in unicode help invalid missing;do for part in out err exit;do cmp "$work/$mode.$case.$part" "$work/cp312.$case.$part";done;done;done
+          echo "ACTUAL_SHELL_ALL_FOUR_EXACT_IN_NATIVE_JIT_AND_MOVED_ONEFILE"
+  full:
+    needs: [proof,shell_probe]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '0ef489ece236fe88220c9cd60ce6f541efb8d33b', persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Exact default full make check
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 0ef489ece236fe88220c9cd60ce6f541efb8d33b
+          test "$(git rev-parse HEAD^{tree})" = 50fcaf95face616e86d633cddf1bf3588f687207
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          uv python install 3.12.13
+          export PYTHON="$(uv python find --managed-python 3.12.13)"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          make check
