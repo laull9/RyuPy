@@ -74,60 +74,6 @@ fn finish(
     (ParsedModule { file, module }, diagnostics)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ryupy_base::SourceDb;
-
-    #[test]
-    fn parses_simple_function() {
-        let mut db = SourceDb::default();
-        let src = "def add(a: int, b: int) -> int:\n    return a + b\n";
-        let file = db.add("t.py", src);
-        let (parsed, diags) = parse(file, src);
-        assert!(diags.is_empty());
-        assert_eq!(parsed.module.body.len(), 1);
-    }
-
-    #[test]
-    fn reports_syntax_error() {
-        let mut db = SourceDb::default();
-        let src = "def f(:\n    pass\n";
-        let file = db.add("t.py", src);
-        let (_, diags) = parse(file, src);
-        assert!(!diags.is_empty());
-    }
-
-    #[test]
-    fn interface_and_source_use_the_requested_grammar_version() {
-        let source = "type Items[T] = list[T]\ndef identity[T](x: T, /) -> T: ...\n";
-        for kind in [ast::PySourceType::Python, ast::PySourceType::Stub] {
-            let mut db = SourceDb::default();
-            let file = db.add("generic_interface.pyi", source);
-            let (module, diagnostics) =
-                parse_for_version(file, source, kind, ast::PythonVersion::PY312);
-            assert!(diagnostics.is_empty(), "{diagnostics:?}");
-            assert_eq!(module.module.body.len(), 2);
-            let (_, diagnostics) = parse_for_version(file, source, kind, ast::PythonVersion::PY311);
-            assert!(diagnostics.iter().any(|d| d.code == Some("E0002")));
-        }
-    }
-
-    #[test]
-    fn invalid_interface_still_returns_ast_and_diagnostics() {
-        let source = "def broken(: ...\n";
-        let mut db = SourceDb::default();
-        let file = db.add("broken.pyi", source);
-        let (_, diagnostics) = parse_for_version(
-            file,
-            source,
-            ast::PySourceType::Stub,
-            ast::PythonVersion::PY313,
-        );
-        assert!(diagnostics.iter().any(|d| d.code == Some("E0001")));
-    }
-}
-
 /// 真正的表达式语法解析。只将 AST 放入已有模块作用域分析，不拼接源文本或制造 Python 赋值键。
 pub fn eval_expression_module(
     file: FileId,
@@ -191,4 +137,58 @@ pub fn certified_expression(expr: &ast::Expr) -> bool {
     let mut check = Check(true);
     check.visit_expr(expr);
     check.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ryupy_base::SourceDb;
+
+    #[test]
+    fn parses_simple_function() {
+        let mut db = SourceDb::default();
+        let src = "def add(a: int, b: int) -> int:\n    return a + b\n";
+        let file = db.add("t.py", src);
+        let (parsed, diags) = parse(file, src);
+        assert!(diags.is_empty());
+        assert_eq!(parsed.module.body.len(), 1);
+    }
+
+    #[test]
+    fn reports_syntax_error() {
+        let mut db = SourceDb::default();
+        let src = "def f(:\n    pass\n";
+        let file = db.add("t.py", src);
+        let (_, diags) = parse(file, src);
+        assert!(!diags.is_empty());
+    }
+
+    #[test]
+    fn interface_and_source_use_the_requested_grammar_version() {
+        let source = "type Items[T] = list[T]\ndef identity[T](x: T, /) -> T: ...\n";
+        for kind in [ast::PySourceType::Python, ast::PySourceType::Stub] {
+            let mut db = SourceDb::default();
+            let file = db.add("generic_interface.pyi", source);
+            let (module, diagnostics) =
+                parse_for_version(file, source, kind, ast::PythonVersion::PY312);
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+            assert_eq!(module.module.body.len(), 2);
+            let (_, diagnostics) = parse_for_version(file, source, kind, ast::PythonVersion::PY311);
+            assert!(diagnostics.iter().any(|d| d.code == Some("E0002")));
+        }
+    }
+
+    #[test]
+    fn invalid_interface_still_returns_ast_and_diagnostics() {
+        let source = "def broken(: ...\n";
+        let mut db = SourceDb::default();
+        let file = db.add("broken.pyi", source);
+        let (_, diagnostics) = parse_for_version(
+            file,
+            source,
+            ast::PySourceType::Stub,
+            ast::PythonVersion::PY313,
+        );
+        assert!(diagnostics.iter().any(|d| d.code == Some("E0001")));
+    }
 }
