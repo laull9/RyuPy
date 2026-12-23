@@ -242,9 +242,11 @@ public static partial class PyHash
             case PyDict da:
                 return b is PyDict db && DictEqual(da, db);
             case PySet s1:
-                return b is PySet s2 && s1.SetEquals(s2);
+                if (b is PySet s2) return s1.SetEquals(s2);
+                return b is PyFrozenSet frozen && PyExactSetRelations.EqualMixed(s1, frozen);
             case PyFrozenSet f1:
-                return b is PyFrozenSet f2 && f1.SetEquals(f2);
+                if (b is PyFrozenSet f2) return f1.SetEquals(f2);
+                return b is PySet set && PyExactSetRelations.EqualMixed(f1, set);
             case PyBytes y1:
                 return b is PyBytes or PyByteArray && BytesEqual(y1.Bytes, b);
             case PyByteArray y3:

@@ -2198,7 +2198,15 @@ schema，保留用户替换 API 后的实际对象；未启用 profile 的旧诊
 CLR HashSet 的查询会再次哈希，CPython 集合比较使用保存的 entry hash，
 且另一边的自定义键也可能在碰撞时运行用户 equality。未知/用户/foreign 键明确
 NotImplementedError，不为通过比较重复运行它们的 hash 或 eq。不用递归猜测用户
-布局，异常的 host-side 循环对象也拒绝。此限域未改变旧混合 set/frozenset 的
-相等性行为、序列中先进行的旧 equality、set 派生或其它既有集合方法族。
+布局，异常的 host-side 循环对象也拒绝。同类 set/set 与 frozenset/frozenset 的旧 SetEquals、序列中非此
+混合根对象的旧 equality、set 派生或其它既有集合方法族仍不变。
 `tests/aot/set_relation_scope` 提供真实双 CP 对照、实际 JIT/PE/搬迁删源 Linux x64
 OneFile 及用户键回调/拒绝边界；非基于任何第三方包名称选择。
+
+混合精确 set 与 frozenset 的 `== !=` 冷回退独立采用相同真实存储与纯键证据；先判大小
+不等（相等为 False），同为空无需回调。否则以左侧为实际子集查询方向，复用已证的
+稳定键边界（不因对象是 set/frozenset 就授予内部任意键的 cached hash/eq 权限）。
+两个 same-type 分支仍走原 SetEquals；普通数值与根 tuple/hash 快路不变。序列前缀中
+混合纯键集合的真实相等结果随此协议修复，而不是修改字典序规则。
+`tests/aot/mixed_set_eq` 锁原混合语义缺口、真实双CP用户键方向和大小提前否定，
+仅接受纯键和已证明无查找的分支，其它需查找用户键明确 NI（不新增hash/eq回调）。

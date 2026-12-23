@@ -1,4 +1,4 @@
-"""真实已证根集合关系：安全键dual CP；未知键保持明确拒绝。混合集合相等单独留红。"""
+"""真实已证根集合关系：安全键dual CP；未知键保持明确拒绝。混合集合相等由独立后继候选验收。"""
 import os,shutil,subprocess,sys,tempfile
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
@@ -22,12 +22,8 @@ def main():
             def check(tag,row,streams):
                 out,err=streams
                 assert row["failure"] is None and row["exit"]==0 and not err,(name,tag,row,out,err)
-                if name in ("control","reflected","ordered","nested"):
+                if name in ("control","reflected","ordered","nested","mixed","mixed_nested"):
                     assert out==a.stdout,(name,tag,out,a.stdout)
-                elif name in ("mixed","mixed_nested"):
-                    # Separate pre-existing mixed equality bug; no permission granted.
-                    assert out!=a.stdout,(name,tag,"unexpected additional behavior",out,a.stdout)
-                    print("INDEPENDENT_MIXED_EQUALITY_NOT_COVERED",name,tag,repr(out),flush=True)
                 else:
                     assert name=="sideeffects"
                     guarded={b"subset",b"superset",b"self",b"collision self",b"nested hash"}
@@ -47,5 +43,5 @@ def main():
             build,exe=native.build(cli,src,[],root/"out",receipt,env)
             assert exe is not None,(name,build)
             row,streams=native.relocate(exe,root,receipt);check("OneFile",row,streams)
-            print(name,"双CP原始oracle与新native JIT双PIC/PE/真实删源OneFile；guard/mixed仅scope边界",len(a.stdout),"字节",flush=True)
+            print(name,"双CP原始oracle与新native JIT双PIC/PE/真实删源OneFile；guard仅scope边界",len(a.stdout),"字节",flush=True)
 if __name__=="__main__":main()
