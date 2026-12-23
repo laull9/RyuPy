@@ -83,6 +83,10 @@ public sealed class PyModule
         !instanceGlobals && ForeignObject is null && get == unit.LegacyGetter && Name == unit.InitialName;
 #endif
 
+    // 冷边须证明缓存对象仍属于实际注册的执行器，不能只比较同名模块。
+    internal bool MatchesLegacyRegistration(PyModuleInit i,PyModuleGet g,PyModuleSet s) =>
+        !instanceGlobals && init==i && get==g && set==s;
+
     internal void RunInit() => init();
 
     // PyProvider.Module 也允许无 ForeignObject 的自定义访问器；不能用缺失外来指针冒领描述符。
@@ -386,6 +390,7 @@ public static partial class PyModules
             }
         }
         var submodule = moduleName + "." + name;
+        if (TryWarmSourceChild(module, moduleName, submodule, out var warm)) return warm;
         if (PyProvider.Current?.Owns(submodule) == true || Registry.ContainsKey(submodule) || CandidateRoots.Contains(submodule) || ActiveUnavailable.ContainsKey(submodule))
         {
             PyModule? imported = null;

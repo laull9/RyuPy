@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 mod linked_descriptors;
 #[path = "linked_package_transits.rs"]
 pub(crate) mod transits;
+#[path = "linked_qualified.rs"]
+pub(crate) mod qualified;
 pub(crate) use linked_descriptors::mark_descriptors;
 #[path = "linked_function_sites.rs"]
 pub(crate) mod functions;

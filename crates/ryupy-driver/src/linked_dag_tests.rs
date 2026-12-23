@@ -244,3 +244,38 @@ fn linked_class_identity_keeps_ordinary_layout_without_disabling_reflection_else
         assert_eq!(linked, if aot { vec!["Peer", "Root"] } else { vec![] });
     }
 }
+
+#[test]
+fn actual_module_attributes_seed_general_class_dag() {
+    let input = [
+        ("origin.py", "class Root: pass\n"),
+        ("side.py", "class Peer: pass\n"),
+        (
+            "leaf.py",
+            "import origin as bank\nimport side\nclass Mix(bank.Root,side.Peer): pass\nclass Local(Mix): pass\n",
+        ),
+        ("entry.py", "import leaf\n"),
+    ];
+    assert_eq!(
+        proof_files(&input, true).unwrap(),
+        [
+            "origin#Root",
+            "side#Peer",
+            "leaf#Mix,origin#Root,side#Peer",
+            "leaf#Local,leaf#Mix"
+        ]
+        .map(str::to_owned)
+        .into_iter()
+        .collect()
+    );
+    assert!(proof_files(&input, false).unwrap().is_empty());
+    for invalid in [
+        "import origin as bank\nimport side\nbank=side\nclass Mix(bank.Root,side.Peer): pass\n",
+        "import origin as bank\nimport side\nclass Mix(bank.Root(),side.Peer): pass\n",
+        "import origin as bank\nimport side\nclass Mix(bank.inner.Root,side.Peer): pass\n",
+    ] {
+        let mut f = input;
+        f[2].1 = invalid;
+        assert!(proof_files(&f, true).is_err(), "{invalid}");
+    }
+}

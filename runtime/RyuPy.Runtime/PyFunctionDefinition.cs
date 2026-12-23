@@ -46,6 +46,12 @@ internal static class PyFunctionDefinition
         catch (ArgumentException) { throw new PyRuntimeError("function definition is already registered"); }
     }
 
+    // 只有真实Legacy源码的Python def；手工签名/原生函数、provider与实例不能冒领闭包元数据。
+    internal static bool IsOrdinarySourceDefinition(PySignature signature) =>
+        Definitions.TryGetValue(signature, out DefinitionInfo? info)
+        && info.LexicalQualname is not null && info.FirstLine > 0
+        && info.Source is { IsInstance: false, LexicalStaticV1: true };
+
     internal static CompiledCodeSource? Source(PySignature signature) =>
         Definitions.TryGetValue(signature, out DefinitionInfo? info) ? info.Source : null;
 

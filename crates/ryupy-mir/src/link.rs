@@ -353,6 +353,7 @@ pub(crate) fn link_with_origins(
         native_locales: None,
         distribution_metadata: None,
         trace_product: None,
+        warm_source_pairs: Vec::new(),
         ordered_parent_read: None,
         functions,
         classes,

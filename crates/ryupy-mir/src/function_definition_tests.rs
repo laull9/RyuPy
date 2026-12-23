@@ -25,6 +25,7 @@ fn program() -> Program {
             forward_code: 0,
             lexical_qualname: "Owner.factory.<locals>.child".into(),
             firstlineno: 37,
+            closure_names: None,
             introspection_kind: None,
         }),
         name: "child".into(),
@@ -82,6 +83,7 @@ fn function_definition_link_preserves_python_source_without_prefix() {
             forward_code: 0,
             lexical_qualname: "Owner.factory.<locals>.child".into(),
             firstlineno: 37,
+            closure_names: None,
             introspection_kind: None,
         }
     );
@@ -152,4 +154,54 @@ fn function_definition_rejects_signature_shared_by_distinct_definitions() {
             .iter()
             .any(|e| e.contains("定义签名被重复使用"))
     );
+}
+
+#[test]
+fn ordinary_closure_receipt_matches_real_env_order_and_refuses_permutation() {
+    let src =
+        "def factory():\n z='Z'\n a='A'\n def read(): return z,a\n return read\nf=factory()\n";
+    let mut db = ryupy_base::SourceDb::default();
+    let file = db.add("cell.py", src);
+    let (parsed, errors) = ryupy_syntax::parse(file, src);
+    with_no_errors(&errors);
+    let info = ryupy_hir::ModuleInfo {
+        name: "__main__".into(),
+        ..Default::default()
+    };
+    let (hir, errors) = ryupy_hir::lower_module(&parsed, &info, src);
+    with_no_errors(&errors);
+    let (types, errors) = ryupy_ty::check_module(&hir);
+    with_no_errors(&errors);
+    let (mut program, _, errors) = build_program(&hir, &types);
+    with_no_errors(&errors);
+    let (id, read) = program
+        .functions
+        .iter()
+        .find(|(_, f)| f.name == "read")
+        .unwrap();
+    let names = read
+        .definition
+        .as_ref()
+        .unwrap()
+        .closure_names
+        .as_ref()
+        .unwrap();
+    assert_eq!(names, &["z", "a"]);
+    assert!(validate::validate(&program).is_ok());
+    program.functions[id]
+        .definition
+        .as_mut()
+        .unwrap()
+        .closure_names
+        .as_mut()
+        .unwrap()
+        .swap(0, 1);
+    let errors = validate::validate(&program).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.contains("原始自由变量访问")),
+        "{errors:?}"
+    );
+}
+fn with_no_errors(errors: &[ryupy_base::Diagnostic]) {
+    assert!(errors.is_empty(), "{errors:?}");
 }

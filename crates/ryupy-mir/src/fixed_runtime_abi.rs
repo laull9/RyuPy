@@ -76,6 +76,10 @@ pub(crate) fn valid_values(runtime: RuntimeFn, args: &[Operand]) -> bool {
     if runtime == RuntimeFn::ReadLinkedPackageMember {
         return matches!(args,[Operand::Const(Constant::Str(package)),Operand::Const(Constant::Str(member))] if package.split('.').all(|part| !part.is_empty() && !part.contains('\0')) && !member.is_empty() && !member.starts_with("__") && !member.contains(['.','\0']));
     }
+    if runtime == RuntimeFn::CaptureLinkedQualifiedBase {
+        return matches!(args,[_,Operand::Const(Constant::Str(module)),Operand::Const(Constant::Str(member))]
+            if !module.is_empty() && !module.contains(['.','\0']) && !member.is_empty() && !member.starts_with("__") && !member.contains(['.','\0']));
+    }
     if runtime == RuntimeFn::CaptureLinkedFunctionValue {
         return matches!(args,[_,Operand::Const(Constant::Str(name)),Operand::Const(Constant::Str(module)),Operand::Const(Constant::Str(def))]
             if [name,module,def].iter().all(|s|!s.is_empty() && !s.contains('\0')) && !name.starts_with("__") && !def.starts_with("__"));

@@ -90,6 +90,7 @@ fn stock_thin_pe_has_static_typed_adapter_and_cold_factory() {
         forward_code: 0,
         lexical_qualname: "f".into(),
         firstlineno: 7,
+        closure_names: None,
         introspection_kind: None,
     });
     let target = program.functions.alloc(core);

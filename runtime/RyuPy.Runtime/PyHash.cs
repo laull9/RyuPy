@@ -79,6 +79,7 @@ public static partial class PyHash
         PyBuiltinMethod method => method.IdentityHash(),
         PySliceMembers.Method method => method.IdentityHash(),
         PyInstance member when PyEnum.IsMember(member) => PyEnum.MemberHash(member),
+        PyCell => throw Unhashable("cell"),
         PyList => throw Unhashable("list"),
         PyListInstance list => throw PyListLayout.Own(new PyTypeError($"unhashable type: '{list.Class.Name}'")),
         PyDict => throw Unhashable("dict"),
@@ -121,7 +122,7 @@ public static partial class PyHash
         // 这里与原判定一样只检查外层；不可哈希的 tuple 成员由实际求哈希时按顺序报错。
         value is long or string
         || value?.GetType() == typeof(PyTuple)
-        || (value is not (PyList or PyListInstance or PyDict or PyDictInstance or PySet or PyByteArray
+        || (value is not (PyCell or PyList or PyListInstance or PyDict or PyDictInstance or PySet or PyByteArray
             or IPyNativeMapping or PyWeakKeyDictionary or PyDeque or PyOrderedDict)
             && value is not PyOrderedDictView { Kind: not PyDictViewKind.Values }
             && value is not PyDictView { UseLayoutProtocol: true, Kind: not PyDictViewKind.Values });
@@ -164,6 +165,8 @@ public static partial class PyHash
         // 只接已知精确数值，保留另一侧自定义比较的机会。
         if (a is PyComplex x && (b is PyComplex or double || PyInt.IsInt(b))) return x.SameNumber(b);
         if (b is PyComplex y && (a is double || PyInt.IsInt(a))) return y.SameNumber(a);
+        // cell 比较消费实际内容，即使同一cell、有NaN或用户比较回调也不能身份短路。
+        if (a is PyCell leftCell && b is PyCell rightCell) return PyOps.Truthy(leftCell.Compare(PyOps.Eq, rightCell));
         // NaN 必须排在身份判断之前：即使是同一个 nan 对象，Python 里 nan == nan 也是 False。
         // 字典/集合查询用的身份兜底单独放在 <see cref="PyKeyComparer"/> 里，与 CPython 一致。
         if (a is double na && double.IsNaN(na))

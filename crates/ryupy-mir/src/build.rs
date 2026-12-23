@@ -245,6 +245,24 @@ pub(crate) fn build_program_cores(
                     forward_code: crate::forward_plan::recognize(hir, hir_fn),
                     #[cfg(not(feature = "native-forward"))]
                     forward_code: 0,
+                    closure_names: (!trace_product
+                        && !hir.info.instance_globals
+                        && !hir.info.foreign_class_construction
+                        && !hir.info.stock_thin_functions
+                        && !hir.info.introspection_profile
+                        && !hir_fn.is_comprehension
+                        && !hir_fn.is_generator
+                        && !hir_fn.is_coroutine
+                        && !hir_fn.is_async_generator
+                        && hir_fn.closure.class_cell.is_none())
+                    .then(|| {
+                        hir_fn
+                            .closure
+                            .free
+                            .iter()
+                            .map(|n| n.as_str().to_owned())
+                            .collect()
+                    }),
                     introspection_kind: hir.info.introspection_profile.then_some(
                         if hir_fn.is_async_generator {
                             crate::PythonFunctionKind::AsyncGenerator

@@ -12,6 +12,7 @@ internal sealed class SourceImportFixture
     internal readonly Dictionary<string, object?> Fields = new(StringComparer.Ordinal);
     internal readonly List<string> Reads = new();
     internal Func<string, object?>? Getter;
+    internal readonly PyModuleInit Init;
     internal readonly string Name;
     internal readonly string File;
 
@@ -21,7 +22,7 @@ internal sealed class SourceImportFixture
         Name = name; File = file ?? Location(name, package);
         string owner = package ? name : name.Contains('.') ? name[..name.LastIndexOf('.')] : "";
         PyModules.RegisterSourceLocated(name, owner, Path.GetFileName(File), kind, File, true, package,
-            () => {
+            Init = () => {
                 foreach (string key in new[] { "__spec__", "__loader__", "__cached__", "__path__" })
                     Fields[key] = PyModules.ModuleMetadata(name, key);
                 Fields["__name__"] = name; Fields["__file__"] = PyModules.ModuleFile(name);

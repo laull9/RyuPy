@@ -55,6 +55,67 @@ pub fn linked_cached_aliases(body: &[ast::Stmt]) -> FxHashSet<&str> {
     names
 }
 
+/// 只为此前真实唯一的简单绝对模块导入提供属性父边线索。最终对象另核。
+fn qualified_modules(
+    package: &str,
+    body: &[ast::Stmt],
+    excluded: &FxHashSet<Name>,
+) -> FxHashMap<String, String> {
+    body.iter()
+        .filter(|s| matches!(s, ast::Stmt::Import(_)))
+        .flat_map(|s| crate::imports::collect_imports(std::slice::from_ref(s), package))
+        .filter(|r| {
+            r.name.is_none()
+                && !r.bind_root
+                && !r.module.contains('.')
+                && !excluded.contains(&Name::from(r.bind.as_str()))
+        })
+        .map(|r| (r.bind, r.module))
+        .collect()
+}
+
+pub fn linked_qualified_base_sites(
+    package: &str,
+    body: &[ast::Stmt],
+    family: &std::collections::BTreeMap<String, String>,
+) -> Vec<(ryupy_base::TextRange, String, String, String)> {
+    if !body.iter().any(|stmt|matches!(stmt,ast::Stmt::ClassDef(c) if family.get(c.name.as_str()).is_some_and(|p|p.starts_with("@linked:@live:")) && c.arguments.as_ref().is_some_and(|a|a.args.iter().any(|e|matches!(e,ast::Expr::Attribute(_)))))) { return vec![]; }
+    let qualified = qualified_modules(package, body, &unstable_bindings(package, body));
+    let mut prior = FxHashSet::default();
+    let mut result = vec![];
+    for stmt in body {
+        if matches!(stmt, ast::Stmt::Import(_)) {
+            for req in crate::imports::collect_imports(std::slice::from_ref(stmt), package) {
+                if qualified.contains_key(&req.bind) {
+                    prior.insert(req.bind);
+                }
+            }
+        }
+        if let ast::Stmt::ClassDef(c) = stmt
+            && family
+                .get(c.name.as_str())
+                .is_some_and(|p| p.starts_with("@linked:@live:"))
+            && let Some(args) = &c.arguments
+        {
+            for expr in &args.args {
+                if let ast::Expr::Attribute(a) = expr
+                    && let ast::Expr::Name(n) = a.value.as_ref()
+                    && prior.contains(n.id.as_str())
+                    && let Some(module) = qualified.get(n.id.as_str())
+                {
+                    result.push((
+                        a.range,
+                        n.id.to_string(),
+                        module.clone(),
+                        a.attr.to_string(),
+                    ));
+                }
+            }
+        }
+    }
+    result
+}
+
 fn candidates(
     package: &str,
     body: &[ast::Stmt],
@@ -68,9 +129,23 @@ fn candidates(
     let cached = linked_cached_aliases(body);
     let stable_builtins = !excluded.contains(&Name::from("__builtins__"));
     let mut locals = FxHashSet::default();
+    let modules = if local_module.is_some() {
+        qualified_modules(package, body, &excluded)
+    } else {
+        FxHashMap::default()
+    };
+    let mut imported_modules = FxHashSet::default();
     let mut aliases = FxHashMap::default();
     let mut result = Vec::new();
     for stmt in body {
+        if local_module.is_some() && matches!(stmt, ast::Stmt::Import(_)) {
+            for r in crate::imports::collect_imports(std::slice::from_ref(stmt), package) {
+                if modules.contains_key(&r.bind) {
+                    imported_modules.insert(r.bind);
+                }
+            }
+            continue;
+        }
         if matches!(stmt, ast::Stmt::ImportFrom(_)) {
             for request in crate::imports::collect_imports(std::slice::from_ref(stmt), package) {
                 if let Some(original) = request.name
@@ -134,6 +209,14 @@ fn candidates(
         let Some(parents) = args
             .iter()
             .map(|base| {
+                if local_module.is_some()
+                    && let ast::Expr::Attribute(a) = base
+                    && let ast::Expr::Name(n) = a.value.as_ref()
+                    && imported_modules.contains(n.id.as_str())
+                    && !a.attr.starts_with("__")
+                {
+                    return Some((modules.get(n.id.as_str())?.clone(), a.attr.to_string()));
+                }
                 let ast::Expr::Name(id) = base else {
                     return None;
                 };

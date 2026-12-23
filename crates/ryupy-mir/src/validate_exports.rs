@@ -8,6 +8,30 @@ mod ordered_star;
 pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
     let ordered_calls = validate_stable_star(program, &mut errors);
+    // 校验真实链接 ID（包含未发射、候选及替代来源负例），不是后端按点分名猜路径。
+    if !program.warm_source_pairs.is_empty() {
+        let mut children = rustc_hash::FxHashSet::default();
+        let modules: rustc_hash::FxHashMap<_, _> = program.modules.iter().collect();
+        for (p, c) in &program.warm_source_pairs {
+            let valid = modules.get(p).zip(modules.get(c)).is_some_and(|(a, b)| {
+                a.is_package
+                    && a.package == a.name
+                    && b.name
+                        .rsplit_once('.')
+                        .is_some_and(|(n, k)| n == a.name && !k.is_empty())
+                    && b.package == if b.is_package { &b.name } else { &a.name }.as_str()
+                    && [a, b].iter().all(|m| {
+                        m.execution == crate::ModuleExecutionKind::LegacySingleton
+                            && m.file_backed_by_global
+                            && !program.candidate_modules.contains(&m.name)
+                    })
+                    && program.external_provider.is_none()
+            });
+            if !valid || !children.insert(*c) {
+                errors.push("普通缓存绑定的直接父子注册不一致".into());
+            }
+        }
+    }
     if (ordered_calls
         || program.ordered_parent_read.is_some()
         || program.modules.iter().any(|(_, module)| {

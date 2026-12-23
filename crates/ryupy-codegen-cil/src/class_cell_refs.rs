@@ -11,6 +11,7 @@ pub(crate) struct ClassCells {
     pub value: Option<MethodRefIndex>,
     pub function: Option<MethodRefIndex>,
     pub publish_function: Option<MethodRefIndex>,
+    pub qualified_base: Option<MethodRefIndex>,
 }
 
 pub(crate) fn for_program(
@@ -21,6 +22,7 @@ pub(crate) fn for_program(
     let mut descriptor = false;
     let mut read_value = false;
     let mut read_function = false;
+    let mut qualified = false;
     let mut publish_function = false;
     let mut guard = false;
     let mut finish = false;
@@ -38,6 +40,7 @@ pub(crate) fn for_program(
                 {
                     descriptor |= *op == RuntimeFn::CaptureLinkedDescriptor;
                     read_function |= *op == RuntimeFn::CaptureLinkedFunctionValue;
+                    qualified |= *op == RuntimeFn::CaptureLinkedQualifiedBase;
                     read_value |= *op == RuntimeFn::CaptureLinkedNamespaceValue;
                 }
                 if let Statement::Eval(Rvalue::Call {
@@ -71,6 +74,13 @@ pub(crate) fn for_program(
         let t:MethodType=BaseType::class(t).into();
         res.push_method_reference(method_ref! { static object @t::CaptureLinkedFunctionValue(object,string,string,string) })
     });
+    let qualified_base = qualified.then(|| {
+        let t = res.push_type_reference(type_ref! {RyuPy.Runtime.PyModules in #runtime});
+        let t: MethodType = BaseType::class(t).into();
+        res.push_method_reference(
+            method_ref! {static object @t::CaptureLinkedQualifiedBase(object,string,string)},
+        )
+    });
     let publish_function = publish_function.then(|| {
         let t = res.push_type_reference(type_ref! { RyuPy.Runtime.PyOps in #runtime });
         let t: MethodType = BaseType::class(t).into();
@@ -86,6 +96,7 @@ pub(crate) fn for_program(
             value: read,
             function,
             publish_function,
+            qualified_base,
         };
     }
     let owner = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleInstances in #runtime });
@@ -105,5 +116,6 @@ pub(crate) fn for_program(
         value: read,
         function,
         publish_function,
+        qualified_base,
     }
 }
