@@ -38,6 +38,22 @@ public static partial class PyOps
             if (property.Getter is null) throw new PyAttributeError($"property '{name}' has no getter");
             return PyObject.InvokeBound(property.Getter, owner, receiver, [], [], []);
         }
+        // 同步特殊方法在类链上取得 descriptor，实例字段不得替换它。
+        // 只在普通真实布局上消费既有受限 getter 协议，保留非普通/类定义期生命周期边界。
+        if (name is ("__enter__" or "__exit__") && PyUserGetter.TryResolve(raw, out var getter))
+        {
+            const string unsupported = "context method descriptor requires ordinary getter without __set_name__";
+            if (receiver is not PyInstance { ForeignInstance: null, Class:
+                    { IsCompletedOrdinaryLexicalBase: true, HasForeignHierarchy: false } } ordinary
+                || ordinary.GetType() != typeof(PyInstance)
+                || getter.Instance.GetType() != typeof(PyInstance)
+                || !getter.Instance.Class.IsCompletedOrdinaryLexicalBase
+                || getter.Instance.Class.HasForeignHierarchy
+                || getter.Instance.Class.TryLookup("__set_name__", out _, out _))
+                throw (PyBaseException)PyErrors.PrepareRaise(new PyNotImplementedError(unsupported));
+            // getter 的定义 owner 与实参 owner 不同：继承时实际接收者类型必须是 derived。
+            return getter.Invoke(ordinary, ordinary.Class, unsupported);
+        }
         return PyObject.Bind(raw, owner, receiver);
     }
 }
