@@ -20,7 +20,7 @@ impl Refs {
             .modules
             .iter()
             .filter_map(|(_, m)| {
-                matches!(m.execution, ModuleExecutionKind::CompiledExec(_)).then_some(m.init)
+                matches!(m.execution, ModuleExecutionKind::CompiledExec { .. }).then_some(m.init)
             })
             .collect();
         if entries.is_empty() {

@@ -9,6 +9,7 @@ use ryupy_mir::{
     Callee, Constant, ModuleExecutionKind, Operand, Program, RuntimeFn, Rvalue, Statement, UnitMeta,
 };
 use ryupy_syntax::ast::{self, PythonVersion};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 #[derive(Clone)]
 enum Site {
@@ -89,7 +90,10 @@ pub(crate) fn append(
                                     unit.into_link_input(),
                                     UnitMeta {
                                         instance_capabilities: Default::default(),
-                                        execution: ModuleExecutionKind::CompiledExec(slot),
+                                        execution: ModuleExecutionKind::CompiledExec {
+                                            slot,
+                                            source_sha256: Sha256::digest(source.as_bytes()).into(),
+                                        },
                                         environment_reason: "immutable-exec-unit".into(),
                                         location: ryupy_mir::ModuleLocation::LegacyDiagnostic,
                                         file_backed_by_global: false,

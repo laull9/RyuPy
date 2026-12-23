@@ -37,6 +37,8 @@ fn context() -> ManifestContext {
         entry: descriptor("Main"),
         entry_slot: 0,
         function_definitions: vec![],
+        #[cfg(feature = "native-exec-units")]
+        exec_units: vec![],
         modules: vec![ModuleEmission {
             environment_reason: "existing-contract".into(),
             module_id: 0,
@@ -340,4 +342,55 @@ fn report_versions_preserve_old_projection_and_reject_unknown() {
         context.report.schema_version = version;
         assert!(context.validate().is_err());
     }
+}
+
+#[cfg(feature = "native-exec-units")]
+#[test]
+fn compiled_unit_requires_exact_native_delegate_without_an_extra_source_module() {
+    use ryupy_codegen_cil::{ExecUnitEmission, FunctionEmission};
+    let mut c = context();
+    let init = descriptor("exec_native");
+    c.report.function_definitions.push(FunctionEmission {
+        function_id: 93,
+        core_slot: 4,
+        core: init.clone(),
+    });
+    c.report.exec_units.push(ExecUnitEmission {
+        slot: 0,
+        source_sha256: [7; 32],
+        function_id: 93,
+        init_slot: 4,
+        init: init.clone(),
+    });
+    let reference = DelegateReference {
+        source: descriptor("register_actual"),
+        source_slot: 1,
+        instruction: 22,
+        target: Some(init),
+        target_slot: Some(4),
+        target_display: "exec native".into(),
+        role: "compiled_exec_init".into(),
+        module_id: None,
+        function_id: Some(93),
+        class_id: None,
+    };
+    c.report.delegate_references.push(reference.clone());
+    c.validate().unwrap();
+    let doc = exec_unit_manifest::extend(json!({"modules":["__main__"]}), &c.report);
+    assert_eq!(
+        doc["compiled_exec_units"]["units"][0]["source_sha256"],
+        "07".repeat(32)
+    );
+    assert_eq!(doc["modules"].as_array().unwrap().len(), 1);
+    c.report.delegate_references[1].target_slot = Some(5);
+    assert!(c.validate().is_err());
+    c.report.delegate_references[1] = reference.clone();
+    c.report.delegate_references[1].module_id = Some(0);
+    assert!(c.validate().is_err());
+    c.report.delegate_references[1] = reference.clone();
+    c.report.delegate_references.push(reference);
+    assert!(c.validate().is_err());
+    c.report.delegate_references.pop();
+    c.report.delegate_references.pop();
+    assert!(c.validate().is_err());
 }

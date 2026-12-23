@@ -23,6 +23,8 @@ mod generic_callables;
 mod make_function;
 #[cfg(test)]
 mod native_startup_tests;
+#[cfg(feature = "native-exec-units")]
+pub use emission_report::ExecUnitEmission;
 pub use emission_report::{
     DelegateReference, EmissionArtifact, EmissionReport, FunctionEmission, MethodDescriptor,
     ModuleEmission,

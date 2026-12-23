@@ -17,7 +17,7 @@ public static class PyExecUnits
     }
     private static readonly Lazy<Tables> Registry = new(() => new Tables());
 
-    /// <summary>登记不可变的编译器令牌、原文和独立 CIL 委托；拒绝其它产物对同一令牌的覆盖。</summary>
+    /// <summary>登记不可变的编译器令牌与独立 CIL 委托；拒绝其它产物对同一令牌的覆盖。</summary>
     public static void Register(string token, PyModuleExecute body)
     {
         var registry = Registry.Value.Code;

@@ -1,4 +1,7 @@
 //! AOT 清单的版本化 JSON：绑定当前编译文本/托管字节及同次 codegen 报告，不宣称资源或动态依赖闭包。
+#[cfg(feature = "native-exec-units")]
+#[path = "exec_unit_manifest.rs"]
+mod exec_unit_manifest;
 use crate::manifest_files::{self, FileDigest};
 use anyhow::{Result, ensure};
 use ryupy_codegen_cil::{EmissionReport, MethodDescriptor};
@@ -84,6 +87,8 @@ impl ManifestContext {
             "清单入口模块不存在"
         );
         check_method(&self.report.entry)?;
+        #[cfg(feature = "native-exec-units")]
+        exec_unit_manifest::validate(&self.report)?;
         for (index, source) in self.sources.iter().enumerate() {
             ensure!(source.module_id as usize == index, "源模块编号不连续");
             manifest_files::safe_relative(&source.logical_source)?;
@@ -185,6 +190,8 @@ impl ManifestContext {
             "scope":{"dynamic_dependency_closure_complete":false,"resources_included":false,
                 "native_retention_proven":false,"manifest_self_hash_included":false}
         });
+        #[cfg(feature = "native-exec-units")]
+        let value = exec_unit_manifest::extend(value, &self.report);
         let mut bytes = serde_json::to_vec_pretty(&value)?;
         bytes.push(b'\n');
         Ok(bytes)

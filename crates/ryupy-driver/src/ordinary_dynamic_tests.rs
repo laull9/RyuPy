@@ -73,7 +73,7 @@ fn assert_linked_source_authority(linked: &ryupy_mir::LinkedProgram) {
         }
         match module.execution {
             #[cfg(feature = "native-exec-units")]
-            ModuleExecutionKind::CompiledExec(_) => panic!("普通实例测试不含独立 exec 单元"),
+            ModuleExecutionKind::CompiledExec { .. } => panic!("普通实例测试不含独立 exec 单元"),
             ModuleExecutionKind::InstanceGlobals => assert!(legacy_entry.is_none()),
             ModuleExecutionKind::LegacySingleton => {
                 let initial = legacy_entry.as_ref().expect("Legacy必须保留真实入口name");

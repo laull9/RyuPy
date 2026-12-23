@@ -6,6 +6,20 @@ namespace RyuPy.Runtime.Tests;
 public class PyExecUnitsTests
 {
     [Fact]
+    public void DeferredSyntaxDoesNotRunARecoveredPrefixOrPrepareAReplacement()
+    {
+        var g=new PyDict();
+        Assert.Throws<PyTypeError>(()=>PyOps.CallBuiltin("@exec-unit-syntax",
+            ["2",PyOps.BuiltinFunction("repr"),"pre = 1\nbad =",g],[],[]));
+        Assert.Equal(0,g.Count);
+        var ex=Assert.IsAssignableFrom<PySyntaxError>(Assert.ThrowsAny<PyBaseException>(()=>
+            PyOps.CallBuiltin("@exec-unit-syntax",["2",PyOps.BuiltinFunction("exec"),"pre = 1\nbad =",g],[],[])));
+        Assert.Equal("<string>",PyObject.GetAttr(ex,"filename"));
+        Assert.Equal(2L,PyObject.GetAttr(ex,"lineno"));Assert.Equal(6L,PyObject.GetAttr(ex,"offset"));
+        Assert.Equal(7L,PyObject.GetAttr(ex,"end_offset")); Assert.Equal("bad =\n",PyObject.GetAttr(ex,"text"));
+        Assert.False(g.TryGet("pre",out _));Assert.True(g.TryGet("__builtins__",out _));
+    }
+    [Fact]
     public void SeparateTopLocalsAndStableOwner()
     {
         var g=new PyDict();var l=new PyDict();g.Set("k",3L);l.Set("k",7L);

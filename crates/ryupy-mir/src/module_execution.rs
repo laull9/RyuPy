@@ -7,7 +7,10 @@ pub enum ModuleExecutionKind {
     InstanceGlobals,
     /// 不可导入的独立正文。槽号是此次链接器分配的能力，而不是模块名称推断。
     #[cfg(feature = "native-exec-units")]
-    CompiledExec(u32),
+    CompiledExec {
+        slot: u32,
+        source_sha256: [u8; 32],
+    },
 }
 
 impl ModuleExecutionKind {
@@ -17,7 +20,7 @@ impl ModuleExecutionKind {
             Self::LegacySingleton => false,
             Self::InstanceGlobals => true,
             #[cfg(feature = "native-exec-units")]
-            Self::CompiledExec(_) => true,
+            Self::CompiledExec { .. } => true,
         }
     }
 }

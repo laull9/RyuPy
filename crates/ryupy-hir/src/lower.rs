@@ -86,7 +86,11 @@ pub fn lower_with_factory(
             && !info.package.is_empty()
             && info.name == info.package,
         #[cfg(feature = "native-exec-units")]
-        exec_units_enabled: info.resolve_file_at_runtime,
+        // 不能在继承标志尚未接线时冻结带 future 声明的调用者源码。
+        exec_units_enabled: info.resolve_file_at_runtime
+            && !parsed.module.body.iter().any(|stmt| {
+                matches!(stmt, ast::Stmt::ImportFrom(v) if v.module.as_ref().is_some_and(|m| m.as_str() == "__future__"))
+            }),
         instance_globals: info.instance_globals,
         provider_namespace: info.instance_capabilities.provider_namespace,
         foreign_class_construction: info.foreign_class_construction,

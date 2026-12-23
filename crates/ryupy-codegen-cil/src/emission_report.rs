@@ -16,6 +16,16 @@ pub struct FunctionEmission {
     pub core: MethodDescriptor,
     pub core_slot: u32,
 }
+/// 独立代码单元不是模块。来源由编译器对原文登记，方法身份/槽来自同次实际发射。
+#[cfg(feature = "native-exec-units")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExecUnitEmission {
+    pub slot: u32,
+    pub source_sha256: [u8; 32],
+    pub function_id: u32,
+    pub init: MethodDescriptor,
+    pub init_slot: u32,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleEmission {
     pub module_id: u32,
@@ -46,6 +56,8 @@ pub struct EmissionReport {
     pub entry_slot: u32,
     pub function_definitions: Vec<FunctionEmission>,
     pub modules: Vec<ModuleEmission>,
+    #[cfg(feature = "native-exec-units")]
+    pub exec_units: Vec<ExecUnitEmission>,
     pub delegate_references: Vec<DelegateReference>,
 }
 #[derive(Debug)]
@@ -116,9 +128,36 @@ pub(crate) fn collect(
     function_definitions.sort_by_key(|function| function.function_id);
     let mut roles = FxHashMap::default();
     let mut modules = Vec::new();
+    #[cfg(feature = "native-exec-units")]
+    let mut exec_units = Vec::new();
     for (position, (id, module)) in program.modules.iter().enumerate() {
         let number = id.into_raw().into_u32();
         let init = functions[&module.init];
+        #[cfg(feature = "native-exec-units")]
+        if let ryupy_mir::ModuleExecutionKind::CompiledExec {
+            slot,
+            source_sha256,
+        } = module.execution
+        {
+            let function_id = module.init.into_raw().into_u32();
+            roles.insert(
+                init,
+                Role {
+                    name: "compiled_exec_init",
+                    module: None,
+                    function: Some(function_id),
+                    class: None,
+                },
+            );
+            exec_units.push(ExecUnitEmission {
+                slot,
+                source_sha256,
+                function_id,
+                init: identities[&init].clone(),
+                init_slot: slots[&init],
+            });
+            continue;
+        }
         let getter = accessors.getters[position];
         let setter = accessors.setters[position];
         for (method, role) in [
@@ -288,6 +327,8 @@ pub(crate) fn collect(
         entry_slot: slots[&entry],
         function_definitions,
         modules,
+        #[cfg(feature = "native-exec-units")]
+        exec_units,
         delegate_references,
     }
 }
