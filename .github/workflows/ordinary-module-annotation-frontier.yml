@@ -1,0 +1,43 @@
+name: Ordinary native module annotation frontier
+on:
+  push:
+    branches: [wip/main-ordinary-module-annotation-frontier-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9.25'
+      - run: echo "CP39=$(which python)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: tests/pinned-python.txt
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact accepted baseline
+        run: |
+          test "$(git rev-parse HEAD^)" = 488477a1a4e8d12ccf69a0a3cdaeb9c9bc6be367
+          test "$(git rev-parse 'HEAD^1^{tree}')" = c958f06701b720c4db12a73d107c9992524e65ae
+          git diff HEAD^ HEAD --exit-code -- crates runtime tests/e2e tests/projects
+      - run: cargo build --locked -p ryupy-cli
+      - name: Original ordinary annotation sources, dual CP, actual JIT and OneFile
+        run: python -B tests/validation/ordinary_annotation_frontier/probe.py target/debug/ryupy "$CP39" "$(which python)"
