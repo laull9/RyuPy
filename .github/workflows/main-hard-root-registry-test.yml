@@ -1,0 +1,86 @@
+name: 真实同根源码与仅注册原生兄弟 · 独立旧/新原生行为
+on:
+  push:
+    branches: [wip/test-hard-root-registry-sibling-20261224-ci1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [old, candidate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      PRODUCT: 54ff6688185ae947d7f3251084f03fd1454233b1
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/pair-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定源树与两套解释器
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = c7dbc1fe22b937de71e0f1c29be2904a78ee58a8
+          test "$(git rev-parse HEAD~2)" = "$PRODUCT"
+          test "$(git rev-parse $PRODUCT^)" = 5d57104b192c32adcf33a62f9c97dc4003552b52
+          if test "${{ matrix.arm }}" = old; then ref=$PRODUCT^; else ref=$PRODUCT; fi
+          git worktree add --detach "$t/fixed" "$ref"
+          echo "DOTNET_ROOT=$DOTNET_INSTALL_DIR" >> "$GITHUB_ENV"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          uv venv --managed-python --python 3.12.13 "$t/cp312"
+          uv venv --managed-python --python 3.9.25 "$t/cp39"
+      - name: CP、默认JIT、ILC与删除源后搬迁，独立标出错误、拒绝或真正正确
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          cd "$t/fixed"
+          cargo build --locked -p ryupy-cli
+          "$t/cp312/bin/python" -IBS - "$t" "$GITHUB_WORKSPACE" "${{ matrix.arm }}" <<'PY'
+          import hashlib,shutil,subprocess,sys
+          from pathlib import Path
+          t,ws,arm=Path(sys.argv[1]),Path(sys.argv[2]),sys.argv[3]
+          src=t/'app-src';shutil.copytree(ws/'tests/fixtures/native_default_hard_path_registry',src)
+          def run(args,wd=t,env=None):
+              p=subprocess.run(list(map(str,args)),cwd=wd,env=env,capture_output=True,timeout=600)
+              return p.returncode,p.stdout,p.stderr
+          before=(0,b'source 19 hard True\nregistry-sibling True True\n',b'')
+          expected=(0,b'source 19 hard True\nabsent False\n',b'')
+          denied=(0,b'source 19 hard True\nunsupported False\n',b'')
+          entry=src/'entry.py';cli=t/'fixed/target/debug/ryupy'
+          assert all(run([t/r/'bin/python','-BS',entry])==expected for r in ['cp39','cp312'])
+          assert run([cli,'run',entry])==before
+          out=t/'out';pub=run([cli,'build',entry,'--onefile','-o',out])
+          assert pub[0]==0 and list(out.rglob('*.ilc.rsp')),pub
+          assert not any(p.is_file() and (p.suffix in ('.py','.pyc') or 'libpython' in p.name.lower()) for p in (out/'entry.dist').rglob('*'))
+          dest=t/'搬迁';dest.mkdir();app=dest/'app';shutil.move(out/'entry.onefile/entry',app);shutil.rmtree(out);shutil.rmtree(src)
+          clean=t/'empty';clean.mkdir();env=dict(PATH='',HOME=str(clean),TMPDIR=str(clean),DOTNET_ROOT='/missing',PYTHONHOME='/missing',PYTHONPATH='/missing',LC_ALL='C.UTF-8',LD_DEBUG='files',LD_DEBUG_OUTPUT=str(t/'loader'))
+          got=run([app],clean,env);logs=[p.read_bytes().lower() for p in t.glob('loader.*')]
+          print('HARD_REGISTRY',arm,'CP',expected,'JIT',before,'ONEFILE',got,'sha',hashlib.sha256(app.read_bytes()).hexdigest(),flush=True)
+          assert not list(clean.iterdir()) and sum(b'transferring control:' in v for v in logs)>=2
+          assert not any(x in v for x in (b'libpython',b'ryupy.cpython',b'libcoreclr',b'libhostfxr') for v in logs)
+          assert got==before if arm=='old' else got in (expected,denied),(arm,got)
+          PY
