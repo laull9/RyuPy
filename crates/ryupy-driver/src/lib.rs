@@ -143,6 +143,7 @@ type CompileModuleInputs<'a> = (
     bool,
     Option<ryupy_hir::instance_factory::Site<'a>>,
     Option<&'a std::collections::BTreeMap<String, String>>,
+    Option<&'a ordinary_mi::linked_diamond::functions::FunctionSites>,
 );
 
 /// 运行前端 + 中端，返回 MIR。任何阶段出错都在阶段边界停止。
@@ -151,7 +152,7 @@ fn compile_module(
     sess: &mut Session,
     module: &modules::SourceModule,
     native_exceptions: &[&str],
-    (plan, leaves, package_key_guards, direct, linked): CompileModuleInputs<'_>,
+    (plan, leaves, package_key_guards, direct, linked, functions): CompileModuleInputs<'_>,
     trace: &stage_trace::StageTrace,
     trace_request: trace_product::Request,
     generic_defaults: bool,
@@ -190,6 +191,9 @@ fn compile_module(
     stop_if_errors(sess)?;
     if let Some(family) = linked {
         ordinary_mi::linked_diamond::mark_descriptors(module, &mut hir, family)?;
+    }
+    if let Some(sites) = functions {
+        ordinary_mi::linked_diamond::functions::mark(&mut hir, sites)?;
     }
     if (plan.automatic || plan.capabilities.provider_namespace) && !hir.protected_exports.is_empty()
     {

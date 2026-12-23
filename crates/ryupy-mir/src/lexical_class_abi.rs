@@ -25,6 +25,8 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
         RuntimeFn::LexicalNamespaceGet | RuntimeFn::CaptureLinkedNamespaceValue => {
             (&[Dynamic, Str], Dynamic)
         }
+        RuntimeFn::PublishLinkedFunction => (&[Dynamic, Str], Unit),
+        RuntimeFn::CaptureLinkedFunctionValue => (&[Dynamic, Str, Str, Str], Dynamic),
         RuntimeFn::CaptureLinkedDescriptor => (&[Dynamic, Str, Bool], Dynamic),
         RuntimeFn::LexicalNamespaceSet => (&[Dynamic, Str, Dynamic], Unit),
         _ => return None,

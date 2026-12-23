@@ -140,3 +140,77 @@ fn leftover_module_plan_is_an_error_even_with_no_experimental_features() {
     pending.remove("unemitted");
     assert!(super::finish_plan(&pending).is_ok());
 }
+
+#[test]
+fn ordinary_imported_definition_is_issued_at_its_source_only_for_the_actual_class_store() {
+    let root = files(
+        "direct-function-receipt",
+        &[(
+            "first",
+            "from provider import choose as take\nclass Basis:\n    target=take\n    alias=target\n",
+        )],
+    );
+    std::fs::write(
+        root.join("provider.py"),
+        "def choose(self): return self\ndef unrelated(self): return self\n",
+    )
+    .unwrap();
+    for aot in [false, true] {
+        let mut session = crate::Session::default();
+        let (linked, _, _) = crate::compile_linked_locations(
+            &mut session,
+            &root.join("entry.py"),
+            &[],
+            aot,
+            None,
+            aot,
+        )
+        .unwrap_or_else(|e| panic!("{e}: {:?}", session.diagnostics));
+        let mut receipts = Vec::new();
+        for (_, module) in linked.modules.iter() {
+            for (_, block) in linked.functions[module.init].body.blocks.iter() {
+                for stmt in &block.stmts {
+                    let val = match stmt {
+                        Statement::Eval(r) | Statement::Assign { value: r, .. } => r,
+                        _ => continue,
+                    };
+                    let Rvalue::Call {
+                        callee: Callee::Runtime(op),
+                        args,
+                    } = val
+                    else {
+                        continue;
+                    };
+                    if matches!(
+                        op,
+                        RuntimeFn::PublishLinkedFunction | RuntimeFn::CaptureLinkedFunctionValue
+                    ) {
+                        let consts: Vec<_> = args
+                            .iter()
+                            .filter_map(|v| match v {
+                                Operand::Const(Constant::Str(name)) => Some(name.clone()),
+                                _ => None,
+                            })
+                            .collect();
+                        receipts.push((module.name.as_str(), *op, consts));
+                    }
+                }
+            }
+        }
+        if aot {
+            assert_eq!(receipts.len(), 2);
+            assert!(receipts.contains(&(
+                "provider",
+                RuntimeFn::PublishLinkedFunction,
+                vec!["choose".into()]
+            )));
+            assert!(receipts.contains(&(
+                "first",
+                RuntimeFn::CaptureLinkedFunctionValue,
+                vec!["take".into(), "provider".into(), "choose".into()]
+            )));
+        } else {
+            assert!(receipts.is_empty());
+        }
+    }
+}

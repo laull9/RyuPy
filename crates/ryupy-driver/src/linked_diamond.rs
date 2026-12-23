@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 #[path = "linked_descriptors.rs"]
 mod linked_descriptors;
 pub(crate) use linked_descriptors::mark_descriptors;
+#[path = "linked_function_sites.rs"]
+pub(crate) mod functions;
 type Key = (String, String);
 type Plans = BTreeMap<String, BTreeMap<String, String>>;
 

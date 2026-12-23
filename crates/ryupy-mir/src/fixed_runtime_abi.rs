@@ -42,7 +42,14 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
 }
 
 pub(crate) fn valid_values(runtime: RuntimeFn, args: &[Operand]) -> bool {
-    if runtime == RuntimeFn::CaptureLinkedNamespaceValue {
+    if runtime == RuntimeFn::CaptureLinkedFunctionValue {
+        return matches!(args,[_,Operand::Const(Constant::Str(name)),Operand::Const(Constant::Str(module)),Operand::Const(Constant::Str(def))]
+            if [name,module,def].iter().all(|s|!s.is_empty() && !s.contains('\0')) && !name.starts_with("__") && !def.starts_with("__"));
+    }
+    if matches!(
+        runtime,
+        RuntimeFn::CaptureLinkedNamespaceValue | RuntimeFn::PublishLinkedFunction
+    ) {
         return matches!(args, [_, Operand::Const(Constant::Str(name))]
             if !name.is_empty() && !name.starts_with("__") && !name.contains('\0'));
     }

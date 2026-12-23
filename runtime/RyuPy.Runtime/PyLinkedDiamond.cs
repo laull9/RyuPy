@@ -16,6 +16,8 @@ public static partial class PyModules
         internal readonly Registration Registration = registration;
         internal readonly int InitializingThread = Environment.CurrentManagedThreadId;
         internal readonly Dictionary<string, LinkedMember> Classes = new(StringComparer.Ordinal);
+        // 只为已签发的普通顶层 def 分配，和类的所有权表没有替代理解。
+        internal Dictionary<string, PyFunction>? Functions;
     }
 
     private static class LinkedRegistry

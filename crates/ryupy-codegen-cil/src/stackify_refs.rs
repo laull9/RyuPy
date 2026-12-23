@@ -262,6 +262,14 @@ pub(crate) fn runtime_method(callee: RuntimeFn, refs: &RuntimeRefs) -> MethodRef
         RuntimeFn::PrepareRuntimeDerivedClass => refs.classes.prepare_runtime_derived,
         RuntimeFn::SetAttr => refs.set_attr,
         RuntimeFn::DelAttr => refs.del_attr,
+        RuntimeFn::PublishLinkedFunction => refs
+            .class_cells
+            .publish_function
+            .expect("selected native definition"),
+        RuntimeFn::CaptureLinkedFunctionValue => refs
+            .class_cells
+            .function
+            .expect("exact external function site"),
         RuntimeFn::CaptureLinkedNamespaceValue => refs
             .class_cells
             .value

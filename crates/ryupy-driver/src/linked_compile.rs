@@ -169,6 +169,8 @@ pub(super) fn compile_linked_traced(
     } else {
         Default::default()
     };
+    let mut linked_functions =
+        ordinary_mi::linked_diamond::functions::plan(&sources, &plans, &linked_classes);
     #[cfg(feature = "native-instance-factory")]
     let mut registrations = Vec::new();
     let mut mapping = vec![None; sources.len()];
@@ -215,7 +217,7 @@ pub(super) fn compile_linked_traced(
                 sess,
                 &stub,
                 &native_exceptions,
-                (&plan, &Default::default(), false, None, None),
+                (&plan, &Default::default(), false, None, None, None),
                 trace,
                 trace_request,
                 sources.len() > 1,
@@ -232,6 +234,7 @@ pub(super) fn compile_linked_traced(
                         stars.package_key_guards(module),
                         direct,
                         linked_classes.get(&module.name),
+                        linked_functions.get(&module.name),
                     ),
                     trace,
                     trace_request,
@@ -268,6 +271,12 @@ pub(super) fn compile_linked_traced(
                 );
                 stop_if_errors(sess)?;
             }
+        }
+        if linked_functions.remove(&module.name).is_some() {
+            anyhow::ensure!(
+                trace_proof.is_none() && !plan.instance_globals(),
+                "ordinary function proof emitted outside its hard legacy source"
+            );
         }
         if let Some(family) = linked_classes.remove(&module.name) {
             anyhow::ensure!(trace_proof.is_none(), "普通类图不能借用 trace 构造");
@@ -409,6 +418,10 @@ pub(super) fn compile_linked_traced(
         ));
     }
     ordinary_mi::linked_diamond::finish_plan(&linked_classes)?;
+    anyhow::ensure!(
+        linked_functions.is_empty(),
+        "ordinary function source not emitted"
+    );
     trace.mark("begin", "link", "-");
     let emitted_entry = if automatic {
         mapping[entry_index].context("入口不能延期")? as usize

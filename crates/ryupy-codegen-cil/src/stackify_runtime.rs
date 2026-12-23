@@ -469,6 +469,8 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         | RuntimeFn::PrepareOrdinaryMiClass
         | RuntimeFn::PrepareRuntimeDerivedClass
         | RuntimeFn::DelAttr
+        | RuntimeFn::PublishLinkedFunction
+        | RuntimeFn::CaptureLinkedFunctionValue
         | RuntimeFn::CaptureLinkedNamespaceValue
         | RuntimeFn::CaptureLinkedDescriptor
         | RuntimeFn::Decorate => {
