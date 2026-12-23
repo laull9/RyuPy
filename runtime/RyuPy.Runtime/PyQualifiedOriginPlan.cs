@@ -30,7 +30,12 @@ public static partial class PyModuleInstances
                 if(site.Native is not null){
                     if(source is not null || step.Star || step.Parent)throw RefuseStar("invalid native site");
                 }else if(source is null)throw RefuseStar("missing source");
-                else if(step.Parent){
+                else if(site.SelfChildren is {} children){
+                    foreach(var child in children){
+                        if(!ReferenceEquals(child.Parent,node) || !ReferenceEquals(source,node) || !step.Parent)throw RefuseStar("unowned self fromlist member");
+                        Load(child,depth+1);
+                    }
+                }else if(step.Parent){
                     if(state.GetValueOrDefault(source)!=1)throw RefuseStar("expected a currently initializing parent");
                     foreach(var (key,_) in step.Names)if(!named[source].Contains(key) && !starred.Contains(source))throw RefuseStar("unproven qualified parent publication");
                 }else Load(source,depth+1);

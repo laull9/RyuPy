@@ -16,7 +16,9 @@ public static partial class PyModuleInstances
         internal PyCompiledModuleCode[] Lineage=[];
         internal OriginSite[] Sites=[];
     }
-    private sealed record OriginSite(string Target,OriginNode? Source,MixedStep Step,PyModules.INativeNames? Native);
+    private sealed record OriginSite(string Target,OriginNode? Source,MixedStep Step,PyModules.INativeNames? Native){
+        internal OriginNode[]? SelfChildren;
+    }
     private sealed record OriginPublication(MixedPublication Proof,PyModules.INativeNames? Native=null,WeakReference<PyModule>? Instance=null);
     private sealed class OriginFrame(OriginNode node,PyModuleExecutionContext context,OriginFrame? outer)
     {
@@ -83,9 +85,12 @@ public static partial class PyModuleInstances
                     node.Sites[i]=new(n,null,step,n.Contains('.')?PyModules.BindCatalogNames(n,keys):PyModules.NativeDictionaryNames.Bind(n,keys));continue;
                 }
                 if(!nodes.TryGetValue(parts[0],out var source))throw RefuseStar("unknown qualified site source");
-                if(step.Parent && (!source.Code.IsPackage || !name.StartsWith(parts[0]+".",StringComparison.Ordinal)))throw RefuseStar("not an active structural ancestor");
+                if(step.Parent && (!source.Code.IsPackage || (name!=parts[0] && !name.StartsWith(parts[0]+".",StringComparison.Ordinal))))throw RefuseStar("not an active structural ancestor");
                 if(step.Parent){source.Watched??=new(StringComparer.Ordinal);foreach(var (key,_) in step.Names)source.Watched.Add(key);}
-                node.Sites[i]=new(parts[0],source,step,null);
+                var site=new OriginSite(parts[0],source,step,null);node.Sites[i]=site;
+                if(step.Parent && ReferenceEquals(source,node)){
+                    site.SelfChildren=Array.ConvertAll(step.Names,p=>nodes.TryGetValue(name+"."+p.Item1,out var child)?child:throw RefuseStar("self fromlist requires each direct hard source"));
+                }
             }
         }
         ProveQualifiedCold(nodes[root],nodes.Count);

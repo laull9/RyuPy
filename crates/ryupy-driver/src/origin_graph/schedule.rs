@@ -56,7 +56,22 @@ impl Walk<'_> {
                     continue;
                 }
             };
-            if self.state.get(&target) == Some(&1) {
+            if !site.children.is_empty() {
+                ensure!(
+                    id == target
+                        && self.graph[&id].is_package
+                        && site.names.len() == site.children.len(),
+                    "自包站点与真实子项不一致"
+                );
+                for (j, (key, _)) in site.children.iter().zip(&site.names) {
+                    ensure!(
+                        self.graph[j].parent == Some(id)
+                            && self.graph[j].name == format!("{}.{}", self.graph[&id].name, key),
+                        "子项身份不符"
+                    );
+                    self.load(*j, depth + 1)?;
+                }
+            } else if self.state.get(&target) == Some(&1) {
                 let mut anc = self.graph[&id].parent;
                 while anc.is_some() && anc != Some(target) {
                     anc = anc.and_then(|a| self.graph[&a].parent);

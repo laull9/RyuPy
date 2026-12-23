@@ -305,6 +305,10 @@ pub(crate) fn validate_slots(
 ) {
     if let Some(plan) = leaves.get(&module.info.name)
         && !plan.explicit
+        // 真实实例包的 self-fromlist 只在已有站点表上取自身命名空间，不是静态星号槽导出。
+        && !(module.info.instance_capabilities.package_globals && module.info.package==module.info.name
+            && plan.graph_sites.is_some() && plan.instance.as_ref().is_some_and(|(owner,_,role)|
+                owner==&module.info.name && *role==module.info.instance_capabilities.stable_star && matches!(role,ryupy_base::StableStarRole::QualifiedOrigin(_))))
     {
         for (_, slot) in module.vars.iter() {
             let name = slot.name.as_str();

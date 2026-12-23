@@ -221,6 +221,64 @@ mod tests {
             .0
     }
     #[test]
+    fn self_fromlists_need_the_real_direct_node_and_same_owner() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/native_star_self_children/entry.py")
+            .canonicalize()
+            .unwrap();
+        for damage in ["node", "candidate", "path", "owner", "tag"] {
+            let mut s = Session {
+                experimental_qualified_origins: Some("shipyard".into()),
+                ..Default::default()
+            };
+            let (mut p, _, _) = crate::compile_linked(&mut s, &path, &[], false, None).unwrap();
+            let a = p
+                .modules
+                .iter()
+                .find(|(_, m)| m.name == "shipyard.dock")
+                .unwrap()
+                .0;
+            let g = p.package_star_dag.as_mut().unwrap();
+            let root = g.root;
+            assert_eq!(
+                g.mixed
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .find(|(id, _)| *id == root)
+                    .unwrap()
+                    .1[0]
+                    .names()
+                    .len(),
+                3
+            );
+            match damage {
+                "node" => g.nodes.retain(|(id, _, _)| *id != a),
+                "candidate" => p.candidate_modules.push("shipyard.dock".into()),
+                "path" => {
+                    p.modules[a].location =
+                        ryupy_mir::ModuleLocation::SourceAbsolute("/wrong/dock.py".into())
+                }
+                "owner" => g.nodes.iter_mut().find(|(id, _, _)| *id == root).unwrap().1[0] = a,
+                _ => {
+                    let tags = &mut g
+                        .mixed
+                        .as_mut()
+                        .unwrap()
+                        .iter_mut()
+                        .find(|(id, _)| *id == root)
+                        .unwrap()
+                        .1;
+                    tags[0] = MixedFrom::Named(tags[0].names().to_vec());
+                }
+            }
+            assert!(
+                ryupy_mir::validate::validate_linked_exports(&p).is_err(),
+                "{damage}"
+            );
+        }
+    }
+    #[test]
     fn registry_requires_distinct_complete_project_root_and_native_request() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/native_star_registry_package/entry.py")

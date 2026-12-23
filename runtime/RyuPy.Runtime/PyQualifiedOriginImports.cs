@@ -53,26 +53,14 @@ public static partial class PyModuleInstances
                     Write(alias,v,new(new(v is null?null:new(v),null,null,key),authority,generation));
                 }
             }else if(src is null)throw RefuseStar("missing source identity");
-            else if(step.Parent){
+            else if(row.SelfChildren is {} children){
+                ImportQualifiedSelf(a,src,dest,step,children,Write);
+            }else if(step.Parent){
                 var parent=a.Outer;
                 while(parent is not null && !ReferenceEquals(parent.Node,src))parent=parent.Outer;
                 if(parent is not {Busy:true,Poison:false} || !PyModules.TryCached(target,out var loaded))throw RefuseStar("no active qualified parent");
                 var values=OriginValues(src,loaded,true);
-                object? Read(string key){
-                    if(!parent.Writes.TryGetValue(key,out var pub) || !values.TryGet(key,out var value) || !pub.Proof.Same(value))
-                        throw RefuseStar("unpublished or stale active qualified parent binding");
-                    var p=pub.Proof;
-                    if(pub.Native is {} authority){
-                        if(pub.Instance is null || !pub.Instance.TryGetTarget(out var donor) || !ReferenceEquals(authority.Read(donor,p.Key!),value))
-                            throw RefuseStar("changed native publication origin");
-                        return value;
-                    }
-                    if(p.Issuer is not {} issuer || p.Source is null || !p.Source.TryGetTarget(out var old) ||
-                      !Origins.TryGetValue(issuer,out var issued) || !PyModules.TryCached(issuer.Name,out var origin) ||
-                      !ReferenceEquals(old,OriginValues(issued,origin)) || !old.TryGet(p.Key!,out var live) || !ReferenceEquals(live,value))
-                        throw RefuseStar("unpublished or stale active qualified parent binding");
-                    return value;
-                }
+                object? Read(string key)=>ReadQualifiedPublication(parent,values,key);
                 foreach(var (key,_) in step.Names)_=Read(key);
                 foreach(var (key,alias) in step.Names)Write(alias,Read(key),parent.Writes[key]);
             }else{
@@ -98,7 +86,7 @@ public static partial class PyModuleInstances
             }
             a.Next++;
             void Write(string key,object? value,OriginPublication receipt){
-                if(!dest.TryGet(key,out var old) || NeedsStarWrite(old,value))dest.Set(key,value);
+                if(!dest.TryGet(key,out var old) || (row.SelfChildren is not null && !ReferenceEquals(old,value) && IsPinnedQualifiedMember(old)) || NeedsStarWrite(old,value))dest.Set(key,value);
                 if(a.Node.Watched?.Contains(key)==true)a.Writes[key]=receipt;
             }
         }catch{a.Poison=true;throw;}finally{a.Busy=false;}

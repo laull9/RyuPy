@@ -15,11 +15,11 @@ public static partial class PyModules
         PyModule module = Import(name);
         if (!PyModuleInstances.OwnsNativePackageCode(module, code))
             throw new PyNotImplementedError("named fromlist: source package replaced by an unsupported module");
-        PrepareNativeMembers(module, name, fromlist, absent);
+        PrepareNativeMembers(module, name, fromlist, absent,null);
         return module;
     }
 
-    private static void PrepareNativeMembers(PyModule module, string expected, object?[] fromlist, object?[] absent)
+    private static void PrepareNativeMembers(PyModule module, string expected, object?[] fromlist, object?[] absent,System.Action<string>? plannedLoad)
     {
         try { _ = module.GetAttr("__path__"); }
         catch (PyAttributeError) { return; }
@@ -43,7 +43,7 @@ public static partial class PyModules
                     throw new PyNotImplementedError("named fromlist: unproven child source");
                 continue;
             }
-            try { _ = Import(child); }
+            try { if(plannedLoad is null)_=Import(child);else plannedLoad(child); }
             catch (PyModuleNotFoundError missing)
             {
                 object? prior = PyErrors.EnterHandler(missing);
@@ -61,6 +61,17 @@ public static partial class PyModules
         }
     }
 
+#if RYUPY_NATIVE_ORIGIN
+    // 本次活跃实例已经完成同名缓存/路径/注册认证。普通 fromlist 无闭图加载凭据，继续走其原 Import。
+    internal static object PrepareOwnedFrozenFromList(PyModule module,PyCompiledModuleCode expected,object?[] fromlist,System.Action<string> plannedLoad)
+    {
+        if(PyProvider.Current is not null || module.State!=1 || !Cache.TryGetValue(expected.Name,out var current) || !ReferenceEquals(module,current)
+            || !Registry.TryGetValue(expected.Name,out var registration) || !ReferenceEquals(expected,registration.InstanceCode)
+            || !PyModuleInstances.OwnsNativePackageCode(module,expected))throw new PyNotImplementedError("self fromlist: changed active owner");
+        PrepareNativeMembers(module,expected.Name,fromlist,[],plannedLoad);
+        return module;
+    }
+#endif
     /// <summary>IMPORT_FROM 的每次读取仅用第一阶段返回的原对象；中途失败时已经写入的扩展名不回滚。</summary>
     public static object? ReadNativeFromList(object imported, string name)
     {

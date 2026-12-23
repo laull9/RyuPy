@@ -100,6 +100,7 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
             return None;
         }
     }
+    let mut children = BTreeMap::new();
     let mut parents = BTreeMap::new();
     let mut inits = BTreeSet::new();
     for (&id, &m) in &all {
@@ -144,6 +145,9 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
             }
             None
         };
+        if let Some(up) = parent {
+            children.insert((up, m.name.rsplit_once('.')?.1.to_owned()), id);
+        }
         parents.insert(id, parent);
         let package = if m.is_package {
             m.name.as_str()
@@ -192,7 +196,8 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
                     if !nodes.contains_key(&t)
                         || (matches!(tag, MixedFrom::Parent(_))
                             && (!all.get(&t)?.is_package
-                                || !m.name.starts_with(&(all.get(&t)?.name.clone() + "."))))
+                                || (id != t
+                                    && !m.name.starts_with(&(all.get(&t)?.name.clone() + ".")))))
                     {
                         return None;
                     }
@@ -279,6 +284,7 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
         rows: &'a BTreeMap<ModuleId, Vec<QualifiedTarget<'a>>>,
         tags: &'a BTreeMap<ModuleId, &'a Vec<MixedFrom>>,
         parents: &'a BTreeMap<ModuleId, Option<ModuleId>>,
+        children: &'a BTreeMap<(ModuleId, String), ModuleId>,
         states: BTreeMap<ModuleId, u8>,
         starred: BTreeSet<ModuleId>,
         pubs: BTreeMap<ModuleId, BTreeSet<String>>,
@@ -306,7 +312,11 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
                     let QualifiedTarget::Source(t) = target else {
                         return None;
                     };
-                    if self.states.get(&t) != Some(&1)
+                    if t == id {
+                        for (key, _) in k.names() {
+                            self.load(*self.children.get(&(id, key.clone()))?, depth + 1)?;
+                        }
+                    } else if self.states.get(&t) != Some(&1)
                         || (!self.starred.contains(&t)
                             && !k.names().iter().all(|(n, _)| self.pubs[&t].contains(n)))
                     {
@@ -330,6 +340,7 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
         rows: &all_sites,
         tags: &tags,
         parents: &parents,
+        children: &children,
         states: Default::default(),
         pubs: Default::default(),
         starred: Default::default(),

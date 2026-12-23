@@ -44,6 +44,8 @@ pub(crate) struct Site {
     pub(crate) raw: Option<String>,
     pub(crate) target: Target,
     pub(crate) names: Vec<(String, String)>,
+    // 自包 fromlist 的真实直接文件子项；顺序与重复保留。
+    children: Vec<usize>,
 }
 /// 输出只含编译期来源与递归加载轨迹；没有执行凭证，不用于启用导入。
 #[derive(Debug, Serialize)]
@@ -248,6 +250,49 @@ pub(crate) fn collect(
                 );
                 Target::NativeRequest(target)
             };
+            let mut children = Vec::new();
+            if matches!(resolved,Target::Source(j) if j==i)
+                && m.kind == SourceKind::Package
+                && raw.is_none()
+                && f.level == 1
+                && f.names.iter().all(|n| n.name.as_str() != "*")
+            {
+                let entries = crate::default_package_globals::child_directory(
+                    m.resolved_source_path.parent().context("无包目录")?,
+                )
+                .context("自包目录扫描不完整")?;
+                for alias in &f.names {
+                    let key = alias.name.as_str();
+                    let full = format!("{}.{}", m.name, key);
+                    let (j, child) = get(&full)
+                        .with_context(|| format!("自包 fromlist 无唯一已编译硬源：{full}"))?;
+                    let spelling = if child.kind == SourceKind::Package {
+                        key.to_owned()
+                    } else {
+                        format!("{key}.py")
+                    };
+                    // 仅普通 .pyi 声明文件不是运行时源；自定义 finder 仍由实际加载事务拒绝。
+                    // 不用后缀推断正授权：真实 .py 或包身份已经由 get/one 独立核验。
+                    let stub = format!("{key}.pyi");
+                    let harmless = entries.contains(&stub)
+                        && std::fs::symlink_metadata(
+                            m.resolved_source_path
+                                .parent()
+                                .context("无包目录")?
+                                .join(&stub),
+                        )
+                        .is_ok_and(|meta| meta.is_file());
+                    let mut alternatives = entries
+                        .iter()
+                        .filter(|v| v.split('.').next() == Some(key) && !(harmless && **v == stub));
+                    ensure!(
+                        alternatives.next() == Some(&spelling) && alternatives.next().is_none(),
+                        "自包子项有其他运行时搜索候选：{full}"
+                    );
+                    pending.push(j);
+                    children.push(j);
+                }
+            }
             let aliases = f
                 .names
                 .iter()
@@ -265,6 +310,7 @@ pub(crate) fn collect(
                 level: f.level,
                 raw: raw.map(str::to_owned),
                 target: resolved,
+                children,
                 names: aliases,
             });
         }

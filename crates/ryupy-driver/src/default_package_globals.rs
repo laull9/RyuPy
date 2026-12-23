@@ -6,6 +6,13 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+/// 一次完整扫描保留原始文件名，供缺失证明或“只有一个真实文件候选”复用；无法读取则无证据。
+pub(crate) fn child_directory(dir: &Path) -> Option<BTreeSet<String>> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .map(|e| Some(e.ok()?.file_name().to_str()?.to_owned()))
+        .collect()
+}
 /// 只绑定本次不可变 sources 的索引；其他模块可消费认证结果，但不能伪造非空证明。
 #[derive(Default)]
 pub(crate) struct VerifiedPackages(BTreeSet<usize>);
@@ -26,13 +33,12 @@ impl VerifiedPackages {
                     // 什么类型的同根文件/目录都保留为“可能存在”：包括扩展模块、pyc 和未认证的命名空间。
                     // 目录不可完整读取、有非UTF8项时不签发任何负向证据。
                     let occupied = src.resolved_source_path.parent().and_then(|dir| {
-                        std::fs::read_dir(dir)
-                            .ok()?
-                            .map(|entry| {
-                                let os = entry.ok()?.file_name();
-                                Some(os.to_str()?.split('.').next()?.to_owned())
-                            })
-                            .collect::<Option<BTreeSet<_>>>()
+                        Some(
+                            child_directory(dir)?
+                                .into_iter()
+                                .map(|n| n.split('.').next().expect("nonempty split").to_owned())
+                                .collect(),
+                        )
                     });
                     (
                         src.name.clone(),
