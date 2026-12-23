@@ -1,0 +1,68 @@
+name: Exact companion old eval admission red
+on:
+  push:
+    branches: [wip/main-source-companion-20261223-eval-old-check]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  old:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '7858afcc2be35ac87cf1d2fb691ba7e8fd9823b1', fetch-depth: 2, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Actual old explicit native dictionary and generated code admission red
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 7858afcc2be35ac87cf1d2fb691ba7e8fd9823b1
+          test "$(git rev-parse HEAD^{tree})" = 6b1e60e33992ed958f5c0f600e40da4b1e02f0c7
+          git diff --exit-code HEAD^ HEAD -- crates runtime
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          cargo build --locked -p ryupy-cli --features native-source-companion
+          root="$PWD";work="$RUNNER_TEMP/companion-eval-old";mkdir -p "$work/source" "$work/moved/empty" "$work/moved/home" "$work/moved/tmp"
+          cp tests/validation/native_source_companion_eval/explicit.py "$work/source/entry.py";sha256sum "$work/source/entry.py"
+          cd "$work/source"
+          for v in 3.9.25 3.12.13;do
+            py="$(uv python find --managed-python "$v")";"$py" -EBS entry.py >"$work/cp.$v.out" 2>"$work/cp.$v.err";test ! -s "$work/cp.$v.err";cat "$work/cp.$v.out"
+          done
+          cmp "$work/cp.3.9.25.out" "$work/cp.3.12.13.out"
+          cli="$root/target/debug/ryupy";if "$cli" --native run entry.py >"$work/jit.out" 2>"$work/jit.err";then status=0;else status=$?;fi
+          cat "$work/jit.out" "$work/jit.err";test "$status" = 1;test ! -s "$work/jit.out";grep -F "builtin fallback for unbound module name 'eval'" "$work/jit.err"
+          "$cli" --native build entry.py --onefile -o "$work/build"
+          rsp="$(find "$work/build/entry.build" -name '*.ilc.rsp')";test -f "$rsp"
+          asm="$(awk '/\/entry[.]dll"?$/ {sub(/^-r:/,"");gsub(/^"|"$/,"");print}' "$rsp")";test -f "$asm";sha256sum "$rsp" "$asm"
+          dotnet build "$root/tests/validation/foreach_pe_audit/PeAudit.csproj" -c Release -o "$work/audit"
+          dotnet "$work/audit/PeAudit.dll" "$asm" >"$work/pe"
+          py="$(uv python find --managed-python 3.12.13)";"$py" - "$work/pe" <<'PY'
+          import json,sys
+          methods=json.load(open(sys.argv[1]))["Methods"]
+          variants=[m for m in methods if "$source_proof$" in m["Name"]];assert len(variants)==1
+          assert any(i["Op"]=="ldstr" and i["Arg"]=="@compile-generated-unit" for i in variants[0]["IL"])
+          assert any("PyCompiledExecObject::AdmitCompiledSites" in str(i["Arg"]) for m in methods for i in m["IL"] if i["Op"]=="call")
+          assert not any("AdmitCompiledEvaluationSites" in str(i["Arg"]) for m in methods for i in m["IL"] if i["Op"]=="call")
+          print("ACTUAL_OLD_GENERATED_WITHOUT_EVAL_ADMISSION",variants[0]["Name"])
+          PY
+          test "$(ls -A "$work/build/entry.onefile"|wc -l)" = 1
+          cp "$work/build/entry.onefile/entry" "$work/moved/app";cd "$work/moved/empty";rm -r "$work/source" "$work/build"
+          file "$work/moved/app"|grep 'ELF 64-bit';sha256sum "$work/moved/app"
+          if env -i PATH= LC_ALL=C.UTF-8 HOME="$work/moved/home" TMPDIR="$work/moved/tmp" PYTHONHOME=/absent DOTNET_ROOT=/absent LD_DEBUG=libs LD_DEBUG_OUTPUT="$work/ld" "$work/moved/app" >"$work/moved.out" 2>"$work/moved.err";then status=0;else status=$?;fi
+          cat "$work/moved.out" "$work/moved.err";test "$status" = 1;cmp "$work/moved.err" "$work/jit.err";cmp "$work/moved.out" "$work/jit.out"
+          test "$(find "$work" -maxdepth 1 -name 'ld.*' -size +0c|wc -l)" -ge 2
+          if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$work/ld".*;then exit 1;fi
+          echo ACTUAL_OLD_EXPLICIT_GENERATED_EVAL_RED
