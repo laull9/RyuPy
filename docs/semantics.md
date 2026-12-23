@@ -1477,6 +1477,8 @@ codecs 当前候选仅提供十四个 BOM 名称及五个不可变 bytes 对象�
 复用文本编码器既有 strict/ignore/replace/xmlcharrefreplace 实现，按失败位置解析处理器；原生解码器
 支撑完整与增量 strict/ignore/replace、准确错误字段、UTF-8待续字节提交/失败恢复；流仅接收真实
 原生二进制 I/O，有限 read/write/seek/reset ，不支持任意用户流、firstline 或编码设备子类协议。
+真实 BytesIO 借用流的 close/closed 与 context 保原底层身份；close 每次绑定为相同接收者的新真实
+方法（等值同hash），context 返回wrapper、实际关闭底层且不吞异常，不为未证其他 binary 流授权四名。
 已知标准编码未实现、未知编码及动态 registry 分开拒绝；不执行外部搜索或业务解释，不开放 BOM
 自动探测、其他编码/自定义错误处理器、完整流协议。新对象仅在冷注册或真实 lookup 中建立；
 未作性能或所有平台等价承诺。原始 pending 保留，专项见 tests/validation/native_codec_registry/。

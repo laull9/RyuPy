@@ -22,6 +22,20 @@ public sealed class PyIOBinary : PyIOStream
     protected override bool HasValue => _name is null;
     /// <inheritdoc/>
     protected override object ValueCore() => new PyBytes(((MemoryStream)_stream).ToArray());
+    // 只对实际无文件名的内存二进制流签发此绑定，不按公开短名或宿主代理猜测作用域。
+    internal bool HasMemoryCloseBinding => HasValue && !_raw && _stream is MemoryStream;
+    /// <inheritdoc/>
+    public override object? GetAttr(string name) => name == "close" && HasMemoryCloseBinding
+        ? new PyBuiltinMethod(this, name, static (receiver, _, args, names, _) => ((PyIOBinary)receiver).BoundClose(args, names))
+        : base.GetAttr(name);
+
+    private object BoundClose(object?[] args, string[] names)
+    {
+        if (names.Length != 0) throw ReadTypeError("BytesIO.close() takes no keyword arguments");
+        if (args.Length != 0) throw ReadTypeError($"BytesIO.close() takes no arguments ({args.Length} given)");
+        Close();
+        return PyNone.Instance;
+    }
     /// <inheritdoc/>
     protected override object? ExtraAttribute(string name) => name switch
     {

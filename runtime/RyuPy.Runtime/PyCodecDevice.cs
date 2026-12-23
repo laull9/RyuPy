@@ -45,6 +45,8 @@ internal sealed class PyCodecDevice : PyNativeObject
         if (name == "__class__") return Kind;
         if (name == "errors") return errors;
         if (name == "stream" && stream is not null) return stream;
+        if (stream is not null && (name is "closed" or "close" or "__enter__" or "__exit__"))
+            return Lifecycle(stream, name);
         if (name == "reset") return PyNativeFunctions.Create(name, [], [], 0, _ =>
         { decoder?.Reset(); readText.Clear(); return PyNone.Instance; });
         if (role == Role.Reader) return name switch
@@ -87,6 +89,21 @@ internal sealed class PyCodecDevice : PyNativeObject
                 a => decoder!.Decode(a[0],codec.Kind != PyCodecKind.Utf8 || PyOps.Truthy(a[1]),codec.ErrorName(errors,false))),
             "encode" when role == Role.Encoder => PyNativeFunctions.Create(name, ["input","final"], [null,false], 1,
                 a => codec.Encode(a[0],errors).Bytes),
+            _ => throw Missing(name),
+        };
+    }
+
+    // codec流借用真实BytesIO，关闭状态/绑定都来自同一底层对象；不泛化动态属性转发。
+    private object? Lifecycle(PyIOBinary binary, string name)
+    {
+        if (!binary.HasMemoryCloseBinding)
+            throw PyCodecSpec.Own(new PyNotImplementedError("native codec lifecycle requires actual BytesIO"));
+        return name switch
+        {
+            "closed" => binary.Closed, "close" => binary.GetAttr(name),
+            "__enter__" => PyNativeFunctions.Create(name, [], [], 0, _ => this),
+            "__exit__" => PyNativeFunctions.Create(name, ["type", "value", "tb"], [null, null, null], 3,
+                _ => { binary.Close(); return PyNone.Instance; }),
             _ => throw Missing(name),
         };
     }
