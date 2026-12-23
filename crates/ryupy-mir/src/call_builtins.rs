@@ -84,7 +84,10 @@ impl ExprBuilder<'_> {
                     CallArg::Positional(mode),
                 ] = args
                 {
-                    let text = |i| match &self.hir.functions[self.current_hir_fn].body.exprs[i].kind
+                    let text = |i: ryupy_hir::ExprId| match &self.hir.functions[self.current_hir_fn]
+                        .body
+                        .exprs[i]
+                        .kind
                     {
                         ryupy_hir::ExprKind::Literal(ryupy_hir::Literal::Str(s)) => {
                             Some(s.to_string())
