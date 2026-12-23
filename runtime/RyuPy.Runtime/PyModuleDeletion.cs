@@ -29,7 +29,7 @@ public static partial class PyOps
         if (PyModuleBuiltins.Default.TryGet(name, out object? builtin)) return builtin!;
         // map/filter冷回退已闭合；实际默认键被删除后按支持域报NameError，不谎称未实现。
 #if NATIVE_COMPILE_UNITS
-        if(name=="compile")return LoadDefaultBuiltin(name)!;
+        if(name is "compile" or "eval")return LoadDefaultBuiltin(name)!;
 #endif
         if (name is "map" or "filter" or "exec") return LoadDefaultBuiltin(name)!;
         // 维持其它既有未实现内建与未知名称的错误分类，不改变普通槽读取的热路径。

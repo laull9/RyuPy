@@ -35,7 +35,7 @@ def expected(source):
     return result
 
 
-def verify(pe, manifest, desired):
+def verify(pe, manifest, desired, admission=ADMIT):
     table=manifest["compiled_exec_units"]
     files={f["id"]:f["filename"] for f in table["source_filenames"]}
     units={u["id"]:u for u in table["units"]}
@@ -47,7 +47,7 @@ def verify(pe, manifest, desired):
         for i,x in enumerate(ops):
             if x["Op"]!="call":continue
             arg=x["Arg"]
-            if arg==ADMIT:admit+=1
+            if arg==admission:admit+=1
             if arg not in (REG,NAMED):continue
             named=arg==NAMED
             group=ops[i-(5 if named else 4):i]

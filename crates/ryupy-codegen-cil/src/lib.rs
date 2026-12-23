@@ -39,6 +39,8 @@ mod dynamic_origin_tests;
 mod dynamic_value_refs;
 #[cfg(test)]
 mod emission_report_tests;
+#[cfg(feature = "native-compile-units")]
+mod eval_code_refs;
 mod function_refs;
 mod generator_refs;
 mod instance_refs;

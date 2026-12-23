@@ -17,16 +17,23 @@ pub(crate) fn for_program(
         let owner =
             res.push_type_reference(type_ref! {RyuPy.Runtime.PyCompiledExecObject in #runtime});
         let owner: MethodType = BaseType::class(owner).into();
-        return Some(
-            res.push_method_reference(method_ref! {static void @owner::AdmitCompiledSites()}),
-        );
+        let admission = if super::eval_code_refs::admitted(program) {
+            method_ref! {static void @owner::AdmitCompiledEvaluationSites()}
+        } else {
+            method_ref! {static void @owner::AdmitCompiledSites()}
+        };
+        return Some(res.push_method_reference(admission));
     }
     let admitted = program.functions.iter().any(|(_, f)|
         f.body.blocks.iter().any(|(_, b)|
             b.stmts.iter().any(|stmt| {
                 let (Statement::Assign {value, ..} | Statement::Eval(value)) = stmt else { return false; };
                 #[cfg(feature="native-exec-units")]
-                if callable_value(value).is_some() {return true;}
+                if callable_value(value).is_some() {
+                    #[cfg(feature="native-compile-units")]
+                    if super::eval_code_refs::requested(value) {return false;}
+                    return true;
+                }
                 matches!(value, Rvalue::Call{callee: Callee::Runtime(RuntimeFn::DynBuiltin),args}
                     if matches!(args.first(), Some(Operand::Const(Constant::Str(name))) if matches!(name.as_str(), "@exec-begin" | "@exec-unit" | "@exec-unit-syntax" | "@exec-unit-refused" | "@exec-module-unit" | "@exec-module-unit-syntax" | "@exec-module-unit-refused")))
             })));
@@ -62,7 +69,11 @@ pub(crate) fn callable_value(value: &Rvalue) -> Option<&Operand> {
         return None;
     };
     ((op == "@exec-callable-value"
-        || (cfg!(feature = "native-compile-units") && op == "@compile-callable-value"))
+        || (cfg!(feature = "native-compile-units")
+            && matches!(
+                op.as_str(),
+                "@compile-callable-value" | "@eval-callable-value"
+            )))
         && k.is_empty()
         && v.is_empty())
     .then_some(got)

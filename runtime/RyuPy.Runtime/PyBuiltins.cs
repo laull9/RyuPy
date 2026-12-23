@@ -33,6 +33,7 @@ public static partial class PyOps
         "@compile-unit" or "@compile-unit-refused" or "@compile-unit-syntax" when kwNames.Length==0
             => PyCompiledExecObject.Compile(name,args),
         "exec" when args.Length>0 && args[0] is PyCompiledExecObject code => code.Execute(args,kwNames),
+        "eval" => PyCompiledExecObject.Evaluate(args,kwNames),
         "compile" => throw new PyNotImplementedError("native compile requires a statically compiled source, filename and mode"),
 #endif
 #if NATIVE_EXEC_UNITS

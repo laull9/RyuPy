@@ -7,12 +7,13 @@ internal static class PyModuleBuiltins
     internal static bool IsUnsupported(string name) => (name == "exec" && !StaticExecAdmitted)
 #if NATIVE_COMPILE_UNITS
         || (name=="compile" && !PyCompiledExecObject.Admitted)
+        || (name=="eval" && !PyCompiledExecObject.EvaluationAdmitted)
 #else
-        || name=="compile"
+        || name is "compile" or "eval"
 #endif
         || name is
         "aiter" or "anext" or "breakpoint" or
-        "credits" or "copyright" or "eval" or
+        "credits" or "copyright" or
         "help" or "license" or "vars" or "BaseExceptionGroup" or "ExceptionGroup" or
         "BlockingIOError" or "BrokenPipeError" or "ChildProcessError" or "ConnectionAbortedError" or
         "ConnectionError" or "ConnectionRefusedError" or "ConnectionResetError" or "EncodingWarning" or

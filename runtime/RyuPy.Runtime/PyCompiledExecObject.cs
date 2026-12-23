@@ -4,7 +4,7 @@ using System;
 namespace RyuPy.Runtime;
 
 /// <summary>由编译器冻结的 exec 模式代码对象；本身不保存调用者字典，也不运行文本。</summary>
-public sealed class PyCompiledExecObject : PyNativeObject
+public sealed partial class PyCompiledExecObject : PyNativeObject
 {
     internal static bool Admitted { get; private set; }
     private readonly PyModuleExecute _body;

@@ -105,7 +105,8 @@ impl ExprLowerCtx<'_> {
     pub(crate) fn lower_scoped_name(&mut self, expr: &ast::ExprName) -> Option<ExprKind> {
         #[cfg(feature = "native-exec-units")]
         if (expr.id.as_str() == "exec"
-            || (cfg!(feature = "native-compile-units") && expr.id.as_str() == "compile"))
+            || (cfg!(feature = "native-compile-units")
+                && matches!(expr.id.as_str(), "compile" | "eval")))
             && let Some(kind) = self.exec_callable_value(expr, &Name::from(expr.id.as_str()))
         {
             return Some(kind);
@@ -121,7 +122,8 @@ impl ExprLowerCtx<'_> {
         name: &Name,
     ) -> Option<ExprKind> {
         if !(name.as_str() == "exec"
-            || (cfg!(feature = "native-compile-units") && name.as_str() == "compile"))
+            || (cfg!(feature = "native-compile-units")
+                && matches!(name.as_str(), "compile" | "eval")))
             || expr.ctx != ast::ExprContext::Load
             || !self.global_scope.exec_values_enabled
             || self.class_names.is_some()
@@ -145,10 +147,10 @@ impl ExprLowerCtx<'_> {
             kind: got,
             range: expr.range,
         });
-        let op = if name.as_str() == "compile" {
-            "@compile-callable-value"
-        } else {
-            "@exec-callable-value"
+        let op = match name.as_str() {
+            "compile" => "@compile-callable-value",
+            "eval" => "@eval-callable-value",
+            _ => "@exec-callable-value",
         };
         let site = self.static_exec_call(op, vec![target], expr.range);
         Some(self.body.exprs[site].kind.clone())

@@ -51,7 +51,10 @@ pub(crate) fn append(
                     };
                     if op == "@exec-callable-value"
                         || (cfg!(feature = "native-compile-units")
-                            && op == "@compile-callable-value")
+                            && matches!(
+                                op.as_str(),
+                                "@compile-callable-value" | "@eval-callable-value"
+                            ))
                     {
                         ensure!(
                             !trace

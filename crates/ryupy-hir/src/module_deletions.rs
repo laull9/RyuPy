@@ -71,7 +71,8 @@ pub(crate) fn collect(statements: &[ast::Stmt]) -> FxHashSet<Name> {
 pub fn uses_deleted_builtin_fallback(var: &ModuleVar) -> bool {
     var.star_builtin_fallback
         || var.name.as_str() == "exec"
-        || (cfg!(feature = "native-compile-units") && var.name.as_str() == "compile")
+        || (cfg!(feature = "native-compile-units")
+            && matches!(var.name.as_str(), "compile" | "eval"))
         || (var.may_delete && supported_builtin(var.name.as_str()))
         || (cfg!(feature = "native-coroutines") && var.name.as_str() == "StopAsyncIteration")
         || ordinary_builtin_fallback(var.name.as_str())
