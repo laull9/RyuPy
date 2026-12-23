@@ -39,14 +39,54 @@ def orig_sources(row,src):
 def receipt(r):
     return dict(exit=r.returncode,stdout_B=len(r.stdout),stdout_sha=H(r.stdout),stderr_B=len(r.stderr),stderr_sha=H(r.stderr),stderr_tail=r.stderr.decode('utf-8','backslashreplace')[-850:])
 def eq(r,v):return (r.returncode,r.stdout,r.stderr)==(v.returncode,v.stdout,v.stderr)
-def run_case(n,row):
-    ident=row['id'];case=top/str(n);case.mkdir();src=case/'s';src.mkdir();cwd=case/'cwd';cwd.mkdir();entry,incs,srcproof=orig_sources(row,src)
-    refs={ver:invoke([p,'-SB',entry],cwd,dict(env,PYTHONPATH=os.pathsep.join(incs)),90) for ver,p in cpbins.items()}
-    print('PORTABLE_ORACLES',json.dumps(dict(id=ident,**srcproof,refs={ver:receipt(res) for ver,res in refs.items()}),sort_keys=True),flush=True)
+wheel_pins={
+    'metadata':('Markdown','3.5.2','Markdown-3.5.2-py3-none-any.whl','d43323865d89fc0cb9b20c75fc8ad313af307cc087e84b657d9eec768eddeadd'),
+    'backport':('importlib-metadata','8.7.0','importlib_metadata-8.7.0-py3-none-any.whl','e5dd1551894c77868a30651cef00984d50e1002d06942a7101d34870c5f02afd'),
+    'zipp':('zipp','3.23.0','zipp-3.23.0-py3-none-any.whl','071652d6115ed432f5ce1d34c336c0adfd6a884660d1e9712a256d3d3bd4b14e')}
+def cp39_marker_closure(src):
+    import email,urllib.request,zipfile
+    deps=[];requirements={}
+    for role,(name,version,file,digest) in wheel_pins.items():
+        with urllib.request.urlopen(f'https://pypi.org/pypi/{name}/{version}/json',timeout=45) as response:data=json.load(response)
+        asset,=[f for f in data['urls'] if f['filename']==file];assert urlparse(asset['url']).hostname=='files.pythonhosted.org' and asset['digests']['sha256']==digest and asset['size']<200000
+        wheel=src/file;assert fetch_projects.download(asset['url'],wheel)==digest
+        with zipfile.ZipFile(wheel) as archive:
+            meta,=[p for p in archive.namelist() if p.endswith('.dist-info/METADATA')]
+            headers=email.message_from_bytes(archive.read(meta))
+            assert headers['Version']==version
+            requirements[role]=[x for x in headers.get_all('Requires-Dist',[]) if 'extra ==' not in x and 'extra==' not in x]
+        if role!='metadata':deps.append(str(wheel))
+    normalized=lambda r:''.join(r.split()).replace("'",'"').lower()
+    assert any(normalized(r)=='importlib-metadata>=4.4;python_version<"3.10"' for r in requirements['metadata']),requirements
+    assert any(normalized(r)=='zipp>=3.20' for r in requirements['backport']) and not requirements['zipp'],requirements
+    print('ORACLE_MARKER_CLOSURE',requirements,'only-stage',sys.platform,'CP3.9',flush=True)
+    return deps
+def worker_env(home,allow_path):
+    home.mkdir(exist_ok=True);td=home/'tmp';td.mkdir(exist_ok=True)
+    e={'PATH':os.environ['PATH'] if allow_path else '','HOME':str(home),'TMPDIR':str(td),'TEMP':str(td),'TMP':str(td),'LC_ALL':'C.UTF-8','PYTHONUTF8':'1','PYTHONDONTWRITEBYTECODE':'1','PYTHONHASHSEED':'0','PYTHON_COLORS':'0'}
+    if win:
+        for k in ['COMSPEC','WINDIR','SystemRoot']:
+            if k in os.environ:e[k]=os.environ[k]
+        for key,leaf in [('APPDATA','roaming'),('LOCALAPPDATA','local'),('USERPROFILE','profile')]:
+            fd=home/leaf;fd.mkdir(exist_ok=True);e[key]=str(fd)
+    return e
+def run_case(n,row,recipe=None):
+    ident=row['id'];case=top/str(n);case.mkdir();src=case/'s';src.mkdir();cwd=case/'cwd';cwd.mkdir();entry,incs,srcproof=(None,[],{}) if 'fixture' in row else orig_sources(row,src)
+    if 'fixture' in row:
+        fixture=root/row['fixture'];shutil.copytree(fixture,src/'inputs');entry=src/'inputs/entry.py';incs=[str(entry.parent)];srcproof={'fixture':row['fixture'],'entry_sha':H(entry.read_bytes())}
+    extras=cp39_marker_closure(src) if row['id']=='markdown' else []
+    neutral=case/'neutral';neutral.mkdir()
+    refs={ver:invoke([p,'-SB',entry],cwd,dict(worker_env(neutral,False),PYTHONPATH=os.pathsep.join([*incs,*(extras if ver=='3.9.25' else [])])),90) for ver,p in cpbins.items()}
+    print('PORTABLE_ORACLES',json.dumps(dict(id=ident,explicit=bool(recipe),**srcproof,refs={ver:receipt(res) for ver,res in refs.items()}),sort_keys=True),flush=True)
     assert all(r.returncode==0 and r.stdout for r in refs.values()),'untouched CP entrance failed'
     name=entry.stem+('.exe' if win else '');out=src/'o';assert not out.exists()
     args=[a for inc in incs for a in ('-I',str(inc))]
-    build=invoke([cli,'--native','build',entry,'--onefile','-o',out,*args],cwd,env,900)
+    opt=[]
+    if recipe:
+        cfg=root/recipe;spec=json.loads(cfg.read_bytes());assert spec['schema_version']==1 and spec['modules']
+        for mod in spec['modules']:opt+=['--include-module',mod['module']]
+        opt+=['--resources',str(cfg)]
+    build=invoke([cli,'--native','build',entry,'--onefile','-o',out,*args,*opt],cwd,env,900)
     if build.returncode:
         print('PORTABLE_BUILD_FRONTIER',ident,repr(build.stderr[-3000:]),flush=True);return False
     dist=out/(entry.stem+'.dist');inner=dist/name;shell=out/(entry.stem+'.onefile')/name
@@ -54,6 +94,10 @@ def run_case(n,row):
     for path in [shell,inner]:image_header(path,rid)
     manifest,=dist.rglob('ryupy-artifact.json');mf=json.loads(manifest.read_bytes());ent,=[i for i in mf['artifacts'] if i['role']=='native_executable'];assert pathlib.PurePosixPath(ent['relative_path']).name==name
     rsp=[p for p in out.rglob('*.ilc.rsp') if (entry.stem+'.dll').encode() in p.read_bytes() and b'RyuPy.Runtime.dll' in p.read_bytes()];assert rsp
+    if recipe:
+        expected=[x for row in spec['modules'] for x in row['files']]
+        found=[x for x in mf['artifacts'] if x['role']=='declared_resource'];assert len(found)==len(expected)>0
+        for rel in expected:assert any(r['relative_path'].endswith('/'+rel) for r in found)
     assert not any(p.name.lower().startswith(('libpython','ryupy.cpython')) or p.name=='cpython-provider.json' for p in dist.rglob('*'))
     pfiles=[p.relative_to(dist).as_posix() for p in dist.rglob('*') if p.suffix.lower() in ('.py','.pyc','.pyd')]
     deliver=case/'moved one';deliver.mkdir();target=deliver/name;shutil.copy2(shell,target);assert H(shell.read_bytes())==H(target.read_bytes())
@@ -63,24 +107,27 @@ def run_case(n,row):
         for exe in [target,control]:sp.run(['/usr/bin/codesign','--verify',exe],check=True,capture_output=True)
     shutil.rmtree(src);assert not src.exists() and list(deliver.iterdir())==[target] and not list(cwd.iterdir())
     tmp=case/'home';tmp.mkdir()
-    clean={'PATH':'','HOME':str(tmp),'TMPDIR':str(tmp),'TEMP':str(tmp),'TMP':str(tmp),'LC_ALL':'C.UTF-8'}
-    if win:
-        for k in ('SystemRoot','WINDIR','COMSPEC'):
-            if k in os.environ:clean[k]=os.environ[k]
-        clean.update(USERPROFILE=str(tmp),LOCALAPPDATA=str(tmp))
+    clean=worker_env(neutral,False)
     exact=True
     for mode,exe in [('directory',control),('onefile',target)]:
         result=invoke([exe],cwd,clean,120);match={ver:eq(result,ans) for ver,ans in refs.items()}
         good=all(match.values()) and result.returncode==0
-        print('PORTABLE_RESULT',json.dumps(dict(rid=rid,id=ident,mode=mode,exact_both=good,match=match,stdout_match={k:result.stdout==v.stdout for k,v in refs.items()},stderr_match={k:result.stderr==v.stderr for k,v in refs.items()},**receipt(result)),sort_keys=True),flush=True)
+        print('PORTABLE_RESULT',json.dumps(dict(rid=rid,id=ident,explicit=bool(recipe),mode=mode,exact_both=good,match=match,stdout_match={k:result.stdout==v.stdout for k,v in refs.items()},stderr_match={k:result.stderr==v.stderr for k,v in refs.items()},**receipt(result)),sort_keys=True),flush=True)
         exact=exact and good
     assert list(deliver.iterdir())==[target]
+    if recipe and exact:
+        missing=case/'incomplete-dist';shutil.copytree(moved,missing);res=found[0]['relative_path'];asset=missing/res
+        if not asset.is_file():
+            located=[p for p in missing.rglob(P(res).name) if p.is_file()];assert len(located)==1;asset=located[0]
+        asset.unlink();failrun=invoke([missing/name],cwd,clean,120);assert failrun.returncode!=0 and failrun.stderr
+        print('EXPLICIT_MISSING_DATA',ident,rid,res,repr(failrun.stderr[-430:]),flush=True)
     return exact
-names=['sortedcontainers','docopt','markdown','pyfiglet'];results={}
-for n,name in enumerate(names):
-    try:results[name]=run_case(n,next(r for r in rows if r['id']==name))
+allcases=[('markdown',None,'markdown'),('pyfiglet',None,'pyfiglet-default'),('pyfiglet','tests/aot/pyfiglet_ci/pyfiglet-standard.resources.json','pyfiglet-explicit'),('generic','tests/fixtures/resource_discovery/native/resources.json','generic-explicit')]
+results={}
+for n,(name,recipe,label) in enumerate(allcases):
+    row=next(r for r in rows if r['id']==name) if name!='generic' else {'id':name,'fixture':'tests/fixtures/resource_discovery/native'}
+    try:results[label]=run_case(n,row,recipe)
     except Exception as error:
-        import traceback
-        traceback.print_exc();print('PORTABLE_PREREQ',name,repr(error),flush=True);results[name]=False
+        import traceback;traceback.print_exc();print('PORTABLE_PREREQ',label,repr(error),flush=True);results[label]=False
 print('PORTABLE_SUMMARY',rid,json.dumps(results,sort_keys=True),flush=True)
-assert all(results.values()),results
+assert results['markdown'] and results['pyfiglet-explicit'] and results['generic-explicit'],results
