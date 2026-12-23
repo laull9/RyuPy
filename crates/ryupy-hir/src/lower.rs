@@ -179,6 +179,7 @@ pub fn lower_with_factory(
                 let cls_id = classes.alloc(crate::hir::Class {
                     lexical: None,
                     has_class_cell: false,
+                    legacy_super_cell: false,
                     name: name.clone(),
                     base: None,
                     ordinary_mi_bases: None,
@@ -360,6 +361,7 @@ pub fn lower_with_factory(
                     "带 __class__ cell 的插槽模板",
                 ));
             }
+            parsed_cls.legacy_super_cell = classes[cls_id].legacy_super_cell;
             classes[cls_id] = parsed_cls;
         }
     }

@@ -18,6 +18,26 @@ impl ExprBuilder<'_> {
         call_ty: &Ty,
     ) -> Operand {
         match builtin {
+            Builtin::Dynamic("super")
+                if cfg!(feature = "native-legacy-lexical-super")
+                    && args.is_empty()
+                    && !self.hir.info.instance_globals
+                    && self.hir.functions[self.current_hir_fn]
+                        .closure
+                        .class_cell
+                        .is_some_and(|id| {
+                            self.hir.classes[id].legacy_super_cell
+                                && self.hir.classes[id].lexical.is_none()
+                                && self.class_globals.contains_key(&id)
+                                && matches!(
+                                    self.hir.classes[id].base,
+                                    Some(ryupy_hir::ClassBase::User(_))
+                                )
+                        }) =>
+            {
+                let actual = self.default_builtin_value("super");
+                self.call_zero_with_frame(actual)
+            }
             Builtin::Print => self.call_builtin_by_name("print", args),
             Builtin::Dynamic("locals") if self.supports_function_locals() => {
                 self.build_function_locals(args)

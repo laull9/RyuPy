@@ -17,6 +17,7 @@ impl ClassDef {
             builtin_base: None,
             is_exception: false,
             factory_global: None,
+            legacy_class_global: None,
         }
     }
 }

@@ -16,6 +16,7 @@ fn bad_zipfile_is_real_clr_catch_and_generated_subclass_base() {
         builtin_base: Some("zipfile.BadZipFile".into()),
         is_exception: true,
         factory_global: None,
+        legacy_class_global: None,
     });
     let init = program.modules[program.entry].init;
     let body = &mut program.functions[init].body;

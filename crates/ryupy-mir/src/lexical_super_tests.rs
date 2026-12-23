@@ -280,3 +280,42 @@ fn lexical_super_resume_uses_factory_origin_and_live_receiver() {
         rejected(&program);
     }
 }
+
+#[cfg(feature = "native-legacy-lexical-super")]
+#[test]
+fn static_class_frame_only_accepts_its_definition_live_receiver_and_exact_name_read() {
+    let src = "class R:\n    def item(self): return 1\nclass M(R):\n    def f(self, other):\n        self=other\n        return super().item()\n";
+    for bad in 0..5 {
+        let mut p = compile(src, false);
+        if bad < 3 {
+            let f = method(&mut p);
+            let first = f.params[0];
+            let alternate = f.params[1];
+            let (callee, frame) = zero(f);
+            match bad {
+                0 => *callee = Operand::Local(first),
+                1 => frame.first_parameter = Some(alternate),
+                _ => frame.class = SuperClassSource::Missing,
+            }
+        } else {
+            let cell = p
+                .classes
+                .iter_mut()
+                .find_map(|(_, c)| c.class_cell.as_mut())
+                .unwrap();
+            let (publish, parent) = cell.legacy_globals.unwrap();
+            if bad == 3 {
+                cell.legacy_globals = Some((parent, publish));
+            } else {
+                cell.legacy_globals = None;
+            }
+        }
+        assert!(validate::validate(&p).is_err());
+    }
+    let plain = compile(
+        "class R:\n    def f(self): return 1\nclass L(R):\n    def f(self): return 2\n",
+        false,
+    );
+    assert!(!pretty::dump(&plain).contains("instance.zero_call"));
+    assert!(plain.classes.iter().all(|(_, c)| c.class_cell.is_none()));
+}

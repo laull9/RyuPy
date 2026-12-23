@@ -122,6 +122,7 @@ pub(crate) fn build_program_cores(
             },
             is_exception: cls.is_exception,
             factory_global,
+            legacy_class_global: None,
         });
         class_map.insert(hir_cls_id, mir_id);
         if !hir.info.instance_globals && cls.lexical.is_none() {
@@ -130,6 +131,9 @@ pub(crate) fn build_program_cores(
                 name: format!("__class_{}", hir_cls_id.into_raw().into_u32()),
                 ty: MirType::Dynamic,
             });
+            if cfg!(feature = "native-legacy-lexical-super") {
+                classes[mir_id].legacy_class_global = Some(global);
+            }
             hir_class_globals.insert(hir_cls_id, global);
         }
     }

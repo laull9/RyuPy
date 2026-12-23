@@ -143,6 +143,8 @@ pub struct ClassDef {
     pub is_exception: bool,
     /// 异常类的 CLR 工厂委托所在静态槽位。
     pub factory_global: Option<GlobalId>,
+    /// 编译器为此具体 ClassDef 分配的私有普通类槽；不作为运行时从名字重建类的机制。
+    pub legacy_class_global: Option<GlobalId>,
 }
 
 /// 参数在调用绑定中的角色，与 HIR 的 `ParamKind` 一一对应。

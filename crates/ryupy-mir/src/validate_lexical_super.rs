@@ -54,7 +54,21 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                     && function.core == FunctionCore::StockThinStatic
                     && function.env.is_none()
                     && frame.class == SuperClassSource::Missing;
+                // 旧静态域只为真实定义捕获 + 当前实际内建名读取签发，不准动态值泛化。
+                let legacy = cfg!(feature = "native-legacy-lexical-super")
+                    && function.module_state_source.is_none()
+                    && matches!(frame.class, SuperClassSource::Lexical { .. })
+                    && program.classes.iter().any(|(_, c)| {
+                        c.class_cell.as_ref().is_some_and(|cell| {
+                            cell.legacy_globals.is_some()
+                                && cell.captures.iter().any(|p| p.function == id)
+                        })
+                    })
+                    && matches!(callee,Operand::Local(v) if crate::validate_instance_module::context_dominates(function,*v,block_id,statement_index) && matches!(assignments(function,*v).as_slice(),
+                        [(_,Rvalue::Call{callee:Callee::Runtime(RuntimeFn::LoadDefaultBuiltin),args})]
+                            if matches!(args.as_slice(),[Operand::Const(Constant::Str(n))] if n=="super")));
                 if (!thin
+                    && !legacy
                     && function.module_state_source != Some(InstanceStateSource::FunctionParameter))
                     || function.definition.is_none()
                     || operand_type(program, function, callee) != Some(MirType::Dynamic)

@@ -21,7 +21,41 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
             errors.push("类 cell 的定义 owner 不存在".into());
             continue;
         };
-        if (cell.lexical.is_none()
+        let legacy = cell.legacy_globals.is_some_and(|(target, base)| {
+            cfg!(feature = "native-legacy-lexical-super")
+                && cell.lexical.is_none()
+                && class.legacy_class_global == Some(target)
+                && class.base.is_some_and(|id| {
+                    program
+                        .classes
+                        .iter()
+                        .any(|(i, c)| i == id && c.legacy_class_global == Some(base))
+                })
+                && program
+                    .classes
+                    .iter()
+                    .filter(|(_, c)| c.legacy_class_global == Some(target))
+                    .count()
+                    == 1
+                && program
+                    .classes
+                    .iter()
+                    .filter(|(_, c)| c.legacy_class_global == Some(base))
+                    .count()
+                    == 1
+                && !class.is_value_type
+                && target != base
+                && [target, base].into_iter().all(|g| {
+                    program.globals.iter().any(|(i, d)| {
+                        i == g
+                            && d.storage == GlobalStorage::LegacyStatic
+                            && d.ty == MirType::Dynamic
+                    })
+                })
+                && owner.module_state_source.is_none()
+                && cell.owner == program.entry
+        });
+        if (cell.legacy_globals.is_some() && !legacy) || (!legacy && cell.lexical.is_none()
             && (cell.owner != program.entry
                 || owner.module_state_source != Some(InstanceStateSource::ModuleEntryParameter)))
             || class.is_exception
@@ -225,6 +259,14 @@ fn validate_definition(
     let valid_class = cell.lexical.as_ref().map_or_else(|| matches!((original.as_slice(), created.as_slice()),
         ([((class_block, class_index), Rvalue::Call { callee: Callee::Runtime(RuntimeFn::InstanceMakeClass), .. })], [((cell_block, cell_index), _)])
         if class_block == cell_block && class_index + 1 == *cell_index), |_| crate::lexical_class_cells::valid_source(function, cell));
+    let valid_class = if let Some((_, base)) = cell.legacy_globals {
+        matches!((original.as_slice(),created.as_slice()),
+          ([((a,i),Rvalue::Call{callee:Callee::Runtime(RuntimeFn::MakeClass),args})],[((b,j),_)])
+           if a==b && i+1==*j && matches!(args.as_slice(),[Operand::Const(Constant::Str(n)),Operand::Array(bases),Operand::Const(Constant::Null)]
+            if n==name && matches!(bases.as_slice(),[Operand::Global(g)] if *g==base)))
+    } else {
+        valid_class
+    };
     // 由原类构造的真实基数组反查能力；不能把裸 CellSet 和回调终结相互替换。
     let subclass_cell = cell.lexical.is_none()
         && crate::build_class::permits_subclass_cell(function.instance_capabilities)
@@ -433,7 +475,7 @@ fn validate_environment(
     let valid = match capture.source {
         ClassCellEnvSource::Parameter => target.env.is_some_and(|env| {
             (target.module_state_source == Some(InstanceStateSource::FunctionParameter)
-                || (cell.lexical.is_some()
+                || ((cell.lexical.is_some() || cell.legacy_globals.is_some())
                     && target.module_state_source.is_none()
                     && target.module_state.is_none()))
                 && Some(env) != target.module_state
@@ -489,6 +531,9 @@ fn validate_environment(
 
 /// 发布必须是实际class绑定，不以返回或普通属性写入代替成功创建接点。
 fn is_publication(statement: &Statement, cell: &ClassCellDefinition, name: &str) -> bool {
+    if let Some((global, _)) = cell.legacy_globals {
+        return matches!(statement,Statement::SetGlobal{dest,value:Operand::Local(v)} if *dest==global && *v==cell.original_class && *v==cell.published_class);
+    }
     if cell.lexical.is_some() {
         return crate::lexical_class_cells::is_publication(statement, cell);
     }

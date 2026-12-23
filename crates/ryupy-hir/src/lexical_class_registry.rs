@@ -99,6 +99,7 @@ impl<'a> Visitor<'a> for Registry<'_> {
                             target: None,
                         }),
                         has_class_cell: false,
+                        legacy_super_cell: false,
                         name: Name::from(class.name.as_str()),
                         base: None,
                         ordinary_mi_bases: None,
@@ -165,6 +166,21 @@ pub(crate) fn analyze(
         let _ = (definitions, globals);
         FxHashMap::default()
     };
+    #[cfg(feature = "native-legacy-lexical-super")]
+    let owned = {
+        let mut signed = owned;
+        if instance_classes.is_none() {
+            let mut ordinary = FxHashMap::default();
+            legacy_super_classes(&parsed.module.body, definitions, &mut ordinary);
+            for (range, id) in ordinary {
+                if let std::collections::hash_map::Entry::Vacant(slot) = signed.entry(range) {
+                    classes[id].legacy_super_cell = true;
+                    slot.insert(id);
+                }
+            }
+        }
+        signed
+    };
     let analysis = crate::closures::analyze_closures(
         parsed,
         functions,
@@ -191,4 +207,95 @@ pub(crate) fn analyze(
         diagnostics,
     );
     analysis
+}
+
+/// 仅顶层、单一先前普通基、无元类/装饰器/活动类体的类可取静态定义点 cell。
+/// 非普通根不向后传递许可；只为含直接 super() 的类增加捕获。
+#[cfg(feature = "native-legacy-lexical-super")]
+fn legacy_super_classes(
+    body: &[ast::Stmt],
+    definitions: &FxHashMap<TextRange, ClassId>,
+    signed: &mut FxHashMap<TextRange, ClassId>,
+) {
+    use ryupy_syntax::ast::visitor::walk_expr;
+    #[derive(Default)]
+    struct Use {
+        direct: bool,
+        unsupported: bool,
+    }
+    impl<'a> Visitor<'a> for Use {
+        fn visit_expr(&mut self, e: &'a ast::Expr) {
+            match e {
+                ast::Expr::Call(c)
+                    if matches!(c.func.as_ref(),ast::Expr::Name(n) if n.id.as_str()=="super")
+                        && c.arguments.args.is_empty()
+                        && c.arguments.keywords.is_empty() =>
+                {
+                    self.direct = true
+                }
+                ast::Expr::Yield(_) | ast::Expr::YieldFrom(_) | ast::Expr::Lambda(_) => {
+                    self.unsupported = true
+                }
+                _ => {}
+            }
+            walk_expr(self, e);
+        }
+        fn visit_stmt(&mut self, s: &'a ast::Stmt) {
+            if matches!(
+                s,
+                ast::Stmt::ClassDef(_) | ast::Stmt::FunctionDef(_) | ast::Stmt::Delete(_)
+            ) {
+                self.unsupported = true;
+            } else {
+                walk_stmt(self, s);
+            }
+        }
+    }
+    let mut plain = FxHashSet::default();
+    for s in body {
+        let ast::Stmt::ClassDef(c) = s else { continue };
+        let base = c.arguments.as_ref();
+        let parent = base.and_then(|a| match a.args.as_ref() {
+            [ast::Expr::Name(n)] if a.keywords.is_empty() => Some(n.id.as_str()),
+            _ => None,
+        });
+        let bare = base.is_none_or(|a| a.args.is_empty() && a.keywords.is_empty());
+        let mut used = Use::default();
+        let ok = c.decorator_list.is_empty()
+            && c.type_params.is_none()
+            && (bare || parent.is_some_and(|n| plain.contains(n)))
+            && c.body.iter().all(|s| match s {
+                ast::Stmt::Pass(_) => true,
+                ast::Stmt::FunctionDef(f)
+                    if !f.is_async
+                        && f.decorator_list.is_empty()
+                        && f.type_params.is_none()
+                        && f.returns.is_none()
+                        && f.parameters.iter().all(|p| p.annotation().is_none())
+                        && f.parameters
+                            .args
+                            .iter()
+                            .chain(&f.parameters.posonlyargs)
+                            .chain(&f.parameters.kwonlyargs)
+                            .all(|p| p.default.is_none())
+                        && !f.name.as_str().starts_with("__") =>
+                {
+                    for s in &f.body {
+                        used.visit_stmt(s);
+                    }
+                    true
+                }
+                _ => false,
+            });
+        plain.remove(c.name.as_str());
+        if ok && !used.unsupported {
+            plain.insert(c.name.as_str());
+            if parent.is_some()
+                && used.direct
+                && let Some(id) = definitions.get(&c.range)
+            {
+                signed.insert(c.range, *id);
+            }
+        }
+    }
 }

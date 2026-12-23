@@ -192,6 +192,7 @@ pub(crate) fn link_with_origins(
                 builtin_base: cls.builtin_base.clone(),
                 is_exception: cls.is_exception,
                 factory_global: cls.factory_global.map(|g| global_map[&g]),
+                legacy_class_global: cls.legacy_class_global.map(|g| global_map[&g]),
             };
         }
 
@@ -465,6 +466,7 @@ fn remap_class_cell(
 ) -> crate::ClassCellDefinition {
     let mut mapped = cell.clone();
     mapped.owner = functions[&cell.owner];
+    mapped.legacy_globals = cell.legacy_globals.map(|(a, b)| (globals[&a], globals[&b]));
     if let Some(plan) = &mut mapped.lexical
         && let crate::LexicalClassPublication::Global(global) = &mut plan.publication
     {

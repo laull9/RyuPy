@@ -476,6 +476,7 @@ pub fn parse_class_def(
     Some(Class {
         lexical: None,
         has_class_cell: false,
+        legacy_super_cell: false,
         name: class_name,
         base,
         ordinary_mi_bases,

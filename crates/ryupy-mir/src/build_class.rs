@@ -64,6 +64,12 @@ impl FunctionBuilder<'_> {
             ));
         // 冷发布合同不代表实际布局：动态单基由独立运行时入口保留旧单继承能力。
         let template = cls.dataclass_template.clone();
+        let legacy_cell = cfg!(feature = "native-legacy-lexical-super")
+            && cls.has_class_cell
+            && cls.legacy_super_cell
+            && class_global.is_some()
+            && matches!(base, Some(ClassBase::User(_)))
+            && !self.hir.info.instance_globals;
         let deferred_publication = ordinary_mi || deferred_runtime_base || template.is_some();
         let is_exception = cls.is_exception;
         let items = cls.body.clone();
@@ -209,7 +215,7 @@ impl FunctionBuilder<'_> {
                 args,
             },
         });
-        if let Some(global) = class_global.filter(|_| !deferred_publication) {
+        if let Some(global) = class_global.filter(|_| !deferred_publication && !legacy_cell) {
             self.push_stmt(Statement::SetGlobal {
                 dest: global,
                 value: Operand::Local(dest),
@@ -217,6 +223,13 @@ impl FunctionBuilder<'_> {
         }
         let class_object = Operand::Local(dest);
         let class_cell = self.begin_class_cell(cls_id, dest);
+        if legacy_cell
+            && let Some(ClassBase::User(parent)) = base
+            && let Some(publish) = class_global
+            && let Some((_, plan)) = self.class_cells.last_mut()
+        {
+            plan.legacy_globals = Some((publish, self.hir_class_globals[&parent]));
+        }
         let cleanup = (self.hir.info.foreign_class_construction
             && !is_exception
             && enum_members.is_none()
@@ -299,6 +312,12 @@ impl FunctionBuilder<'_> {
                 }),
                 args: vec![Operand::Local(cell), class_object.clone()],
             }));
+        }
+        if legacy_cell && let Some(global) = class_global {
+            self.push_stmt(Statement::SetGlobal {
+                dest: global,
+                value: class_object.clone(),
+            });
         }
         if !conditional
             && !matches!(base, Some(ClassBase::TypedDict { .. }))

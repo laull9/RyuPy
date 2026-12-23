@@ -9,6 +9,7 @@ publish.workspace = true
 [features]
 # 整数派生布局使用独立的冷发布入口，默认关闭。
 native-type-factory = []
+native-legacy-lexical-super = []
 native-int-subclass = []
 native-class-private = []
 native-forward = []

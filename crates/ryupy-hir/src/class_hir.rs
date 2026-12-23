@@ -15,6 +15,8 @@ pub struct Class {
     pub lexical: Option<crate::LexicalClassDefinition>,
     /// 本次类定义需要独立的隐式 __class__ cell；普通 namespace 同名项与它无关。
     pub has_class_cell: bool,
+    /// 由静态单基类源码形状签发，不能从任意既有捕获推断。
+    pub legacy_super_cell: bool,
     pub name: Name,
     /// 单继承的基类；`None` 表示 `object`。
     pub base: Option<ClassBase>,

@@ -9,6 +9,7 @@ publish.workspace = true
 [features]
 # 整数派生布局使用独立的冷发布入口，默认关闭。
 native-type-factory = ["ryupy-hir/native-type-factory"]
+native-legacy-lexical-super = ["ryupy-hir/native-legacy-lexical-super"]
 native-int-subclass = ["ryupy-hir/native-int-subclass"]
 # 仅编译期试验：静态同源无闭包转发函数的身份替换。
 native-forward = []

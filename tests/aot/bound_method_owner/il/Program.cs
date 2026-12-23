@@ -3,7 +3,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.Loader;
 
-if (args.Length is < 1 or > 2 || (args.Length == 2 && args[1] != "--method-cache")) throw new ArgumentException("需要实际 Runtime 程序集");
+if (args.Length is < 1 or > 2 || (args.Length == 2 && args[1] is not ("--method-cache" or "--generated"))) throw new ArgumentException("需要实际 Runtime 程序集");
 string path = Path.GetFullPath(args[0]);
 AssemblyLoadContext.Default.Resolving += (_, name) => {
     string candidate = Path.Combine(Path.GetDirectoryName(path)!, name.Name + ".dll");
@@ -18,13 +18,19 @@ var targets = new (string type, string method)[] {
     ("PyClass","Invoke"), ("PyFunction","Invoke"), ("PyOps","CallValue"), ("PyOps","CallMethod"),
     ("PyPic","CallMethodFallback"), ("PyPic","GetAttr"),
 };
-if (args.Length == 2) targets = [..targets,
+if (args.Length == 2 && args[1]=="--method-cache") targets = [..targets,
     ("PyPic","CallMethod0"), ("PyPic","CallMethod1"), ("PyPic","CallMethod2"), ("PyPic","CallMethod3"),
     ("PyPic","CallMethodFast"), ("PyPic","TryGetMethodEntry"), ("PyPic","MethodEntryMatches"),
     ("PyPic","PreparedFor"), ("PyPic","InvokePreparedMethod")];
+bool generated = args.Length == 2 && args[1]=="--generated";
+if (generated) {
+    targets=assembly.GetTypes().SelectMany(t => t.GetMethods(BindingFlags.Static|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.DeclaredOnly)
+        .Select(m=>(type:t.FullName!, method:m.Name))).Distinct().OrderBy(p=>p.type,StringComparer.Ordinal).ThenBy(p=>p.method,StringComparer.Ordinal).ToArray();
+    if(targets.Length==0) throw new InvalidDataException("未找到已编译方法");
+}
 foreach (var target in targets)
 {
-    Type t = assembly.GetType("RyuPy.Runtime." + target.type, true)!;
+    Type t = assembly.GetType((generated?"":"RyuPy.Runtime.") + target.type, true)!;
     var methods = t.GetMethods(BindingFlags.Static|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.DeclaredOnly)
         .Where(m=>m.Name==target.method).OrderBy(m=>m.ToString(), StringComparer.Ordinal).ToArray();
     if (methods.Length == 0) throw new InvalidDataException("缺少目标 "+target);

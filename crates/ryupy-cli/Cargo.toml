@@ -11,6 +11,7 @@ publish.workspace = true
 native-module-subclass = ["ryupy-driver/native-module-subclass"]
 # 整数派生布局使用独立的冷发布入口，默认关闭。
 native-type-factory = ["ryupy-driver/native-type-factory"]
+native-legacy-lexical-super = ["ryupy-driver/native-legacy-lexical-super"]
 native-int-subclass = ["ryupy-driver/native-int-subclass"]
 # 仅实验：保留空字段插槽模板的真实装饰器与子类回调。
 native-dataclass-templates = ["ryupy-driver/native-dataclass-templates"]

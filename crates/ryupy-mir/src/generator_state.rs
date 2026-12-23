@@ -61,6 +61,7 @@ pub(crate) fn lower(program: &mut Program, id: FnId) -> bool {
         builtin_base: None,
         is_exception: false,
         factory_global: None,
+        legacy_class_global: None,
     });
     let frame = local(&mut body.locals, MirType::Dynamic);
     let payload = local(&mut body.locals, MirType::Class(frame_class));

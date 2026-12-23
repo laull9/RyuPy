@@ -220,6 +220,7 @@ fn modules_nested_functions_generators_and_registered_factories_match_real_pe() 
             builtin_base: Some("ValueError".into()),
             is_exception: true,
             factory_global,
+            legacy_class_global: None,
         });
     }
     let artifact = crate::emit_assembly_with_report(&program, &options()).unwrap();

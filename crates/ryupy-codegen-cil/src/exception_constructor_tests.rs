@@ -68,6 +68,7 @@ fn serialized_warning_constructor_defers_message_policy_to_runtime() {
         builtin_base: Some("UserWarning".into()),
         is_exception: true,
         factory_global: None,
+        legacy_class_global: None,
     });
     let program = LinkedProgram {
         native_modules: Default::default(),

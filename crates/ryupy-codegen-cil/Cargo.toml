@@ -9,6 +9,7 @@ publish.workspace = true
 [features]
 # 整数派生布局使用独立的冷发布入口，默认关闭。
 native-type-factory = ["ryupy-mir/native-type-factory"]
+native-legacy-lexical-super = ["ryupy-mir/native-legacy-lexical-super"]
 native-int-subclass = ["ryupy-mir/native-int-subclass"]
 # 只组合固定 ABI 的独立实验入口，默认无参数、无导入权限。
 native-text-abi = []
