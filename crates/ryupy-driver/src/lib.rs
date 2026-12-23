@@ -12,6 +12,8 @@ mod cpython_inventory;
 mod cpython_jit;
 mod cpython_provider;
 mod embedded_runtime;
+#[cfg(feature = "experimental-exec-units")]
+pub mod exec_units;
 pub mod onefile;
 mod onefile_publication;
 mod runtime_assets;
