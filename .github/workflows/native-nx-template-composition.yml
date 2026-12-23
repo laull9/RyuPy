@@ -1,0 +1,67 @@
+# 隔离验收：原生可变数据类直接子类，不改变主线路线或固定项目分母。
+name: Native class contracts · original frontier
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/main-nx-template-composition-20261223]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/main-nx-template-composition-20261223'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/dataclass-child-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - name: 精确主线已有三个实验开关，不变更产品
+        shell: bash
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = "f6a7c36ac3e10e6d30ab3719e22656e4348bea1a"
+          test "$(git diff --name-only HEAD^)" = ".github/workflows/native-nx-template-composition.yml"
+          curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' https://files.pythonhosted.org/packages/04/e6/b164f94c869d6b2c605b5128b7b0cfe912795a87fc90e78533920001f3ec/networkx-3.3.tar.gz -o "$t/nx.tgz"
+          echo "0c127d8b2f4865f59ae9cb8aafcd60b5c70f3241ebd66f7defad7c4ab90126c9  $t/nx.tgz" | sha256sum -c -
+          cargo build --locked -p ryupy-cli --features native-abc-views,native-linked-diamond,native-dataclass-templates
+          python3 -IBS - "$t" <<'PY'
+          import sys,shutil,subprocess,tempfile
+          from pathlib import Path
+          repo=Path.cwd(); temp=Path(sys.argv[1]); sys.path.insert(0,str(repo/'tests/projects'))
+          import compiled_class_graph
+          cli=repo/'target/debug/ryupy'
+          for mode in ('jit','onefile'):
+              with tempfile.TemporaryDirectory() as tmp:
+                  root=Path(tmp); compiled_class_graph.unpack('networkx',temp/'nx.tgz',root)
+                  src=repo/'tests/projects/entries/networkx_sample.py'; entry=root/src.name; shutil.copy2(src,entry)
+                  args=['run',entry] if mode=='jit' else ['build',entry,'--onefile','-o',root/'build']
+                  p=subprocess.run([cli,'--native',*args],cwd=root,capture_output=True,timeout=400)
+                  (temp/(mode+'.stderr')).write_bytes(p.stderr)
+                  assert not p.stdout and p.returncode!=0, (mode,p.returncode,p.stdout)
+                  assert all(x in p.stderr for x in [b"utils/decorators.py:916:20",b"utils/decorators.py:917:9",b"`compile`",b"`exec`"]),(mode,p.stderr[:2000])
+                  assert b'utils/configs.py:183' not in p.stderr and p.stderr.count(b'[E0100] Error:')==2
+                  print(mode,'compile/exec still unsupported; not a package pass')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: class-frontier-${{ github.sha }}
+          retention-days: 5
+          path: ${{ runner.temp }}/*.stderr
