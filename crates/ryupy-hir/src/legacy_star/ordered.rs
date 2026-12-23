@@ -253,6 +253,7 @@ pub fn prove_ordered_sites(
                 direct: Default::default(),
                 facade: false,
                 flow: false,
+                hidden_flow: false,
                 explicit: false,
                 names: Vec::new(),
             },

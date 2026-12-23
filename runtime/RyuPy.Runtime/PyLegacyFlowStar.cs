@@ -9,12 +9,25 @@ public static partial class PyModules
 
     /// <summary>仅在实际注册的模块初始化入口开启本代发布收据。</summary>
     public static void OpenFlowStar(string owner)
+        => OpenFlowStarCore(owner, false);
+
+    /// <summary>只为实际使用普通隐藏键扩展的源码开启保留协议写入守卫。</summary>
+    public static void OpenHiddenFlowStar(string owner)
+        => OpenFlowStarCore(owner, true);
+
+    private static void OpenFlowStarCore(string owner, bool hidden)
     {
         if (PyProvider.Current is not null || !Cache.TryGetValue(owner, out var module) || module.State != 1
             || !MatchesFlowSource(module, owner) || module.Publications is not null)
             throw UnsupportedStar("flow source initialization ownership");
-        module.Publications = new FacadeLog(flow: true);
+        module.Publications = new FacadeLog(flow: true, hiddenFlow: hidden);
     }
+
+    // 使用运行时实际模块 metadata/身份/字典、查找和星号协议；与 HIR RESERVED 同步。
+    private static bool HiddenFlowProtocolName(string name) => PyModuleMetadata.IsName(name) || name is
+        "__all__" or "__annotations__" or "__builtins__" or "__class__" or "__delattr__" or "__dict__" or
+        "__dir__" or "__doc__" or "__file__" or "__getattr__" or "__getattribute__" or "__init__" or
+        "__name__" or "__new__" or "__package__" or "__repr__" or "__setattr__";
 
     /// <summary>在编译器确认的公开槽真实写入后记录该键首次插入位置。</summary>
     public static void RecordFlowStar(string owner, string key)

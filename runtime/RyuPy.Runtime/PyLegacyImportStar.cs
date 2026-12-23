@@ -13,7 +13,11 @@ public static partial class PyModules
     public static void ImportFlowStar(string owner, string module, string package, bool explicitNames, object[] names)
         => ImportStarCore(owner, module, package, explicitNames, names, true);
 
-    private static void ImportStarCore(string owner, string module, string package, bool explicitNames, object[] names, bool flow)
+    /// <summary>仅消费隐藏键扩展发行的同一实际来源收据，不能退回旧 flow。</summary>
+    public static void ImportHiddenFlowStar(string owner, string module, string package, bool explicitNames, object[] names)
+        => ImportStarCore(owner, module, package, explicitNames, names, true, true);
+
+    private static void ImportStarCore(string owner, string module, string package, bool explicitNames, object[] names, bool flow, bool hiddenFlow = false)
     {
         if (!Cache.TryGetValue(owner, out PyModule? target) || target.State != 1
             || !LegacySource(target, owner) || PyProvider.Current is not null)
@@ -28,7 +32,7 @@ public static partial class PyModules
         if (flow)
         {
             if (explicitNames || PyProvider.Current is not null || target.State != 1
-                || source.Publications is not { Flow: true } receipt
+                || source.Publications is not { Flow: true } receipt || receipt.HiddenFlow != hiddenFlow
                 || source.ReturnedDuringInitialization || !MatchesFlowSource(source, module)
                 || !MatchesFlowSource(target, owner) || !Cache.TryGetValue(owner, out var liveTarget)
                 || !ReferenceEquals(target, liveTarget) || ReadStar(source, "__path__", out _)
@@ -94,13 +98,16 @@ public static partial class PyModules
         return target;
     }
 
-    internal sealed class FacadeLog(bool flow = false)
+    internal sealed class FacadeLog(bool flow = false, bool hiddenFlow = false)
     {
         internal bool Flow { get; } = flow;
+        internal bool HiddenFlow { get; } = hiddenFlow;
+        private bool protocolChanged;
 
         // 实际存储按首次公开写入记账。形状不符时在目标发布前拒绝，不猜测顺序。
         internal void PublishFlow(PyModule source, PyModule target, object[] names)
         {
+            if (protocolChanged) throw UnsupportedStar("hidden flow module protocol changed");
             if (order.Count != names.Length) throw UnsupportedStar("flow publication count changed");
             var values = new object?[names.Length];
             for (int i = 0; i < names.Length; i++)
@@ -119,6 +126,8 @@ public static partial class PyModules
 
         internal void Record(string key)
         {
+            // 实际 setter 已成功。元数据前言直接槽写不经过此路径；失败重试新对象新收据。
+            if (HiddenFlow && HiddenFlowProtocolName(key)) protocolChanged = true;
             if (!key.StartsWith('_') && seen.Add(key)) order.Add(key);
         }
 

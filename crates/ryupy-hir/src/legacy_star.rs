@@ -26,6 +26,8 @@ pub struct StarExports {
     pub(crate) facade: bool,
     // 新的确定性分支必须由真实逐次发布收据复核，不借用旧静态叶子的路径。
     pub(crate) flow: bool,
+    // 仅新增普通隐藏dunder资格的来源及其组合边需要保留协议写入守卫。
+    pub(crate) hidden_flow: bool,
     pub(crate) explicit: bool,
     pub(crate) names: Vec<String>,
 }
@@ -173,6 +175,7 @@ pub fn facade(
                 direct: Default::default(),
                 facade: true,
                 flow: false,
+                hidden_flow: false,
                 explicit: true,
                 names: exports,
             });
@@ -193,6 +196,7 @@ pub fn facade(
             direct: Default::default(),
             facade: true,
             flow: false,
+            hidden_flow: false,
             explicit: false,
             names: names.into_iter().collect(),
         })

@@ -4,6 +4,8 @@ use dotnetdll::prelude::*;
 pub(crate) struct BindingRefs {
     pub open_facade: MethodRefIndex,
     pub open_flow_star: MethodRefIndex,
+    pub open_hidden_flow_star: MethodRefIndex,
+    pub import_hidden_flow_star: MethodRefIndex,
     pub record_flow_star: MethodRefIndex,
     pub import_flow_star: MethodRefIndex,
     pub package_key_guard: MethodRefIndex,
@@ -32,6 +34,8 @@ impl BindingRefs {
             package_key_guard: res.push_method_reference(method_ref! { static bool @modules::PackageKeyGuard(string, string, bool) }),
             open_facade: res.push_method_reference(method_ref! { static object @modules::OpenFacade(string) }),
             open_flow_star: res.push_method_reference(method_ref! { static void @modules::OpenFlowStar(string) }),
+            open_hidden_flow_star: res.push_method_reference(method_ref! { static void @modules::OpenHiddenFlowStar(string) }),
+            import_hidden_flow_star: res.push_method_reference(method_ref! { static void @modules::ImportHiddenFlowStar(string, string, string, bool, object[]) }),
             record_flow_star: res.push_method_reference(method_ref! { static void @modules::RecordFlowStar(string, string) }),
             import_flow_star: res.push_method_reference(method_ref! { static void @modules::ImportFlowStar(string, string, string, bool, object[]) }),
             is_module: res.push_method_reference(method_ref! { static bool @ops::IsModule(object) }),

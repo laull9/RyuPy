@@ -540,8 +540,13 @@ pub(crate) fn build_program_cores(
             &fn_map,
             &hir_class_globals,
         );
-        if crate::module_star_flow::instrument(&mut program, &hir.info.name, &flow_exports)
-            .is_none()
+        if crate::module_star_flow::instrument(
+            &mut program,
+            &hir.info.name,
+            &flow_exports,
+            hir.legacy_hidden_flow,
+        )
+        .is_none()
         {
             diagnostics.push(
                 Diagnostic::error(

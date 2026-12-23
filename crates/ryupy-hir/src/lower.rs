@@ -572,6 +572,12 @@ pub fn lower_with_file_role(
         linked_class_sites: Default::default(),
         legacy_facade: leaves.get(&info.name).is_some_and(|p| p.facade),
         legacy_star_flow: leaves.get(&info.name).is_some_and(|p| p.flow),
+        legacy_hidden_flow: leaves.get(&info.name).is_some_and(|p| p.hidden_flow),
+        star_hidden_flow_sources: leaves
+            .iter()
+            .filter(|(_, p)| p.hidden_flow)
+            .map(|(n, _)| n.clone())
+            .collect(),
         star_flow_sources: leaves
             .iter()
             .filter(|(_, p)| p.flow)

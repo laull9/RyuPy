@@ -52,6 +52,7 @@ fn scan(parsed: &ParsedModule, graph: Option<(&str, &Leaves)>) -> Option<StarExp
     let explicit = exports.is_some();
     let mut reexported = false;
     let mut flow = false;
+    let mut hidden_flow = false;
     let names = if let Some(names) = exports {
         names
     } else {
@@ -119,6 +120,7 @@ fn scan(parsed: &ParsedModule, graph: Option<(&str, &Leaves)>) -> Option<StarExp
                         }
                         reexported = true;
                         flow |= parent.flow;
+                        hidden_flow |= parent.hidden_flow;
                     }
                 }
                 _ => return None,
@@ -136,6 +138,7 @@ fn scan(parsed: &ParsedModule, graph: Option<(&str, &Leaves)>) -> Option<StarExp
         },
         facade: false,
         flow,
+        hidden_flow,
         explicit,
         names,
     })

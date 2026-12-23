@@ -96,4 +96,80 @@ public class PyLegacyFlowStarTests
         Assert.Empty(targetFields);
         Assert.False(SourceImportFixture.Cached(target));
     }
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    public void HiddenModeMustMatchActualOpening(bool openHidden, bool importHidden, bool passes)
+    {
+        string source=SourceImportFixture.Unique(), target=SourceImportFixture.Unique();
+        Register(source, fields =>
+        {
+            if (openHidden) PyModules.OpenHiddenFlowStar(source);
+            else PyModules.OpenFlowStar(source);
+            fields["a"] = 1L;
+            PyModules.RecordFlowStar(source,"a");
+        });
+        var result=Register(target, _ =>
+        {
+            if (importHidden) PyModules.ImportHiddenFlowStar(target,source,"",false,["a"]);
+            else PyModules.ImportFlowStar(target,source,"",false,["a"]);
+        });
+        if (passes) { PyModules.Import(target); Assert.Equal(1L,result["a"]); }
+        else { Assert.Throws<PyNotImplementedError>(() => PyModules.Import(target)); Assert.Empty(result); }
+    }
+
+    [Theory]
+    [InlineData(false,"__dir__",true)]
+    [InlineData(true,"__ordinary_hidden__",true)]
+    [InlineData(true,"__dir__",false)]
+    [InlineData(true,"__spec__",false)]
+    [InlineData(true,"__name__",false)]
+    [InlineData(true,"__builtins__",false)]
+    public void RealExternalWritesOnlyRestrictNewMode(bool hidden,string key,bool passes)
+    {
+        string source=SourceImportFixture.Unique(), target=SourceImportFixture.Unique();
+        Register(source, fields =>
+        {
+            if (hidden) PyModules.OpenHiddenFlowStar(source);
+            else PyModules.OpenFlowStar(source);
+            fields["a"] = 1L;
+            PyModules.RecordFlowStar(source,"a");
+        });
+        PyModules.Import(source).SetAttr(key,PyNone.Instance);
+        var result=Register(target, _ =>
+        {
+            if (hidden) PyModules.ImportHiddenFlowStar(target,source,"",false,["a"]);
+            else PyModules.ImportFlowStar(target,source,"",false,["a"]);
+        });
+        if (passes) { PyModules.Import(target); Assert.Equal(1L,result["a"]); }
+        else { Assert.Throws<PyNotImplementedError>(() => PyModules.Import(target)); Assert.Empty(result); }
+    }
+
+    [Fact]
+    public void FailedGenerationProtocolReceiptDoesNotPoisonFreshSource()
+    {
+        string source=SourceImportFixture.Unique(), target=SourceImportFixture.Unique();
+        int attempts=0;
+        Register(source, fields =>
+        {
+            PyModules.OpenHiddenFlowStar(source);
+            fields["a"]=++attempts;
+            PyModules.RecordFlowStar(source,"a");
+            if (attempts==1)
+            {
+                Assert.True(PyModules.TryCached(source,out var current));
+                current!.SetAttr("__dir__",PyNone.Instance);
+                throw new PyValueError("discard protocol receipt");
+            }
+        });
+        Assert.Throws<PyValueError>(() => PyModules.Import(source));
+        Assert.False(SourceImportFixture.Cached(source));
+        var result=Register(target,_=>PyModules.ImportHiddenFlowStar(target,source,"",false,["a"]));
+        PyModules.Import(target);
+        Assert.Equal(2,result["a"]);
+        Assert.Equal(2,attempts);
+    }
+
 }

@@ -17,6 +17,7 @@ pub(crate) fn instrument(
     program: &mut Program,
     owner: &str,
     exports: &[ModuleExport],
+    hidden: bool,
 ) -> Option<()> {
     // 不能破坏已有来源表对合成 name 与帧前言的实际顺序校验。
     let open_at = crate::source_provenance::legacy_name_publication(program, exports)?;
@@ -58,8 +59,16 @@ pub(crate) fn instrument(
         }
     }
     let body = &mut program.functions[program.entry].body;
-    body.blocks[body.entry]
-        .stmts
-        .insert(open_at, call(RuntimeFn::OpenFlowStar, &[owner]));
+    body.blocks[body.entry].stmts.insert(
+        open_at,
+        call(
+            if hidden {
+                RuntimeFn::OpenHiddenFlowStar
+            } else {
+                RuntimeFn::OpenFlowStar
+            },
+            &[owner],
+        ),
+    );
     Some(())
 }

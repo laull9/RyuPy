@@ -10,26 +10,58 @@ use ryupy_syntax::{
 };
 use std::collections::BTreeSet;
 
+// Python 模块真实协议键（不是类型、类或函数的任意双下划线约定）。
+// 与 PyModuleMetadata.IsName / PyModules / PyModuleConstructor / PyModuleInstances
+// 和 ImportStar 实际元数据、身份、字典与缺名协议一致；运行时另核真实属性写入。
+const RESERVED: &[&str] = &[
+    "__all__",
+    "__annotations__",
+    "__builtins__",
+    "__cached__",
+    "__class__",
+    "__delattr__",
+    "__dict__",
+    "__dir__",
+    "__doc__",
+    "__file__",
+    "__getattr__",
+    "__getattribute__",
+    "__init__",
+    "__loader__",
+    "__name__",
+    "__new__",
+    "__package__",
+    "__path__",
+    "__repr__",
+    "__setattr__",
+    "__spec__",
+];
 fn private(name: &str) -> bool {
-    name.starts_with('_') && !(name.starts_with("__") && name.ends_with("__"))
+    name.starts_with('_') && !RESERVED.contains(&name)
+}
+// 仅用于隔离新增权限，不用于决定该键是否是实际模块协议。
+fn added_hidden(name: &str) -> bool {
+    private(name) && name.starts_with("__") && name.ends_with("__")
 }
 
 // 私有存储可改变任意次，但禁止模块协议名、公开 global 和海象表达式。
 // globals/locals 等动态名字环境仍由原 HIR 规则处理，不凭此计划添加任何能力。
 #[derive(Default)]
-struct Indirect(bool);
+struct Indirect {
+    refused: bool,
+    hidden: bool,
+}
 impl<'a> Visitor<'a> for Indirect {
     fn visit_stmt(&mut self, stmt: &'a ast::Stmt) {
-        if let ast::Stmt::Global(g) = stmt
-            && g.names.iter().any(|n| !private(n.as_str()))
-        {
-            self.0 = true;
+        if let ast::Stmt::Global(g) = stmt {
+            self.refused |= g.names.iter().any(|n| !private(n.as_str()));
+            self.hidden |= g.names.iter().any(|n| added_hidden(n.as_str()));
         }
         walk_stmt(self, stmt);
     }
     fn visit_expr(&mut self, expr: &'a ast::Expr) {
         if matches!(expr, ast::Expr::Named(_)) {
-            self.0 = true;
+            self.refused = true;
         }
         walk_expr(self, expr);
     }
@@ -39,10 +71,12 @@ impl<'a> Visitor<'a> for Indirect {
 struct Flow {
     keys: Vec<String>,
     seen: BTreeSet<String>,
+    hidden: bool,
 }
 impl Flow {
     fn add(&mut self, key: &str) -> Option<()> {
         if private(key) {
+            self.hidden |= added_hidden(key);
             return Some(());
         }
         if key.starts_with('_') || !allowed(key) {
@@ -87,7 +121,13 @@ impl Flow {
                 ast::Stmt::Delete(d)
                     if d.targets
                         .iter()
-                        .all(|t| matches!(t, ast::Expr::Name(n) if private(n.id.as_str()))) => {}
+                        .all(|t| matches!(t, ast::Expr::Name(n) if private(n.id.as_str()))) =>
+                {
+                    self.hidden |= d
+                        .targets
+                        .iter()
+                        .any(|t| matches!(t,ast::Expr::Name(n) if added_hidden(n.id.as_str())));
+                }
                 ast::Stmt::Import(i) => {
                     for a in &i.names {
                         self.add(a.asname.as_ref().map(|n| n.as_str()).unwrap_or_else(|| {
@@ -120,6 +160,7 @@ impl Flow {
                         for key in &plan.names {
                             self.add(key)?;
                         }
+                        self.hidden |= plan.hidden_flow;
                     }
                 }
                 ast::Stmt::If(branch) => {
@@ -134,6 +175,7 @@ impl Flow {
                             return None;
                         }
                         has_else |= arm.test.is_none();
+                        first.hidden |= current.hidden;
                     }
                     if !has_else && first.keys != before.keys {
                         return None;
@@ -150,16 +192,20 @@ impl Flow {
 pub(super) fn plan(parsed: &ParsedModule, graph: Option<(&str, &Leaves)>) -> Option<StarExports> {
     let mut indirect = Indirect::default();
     indirect.visit_body(&parsed.module.body);
-    if indirect.0 {
+    if indirect.refused {
         return None;
     }
-    let mut state = Flow::default();
+    let mut state = Flow {
+        hidden: indirect.hidden,
+        ..Default::default()
+    };
     state.walk(&parsed.module.body, graph, 0)?;
     Some(StarExports {
         instance: None,
         direct: Default::default(),
         facade: false,
         flow: true,
+        hidden_flow: state.hidden,
         explicit: false,
         names: state.keys,
     })
@@ -195,6 +241,33 @@ mod tests {
             "if flag: from other import *",
         ] {
             assert!(prove(text).is_none(), "{text}");
+        }
+    }
+    #[test]
+    fn only_real_module_protocol_keys_remain_reserved() {
+        let text = "class __carrier__: pass\nif flag: value=1\nelse: value=2\n__scratch__=1\ndef update():\n global __scratch__\n __scratch__=2";
+        assert_eq!(
+            prove(text),
+            Some(["value", "update"].map(str::to_owned).to_vec())
+        );
+        let text = "if flag: value=1\nelse: value=2";
+        let mut db = ryupy_base::SourceDb::default();
+        let file = db.add("hidden.py", text);
+        let (parsed, d) = ryupy_syntax::parse(file, text);
+        assert!(d.is_empty());
+        assert!(!plan(&parsed, None).unwrap().hidden_flow);
+        for key in RESERVED {
+            assert!(
+                prove(&format!("if flag: {key}=None\nelse: {key}=None\nvalue=1")).is_none(),
+                "{key}"
+            );
+        }
+        for key in ["__carrier__", "__scratch__", "__slots__", "__local__"] {
+            let text = format!("if flag: {key}=1\nelse: {key}=2\nvalue=3");
+            let (parsed, d) = ryupy_syntax::parse(file, &text);
+            assert!(d.is_empty());
+            let p = plan(&parsed, None).unwrap();
+            assert!(p.hidden_flow && p.names == ["value"], "{key}");
         }
     }
 }
