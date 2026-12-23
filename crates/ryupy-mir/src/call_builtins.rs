@@ -56,7 +56,7 @@ impl ExprBuilder<'_> {
                 }
             }
             #[cfg(feature = "native-exec-units")]
-            Builtin::Dynamic("@exec-owned-const")
+            Builtin::Dynamic(name @ ("@exec-owned-const" | "@eval-result"))
                 if args.len() == 1 && self.module_state.is_some() =>
             {
                 let (mut pos, keys, vals) = self.build_call_arrays(args);
@@ -67,7 +67,7 @@ impl ExprBuilder<'_> {
                 self.runtime_call(
                     RuntimeFn::DynBuiltin,
                     vec![
-                        Operand::Const(Constant::Str("@exec-owned-const".into())),
+                        Operand::Const(Constant::Str(name.into())),
                         Operand::Array(pos),
                         Operand::Array(keys),
                         Operand::Array(vals),

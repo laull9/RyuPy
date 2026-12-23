@@ -10,6 +10,7 @@ pub enum ModuleExecutionKind {
     CompiledExec {
         slot: u32,
         source_sha256: [u8; 32],
+        expression: bool,
     },
 }
 

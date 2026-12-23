@@ -13,6 +13,8 @@ mod cpython_jit;
 mod cpython_provider;
 mod embedded_runtime;
 #[cfg(feature = "native-exec-units")]
+mod eval_expression;
+#[cfg(feature = "native-exec-units")]
 mod exec_owned_literals;
 #[cfg(feature = "native-exec-units")]
 mod exec_unit_link;

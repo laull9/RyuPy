@@ -127,3 +127,68 @@ mod tests {
         assert!(diagnostics.iter().any(|d| d.code == Some("E0001")));
     }
 }
+
+/// 真正的表达式语法解析。只将 AST 放入已有模块作用域分析，不拼接源文本或制造 Python 赋值键。
+pub fn eval_expression_module(
+    file: FileId,
+    text: &str,
+    version: ast::PythonVersion,
+) -> Option<ParsedModule> {
+    if text.contains(['\n', '\r', '\0']) || text.trim_start() != text {
+        return None;
+    }
+    let options = ruff_python_parser::ParseOptions::from(ruff_python_parser::Mode::Expression)
+        .with_target_version(version);
+    let parsed = ruff_python_parser::parse_unchecked(text, options);
+    if !parsed.errors().is_empty() || !parsed.unsupported_syntax_errors().is_empty() {
+        return None;
+    }
+    let ast::Mod::Expression(e) = parsed.into_syntax() else {
+        return None;
+    };
+    if !certified_expression(&e.body) || matches!(&*e.body, ast::Expr::StringLiteral(_)) {
+        return None;
+    }
+    // 直接字符串会在普通模块分析被当成 docstring；留作独立后续，不伪造其运行语义。
+    let stmt = ast::Stmt::Expr(ast::StmtExpr {
+        range: e.range,
+        node_index: Default::default(),
+        value: e.body,
+    });
+    Some(ParsedModule {
+        file,
+        module: ast::ModModule {
+            node_index: Default::default(),
+            range: e.range,
+            body: std::iter::once(stmt).collect(),
+        },
+    })
+}
+
+/// 当前结果通道只支持一个急切的普通表达式。不授权闭包、隐式子作用域或目标写入。
+pub fn certified_expression(expr: &ast::Expr) -> bool {
+    use ast::visitor::{Visitor, walk_expr};
+    struct Check(bool);
+    impl<'a> Visitor<'a> for Check {
+        fn visit_expr(&mut self, e: &'a ast::Expr) {
+            if matches!(
+                e,
+                ast::Expr::Named(_)
+                    | ast::Expr::Lambda(_)
+                    | ast::Expr::ListComp(_)
+                    | ast::Expr::SetComp(_)
+                    | ast::Expr::DictComp(_)
+                    | ast::Expr::Generator(_)
+                    | ast::Expr::Await(_)
+                    | ast::Expr::Yield(_)
+                    | ast::Expr::YieldFrom(_)
+            ) {
+                self.0 = false;
+            }
+            walk_expr(self, e);
+        }
+    }
+    let mut check = Check(true);
+    check.visit_expr(expr);
+    check.0
+}

@@ -9,7 +9,7 @@ namespace RyuPy.Runtime;
 /// <summary>仅编译器选中的静态调用点可调用已链接正文；不是运行时字符串编译器。</summary>
 public static partial class PyExecUnits
 {
-    private sealed record Unit(PyModuleExecute Body,string Filename);
+    private sealed record Unit(PyModuleExecute Body,string Filename,bool Expression);
     private sealed class Tables
     {
         internal readonly Dictionary<string, Unit> Code = new(StringComparer.Ordinal);
@@ -22,18 +22,20 @@ public static partial class PyExecUnits
 #if NATIVE_COMPILE_UNITS
     /// <summary>真实来源文件与 CIL 委托共同绑定；不能仅改代码对象展示的文件名。</summary>
     public static void RegisterNamed(string token,string filename,PyModuleExecute body)=>RegisterUnit(token,filename,body);
+    /// <summary>真实链接的表达式代码，返回值必须走私有执行架。</summary>
+    public static void RegisterExpression(string token,string filename,PyModuleExecute body)=>RegisterUnit(token,filename,body,true);
 #endif
-    private static void RegisterUnit(string token,string filename,PyModuleExecute body)
+    private static void RegisterUnit(string token,string filename,PyModuleExecute body,bool expression=false)
     {
         var registry = Registry.Value.Code;
         lock (registry)
         {
             if (registry.TryGetValue(token, out var old))
             {
-                if (old.Body != body || !String.Equals(old.Filename,filename,StringComparison.Ordinal))
+                if (old.Body != body || old.Expression!=expression || !String.Equals(old.Filename,filename,StringComparison.Ordinal))
                     throw new PyNotImplementedError("multiple compiled exec product owners");
             }
-            else registry.Add(token, new Unit(body,filename));
+            else registry.Add(token, new Unit(body,filename,expression));
         }
     }
 
@@ -71,12 +73,12 @@ public static partial class PyExecUnits
         if (b is not PyDict builtins) throw new PyNotImplementedError("compiled exec requires a native builtins dict");
         return Execute(Lookup(token),new PyExecConstants(),globals,localsView,builtins);
     }
-    internal static PyModuleExecute Lookup(string token,string expectedFile="<string>")
+    internal static PyModuleExecute Lookup(string token,string expectedFile="<string>",bool expression=false)
     {
         Unit? unit;
         var registry = Registry.Value;
         lock(registry.Code) registry.Code.TryGetValue(token,out unit);
-        if(unit is null || !String.Equals(unit.Filename,expectedFile,StringComparison.Ordinal)) throw new PyRuntimeError("compiled exec unit provenance mismatch");
+        if(unit is null || unit.Expression!=expression || !String.Equals(unit.Filename,expectedFile,StringComparison.Ordinal)) throw new PyRuntimeError("compiled exec unit provenance mismatch");
         return unit.Body;
     }
     internal static object Execute(PyModuleExecute body,PyExecConstants constants,PyDict globals,PyDict localsView,PyDict builtins
@@ -92,7 +94,12 @@ public static partial class PyExecUnits
         var owner = new PyModuleExecutionContext(state,builtins);
         var active=Registry.Value.Active;
         active.Add(owner,localsView);
-        try { body(owner); }
+        try {
+#if NATIVE_COMPILE_UNITS
+            if(compiled?.ExpressionMode==true)return ExecuteExpression(body,owner);
+#endif
+            body(owner);
+        }
         finally {
             active.Remove(owner);
 #if NATIVE_COMPILE_UNITS

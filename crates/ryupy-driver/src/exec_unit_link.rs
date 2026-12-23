@@ -23,7 +23,7 @@ pub(crate) fn append(
     modules: &mut Vec<(Program, UnitMeta)>,
     trace: bool,
 ) -> Result<()> {
-    let mut plans = BTreeMap::<(String, String), Site>::new();
+    let mut plans = BTreeMap::<(String, String, bool), Site>::new();
     let mut append = Vec::new();
     let mut total = 0;
     for (program, meta) in modules.iter_mut() {
@@ -103,7 +103,7 @@ pub(crate) fn append(
                             }),
                         "无效的编译器 exec 调用形状"
                     );
-                    let filename = if compiling {
+                    let (filename, expression) = if compiling {
                         let [
                             _,
                             _,
@@ -115,15 +115,15 @@ pub(crate) fn append(
                             anyhow::bail!("编译目标失去不可变来源");
                         };
                         ensure!(
-                            mode == "exec"
+                            matches!(mode.as_str(), "exec" | "eval")
                                 && !file.is_empty()
                                 && file.len() <= 1024
                                 && file.bytes().all(|b| (32..127).contains(&b)),
                             "不支持的显式 compile 单元模式/文件名"
                         );
-                        file.clone()
+                        (file.clone(), mode == "eval")
                     } else {
-                        "<string>".into()
+                        ("<string>".into(), false)
                     };
                     let [
                         Operand::Const(Constant::Str(token)),
@@ -135,21 +135,24 @@ pub(crate) fn append(
                         anyhow::bail!("静态 exec 单元失去不可变来源");
                     };
                     ensure!(token == source, "静态 exec 原文不一致");
-                    let key = (source.clone(), filename.clone());
+                    let key = (source.clone(), filename.clone(), expression);
                     let plan = if let Some(plan) = plans.get(&key) {
                         plan.clone()
                     } else if plans.len() >= 128 || total + source.len() > 131072 {
                         Site::Refused
                     } else {
                         total += source.len();
-                        let plan = match exec_units::stage_named(
+                        let plan = match exec_units::stage_mode(
                             &mut sess.sources,
                             source,
                             PythonVersion::PY312,
                             0,
                             &filename,
+                            expression,
                         ) {
-                            Ok(Staging::Unlinked(unit)) if permitted(&mut sess.sources, source) => {
+                            Ok(Staging::Unlinked(unit))
+                                if expression || permitted(&mut sess.sources, source) =>
+                            {
                                 let slot = u32::try_from(append.len())?;
                                 append.push((
                                     unit.into_link_input(),
@@ -158,6 +161,7 @@ pub(crate) fn append(
                                         execution: ModuleExecutionKind::CompiledExec {
                                             slot,
                                             source_sha256: Sha256::digest(source.as_bytes()).into(),
+                                            expression,
                                         },
                                         environment_reason: "immutable-exec-unit".into(),
                                         location: ryupy_mir::ModuleLocation::LegacyDiagnostic,
@@ -173,7 +177,7 @@ pub(crate) fn append(
                                 Site::Compiled(slot)
                             }
                             Ok(Staging::ParseRejected { diagnostics, .. })
-                                if diagnostics.len() == 1 =>
+                                if !expression && diagnostics.len() == 1 =>
                             {
                                 syntax_line(&mut sess.sources, source)
                                     .map_or(Site::Refused, Site::Syntax)
@@ -251,6 +255,10 @@ fn permitted(db: &mut ryupy_base::SourceDb, source: &str) -> bool {
             ast::Stmt::FunctionDef(f)
                 if !f.is_async && f.decorator_list.is_empty() && f.type_params.is_none() => {}
             ast::Stmt::Pass(_) => {}
+            ast::Stmt::Expr(x)
+                if cfg!(feature = "native-compile-units")
+                    && !matches!(&*x.value, ast::Expr::StringLiteral(_))
+                    && ryupy_syntax::certified_expression(&x.value) => {}
             _ => return false,
         }
         check.visit_stmt(s);

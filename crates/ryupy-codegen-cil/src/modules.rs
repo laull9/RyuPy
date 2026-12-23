@@ -256,11 +256,25 @@ pub(crate) fn append_module_registration(
     for (index, (module_id, module)) in program.modules.iter().enumerate() {
         // provider全图是显式硬选择，不能再通过候选注册替换真实字典factory。
         #[cfg(feature = "native-exec-units")]
-        if let ryupy_mir::ModuleExecutionKind::CompiledExec { slot, .. } = module.execution {
+        if let ryupy_mir::ModuleExecutionKind::CompiledExec {
+            slot,
+            expression: _,
+            ..
+        } = module.execution
+        {
             let exec = exec_units.expect("linked exec-unit references");
             instructions.push(Instruction::load_string(slot.to_string()));
             #[cfg(feature = "native-compile-units")]
-            let registration = if module.file != "<string>" {
+            let registration = if matches!(
+                module.execution,
+                ryupy_mir::ModuleExecutionKind::CompiledExec {
+                    expression: true,
+                    ..
+                }
+            ) {
+                instructions.push(Instruction::load_string(&module.file));
+                exec.expression_register.expect("真实表达式登记")
+            } else if module.file != "<string>" {
                 instructions.push(Instruction::load_string(&module.file));
                 exec.named_register.expect("编译文件具名登记")
             } else {

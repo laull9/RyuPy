@@ -24,6 +24,8 @@ pub struct ExecUnitEmission {
     pub source_sha256: [u8; 32],
     #[cfg(feature = "native-compile-units")]
     pub filename: String,
+    #[cfg(feature = "native-compile-units")]
+    pub expression: bool,
     pub function_id: u32,
     pub init: MethodDescriptor,
     pub init_slot: u32,
@@ -139,6 +141,7 @@ pub(crate) fn collect(
         if let ryupy_mir::ModuleExecutionKind::CompiledExec {
             slot,
             source_sha256,
+            expression: _,
         } = module.execution
         {
             let function_id = module.init.into_raw().into_u32();
@@ -156,6 +159,14 @@ pub(crate) fn collect(
                 source_sha256,
                 #[cfg(feature = "native-compile-units")]
                 filename: module.file.clone(),
+                #[cfg(feature = "native-compile-units")]
+                expression: matches!(
+                    module.execution,
+                    ryupy_mir::ModuleExecutionKind::CompiledExec {
+                        expression: true,
+                        ..
+                    }
+                ),
                 function_id,
                 init: identities[&init].clone(),
                 init_slot: slots[&init],

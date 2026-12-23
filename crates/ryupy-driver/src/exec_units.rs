@@ -60,6 +60,17 @@ pub(super) fn stage_named(
     inherited_flags: u32,
     filename: &str,
 ) -> Result<Staging, NotStaged> {
+    stage_mode(db, text, target, inherited_flags, filename, false)
+}
+
+pub(super) fn stage_mode(
+    db: &mut SourceDb,
+    text: &str,
+    target: PythonVersion,
+    inherited_flags: u32,
+    filename: &str,
+    expression: bool,
+) -> Result<Staging, NotStaged> {
     if inherited_flags != 0 {
         return Err(NotStaged::InheritedFlags(inherited_flags));
     }
@@ -67,8 +78,13 @@ pub(super) fn stage_named(
         return Err(NotStaged::SourceTooLarge);
     }
     let source = db.add(filename, text);
-    let (parsed, diagnostics) =
-        ryupy_syntax::parse_for_version(source, text, PySourceType::Python, target);
+    let (parsed, diagnostics) = if expression {
+        let parsed = ryupy_syntax::eval_expression_module(source, text, target)
+            .ok_or(NotStaged::UnsupportedConstant)?;
+        (parsed, Vec::new())
+    } else {
+        ryupy_syntax::parse_for_version(source, text, PySourceType::Python, target)
+    };
     if !diagnostics.is_empty() {
         return Ok(Staging::ParseRejected {
             source,
@@ -84,7 +100,13 @@ pub(super) fn stage_named(
     let (hir, diagnostics) = ryupy_hir::lower_module(&parsed, &info, text);
     check(diagnostics)?;
     #[cfg(feature = "native-exec-units")]
-    let hir = crate::exec_owned_literals::mark(hir)?;
+    let hir = {
+        let mut hir = crate::exec_owned_literals::mark(hir)?;
+        if expression {
+            crate::eval_expression::mark_result(&mut hir)?;
+        }
+        hir
+    };
     let (types, diagnostics) = ryupy_ty::check_module(&hir);
     check(diagnostics)?;
     let (mir, exports, diagnostics) = ryupy_mir::build_program(&hir, &types);

@@ -52,10 +52,10 @@ pub(super) fn admitted(p: &LinkedProgram) -> bool {
         op == "@compile-unit"
             && k.is_empty()
             && a.is_empty()
-            && mode == "exec"
+            && matches!(mode.as_str(),"exec"|"eval")
             && token.parse::<u32>().ok().is_some_and(|id| {
                 p.modules.iter().any(|(_, m)| {
-                    matches!(m.execution,ModuleExecutionKind::CompiledExec{slot,..} if slot==id)
+                    matches!(m.execution,ModuleExecutionKind::CompiledExec{slot,expression,..} if slot==id && expression==(mode=="eval"))
                         && m.file == *file
                 })
             })

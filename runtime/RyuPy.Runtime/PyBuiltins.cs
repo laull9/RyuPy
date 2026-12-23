@@ -34,6 +34,7 @@ public static partial class PyOps
             => PyCompiledExecObject.Compile(name,args),
         "exec" when args.Length>0 && args[0] is PyCompiledExecObject code => code.Execute(args,kwNames),
         "eval" => PyCompiledExecObject.Evaluate(args,kwNames),
+        "@eval-result" when args.Length==2 && kwNames.Length==0 => PyExecUnits.SetExpressionResult(args[0],args[1]),
         "compile" => throw new PyNotImplementedError("native compile requires a statically compiled source, filename and mode"),
 #endif
 #if NATIVE_EXEC_UNITS

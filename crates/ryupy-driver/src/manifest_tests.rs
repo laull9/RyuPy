@@ -360,6 +360,8 @@ fn compiled_unit_requires_exact_native_delegate_without_an_extra_source_module()
         source_sha256: [7; 32],
         #[cfg(feature = "native-compile-units")]
         filename: "<string>".into(),
+        #[cfg(feature = "native-compile-units")]
+        expression: false,
         function_id: 93,
         init_slot: 4,
         init: init.clone(),

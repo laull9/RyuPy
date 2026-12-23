@@ -262,7 +262,7 @@ impl ExprLowerCtx<'_> {
         };
         let mut budget = (7u8, 32768usize);
         let filename = file.value.to_str();
-        if mode.value.to_str() != "exec"
+        if !matches!(mode.value.to_str(), "exec" | "eval")
             || !frozen_source(body, &mut budget)
             || filename.is_empty()
             || filename.len() > 1024
@@ -299,7 +299,7 @@ impl ExprLowerCtx<'_> {
         });
         let source = self.lower_expr(body);
         let path = self.static_exec_literal(Literal::Str(filename.into()), range);
-        let mode = self.static_exec_literal(Literal::Str("exec".into()), range);
+        let mode = self.static_exec_literal(Literal::Str(mode.value.to_str().into()), range);
         let site = self.static_exec_call("@compile-unit", vec![target, source, path, mode], range);
         Some(self.body.exprs[site].kind.clone())
     }

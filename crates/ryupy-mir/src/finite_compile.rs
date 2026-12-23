@@ -40,10 +40,10 @@ impl Source {
         }
         None
     }
-    fn emit(self, b: &mut ExprBuilder<'_>, target: &Operand, file: &str) -> Operand {
+    fn emit(self, b: &mut ExprBuilder<'_>, target: &Operand, file: &str, mode: &str) -> Operand {
         match self {
             Self::Choose(cond, arms) => b.select_if(cond, *arms, MirType::Dynamic, |b, arm| {
-                (arm.emit(b, target, file), Ty::Dynamic)
+                (arm.emit(b, target, file, mode), Ty::Dynamic)
             }),
             Self::Text(text) => {
                 let string = |s| Operand::Const(Constant::Str(s));
@@ -56,7 +56,7 @@ impl Source {
                             target.clone(),
                             string(text),
                             string(file.into()),
-                            string("exec".into()),
+                            string(mode.into()),
                         ]),
                         Operand::Array(vec![]),
                         Operand::Array(vec![]),
@@ -77,7 +77,7 @@ impl ExprBuilder<'_> {
         ] = args
         {
             let body = &self.hir.functions[self.current_hir_fn].body;
-            if literal(body, *mode) == Some("exec")
+            if let Some(mode @ ("exec" | "eval")) = literal(body, *mode)
                 && let Some(file) = literal(body, *file)
                 && !file.is_empty()
                 && file.len() <= 1024
@@ -85,6 +85,7 @@ impl ExprBuilder<'_> {
                 && let Some(plan) = Source::prove(body, *source, &mut 7, &mut 32768)
             {
                 let file = file.to_owned();
+                let mode = mode.to_owned();
                 let (pos, _, _) = self.build_call_arrays(std::slice::from_ref(target));
                 let [target] = pos.as_slice() else {
                     return self.call_builtin_by_name("@invalid-compile-site", args);
@@ -94,7 +95,7 @@ impl ExprBuilder<'_> {
                     Source::Choose(..) => self.snapshot_argument(target.clone()),
                     Source::Text(_) => target.clone(),
                 };
-                return plan.emit(self, &target, &file);
+                return plan.emit(self, &target, &file, &mode);
             }
         }
         self.call_builtin_by_name("@invalid-compile-site", args)

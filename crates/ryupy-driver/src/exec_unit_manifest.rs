@@ -65,6 +65,15 @@ pub(super) fn extend(mut value: Value, report: &EmissionReport) -> Value {
         #[cfg(feature = "native-compile-units")]
         {
             value["compiled_exec_units"]["source_filenames"] = json!(filenames);
+            let expressions: Vec<_> = report
+                .exec_units
+                .iter()
+                .filter(|u| u.expression)
+                .map(|u| u.slot)
+                .collect();
+            if !expressions.is_empty() {
+                value["compiled_exec_units"]["expression_slots"] = json!(expressions);
+            }
         }
     }
     value

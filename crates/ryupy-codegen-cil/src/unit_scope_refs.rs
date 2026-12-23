@@ -8,6 +8,8 @@ pub(crate) struct Refs {
     pub register: MethodRefIndex,
     #[cfg(feature = "native-compile-units")]
     pub named_register: Option<MethodRefIndex>,
+    #[cfg(feature = "native-compile-units")]
+    pub expression_register: Option<MethodRefIndex>,
     load: MethodRefIndex,
     store: MethodRefIndex,
     entries: FxHashSet<FnId>,
@@ -71,6 +73,8 @@ impl Refs {
                         method_ref! {static void @owner::RegisterNamed(string,string,@delegate)},
                     )
                 }),
+            #[cfg(feature = "native-compile-units")]
+            expression_register: program.modules.iter().any(|(_,m)|matches!(m.execution,ModuleExecutionKind::CompiledExec{expression:true,..})).then(||res.push_method_reference(method_ref!{static void @owner::RegisterExpression(string,string,@delegate)})),
             register: res.push_method_reference(
                 method_ref! {static void @owner::Register(string,@delegate)},
             ),
