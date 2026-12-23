@@ -1,0 +1,119 @@
+name: Original Click shell argv holdout
+on:
+  push:
+    branches: [wip/main-integrated-20261223-v13-click-shell-holdout]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  shell_probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '911f8f17b78be8995175f1986f2deb3cc48a56e2', persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 精确产品树、锁定原Click和独立真实shell入口
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 911f8f17b78be8995175f1986f2deb3cc48a56e2
+          test "$(git rev-parse HEAD^{tree})" = a02af1e5ad801628cd842db3bb2ddf635b3e9445
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          work="$RUNNER_TEMP/click-shell";mkdir -p "$work/master/click" "$work/empty" "$work/home" "$work/tmp"
+          url="$(awk -F '\t' '$1=="click" && $2=="8.1.7" {print $5}' tests/projects/lock.tsv)"
+          test -n "$url";curl -fsSL "$url" -o "$work/click.tar.gz"
+          sha="$(awk -F '\t' '$1=="click" && $2=="8.1.7" {print $4}' tests/projects/lock.tsv)";test "$sha" = ca9853ad459e787e2192211578cc907e7594e294c7ccc834310722b41b9ca6de;echo "$sha  $work/click.tar.gz"|sha256sum -c -
+          "$(uv python find --managed-python 3.12.13)" - "$work" tests/projects/entries/click_sample.py <<'PY'
+          import hashlib,pathlib,sys,tarfile
+          work,entry=map(pathlib.Path,sys.argv[1:])
+          src=entry.read_bytes();print("LOCKED_ORIGINAL_FIXED_ENTRY",hashlib.sha256(src).hexdigest())
+          assert hashlib.sha256(src).hexdigest()=="24188f49ee6c51fc3fec0e9e0eb295ba5163005fcb9c46f61d9df6bea1667eb9"
+          ending=b'greet.main(["--count", "2", "world"], standalone_mode=False)\nprint(greet.name)\n'
+          assert src.endswith(ending),src
+          held=src[:-len(ending)]+b'greet.main(prog_name="greet", terminal_width=80)\n'
+          (work/"master"/"greet.py").write_bytes(held)
+          original=[]
+          with tarfile.open(work/"click.tar.gz","r:gz") as archive:
+              for item in archive:
+                  prefix="click-8.1.7/src/click/"
+                  if not (item.name.startswith(prefix) and item.name.endswith(".py")):continue
+                  name=item.name[len(prefix):]
+                  assert item.isfile() and pathlib.Path(name).name==name
+                  data=archive.extractfile(item).read();original.append((name,hashlib.sha256(data).hexdigest()))
+                  (work/"master"/"click"/name).write_bytes(data)
+          assert len(original)==16,original
+          print("LOCKED_CLICK_SOURCES",original,"SHELL_ENTRY",hashlib.sha256(held).hexdigest())
+          PY
+          (cd "$work/master";find . -type f -name '*.py' -print0|sort -z|xargs -0 sha256sum >"$work/source.sha")
+      - name: dual CP 真正shell参数与退出状态
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/click-shell"
+          cat >"$work/compare.py" <<'PY'
+          import os,pathlib,subprocess,sys,json,hashlib
+          work=pathlib.Path(sys.argv[1]);mode=sys.argv[2];cwd=pathlib.Path(sys.argv[3]);cmd=sys.argv[4:]
+          cases={"unicode":["--count","2","湘江"],"help":["--help"],"invalid":["--count","bad","湘江"],"missing":[]}
+          env={"PATH":os.environ["PATH"] if mode.startswith("jit") or mode.startswith("cp") or mode=="wrapper" else "",
+               "HOME":str(work/"home"),"TMPDIR":str(work/"tmp"),"LC_ALL":"C.UTF-8","TERM":"dumb","NO_COLOR":"1"}
+          if mode=="moved":env.update(PYTHONHOME="/absent",DOTNET_ROOT="/absent",LD_DEBUG="libs",LD_DEBUG_OUTPUT=str(work/"ld"))
+          for label,args in cases.items():
+              r=subprocess.run(cmd+args,cwd=cwd,env=env,stdin=subprocess.DEVNULL,capture_output=True,timeout=60)
+              prefix=work/f"{mode}.{label}"
+              prefix.with_suffix(prefix.suffix+".out").write_bytes(r.stdout);prefix.with_suffix(prefix.suffix+".err").write_bytes(r.stderr);prefix.with_suffix(prefix.suffix+".exit").write_text(str(r.returncode))
+              print("REAL_SHELL",mode,label,r.returncode,"OUT",repr(r.stdout),"ERR",repr(r.stderr),flush=True)
+              if mode not in ("cp39","cp312"):
+                  match=(r.stdout==(work/f"cp312.{label}.out").read_bytes() and r.stderr==(work/f"cp312.{label}.err").read_bytes() and str(r.returncode)==(work/f"cp312.{label}.exit").read_text())
+                  print("CP_EXACT",mode,label,match,flush=True)
+          PY
+          cd "$work/master"
+          "$(uv python find --managed-python 3.12.13)" "$work/compare.py" "$work" cp39 "$PWD" "$(uv python find --managed-python 3.9.25)" -EBS greet.py
+          "$(uv python find --managed-python 3.12.13)" "$work/compare.py" "$work" cp312 "$PWD" "$(uv python find --managed-python 3.12.13)" -EBS greet.py
+          for case in unicode help invalid missing;do for part in out err exit;do cmp "$work/cp39.$case.$part" "$work/cp312.$case.$part";done;done
+          test "$(cat "$work/cp312.unicode.exit")" = 0;test "$(cat "$work/cp312.help.exit")" = 0;test "$(cat "$work/cp312.invalid.exit")" = 2;test "$(cat "$work/cp312.missing.exit")" = 2
+      - name: CLI wrapper真实参数与独立已编译JIT artifact
+        run: |
+          set -euo pipefail
+          cargo build --locked -p ryupy-cli
+          work="$RUNNER_TEMP/click-shell";cli="$PWD/target/debug/ryupy";py="$(uv python find --managed-python 3.12.13)";cp -a "$work/master" "$work/jit";cd "$work/jit"
+          "$py" "$work/compare.py" "$work" wrapper "$PWD" "$cli" --native run greet.py --
+          "$cli" --native build greet.py -o "$work/jit-out"
+          asm="$(find "$work/jit-out" -type f -name greet.dll)";test -f "$asm";sha256sum "$asm"
+          "$py" "$work/compare.py" "$work" jit "$PWD" "$DOTNET_ROOT/dotnet" "$asm"
+      - name: 实际ILC、真实PE、删完整源后仅ELF shell诊断
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/click-shell";root="$PWD";cli="$root/target/debug/ryupy";py="$(uv python find --managed-python 3.12.13)";cp -a "$work/master" "$work/aot";cd "$work/aot"
+          sha256sum -c "$work/source.sha"
+          "$cli" --native build greet.py --onefile -o "$work/aot-out"
+          rsp="$(find "$work/aot-out/greet.build" -name '*.ilc.rsp')";test -f "$rsp"
+          asm="$(awk 'index($0,"/greet.dll")>0 && $0~/[.]dll"?$/ {sub(/^-r:/,"");gsub(/^"|"$/,"");print}' "$rsp")";test -f "$asm";sha256sum "$asm"
+          cd "$root";dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -v q
+          dotnet tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll "$asm" >"$work/greet.pe"
+          "$py" - "$work/greet.pe" <<'PY'
+          import json,sys
+          data=json.load(open(sys.argv[1]));calls=[i["Arg"] for m in data["Methods"] for i in m["IL"] if i["Op"] in ("call","callvirt") and isinstance(i["Arg"],str)]
+          assert calls and not any("RyuPy.CPython" in c for c in calls),calls
+          print("ACTUAL_SHELL_PE",len(calls))
+          PY
+          test "$(ls -A "$work/aot-out/greet.onefile"|wc -l)" = 1
+          mkdir "$work/relocated";cp "$work/aot-out/greet.onefile/greet" "$work/relocated/greet"
+          cd "$work/empty";rm -r "$work/master" "$work/jit" "$work/jit-out" "$work/aot" "$work/aot-out" "$work/click.tar.gz"
+          app="$work/relocated/greet";file "$app"|grep 'ELF 64-bit';sha256sum "$app"
+          "$py" "$work/compare.py" "$work" moved "$PWD" "$app"
+          test "$(find "$work" -maxdepth 1 -name 'ld.*' -size +0c|wc -l)" -ge 8
+          if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$work"/ld.*;then exit 1;fi
+          echo "DIAGNOSTIC_ONLY: individual CP_EXACT rows determine actual support; wrapper is separate"
