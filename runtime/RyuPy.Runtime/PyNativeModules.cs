@@ -49,7 +49,7 @@ public static class PyNativeModules
                     ? throw new PyNotImplementedError($"builtin '{key}' is not implemented")
                     : throw new PyAttributeError($"module 'builtins' has no attribute '{key}'"),
             static (_, _, _) => throw new PyNotImplementedError("rebinding the builtins module is not supported"));
-        PyModules.RegisterNative("io", new Dictionary<string, object?>
+        PyModules.RegisterBootstrapDictionary("io", new Dictionary<string, object?>
         {
             ["StringIO"] = new PyNativeType("StringIO", "_io", PyIO.CreateStringIO,
                 value => value is PyIOTextMemory, "TextIOBase", "IOBase"),
@@ -69,37 +69,37 @@ public static class PyNativeModules
         });
         PyErrno.Register();
         PyStat.Register();
-        PyModules.RegisterNative("codecs", PyCodecs.CreateAttributes());
-        PyModules.RegisterNative("zlib", PyCompression.ZlibAttributes());
-        PyModules.RegisterNative("gzip", PyCompression.GzipAttributes());
+        PyModules.RegisterBootstrapDictionary("codecs", PyCodecs.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("zlib", PyCompression.ZlibAttributes());
+        PyModules.RegisterBootstrapDictionary("gzip", PyCompression.GzipAttributes());
 
-        PyModules.RegisterNative("binascii", PyBinascii.CreateAttributes(), (key, _) =>
+        PyModules.RegisterBootstrapDictionary("binascii", PyBinascii.CreateAttributes(), (key, _) =>
         {
             if (key == "Error") throw new PyNotImplementedError("rebinding binascii.Error is not supported");
         });
-        PyModules.RegisterNative("base64", PyBase64.CreateAttributes());
-        PyModules.RegisterNative("hashlib", PyHashlib.CreateAttributes());
-        PyModules.RegisterNative("hmac", PyHmac.CreateAttributes());
-        PyModules.RegisterNative("unicodedata", PyUnicodeData.CreateAttributes());
-        PyModules.RegisterNative("html", PyHtml.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("base64", PyBase64.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("hashlib", PyHashlib.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("hmac", PyHmac.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("unicodedata", PyUnicodeData.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("html", PyHtml.CreateAttributes());
         // 原生 XML 包只提供已验收的真实 Element 核心，不伪造源码 metadata。
-        PyModules.RegisterNative("xml", new Dictionary<string, object?>());
-        PyModules.RegisterNative("xml.etree", new Dictionary<string, object?>());
+        PyModules.RegisterBootstrapDictionary("xml", new Dictionary<string, object?>());
+        PyModules.RegisterBootstrapDictionary("xml.etree", new Dictionary<string, object?>());
         var elementTree = PyXmlElementTree.CreateAttributes();
-        PyModules.RegisterNative("xml.etree.ElementTree", elementTree, PyXmlElementTree.BeforeSet);
+        PyModules.RegisterBootstrapDictionary("xml.etree.ElementTree", elementTree, PyXmlElementTree.BeforeSet);
         PyXmlTreeBuilder.RegisterFactories(elementTree);
-        PyModules.RegisterNative("math", PyMathModule.CreateAttributes());
-        PyModules.RegisterNative("decimal", PyDecimal.CreateAttributes());
-        PyModules.RegisterNative("sqlite3", PySqlite.CreateAttributes());
-        PyModules.RegisterNative("bisect", PyBisect.CreateAttributes());
-        PyModules.RegisterNative("time", PyTimeModule.CreateAttributes());
-        PyModules.RegisterNative("traceback", PyTracebackModule.CreateAttributes());
-        PyModules.RegisterNative("_thread", PyThreadIdentity.CreateAttributes());
-        PyModules.RegisterNative("threading", new Dictionary<string, object?>
+        PyModules.RegisterBootstrapDictionary("math", PyMathModule.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("decimal", PyDecimal.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("sqlite3", PySqlite.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("bisect", PyBisect.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("time", PyTimeModule.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("traceback", PyTracebackModule.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("_thread", PyThreadIdentity.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("threading", new Dictionary<string, object?>
         {
             ["local"] = PyThreadLocal.Type,
         });
-        PyModules.RegisterNative("json", PyJsonModule.CreateAttributes(), (key, _) =>
+        PyModules.RegisterBootstrapDictionary("json", PyJsonModule.CreateAttributes(), (key, _) =>
         {
             if (key == "JSONDecodeError")
                 throw new PyNotImplementedError("rebinding json.JSONDecodeError is not supported");
@@ -107,70 +107,70 @@ public static class PyNativeModules
         // 捕获实际登记字典的compile身份；不提前Import，不为见证另建一份re。
         var regex = PyRegex.CreateAttributes();
         var dedentCompile = new PyTextDedentCompile((PyFunction)regex["compile"]!);
-        PyModules.RegisterNative("re", regex, (key, _) =>
+        PyModules.RegisterBootstrapDictionary("re", regex, (key, _) =>
         {
             if (key == "error")
                 throw new PyNotImplementedError("rebinding re.error is not supported");
         });
         PyTextWrap.Register(dedentCompile);
-        PyModules.RegisterNative("collections", PyCollections.CreateAttributes());
-        PyModules.RegisterNative("collections.abc", PyAbc.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("collections", PyCollections.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("collections.abc", PyAbc.CreateAttributes());
         PyModules.Import("collections.abc");
         // 只登记已闭合的真实类型，不提前导入，保留源码同名模块覆盖和普通属性重绑定。
-        PyModules.RegisterNative("weakref", new Dictionary<string, object?>
+        PyModules.RegisterBootstrapDictionary("weakref", new Dictionary<string, object?>
         {
             ["WeakKeyDictionary"] = PyWeakKeyDictionary.Type,
         });
-        PyModules.RegisterNative("types", new Dictionary<string, object?>
+        PyModules.RegisterBootstrapDictionary("types", new Dictionary<string, object?>
         {
             ["MappingProxyType"] = PyMappingProxy.Type,
             ["TracebackType"] = PyNativeTraceback.Type,
             ["ModuleType"] = PyModuleIdentity.Root,
         });
-        PyModules.RegisterNative("itertools", PyItertools.CreateAttributes());
-        PyModules.RegisterNative("functools", PyFunctools.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("itertools", PyItertools.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("functools", PyFunctools.CreateAttributes());
     }
 
     // 完整首次登记保持functools→inspect→operator的通知顺序；基础路径不引用inspect。
     private static void RegisterSuffix()
     {
-        PyModules.RegisterNative("operator", PyOperator.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("operator", PyOperator.CreateAttributes());
         PyContextLib.RegisterWithTyping();
-        PyModules.RegisterNative("__future__", PyFuture.CreateAttributes());
-        PyModules.RegisterNative("logging", PyLogging.CreateAttributes());
-        PyModules.RegisterNative("getopt", PyGetopt.CreateAttributes(), (key, _) =>
+        PyModules.RegisterBootstrapDictionary("__future__", PyFuture.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("logging", PyLogging.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("getopt", PyGetopt.CreateAttributes(), (key, _) =>
         {
             if (key is "GetoptError" or "error")
                 throw (PyBaseException)PyErrors.PrepareRaise(new PyNotImplementedError("rebinding getopt." + key + " is not supported"));
         });
-        PyModules.RegisterNative("argparse", PyArgparse.CreateAttributes());
-        PyModules.RegisterNative("optparse", PyOptparse.CreateAttributes(), (key, _) =>
+        PyModules.RegisterBootstrapDictionary("argparse", PyArgparse.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("optparse", PyOptparse.CreateAttributes(), (key, _) =>
         {
             if (Array.IndexOf(PyOptparse.ErrorNames, key) >= 0)
                 throw new PyNotImplementedError("rebinding optparse." + key + " is not supported");
         });
-        PyModules.RegisterNative("copy", PyCopy.CreateAttributes());
-        PyModules.RegisterNative("shutil", PyShutil.CreateAttributes());
-        PyModules.RegisterNative("zipfile", PyZipfile.CreateAttributes(), (key, _) =>
+        PyModules.RegisterBootstrapDictionary("copy", PyCopy.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("shutil", PyShutil.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("zipfile", PyZipfile.CreateAttributes(), (key, _) =>
         {
             if (key == "BadZipFile") throw new PyNotImplementedError("rebinding zipfile.BadZipFile is not supported");
         });
-        PyModules.RegisterNative("datetime", PyDateTimeModule.CreateAttributes());
-        PyModules.RegisterNative("random", PyRandomModule.CreateAttributes());
-        PyModules.RegisterNative("string", PyStringModule.CreateAttributes());
-        PyModules.RegisterNative("enum", PyEnum.CreateAttributes(), (key, _) =>
+        PyModules.RegisterBootstrapDictionary("datetime", PyDateTimeModule.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("random", PyRandomModule.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("string", PyStringModule.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("enum", PyEnum.CreateAttributes(), (key, _) =>
         {
             if (key is "Enum" or "Flag" or "auto")
                 throw new PyNotImplementedError($"rebinding enum.{key} is not supported");
         });
-        PyModules.RegisterNative("atexit", PyAtexit.CreateAttributes());
-        PyModules.RegisterNative("warnings", PyWarnings.CreateAttributes(), PyWarnings.BeforeSet);
-        PyModules.RegisterNative("unittest", PyUnittest.CreateAttributes(), (key, _) =>
+        PyModules.RegisterBootstrapDictionary("atexit", PyAtexit.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("warnings", PyWarnings.CreateAttributes(), PyWarnings.BeforeSet);
+        PyModules.RegisterBootstrapDictionary("unittest", PyUnittest.CreateAttributes(), (key, _) =>
         {
             if (key == "TestCase")
                 throw new PyNotImplementedError("rebinding unittest.TestCase is not supported");
         });
-        PyModules.RegisterNative("dataclasses", PyDataclasses.CreateAttributes(), (key, _) =>
+        PyModules.RegisterBootstrapDictionary("dataclasses", PyDataclasses.CreateAttributes(), (key, _) =>
         {
             if (key == "FrozenInstanceError")
                 throw new PyNotImplementedError("rebinding dataclasses.FrozenInstanceError is not supported");
@@ -183,23 +183,23 @@ public static class PyNativeModules
         { PyEnvironment.Set(args[0], args[1]); return PyNone.Instance; });
         os["unsetenv"] = PyNativeFunctions.Create("unsetenv", ["key"], [null], 1, args =>
         { PyEnvironment.Unset(args[0]); return PyNone.Instance; });
-        PyModules.RegisterNative("os", os);
-        PyModules.RegisterNative("os.path", PyOsPath.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("os", os);
+        PyModules.RegisterBootstrapDictionary("os.path", PyOsPath.CreateAttributes());
         // os.path同时是os的公开属性；与import os.path返回同一模块对象。
         PyModules.Import("os.path");
-        PyModules.RegisterNative("pathlib", PyPaths.CreateAttributes());
-        PyModules.RegisterNative("urllib", new Dictionary<string, object?>());
-        PyModules.RegisterNative("urllib.parse", PyUrlParse.CreateAttributes());
-        PyModules.RegisterNative("urllib.request", PyHttp.RequestAttributes());
-        PyModules.RegisterNative("urllib.error", PyHttp.ErrorAttributes());
-        PyModules.RegisterNative("http", new Dictionary<string, object?>());
-        PyModules.RegisterNative("http.client", PyHttp.ClientAttributes());
-        PyModules.RegisterNative("ssl", PySsl.CreateAttributes());
-        PyModules.RegisterNative("importlib", PyImportlib.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("pathlib", PyPaths.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("urllib", new Dictionary<string, object?>());
+        PyModules.RegisterBootstrapDictionary("urllib.parse", PyUrlParse.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("urllib.request", PyHttp.RequestAttributes());
+        PyModules.RegisterBootstrapDictionary("urllib.error", PyHttp.ErrorAttributes());
+        PyModules.RegisterBootstrapDictionary("http", new Dictionary<string, object?>());
+        PyModules.RegisterBootstrapDictionary("http.client", PyHttp.ClientAttributes());
+        PyModules.RegisterBootstrapDictionary("ssl", PySsl.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("importlib", PyImportlib.CreateAttributes());
         PyImportlibMetadata.Register();
-        PyModules.RegisterNative("importlib.resources", PyImportlibResources.CreateAttributes());
-        PyModules.RegisterNative("importlib.machinery", PyModuleSpec.CreateAttributes());
-        PyModules.RegisterNative("importlib.util", PyImportlibUtil.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("importlib.resources", PyImportlibResources.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("importlib.machinery", PyModuleSpec.CreateAttributes());
+        PyModules.RegisterBootstrapDictionary("importlib.util", PyImportlibUtil.CreateAttributes());
     }
 
     private static PyFunction Forward(string name, Func<object?[], string[], object?[], object?> call) =>

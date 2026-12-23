@@ -244,22 +244,42 @@ public static partial class PyModules
     /// <summary>登记原生模块属性；对象缓存与普通编译模块共享，属性写入保持实时可见。</summary>
     public static void RegisterNative(string name, Dictionary<string, object?> attributes, Action<string, object?>? beforeSet = null)
     {
-        RegisterNativeLazy(name, name.Contains('.') ? name[..name.LastIndexOf('.')] : "", "", () => { },
+        RegisterNativeDictionary(name, attributes, static () => { }, beforeSet, false);
+    }
+
+    // 平台自己的固定字典注册与公开 RegisterNative 明确区分；不把任意主机回调当成模块来源。
+    internal static void RegisterBootstrapDictionary(string name, Dictionary<string, object?> attributes,
+        Action<string, object?>? beforeSet = null, PyModuleInit? initialize = null)
+        => RegisterNativeDictionary(name, attributes, initialize ?? (static () => { }), beforeSet, true);
+
+    private static void RegisterNativeDictionary(string name, Dictionary<string, object?> attributes,
+        PyModuleInit initialize, Action<string, object?>? beforeSet, bool bootstrap)
+    {
+        var registration = NewNativeRegistration(name, name.Contains('.') ? name[..name.LastIndexOf('.')] : "", "", initialize,
             key => attributes.TryGetValue(key, out object? value) ? value
                 : throw new PyAttributeError($"module '{name}' has no attribute '{key}'"),
             (_, key, value) => { beforeSet?.Invoke(key, value); attributes[key] = value; });
+#if RYUPY_NATIVE_ORIGIN
+        if (bootstrap && PyProvider.Current is null) NoteOriginalDictionary(name, registration, attributes);
+#endif
 #if RYUPY_NATIVE_TEXT_ABI
-        if (name is "io" or "codecs") Registry[name].NativeStore = attributes;
+        if (name is "io" or "codecs") registration.NativeStore = attributes;
 #endif
     }
 
     // 与普通Register共用生命周期；仅内部native模块可签发来源，不扩公开ABI。
     internal static void RegisterNativeLazy(string name, string package, string file,
         PyModuleInit init, PyModuleGet get, PyModuleSet set)
+        => NewNativeRegistration(name, package, file, init, get, set);
+
+    private static Registration NewNativeRegistration(string name, string package, string file,
+        PyModuleInit init, PyModuleGet get, PyModuleSet set)
     {
         EnsureRegistrationAvoidsCacheAliases(name);
-        Registry[name] = new Registration(package, file, init, get, set, nativeRegistration: true);
+        var registration = new Registration(package, file, init, get, set, nativeRegistration: true);
+        Registry[name] = registration;
         PyProvider.Current?.Registered(name);
+        return registration;
     }
 
     internal static Dictionary<string, PyModule> CacheSnapshot() => new(Cache, StringComparer.Ordinal);
@@ -357,6 +377,10 @@ public static partial class PyModules
             PyProvider.Current?.Initializing(module);
             module.RunInit();
             module.State = 2;
+#if RYUPY_NATIVE_ORIGIN
+            if (registration.NativeRegistration && OriginalDictionaries.TryGetValue(registration, out _))
+                CompletedDictionaries.Add(module, registration);
+#endif
         }
         catch
         {

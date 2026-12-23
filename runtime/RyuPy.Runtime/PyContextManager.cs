@@ -26,7 +26,7 @@ public static class PyContextLib
         // native implementation has a fixed origin: reject a different early
         // binding rather than silently constructing a fictitious alias.
         bool typingImported = false;
-        PyModules.RegisterNative("contextlib", Definition.Value, (key, value) =>
+        PyModules.RegisterBootstrapDictionary("contextlib", Definition.Value, (key, value) =>
         {
             if (key != "AbstractContextManager" || ReferenceEquals(value, PyAbc.ContextRoot)) return;
             if (!typingImported)
@@ -37,10 +37,7 @@ public static class PyContextLib
                 throw new PyNotImplementedError("context root rebinding requires an unrelated ordinary class");
         });
         var typing = PyTyping.CreateAttributes();
-        PyModules.RegisterNativeLazy("typing", "", "", () => { typingImported = true; },
-            key => typing.TryGetValue(key, out var value) ? value
-                : throw new PyAttributeError($"module 'typing' has no attribute '{key}'"),
-            (_, key, value) => typing[key] = value);
+        PyModules.RegisterBootstrapDictionary("typing", typing, initialize: () => { typingImported = true; });
     }
 
     private static object? Decorate(object? function)
