@@ -84,6 +84,7 @@ pub(crate) fn plans(
     sess: &Session,
     sources: &[SourceModule],
     plans: &[ModuleEnvironmentPlan],
+    certified_packages: &crate::default_package_globals::VerifiedPackages,
 ) -> Plans {
     if !enabled(sess) {
         return Plans::default();
@@ -98,6 +99,23 @@ pub(crate) fn plans(
         .filter(|(s, p)| ordinary(s, p) && s.kind == SourceKind::Package)
         .map(|(s, _)| s.name.as_str())
         .collect();
+    // 只用于判定叶子/接收方的包血统。认证过的原生祖先从不进入 users / leaves / facade。
+    // 上游集合绑定同一次闭图索引、规范文件及真实 package，已排除所有星号导入的实际端点。
+    let mut lineage = packages.clone();
+    for i in certified_packages.indices() {
+        let s = &sources[i];
+        let p = &plans[i];
+        if s.kind == SourceKind::Package
+            && p.instance_globals()
+            && p.automatic
+            && p.capabilities.package_globals
+            && p.capabilities.direct_globals
+            && !p.capabilities.provider_namespace
+            && !p.capabilities.entry_namespace
+        {
+            lineage.insert(&s.name);
+        }
+    }
     let users: BTreeSet<_> = sources
         .iter()
         .zip(plans)
@@ -105,7 +123,7 @@ pub(crate) fn plans(
             ordinary(s, p)
                 && crate::modules::package_prefixes(&s.name)
                     .iter()
-                    .all(|name| packages.contains(name.as_str()))
+                    .all(|name| lineage.contains(name.as_str()))
         })
         .map(|(s, _)| s.name.clone())
         .collect();
@@ -167,7 +185,7 @@ mod tests {
             .map(|s| crate::module_environments::plan(&sess, s, false))
             .collect();
         assert!(
-            plans(&sess, &sources, &selected)
+            plans(&sess, &sources, &selected, &Default::default())
                 .for_module("__main__")
                 .contains_key("p.leaf")
         );
@@ -177,14 +195,14 @@ mod tests {
             replaced[index].execution = ryupy_mir::ModuleExecutionKind::InstanceGlobals;
             replaced[index].capabilities.provider_namespace = true;
             assert!(
-                plans(&sess, &sources, &replaced)
+                plans(&sess, &sources, &replaced, &Default::default())
                     .for_module("__main__")
                     .is_empty()
             );
         }
         sess.experimental_stock_module_namespaces = true;
         assert!(
-            plans(&sess, &sources, &selected)
+            plans(&sess, &sources, &selected, &Default::default())
                 .for_module("__main__")
                 .is_empty()
         );

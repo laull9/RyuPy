@@ -7,7 +7,13 @@ use std::path::{Path, PathBuf};
 const MAX_TOTAL: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_FILE: u64 = 4 * 1024 * 1024 * 1024;
 
+#[cfg(test)]
 pub(super) fn write(root: &Path, executable: &Path, output: &Path) -> Result<()> {
+    write_to(root, executable, &mut File::create(output)?)
+}
+
+/// 归档格式与排序不依赖输出介质；正式发布只向有界管道写，不落未压缩副本。
+pub(super) fn write_to(root: &Path, executable: &Path, out: &mut dyn Write) -> Result<()> {
     ensure!(plain(root)?.is_dir(), "onefile 根必须为普通目录");
     let entry = executable
         .strip_prefix(root)
@@ -22,9 +28,8 @@ pub(super) fn write(root: &Path, executable: &Path, output: &Path) -> Result<()>
             .any(|(name, _, meta)| name == &entry && meta.is_file()),
         "onefile 入口不是载荷普通文件"
     );
-    let mut out = File::create(output)?;
     out.write_all(b"RYUPYOF1")?;
-    string(&mut out, &entry)?;
+    string(out, &entry)?;
     out.write_all(&(nodes.len() as u32).to_le_bytes())?;
     let mut total = 0_u64;
     for (name, path, metadata) in nodes {
@@ -35,7 +40,7 @@ pub(super) fn write(root: &Path, executable: &Path, output: &Path) -> Result<()>
             length <= MAX_FILE && total <= MAX_TOTAL,
             "onefile 载荷大小超出限制"
         );
-        string(&mut out, &name)?;
+        string(out, &name)?;
         out.write_all(&[u8::from(!directory)])?;
         #[cfg(unix)]
         let mode = {
@@ -54,7 +59,7 @@ pub(super) fn write(root: &Path, executable: &Path, output: &Path) -> Result<()>
             );
             let input = File::open(&path)?;
             // 多读一个字节即可检测增长，禁止并发写入把有界归档拖成无界流。
-            let copied = std::io::copy(&mut input.take(length + 1), &mut out)?;
+            let copied = std::io::copy(&mut input.take(length + 1), out)?;
             ensure!(
                 copied == length && plain(&path)?.len() == length,
                 "onefile 输入大小在读取期间变化"
@@ -157,7 +162,7 @@ fn portable(path: &Path) -> Result<String> {
     }
     Ok(name)
 }
-fn string(out: &mut File, value: &str) -> Result<()> {
+fn string(out: &mut dyn Write, value: &str) -> Result<()> {
     out.write_all(&(value.len() as u32).to_le_bytes())?;
     out.write_all(value.as_bytes())?;
     Ok(())

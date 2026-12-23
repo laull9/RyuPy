@@ -123,6 +123,8 @@ pub(crate) struct ValidatedAot {
     selected: Vec<usize>,
     required: Vec<usize>,
     package: Option<package_aot::Proof>,
+    // 默认包只有已证的这个源码索引可以使用其规范部署锚。
+    default_packages: std::collections::BTreeMap<usize, (String, std::path::PathBuf, String)>,
 }
 impl ValidatedAot {
     pub(crate) fn selects(&self, index: usize) -> bool {
@@ -148,6 +150,16 @@ impl ValidatedAot {
             .is_some_and(|proof| !proof.matches(index, source, location))
         {
             reject(sess, source, "单包最终位置不匹配已冻结来源")?;
+        }
+        if let Some((name, path, anchor)) = self.default_packages.get(&index)
+            && (source.kind != SourceKind::Package
+                || &source.name != name
+                || &source.package != name
+                || &source.resolved_source_path != path
+                || !matches!(location,
+                    ryupy_mir::ModuleLocation::ExecutableRelative(actual) if actual == anchor))
+        {
+            reject(sess, source, "默认包的最终模块身份或部署位置发生变化")?;
         }
         let bundled = match (location, sess.cpython_provider_state.plan.as_ref()) {
             (ryupy_mir::ModuleLocation::BundleRelative(value), Some(provider)) => {
@@ -228,6 +240,7 @@ pub(crate) fn validate_indices(
 ) -> Result<Option<ValidatedAot>> {
     let mut validated = ValidatedAot {
         package: None,
+        default_packages: Default::default(),
         selected: Vec::new(),
         required: Vec::new(),
     };
@@ -268,7 +281,24 @@ pub(crate) fn validate_indices(
             let direct = crate::module_factory::select(sess, source);
             #[cfg(not(feature = "native-instance-factory"))]
             let direct = None;
-            let validation = if let Some(site) = direct {
+            let validation = if source.kind == SourceKind::Package
+                && automatic_direct_globals.contains(&index)
+            {
+                let anchor = format!("{}{}", crate::resources::PREFIX, source.logical_source);
+                if resources.and_then(|p| p.module_location(index as u32)) != Some(anchor.as_str())
+                {
+                    reject(sess, source, "默认包缺少该源码的部署相对位置")?;
+                }
+                validated.default_packages.insert(
+                    index,
+                    (
+                        source.name.clone(),
+                        source.resolved_source_path.clone(),
+                        anchor,
+                    ),
+                );
+                ryupy_hir::validate_package_aot_direct_globals(&source.parsed)
+            } else if let Some(site) = direct {
                 ryupy_hir::validate_instance_factory_aot(&source.parsed, site)
             } else if sess.experimental_stock_module_namespaces {
                 ryupy_hir::validate_provider_namespace_aot(&source.parsed)

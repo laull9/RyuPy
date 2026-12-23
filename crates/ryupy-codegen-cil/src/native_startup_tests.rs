@@ -57,3 +57,61 @@ fn frozen_inspect_need_only_changes_the_actual_initializer_target() {
         "两种启动不能移动参数、异常表或退出协议"
     );
 }
+
+#[test]
+fn static_exec_is_admitted_before_user_code_only_for_a_real_linked_exec_site() {
+    use ryupy_mir::{Callee, Constant, Operand, RuntimeFn, Rvalue, Statement};
+    for (name, payload, expected) in [
+        ("repr", "@exec-begin", false),
+        ("@exec-begin", "text", true),
+    ] {
+        let mut program = crate::exact_i64_tests::program();
+        let id = program.modules[program.entry].init;
+        let block = program.functions[id].body.entry;
+        program.functions[id].body.blocks[block]
+            .stmts
+            .push(Statement::Eval(Rvalue::Call {
+                callee: Callee::Runtime(RuntimeFn::DynBuiltin),
+                args: vec![
+                    Operand::Const(Constant::Str(name.into())),
+                    Operand::Array(vec![Operand::Const(Constant::Str(payload.into()))]),
+                    Operand::Array(vec![]),
+                    Operand::Array(vec![]),
+                ],
+            }));
+        let bytes = crate::emit_assembly(
+            &program,
+            &crate::EmitOptions {
+                assembly_name: "StaticExecStartup".into(),
+                entry_source_path: None,
+            },
+        )
+        .unwrap();
+        let pe = Resolution::parse(&bytes, ReadOptions::default()).unwrap();
+        let refs = pe
+            .method_references
+            .iter()
+            .filter(|r| r.name == "AdmitCompiledSites")
+            .count();
+        assert_eq!(refs, usize::from(expected));
+        let root = pe
+            .type_definitions
+            .iter()
+            .flat_map(|t| &t.methods)
+            .find(|m| m.name == "Main")
+            .unwrap();
+        let calls = &root.body.as_ref().unwrap().instructions;
+        let positions: Vec<_> = calls
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, op)| match op {
+                Instruction::Call {
+                    param0: MethodSource::User(UserMethod::Reference(r)),
+                    ..
+                } if pe[*r].name == "AdmitCompiledSites" => Some(idx),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(positions, if expected { vec![5] } else { vec![] });
+    }
+}

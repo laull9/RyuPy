@@ -78,7 +78,7 @@ fn unstable_bindings(package: &str, body: &[ast::Stmt]) -> FxHashSet<Name> {
 }
 
 // 模块星号导入不出现在 collect_imports 的命名请求中；别名证明不能忽略此写入路径。
-fn has_open_bindings(body: &[ast::Stmt]) -> bool {
+pub(crate) fn has_open_bindings(body: &[ast::Stmt]) -> bool {
     use ryupy_syntax::ast::visitor::{Visitor, walk_stmt};
     struct Open(bool);
     impl<'a> Visitor<'a> for Open {

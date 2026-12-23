@@ -122,3 +122,33 @@ fn int_subclass_preserves_visible_identity_and_source_shadowing() {
     let shadow = lower("class int: pass\nclass N(int): pass\n", false);
     assert!(shadow.classes.iter().all(|(_, c)| !c.int_subclass));
 }
+
+#[test]
+fn plain_dataclass_child_reads_real_base_and_does_not_redeclare_init() {
+    let m = lower(
+        "from dataclasses import dataclass\n@dataclass\nclass Event:\n    n:int\nclass Reading(Event):\n    unit:str\n",
+        false,
+    );
+    let child = m.classes.iter().last().unwrap().1;
+    assert!(matches!(child.base, Some(ClassBase::Runtime(_))));
+    assert!(child.deferred_runtime_base);
+    assert!(!child.runtime_dataclass);
+    assert!(!child.is_exception);
+}
+
+#[test]
+fn plain_dataclass_child_does_not_enable_frozen_or_redecorated_classes() {
+    for (parent, child) in [
+        ("@dataclass(frozen=True)", ""),
+        ("@dataclass", "@dataclass\n"),
+    ] {
+        let source = format!(
+            "from dataclasses import dataclass\n{parent}\nclass Root:\n    n:int\n{child}class Bad(Root):\n    pass\n"
+        );
+        let mut db = ryupy_base::SourceDb::default();
+        let (parsed, errors) = ryupy_syntax::parse(db.add("guard.py", &source), &source);
+        assert!(errors.is_empty());
+        let (_, errors) = lower_module(&parsed, &ModuleInfo::default(), &source);
+        assert!(errors.iter().any(|d| d.code == Some("E0100")), "{source}");
+    }
+}

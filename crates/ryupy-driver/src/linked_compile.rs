@@ -50,11 +50,13 @@ pub(super) fn compile_linked_traced(
     // 加载函数返回不等于无语法诊断：沿用原有逐模块 stop_if_errors 边界。
     trace.mark("end", "graph-load", "-");
     // 一次闭图只扫描一次。JIT/AOT 共用完整语法资格，AOT 另须确认部署位置。
+    let packages = default_package_globals::select(sess, &sources, &roots);
     let direct_globals: Vec<_> = sources
         .iter()
         .enumerate()
         .filter_map(|(i, source)| {
-            module_environments::direct_globals_candidate(sess, source).then_some(i)
+            (packages.contains(&i) || module_environments::direct_globals_candidate(sess, source))
+                .then_some(i)
         })
         .collect();
     let needs_glob_locations = aot_locations && !direct_globals.is_empty();
@@ -146,13 +148,15 @@ pub(super) fn compile_linked_traced(
             )
         })
         .collect();
+    let fromlist = packages.fromlist(&sources);
     module_environments::record(sess, &sources, &plans);
     let candidate_names = sources
         .iter()
         .filter(|source| source.candidate)
         .map(|source| source.name.clone())
         .collect();
-    let stars = instance_star.unwrap_or_else(|| legacy_star::plans(sess, &sources, &plans));
+    let stars =
+        instance_star.unwrap_or_else(|| legacy_star::plans(sess, &sources, &plans, &packages));
     #[cfg(any(feature = "native-linked-diamond", feature = "native-declared-slots"))]
     let mut linked_classes = if sess.cpython_provider.is_none()
         && sess.cpython_provider_state.plan.is_none()
@@ -227,7 +231,7 @@ pub(super) fn compile_linked_traced(
                 (&plan, &Default::default(), false, None),
                 trace,
                 trace_request,
-                sources.len() > 1,
+                (sources.len() > 1, &fromlist),
             )?)
         } else {
             let compile = |sess: &mut Session| {
@@ -243,7 +247,7 @@ pub(super) fn compile_linked_traced(
                     ),
                     trace,
                     trace_request,
-                    sources.len() > 1,
+                    (sources.len() > 1, &fromlist),
                 )
             };
             if direct.is_some()
@@ -299,6 +303,9 @@ pub(super) fn compile_linked_traced(
                 && sess.cpython_provider_state.plan.is_none()
             {
                 ordinary_mi::select_sibling_classes(module, &mut program);
+                if native_exceptions.contains(&"collections.abc") {
+                    ordinary_mi::select_static_view_layouts(module, &mut program);
+                }
             }
             ordinary_mi::reject_emitted_aot(
                 sess,

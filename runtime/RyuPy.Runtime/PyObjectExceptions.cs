@@ -85,6 +85,7 @@ public static partial class PyObject
         }
         return name switch
         {
+            "name" when exception is PyNameError && exception.UserAttributes.TryGetValue("name", out var missing) => missing,
             "name" or "path" when exception is PyImportError =>
                 exception.UserAttributes.TryGetValue(name, out object? importValue) ? importValue : PyNone.Instance,
             "msg" when exception is PyRegexError regex => regex.MessageText,

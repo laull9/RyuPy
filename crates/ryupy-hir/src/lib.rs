@@ -40,6 +40,7 @@ mod enum_class;
 mod exception_imports;
 mod exception_targets;
 mod handler_semantics;
+mod static_exec;
 pub use handler_semantics::HandlerSemantics;
 pub mod expr;
 mod function_definition;
@@ -102,7 +103,9 @@ mod annotation_tests;
 mod sequence_target;
 
 mod abc_bases;
+mod aot_view_layout;
 mod linked_diamond;
+pub use aot_view_layout::candidates as aot_view_layout_candidates;
 mod ordinary_mi;
 pub use linked_diamond::{declared_slot_candidates, linked_ordinary_candidates};
 mod sibling_diamond;
@@ -167,6 +170,7 @@ mod stock_thin;
 pub use instance_aot::{
     validate_instance_aot, validate_instance_aot_direct_globals,
     validate_instance_aot_inspect_profile, validate_instance_factory_aot,
+    validate_package_aot_direct_globals,
 };
 pub use stock_entry::{stock_entry_capabilities, stock_entry_supported};
 mod ordinary_dynamic;
@@ -195,7 +199,7 @@ mod lexical_class_boundary_tests;
 mod direct_globals_tests;
 
 mod direct_globals;
-pub use direct_globals::ordinary_direct_globals_required;
+pub use direct_globals::{ordinary_direct_globals_required, package_direct_globals_required};
 
 #[cfg(test)]
 mod coroutine_tests;

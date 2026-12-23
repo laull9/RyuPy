@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 #[path = "onefile_archive.rs"]
 mod archive;
+#[path = "onefile_pack.rs"]
+mod pack;
 
 /// 仅构建期选择 Brotli 档位；解包格式和启动器不变。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,8 +32,8 @@ impl Compression {
 
     fn pack_args(self) -> &'static [&'static str] {
         match self {
-            Self::Optimal => &[],
-            Self::Balanced => &["--", "balanced"],
+            Self::Optimal => &["--stdin"],
+            Self::Balanced => &["--stdin", "balanced"],
         }
     }
 }
@@ -121,7 +123,6 @@ fn build(
         ("windows", "x86_64") if cfg!(target_env = "msvc") => "win-x64",
         _ => bail!("onefile 只支持 macOS arm64、Linux glibc x64、Windows MSVC x64 同宿主发布"),
     };
-    archive::write(dist, executable, &root.join("payload.raw"))?;
     std::fs::write(
         root.join("Payload.cs"),
         include_str!("../../../runtime/RyuPy.OneFile/Payload.cs"),
@@ -146,13 +147,8 @@ fn build(
         root.join("Launcher.csproj"),
         include_str!("../../../runtime/RyuPy.OneFile/Launcher.csproj"),
     )?;
-    sdk_with_args(
-        root,
-        "pack",
-        &["run", "--project", "Pack.csproj", "-c", "Release"],
-        compression.pack_args(),
-    )?;
-    std::fs::remove_file(root.join("payload.raw"))?;
+    pack::prepare(root)?;
+    pack::archive_to_compressor(root, dist, executable, compression)?;
     sdk(
         root,
         "publish",
@@ -199,10 +195,6 @@ fn build(
 }
 
 fn sdk(root: &Path, stage: &str, args: &[&str]) -> Result<()> {
-    sdk_with_args(root, stage, args, &[])
-}
-
-fn sdk_with_args(root: &Path, stage: &str, args: &[&str], trailing: &[&str]) -> Result<()> {
     let output = Command::new(crate::dotnet::dotnet_exe())
         .args(args)
         // 必须在 Common.props 导入前设定，避免项目内修改触发 MSB3539。
@@ -211,7 +203,6 @@ fn sdk_with_args(root: &Path, stage: &str, args: &[&str], trailing: &[&str]) -> 
             "-p:ImportDirectoryBuildProps=false",
             "-p:ImportDirectoryBuildTargets=false",
         ])
-        .args(trailing)
         .current_dir(root)
         .output()
         .context("无法启动 onefile .NET SDK")?;

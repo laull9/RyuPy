@@ -16,12 +16,19 @@ pub(crate) fn record(body: &mut Body, source: &ast::Expr, id: ExprId) {
 /// 只在原本未绑定的零参直接调用需要模块字典时自动换 ABI；名字相同的局部回调仍留旧路。
 /// 整个普通模块须满足同一份 AOT 语法合同，JIT 不额外扩张。
 pub fn ordinary_direct_globals_required(parsed: &ryupy_syntax::ParsedModule) -> bool {
+    demand(parsed) && crate::validate_instance_aot_direct_globals(parsed, true).is_empty()
+}
+
+/// 包角色及部署来源另由 driver 证明；语法准入只额外允许已有的包急切推导式环境。
+pub fn package_direct_globals_required(parsed: &ryupy_syntax::ParsedModule) -> bool {
+    demand(parsed) && crate::validate_package_aot_direct_globals(parsed).is_empty()
+}
+
+fn demand(parsed: &ryupy_syntax::ParsedModule) -> bool {
     use ryupy_syntax::ast::visitor::Visitor;
     let mut demand = Demand::default();
     demand.visit_body(&parsed.module.body);
-    demand.direct
-        && !demand.conflict
-        && crate::validate_instance_aot_direct_globals(parsed, true).is_empty()
+    demand.direct && !demand.conflict
 }
 
 #[derive(Default)]

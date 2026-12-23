@@ -9,6 +9,31 @@ use ryupy_mir::LinkedProgram;
 use crate::assembly::build_resolution;
 use crate::{CodegenError, EmitOptions};
 
+/// 由原生/显式 provider 的既有调度入口初始化入口模块；所有导入和入口共享同一机制。
+pub(crate) fn run_main_method(
+    res: &mut Resolution<'static>,
+    module_class: TypeIndex,
+    call_main: MethodRefIndex,
+) -> MethodIndex {
+    // 运行入口模块：由 `PyModules.RunMain()` 通过导入机制执行 `__main__`，
+    // 这样 `import` 与入口模块走同一条初始化路径（循环导入也成立）。
+    let run_main = res.push_method(
+        module_class,
+        Method::new(
+            Accessibility::Private,
+            msig! { static void () },
+            "__run_main",
+            None,
+        ),
+    );
+    let mut run_main_body =
+        body::Method::new(vec![Instruction::call(call_main), Instruction::Return]);
+    run_main_body.header.maximum_stack_size = 8;
+    res[run_main].body = Some(run_main_body);
+
+    run_main
+}
+
 /// SystemExit 的入口专用 ABI 与其他异常处理共享运行时程序集身份。
 pub(crate) fn system_exit_refs(
     res: &mut Resolution<'static>,
@@ -49,6 +74,7 @@ pub(crate) fn emit_entry_wrapper(
     init_class_factories: MethodIndex,
     source_name: &str,
     source_path: &str,
+    static_exec: Option<MethodRefIndex>,
     trace_product: Option<MethodRefIndex>,
     provider: Option<(&str, &crate::provider_refs::ProviderRefs)>,
 ) {
@@ -125,6 +151,16 @@ pub(crate) fn emit_entry_wrapper(
     } else {
         0
     };
+    if let Some(admit) = static_exec {
+        // 先取得系统默认字典，随后在任何用户定义初始化之前只发布一次。
+        for instruction in &mut instructions {
+            if let Instruction::Leave(target) = instruction {
+                *target += 1;
+            }
+        }
+        instructions.insert(5, Instruction::call(admit));
+        shift += 1;
+    }
     // provider 在所有用户初始化之前启动；公共退出点关闭，四类退出路径共用同一租约。
     if let Some((config, refs)) = provider {
         for instruction in &mut instructions {

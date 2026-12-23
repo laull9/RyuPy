@@ -54,7 +54,7 @@ public static partial class PyOps
             fields[index] = name;
         }
         // 普通未装饰的子类也会登记自有注解；不能用它覆盖继承的冻结字段合同。
-        if (target.InheritsSlotDataclass) return;
+        if (target.InheritsSlotDataclass || target.InheritsPlainDataclass) return;
         target.DataclassFields = fields;
         target.DataclassFrozen = frozen;
     }

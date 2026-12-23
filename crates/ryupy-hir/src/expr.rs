@@ -495,6 +495,9 @@ impl<'a> ExprLowerCtx<'a> {
     /// 绑定（谁对应哪个参数、默认值、重复绑定报错）属于语义层，放在 ty / MIR 处理，
     /// HIR 只负责忠实记录源码里写出来的形态。
     fn lower_call(&mut self, call: &ast::ExprCall) -> ExprKind {
+        if let Some(kind) = self.static_exec(call) {
+            return kind;
+        }
         let suspends = crate::generator_scan::call_suspends(call);
         if suspends && call.arguments.keywords.iter().any(|arg| arg.arg.is_none()) {
             self.diagnostics.push(

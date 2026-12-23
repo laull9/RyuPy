@@ -9,7 +9,9 @@ public static class PyRuntimeBases
     /// <summary>验证真实普通类及完整祖先链，或保留已知Generic alias交给MakeClass解析。</summary>
     /// <param name="value">在类定义处仅求值一次的基类值。</param>
     /// <returns>通过验证的原类对象。</returns>
-    public static object Validate(object? value)
+    public static object Validate(object? value) => Validate(value, allowDataclass: true);
+
+    internal static object Validate(object? value, bool allowDataclass)
     {
         if (ReferenceEquals(value, PyType.Get("SyntaxError")) || ReferenceEquals(value, PyType.Get("ParseError")))
             throw PyXmlTreeBuilderErrors.Unsupported("SyntaxError/ParseError user inheritance");
@@ -52,7 +54,8 @@ public static class PyRuntimeBases
             if (current.HasDictLayout) current.RequireDictReady();
             if (!seen.Add(current) || current.BuiltinBase is not null
                 || current.ExceptionFactory is not null || current.HasEnumMetadata
-                || current.DataclassActive || current.IsNativeRuntimeClass
+                || (current.DataclassActive && !(allowDataclass && ReferenceEquals(current, cls) && cls.IsPlainDataclassRoot))
+                || current.IsNativeRuntimeClass
                 || (current.HasForeignHierarchy && current.ForeignClass is null))
                 throw Unsupported();
         }

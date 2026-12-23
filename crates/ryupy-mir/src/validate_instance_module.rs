@@ -199,6 +199,8 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                             callee: Callee::Runtime(
                                 RuntimeFn::InstanceRelativeImport
                                     | RuntimeFn::InstanceRelativeImportAttr
+                                    | RuntimeFn::FrozenRelativeFromList
+                                    | RuntimeFn::ReadFrozenRelative
                             ),
                             ..
                         }
@@ -216,6 +218,8 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                                 | RuntimeFn::InstanceMakeClass
                                 | RuntimeFn::InstanceRelativeImport
                                 | RuntimeFn::InstanceRelativeImportAttr
+                                | RuntimeFn::FrozenRelativeFromList
+                                | RuntimeFn::ReadFrozenRelative
                                 | RuntimeFn::InstanceImportGuard
                                 | RuntimeFn::InstanceImportStar
                                 | RuntimeFn::InstanceImportStableStar

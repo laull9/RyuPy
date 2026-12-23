@@ -159,9 +159,13 @@ def save_evidence(destination, stem, expected, reference, evidence, events, mana
 
 
 def off_control(cli, entry):
-    # 相同输入与相同 RYUPY_RUNTIME_DIR，换成未启用实验的编译器；必须在发射前拒绝。
+    # 默认 AOT 已单独证明有限字面值布局，不再把这两个正例当作关闭功能的负例。
+    # 此处改用来源稳定、类体有一般字段赋值的 ABC，仍应在发射前拒绝。
+    guard = entry.parent / "not_a_static_layout.py"
+    guard.write_text("from collections.abc import Mapping\nclass Unknown(Mapping):\n    marker = 1\n")
+
     rejected = entry.parent / "rejected"
-    proc = subprocess.run([cli, "--native", "build", entry, "--aot", "-o", rejected],
+    proc = subprocess.run([cli, "--native", "build", guard, "--aot", "-o", rejected],
                           cwd=entry.parent, capture_output=True, timeout=240)
     require(proc.returncode != 0 and "E0100" in proc.stderr.decode()
             and "多继承C3" in proc.stderr.decode() and not list(rejected.rglob("*.dll")),

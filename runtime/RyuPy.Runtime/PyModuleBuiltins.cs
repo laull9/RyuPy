@@ -4,15 +4,24 @@ internal static class PyModuleBuiltins
 {
     internal static readonly PyDict Default = Create();
     // 默认有限域中已知但未实现的builtin必须明确拒绝；不影响用户字典缺键的NameError。
-    internal static bool IsUnsupported(string name) => name is
+    internal static bool IsUnsupported(string name) => (name == "exec" && !StaticExecAdmitted) || name is
         "aiter" or "anext" or "breakpoint" or "compile" or
-        "credits" or "copyright" or "eval" or "exec" or
+        "credits" or "copyright" or "eval" or
         "help" or "license" or "vars" or "BaseExceptionGroup" or "ExceptionGroup" or
         "BlockingIOError" or "BrokenPipeError" or "ChildProcessError" or "ConnectionAbortedError" or
         "ConnectionError" or "ConnectionRefusedError" or "ConnectionResetError" or "EncodingWarning" or
         "InterruptedError" or "ProcessLookupError" or "StopAsyncIteration" or
         "IndentationError" or "TabError" or "TimeoutError" or "UnicodeTranslateError" or "MemoryError" or
         "ReferenceError" or "SystemError" or "FloatingPointError" or "ascii" or "bin";
+
+    // 单个生成应用的入口在任何用户代码之前调用；后续删除/重绑定不得被下一次 exec 恢复。
+    private static bool StaticExecAdmitted;
+    internal static void AdmitStaticExec()
+    {
+        if (StaticExecAdmitted) return;
+        if (!Default.TryGet("exec", out _)) Default.Set("exec", PyOps.BuiltinFunction("exec"));
+        StaticExecAdmitted = true;
+    }
 
     internal static PyDict Create()
     {

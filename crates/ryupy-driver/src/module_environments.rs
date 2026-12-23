@@ -73,7 +73,7 @@ pub(crate) fn package_globals_allowed(session: &Session, source: &SourceModule, 
 }
 
 /// 源码角色来自本次硬依赖图；不改变入口、包、provider 或已有显式策略的决策。
-pub(crate) fn direct_globals_candidate(session: &Session, source: &SourceModule) -> bool {
+pub(crate) fn default_direct_allowed(session: &Session) -> bool {
     session.module_environment_policy != ModuleEnvironmentPolicy::ExplicitOnly
         && session.instance_modules.is_empty()
         && session.include_modules.is_empty()
@@ -84,6 +84,10 @@ pub(crate) fn direct_globals_candidate(session: &Session, source: &SourceModule)
         && !session.experimental_stock_module_namespaces
         && session.distribution_metadata.is_none()
         && !session.trace_product_v1
+}
+
+pub(crate) fn direct_globals_candidate(session: &Session, source: &SourceModule) -> bool {
+    default_direct_allowed(session)
         && source.kind == SourceKind::ModuleFile
         && source.hard
         && !source.candidate
@@ -130,17 +134,24 @@ pub(crate) fn plan_validated(
     }
     let admitted = !aot || validated.is_some_and(|v| v.selects(index));
     if admitted && direct_candidate {
+        let package = source.kind == SourceKind::Package;
         return ModuleEnvironmentPlan {
             capabilities: ryupy_base::InstanceCapabilities {
                 direct_globals: true,
                 ordinary_name_handlers: true,
                 relative_from_import: true,
-                aot_class_guards: aot,
+                package_globals: package,
+                aot_class_guards: aot && !package,
                 ..Default::default()
             },
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: true,
-            reason: "ordinary-direct-globals".into(),
+            reason: if package {
+                "owned-package-direct-globals"
+            } else {
+                "ordinary-direct-globals"
+            }
+            .into(),
         };
     }
     let ordered = session.experimental_instance_star_plan.as_deref();

@@ -49,6 +49,25 @@ fn rejects_links_and_output_inside_payload() -> Result<()> {
     result
 }
 
+fn run_process_fixture(binary: &Path, root: &Path) -> Result<std::process::Output> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(binary)
+        .args(["space value", "中文", "", "line\nbreak"])
+        .env("PATH", "")
+        .current_dir(root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .context("缺 stdin")?
+        .write_all(b"stdin\nbytes")?;
+    Ok(child.wait_with_output()?)
+}
+
 /// 显式运行真实双层 NativeAOT 发布；需要同宿主 SDK 与原生链接器。
 #[test]
 #[ignore = "真实 NativeAOT 发布：显式运行 onefile_native_process --ignored"]
@@ -84,6 +103,25 @@ fn onefile_native_process() -> Result<()> {
         } else {
             "Fixture"
         });
+        // Windows 的短路径、长路径和扩展路径可指向同一 cwd。先验证裸进程的文件身份，
+        // 再以它的原始输出字节验证封装，不在比较过程中改写换行或路径。
+        let direct = run_process_fixture(&inner, &root)?;
+        ensure!(direct.status.code() == Some(37), "裸进程退出码不符");
+        let stdout = std::str::from_utf8(&direct.stdout)?.replace("\r\n", "\n");
+        let (cwd, tail) = stdout.split_once('\n').context("裸进程缺 cwd")?;
+        ensure!(
+            Path::new(cwd).canonicalize()? == root.canonicalize()?,
+            "裸进程 cwd 不符"
+        );
+        ensure!(
+            tail == "c3BhY2UgdmFsdWU=\n5Lit5paH\n\nbGluZQpicmVhaw==\n资源成功\nstdin\nbytes",
+            "裸进程参数、资源或 stdin 不符"
+        );
+        let direct_dir = std::str::from_utf8(&direct.stderr)?.trim();
+        ensure!(
+            Path::new(direct_dir).canonicalize()? == dist.canonicalize()?,
+            "裸进程目录不符"
+        );
         let binary = package(
             &dist,
             &inner,
@@ -99,38 +137,27 @@ fn onefile_native_process() -> Result<()> {
         for _ in 0..4 {
             let binary = binary.clone();
             let root = root.clone();
+            let stdout = direct.stdout.clone();
             workers.push(std::thread::spawn(move || -> Result<String> {
-                use std::io::Write;
-                use std::process::Stdio;
-                let mut child = Command::new(binary)
-                    .args(["space value", "中文", "", "line\nbreak"])
-                    .env("PATH", "")
-                    .current_dir(&root)
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()?;
-                child
-                    .stdin
-                    .take()
-                    .context("缺 stdin")?
-                    .write_all(b"stdin\nbytes")?;
-                let output = child.wait_with_output()?;
+                let output = run_process_fixture(&binary, &root)?;
                 ensure!(
                     output.status.code() == Some(37),
                     "子退出码改变：{:?}",
                     output
                 );
-                let expected = format!(
-                    "{}\nc3BhY2UgdmFsdWU=\n5Lit5paH\n\nbGluZQpicmVhaw==\n资源成功\nstdin\nbytes",
-                    root.canonicalize()?.display()
+                ensure!(output.stdout == stdout, "OneFile 与裸进程输出字节不一致");
+                let extracted = String::from_utf8(output.stderr)?.trim().to_owned();
+                let path = Path::new(&extracted);
+                ensure!(
+                    extracted.lines().count() == 1 && path.is_absolute(),
+                    "解包目录输出不符"
                 );
                 ensure!(
-                    String::from_utf8(output.stdout)?.replace("\r\n", "\n") == expected,
-                    "参数、资源或stdin不一致"
+                    path.file_name()
+                        .is_some_and(|name| name.to_string_lossy().starts_with("ryupy-onefile-")),
+                    "不是私有解包目录"
                 );
-                let extracted = String::from_utf8(output.stderr)?.trim().to_owned();
-                ensure!(!Path::new(&extracted).exists(), "正常退出后解包目录仍存在");
+                ensure!(!path.try_exists()?, "正常退出后解包目录仍存在");
                 Ok(extracted)
             }));
         }
@@ -150,10 +177,10 @@ fn onefile_native_process() -> Result<()> {
 }
 
 #[test]
-fn onefile_compression_default_does_not_pass_pack_arguments() {
+fn onefile_compression_streams_both_profiles_without_changing_default() {
     assert_eq!(Compression::default(), Compression::Optimal);
-    assert!(Compression::Optimal.pack_args().is_empty());
-    assert_eq!(Compression::Balanced.pack_args(), &["--", "balanced"]);
+    assert_eq!(Compression::Optimal.pack_args(), &["--stdin"]);
+    assert_eq!(Compression::Balanced.pack_args(), &["--stdin", "balanced"]);
     assert_eq!(
         Compression::Balanced.validate().is_ok(),
         cfg!(all(

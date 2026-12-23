@@ -68,9 +68,11 @@ public static partial class PyModules
         string[] parts = key.Split('#');
         if (parts.Length != 2 || parts[0] == destination) throw InvalidLinked();
         var imported = CurrentLinked(parts[0], null);
+        // from 导入和派生边保存对象，不是对原模块公开名称的活引用。
+        // CurrentLinked 已核当前模块、注册与执行；再核该次发布的确切对象。
+        // 公共槽随后重绑不会使旧对象失效，但新同名对象和失败执行的旧类均不匹配。
         if (!imported.Classes.TryGetValue(parts[1], out var item)
             || !ReferenceEquals(item.Value, value)
-            || !ReferenceEquals(imported.Registration.Get(parts[1]), item.Value)
             || !item.Value.IsCompletedOrdinaryLexicalBase || item.Value.HasForeignHierarchy
             || item.Value.HasMultipleInheritance || PyAbc.IsAbc(item.Value)) throw InvalidLinked();
         if (rootOnly)

@@ -418,7 +418,7 @@ fn native_sequence_abc_admits_stable_module_roots_and_one_local_child() {
 fn native_sequence_abc_keeps_unknown_c3_and_unstable_bindings_closed() {
     for source in [
         #[cfg(not(feature = "native-abc-views"))]
-        "from collections.abc import Mapping\nclass C(Mapping): pass\n",
+        "from collections.abc import Mapping\nslots=('data',)\nclass C(Mapping):\n    __slots__ = slots\n",
         "try:\n    from collections.abc import Mapping\nexcept ImportError:\n    from collections import Mapping\nclass C(Mapping): pass\n",
         "from collections.abc import Sequence as S\nclass C(S): pass\nclass D(C): pass\nclass E(D): pass\n",
         "from collections.abc import Sequence as S\nclass C(S): pass\nclass Other: pass\nC=Other\nclass D(C): pass\n",

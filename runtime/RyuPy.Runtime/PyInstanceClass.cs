@@ -73,7 +73,7 @@ public static partial class PyModuleInstances
         }
         if (value is not PyClass cls) throw UnsupportedBase();
         // 复用已有冷路对完整继承链、循环、异常/native/Enum/dataclass的验证。
-        PyRuntimeBases.Validate(cls);
+        PyRuntimeBases.Validate(cls, allowDataclass: false);
         for (PyClass? current = cls; current is not null; current = current.BaseClass)
             if (current.HasStringLayout || current.HasListLayout || current.HasDictLayout
                 || current.IsTypingGenericFamily || current.IsTypingIoFamily || current.NamedTupleLayout is not null)

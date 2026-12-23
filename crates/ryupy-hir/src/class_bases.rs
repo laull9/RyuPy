@@ -97,3 +97,50 @@ pub(crate) fn parse_base(
         }
     }
 }
+
+// 已装饰的定义只从最终公开绑定取值一次。已知简单数据类仍须由实际根布局在类定义时验收。
+pub(crate) fn resolve_decorated(
+    base: Option<ClassBase>,
+    child: &ast::StmtClassDef,
+    classes: &la_arena::Arena<Class>,
+    instance: bool,
+    file: FileId,
+    diags: &mut Vec<Diagnostic>,
+    lower: impl FnOnce(&ast::Expr, &mut Vec<Diagnostic>) -> crate::hir::ExprId,
+) -> Option<ClassBase> {
+    let Some(ClassBase::User(id)) = base else {
+        return base;
+    };
+    let parent = &classes[id];
+    if parent.decorated_binding.is_none() {
+        return base;
+    }
+    let plain = parent.is_dataclass
+        && !parent.frozen
+        && parent.base.is_none()
+        && matches!(
+            parent.decorators.as_slice(),
+            [crate::hir::Decorator::Dataclass]
+        )
+        && !instance
+        && child.decorator_list.is_empty();
+    if parent.is_exception || parent.is_dataclass && !plain || parent.enum_members.is_some() {
+        diags.push(
+            Diagnostic::error(
+                Span::new(file, child.range),
+                "暂不支持以装饰后的异常类、dataclass或已定义Enum作为基类",
+            )
+            .with_code("E0100"),
+        );
+        return None;
+    }
+    let expr = child.arguments.as_ref()?.args.first()?;
+    let value = lower(expr, diags);
+    Some(
+        if plain || matches!(parent.base, Some(ClassBase::Runtime(_))) {
+            ClassBase::Runtime(value)
+        } else {
+            ClassBase::Expr(value)
+        },
+    )
+}

@@ -19,11 +19,14 @@ public sealed partial class PyClass
     {
         if (HasSlotLayout || hasPostInit) return;
         foreach (var field in fields)
-            if (!field.Init || !ReferenceEquals(field.Factory, PyDataclasses.Missing)) return;
+            if (!field.Init) return;
+        // 生成器身份只说明原生父构造可被直接继承；含工厂时不可走无副作用的直接写槽。
+        _dataclassGeneratedInit = generatedInit;
+        foreach (var field in fields)
+            if (!ReferenceEquals(field.Factory, PyDataclasses.Missing)) return;
         var slots = new int[fields.Length];
         for (int index = 0; index < fields.Length; index++)
             slots[index] = GetOrAddInstanceSlot(fields[index].Name!);
-        _dataclassGeneratedInit = generatedInit;
         _dataclassConstructorSlots = slots;
     }
 

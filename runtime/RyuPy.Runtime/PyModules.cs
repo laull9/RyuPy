@@ -331,6 +331,10 @@ public static partial class PyModules
         if (registration.ResourceLocation is { } resourceLocation && !ResourceLocations.TryGetValue(module, out _))
             ResourceLocations.Add(module, resourceLocation);
         BindDefaultSource(module, registration);
+        // 只为真实原生包的本次导入写公开 spec。即使正文重绑 __spec__，finally 也还原原对象。
+        var initializingSpec = registration.InstanceCode is { IsPackage: true, StockModule: false, StockEntry: false }
+            ? module.Metadata?.Spec : null;
+        if (initializingSpec is not null) PyModuleSpec.Put(initializingSpec, "_initializing", true);
         Cache[name] = module;
         module.State = 1;
         try
@@ -345,6 +349,10 @@ public static partial class PyModules
             if (Cache.TryGetValue(name, out var current) && ReferenceEquals(current, module)) Cache.Remove(name);
             PyProvider.Current?.Failed(name);
             throw;
+        }
+        finally
+        {
+            if (initializingSpec is not null) PyModuleSpec.Put(initializingSpec, "_initializing", false);
         }
 
         // 成功导入后挂到父包上，`pkg.sub` 才能像 CPython 一样直接取到子模块。

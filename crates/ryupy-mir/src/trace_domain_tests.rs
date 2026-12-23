@@ -72,6 +72,8 @@ fn unsupported_definitions_are_not_skipped_as_unused() {
         "\ndef unused(value=next(it)):\n    return value\n",
         "\ndef unused():\n    raise\n",
         "\nTarget.changed = 1\n",
+        "\nexec('x=1', {})\n",
+        "\ndef unused():\n    exec('x=1', {})\n",
         "\ndef unused():\n    import sys\n",
     ] {
         let result = facts(&format!("{ORIGINAL}{extra}"), true);
