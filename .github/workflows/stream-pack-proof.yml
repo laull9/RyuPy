@@ -83,7 +83,7 @@ jobs:
               for node in d['dist']:
                   f=dist/node['path'];stat=f.stat()
                   assert (f.is_dir(),stat.st_size if f.is_file() else 0,stat.st_mtime_ns if f.is_file() else None,stat.st_mode&0o7777)==(node['directory'],node['size'],node['modified'],node['mode']),node
-              stat=shell.stat();assert (stat.st_size,stat.st_mtime_ns,stat.st_mode&0o7777)==(s['file']['size'],s['file']['modified'],s['file']['mode'])
+              stat=shell.stat();assert (stat.st_size,stat.st_mtime_ns,stat.st_mode)==(s['file']['size'],s['file']['modified'],s['file']['mode'])
               assert len(list(shell.parent.iterdir()))==1 and not any(p.name.startswith('libpython') or p.name=='cpython-provider.json' for p in dist.rglob('*'))
               return (H(od),H(oshell),H(shell))
           def preserve(label,vs,vd):
@@ -114,7 +114,7 @@ jobs:
               after=ownership()
               assert after[0]!=before[0] and after[1:]==before[1:],(phase,before,after)
               preserve('failed-'+phase,version-1,version)
-              print('LATE_PHASE',arm,sha,phase,'shell/owner unchanged; standalone owner advanced', 'partial_br_present='+str(br.exists()), 'raw_present='+str(raw.exists()),'diagnostic_preserved=True',flush=True)
+              print('LATE_PHASE',arm,sha,phase,'shell/owner unchanged; standalone owner advanced', 'retained_br_present='+str(br.exists()), 'raw_present='+str(raw.exists()),'diagnostic_preserved=True',flush=True)
               retry=build();assert retry.returncode==0,(arm,phase,retry.stderr[-4000:])
               now=ownership();assert now[1:]!=after[1:] and now[2]!=after[2]
               preserve('retry-'+phase,version,version)
