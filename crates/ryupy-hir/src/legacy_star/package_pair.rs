@@ -3,12 +3,26 @@ use super::StarExports;
 use ryupy_base::StableStarRole;
 use ryupy_syntax::{ParsedModule, ast, ast::visitor::Visitor};
 
+/// 保留原单边公共接口；不会接受第二条语句。
 pub fn package_pair(
     owner: &ParsedModule,
     name: &str,
     leaf: &ParsedModule,
     source: &str,
 ) -> Option<StarExports> {
+    package_site(owner, name, leaf, &[source], 0)
+}
+pub fn package_site(
+    owner: &ParsedModule,
+    name: &str,
+    leaf: &ParsedModule,
+    requested: &[&str],
+    index: usize,
+) -> Option<StarExports> {
+    let source = *requested.get(index)?;
+    if !(1..=2).contains(&requested.len()) {
+        return None;
+    }
     let (parent, child) = source.rsplit_once('.')?;
     if parent != name
         || name.is_empty()
@@ -19,8 +33,16 @@ pub fn package_pair(
     {
         return None;
     }
-    let (range, actual) = super::edges(owner, name).next()?;
-    if actual!=source || super::edges(owner,name).count()!=1 || !owner.module.body.iter().any(|s|
+    let sites: Vec<_> = super::edges(owner, name).collect();
+    if !sites
+        .iter()
+        .map(|(_, s)| s.as_str())
+        .eq(requested.iter().copied())
+    {
+        return None;
+    }
+    let (range, actual) = sites.get(index)?.clone();
+    if actual!=source || !owner.module.body.iter().any(|s|
         matches!(s,ast::Stmt::ImportFrom(i) if i.range==range && i.level==1 && i.module.as_ref().is_some_and(|m|m.as_str()==child)
             && matches!(&i.names[..],[a] if a.name.as_str()=="*" && a.asname.is_none()))) {return None;}
     // 数据源无自定义调用或其它导入；有 def 仍需标准 AOT 语法验证。无 def 只接受明确的数据语句。
@@ -57,7 +79,15 @@ pub fn package_pair(
         return None;
     }
     Some(StarExports {
-        instance: Some((name.to_owned(), range, StableStarRole::PackagePairOwner)),
+        instance: Some((
+            name.to_owned(),
+            range,
+            if requested.len() == 2 {
+                StableStarRole::PackageChainOwner
+            } else {
+                StableStarRole::PackagePairOwner
+            },
+        )),
         direct: Default::default(),
         facade: false,
         explicit: false,

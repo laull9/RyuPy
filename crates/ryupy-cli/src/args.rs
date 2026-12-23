@@ -63,6 +63,9 @@ pub(super) struct Cli {
     /// 独立实际包星号实验；值是包的直接源码子模块。
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_package_star: Option<String>,
+    /// 独立包内有序两边；值为依照真实源码语句顺序的两个直系子模块。
+    #[arg(long, global = true, hide = true)]
+    pub(super) experimental_package_star_chain: Option<String>,
     /// 显式普通Instance的直接globals冷路；不支持推导式或间接builtin调用
     #[arg(long, global = true, hide = true)]
     pub(super) instance_direct_globals: bool,
@@ -244,7 +247,14 @@ impl Cli {
             !self.omit_compiled_sources || self.require_cil_import_plan,
             "--omit-compiled-sources 需要 --require-cil-import-plan"
         );
-        if self.experimental_package_star.is_some() {
+        if self.experimental_package_star.is_some()
+            || self.experimental_package_star_chain.is_some()
+        {
+            anyhow::ensure!(
+                !(self.experimental_package_star.is_some()
+                    && self.experimental_package_star_chain.is_some()),
+                "单边与有序两边不可混用"
+            );
             anyhow::ensure!(
                 cfg!(feature = "native-ordinary-star")
                     && self.native

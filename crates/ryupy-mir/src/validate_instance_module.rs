@@ -130,7 +130,11 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                         args,
                     } = value
                         && (id != program.entry
-                            || caps.stable_star != ryupy_base::StableStarRole::PackagePairOwner
+                            || !matches!(
+                                caps.stable_star,
+                                ryupy_base::StableStarRole::PackagePairOwner
+                                    | ryupy_base::StableStarRole::PackageChainOwner
+                            )
                             || !caps.package_globals
                             || !matches!(stmt, Statement::Eval(_))
                             || !matches!(args.as_slice(), [Operand::Local(c),Operand::Const(Constant::Str(p)),Operand::Const(Constant::Str(s))] if Some(*c)==function.module_state && s.rsplit_once('.').is_some_and(|(o,n)|o==p && !n.is_empty())))

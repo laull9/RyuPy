@@ -17,9 +17,11 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     for name in ("cli","cp39","cp312"):ap.add_argument(name,type=Path)
     ap.add_argument("--onefile",action="store_true")
+    ap.add_argument("--chain",action="store_true")
     args=ap.parse_args()
     cli=args.cli.resolve(); refs=[p.resolve() for p in (args.cp39,args.cp312)]
-    for name,endpoint in (("native_star_membership","uno.exports"),("native_star_package_retry","neb.table")):
+    cases=(("native_star_two_edges","pulley.zinc,pulley.amber"),("native_star_two_retry","lot.pre,lot.post")) if args.chain else (("native_star_membership","uno.exports"),("native_star_package_retry","neb.table"))
+    for name,endpoint in cases:
         with tempfile.TemporaryDirectory(prefix="ryupy-package-star-") as tmp:
             root=Path(tmp); source=root/"src"
             shutil.copytree(FIXTURES/name,source,ignore=shutil.ignore_patterns("__pycache__"))
@@ -28,7 +30,12 @@ def main():
             assert a==b and a[0]==0 and a[1] and not a[2],(a,b)
             default=run([cli,"--native","run",entry],root)
             assert default[0]!=0 and not default[1] and b"E0100" in default[2],default
-            pref=[cli,"--native","--experimental-package-star",endpoint]
+            if args.chain:
+                one,two=endpoint.split(",")
+                for flag,names in [("--experimental-package-star",one),("--experimental-package-star-chain",two+","+one),("--experimental-package-star-chain",one+","+one)]:
+                    rejected=run([cli,"--native",flag,names,"run",entry],root)
+                    assert rejected[0]!=0 and not rejected[1] and ("合同内".encode() in rejected[2] or "不同".encode() in rejected[2]),rejected
+            pref=[cli,"--native","--experimental-package-star-chain" if args.chain else "--experimental-package-star",endpoint]
             check=run([*pref,"run",entry],root)
             assert check==a,(check,a)
             print(name,"JIT",hashlib.sha256(a[1]).hexdigest(),flush=True)

@@ -3,7 +3,7 @@ mod instance;
 mod ordinary;
 mod package_pair;
 pub use ordinary::{ordinary_pair, ordinary_sites};
-pub use package_pair::package_pair;
+pub use package_pair::{package_pair, package_site};
 mod leaf;
 pub use leaf::{plan, plan_composed};
 mod ordered;
