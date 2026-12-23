@@ -30,6 +30,7 @@ CASES = {
     "captured_after_complete": (b"root binding replaced True\n", None),
     "unbound_active_capture": (b"root visible\nroot binding replaced True\n", b"root visible\nroot binding replaced True\n"),
     "deleted_active_capture": (b"root visible\nroot binding removed\n", b"root visible\nroot binding removed\n"),
+    "deleted_by_owner": (b"root visible\nroot binding removed\n", b"root visible\nroot binding removed\n"),
     "unfinished_arm": (b"arm visible\n", b"arm visible\ndistinct True\n"),
     "expired_ancestor": (b"saved arms\nfirst failed\nfresh True True\n", b"saved arms\nfirst failed\nfresh True True\ndistinct True\n"),
     "old_slot_after_retry": (b"first failed\nfresh True\n", b"first failed\nfresh True\n"),
@@ -43,7 +44,7 @@ def graph(case):
     root = ROOT
     entry = "import source_join\n"
     extra = {}
-    if case in ("active_published_root","unbound_active_capture","deleted_active_capture"):
+    if case in ("active_published_root","unbound_active_capture","deleted_active_capture","deleted_by_owner"):
         root += "print('root visible')\nimport source_join\n"
         entry = "import source_root\n"
     if case in ("unbound_active_capture","captured_after_complete"):
@@ -54,6 +55,10 @@ def graph(case):
         after = "source_root.Origin = Captured"
     if case == "deleted_active_capture":
         before = "import source_root\ndel source_root.Origin\nprint('root binding removed')"
+        after = "source_root.Origin = Captured"
+    if case == "deleted_by_owner":
+        root = "def drop_root():\n    global Origin\n    del Origin\n" + root
+        before = "import source_root\nsource_root.drop_root()\nprint('root binding removed')"
         after = "source_root.Origin = Captured"
     if case == "unfinished_arm":
         after = "print('arm visible')\nimport source_join"
