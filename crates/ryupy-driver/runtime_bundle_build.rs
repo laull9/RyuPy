@@ -70,6 +70,11 @@ pub(crate) fn build() {
                 "-p:NativeFrozenForward=false"
             },
         )
+        .arg(if cfg!(feature = "native-source-companion") {
+            "-p:NativeSourceCompanion=true"
+        } else {
+            "-p:NativeSourceCompanion=false"
+        })
         .arg(if cfg!(feature = "native-source-generator-proof") {
             "-p:NativeSourceGeneratorProof=true"
         } else {

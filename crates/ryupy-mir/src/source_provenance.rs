@@ -108,7 +108,7 @@ pub(crate) fn allocate(
                 .filter_map(|(id, f)| {
                     (f.signature_global.is_some()
                         || (hir.info.stock_thin_functions && id != functions[&hir.main])
-                        || matches!(f.core, FunctionCore::GenericCompanion { .. }))
+                        || f.core.is_private_companion())
                     .then_some(id)
                 })
                 .collect(),
@@ -247,7 +247,7 @@ fn validate(functions: &Arena<Function>, globals: &Arena<GlobalDecl>, errors: &m
                     != (function.signature_global.is_none()
                         && function.module_state_source
                             != Some(InstanceStateSource::StockThinLease)
-                        && !matches!(function.core, FunctionCore::GenericCompanion { .. }))
+                        && !function.core.is_private_companion())
             {
                 errors.push("代码来源的入口/signature分区不完整或重复".into());
             }
@@ -316,7 +316,7 @@ fn validate(functions: &Arena<Function>, globals: &Arena<GlobalDecl>, errors: &m
         if has_sources
             && (function.signature_global.is_some()
                 || function.module_state_source == Some(InstanceStateSource::StockThinLease)
-                || matches!(function.core, FunctionCore::GenericCompanion { .. }))
+                || function.core.is_private_companion())
             && !owners.contains_key(&id)
         {
             errors.push(format!("函数 `{}` 缺少代码来源所属关系", function.name));

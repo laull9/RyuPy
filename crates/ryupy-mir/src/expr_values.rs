@@ -267,3 +267,24 @@ impl<'a> ExprBuilder<'a> {
         Operand::Local(dest)
     }
 }
+
+impl ExprBuilder<'_> {
+    /// 生成一次带数组实参的运行时调用。
+    pub(crate) fn call_with_args(
+        &mut self,
+        callee: RuntimeFn,
+        prefix: Vec<Operand>,
+        args: Vec<Operand>,
+    ) -> Operand {
+        let dest = self.alloc_temp(MirType::Dynamic);
+        self.push_stmt(Statement::Assign {
+            dest,
+            value: Rvalue::CallWithArgs {
+                callee,
+                prefix,
+                args,
+            },
+        });
+        Operand::Local(dest)
+    }
+}

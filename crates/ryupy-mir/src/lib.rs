@@ -16,6 +16,7 @@ mod callback_arguments;
 mod class_cells;
 mod class_cleanup;
 mod core_types;
+mod function_core;
 #[cfg(test)]
 mod generic_core_tests;
 mod generic_cores;
@@ -90,6 +91,14 @@ pub(crate) mod generator_readonly_params;
 mod generator_readonly_params_tests;
 mod generators;
 mod provider_import;
+#[cfg(feature = "native-source-companion")]
+mod source_companion_call;
+#[cfg(feature = "native-source-companion")]
+mod source_companion_plan;
+#[cfg(all(test, feature = "native-source-companion"))]
+mod source_companion_tests;
+#[cfg(feature = "native-source-companion")]
+mod source_companion_validate;
 #[cfg(feature = "native-source-generator-proof")]
 mod source_generator_call;
 #[cfg(feature = "native-source-generator-proof")]

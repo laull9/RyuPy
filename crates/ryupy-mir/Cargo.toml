@@ -9,6 +9,7 @@ publish.workspace = true
 [features]
 # 有限原生生成来源独立实验，不改变普通compile-unit或默认产品。
 native-source-generator-proof = ["native-compile-units", "ryupy-hir/native-source-generator-proof"]
+native-source-companion = ["native-source-generator-proof"]
 native-compile-units = ["native-exec-units"]
 native-exec-units = []
 # 整数派生布局使用独立的冷发布入口，默认关闭。

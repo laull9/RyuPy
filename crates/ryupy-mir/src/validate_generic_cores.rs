@@ -7,9 +7,13 @@ pub(crate) fn validate(
     globals: &Arena<GlobalDecl>,
     errors: &mut Vec<String>,
 ) {
+    #[cfg(feature = "native-source-companion")]
+    crate::source_companion_validate::validate(functions, globals, errors);
     for (id, function) in functions.iter() {
         match function.core {
             FunctionCore::Ordinary | FunctionCore::StockThinStatic => {}
+            #[cfg(feature = "native-source-companion")]
+            FunctionCore::SourceProofCompanion { .. } => {} // 独立真实受证边的ABI/guard另验证。
             #[cfg(feature = "native-coroutines")]
             FunctionCore::InstanceResume(_) => {} // 非通用伴生，见 source_provenance。
             FunctionCore::TypedWithGeneric { generic } => {
@@ -100,9 +104,9 @@ pub(crate) fn validate(
                     _ => continue,
                 };
                 if let Rvalue::MakeFunction { func, .. } = value
-                    && functions.iter().any(|(id, f)| {
-                        id == *func && matches!(f.core, FunctionCore::GenericCompanion { .. })
-                    })
+                    && functions
+                        .iter()
+                        .any(|(id, f)| id == *func && f.core.is_private_companion())
                 {
                     errors.push("通用伴生体不能独立创建Python函数".into());
                 }

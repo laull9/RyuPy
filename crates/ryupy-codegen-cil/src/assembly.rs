@@ -385,7 +385,7 @@ fn build_resolution_core(
         let method_idx = res.push_method(
             module_class,
             Method::new(
-                if matches!(func.core, ryupy_mir::FunctionCore::GenericCompanion { .. }) {
+                if func.core.is_private_companion() {
                     Accessibility::Private
                 } else {
                     Accessibility::Public

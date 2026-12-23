@@ -19,6 +19,14 @@ pub(crate) struct FunctionBuilder<'a> {
     pub(crate) fn_defaults: &'a FxHashMap<ryupy_hir::FuncId, Option<crate::mir::GlobalId>>,
     /// 只由普通def成功发布、与对应code一致的私有实例槽。
     pub(crate) fn_sources: &'a FxHashMap<ryupy_hir::FuncId, crate::mir::GlobalId>,
+    #[cfg(feature = "native-source-companion")]
+    pub(crate) companion_calls: Option<&'a crate::source_companion_plan::Plans>,
+    #[cfg(feature = "native-source-companion")]
+    pub(crate) companion_body: Option<(
+        &'a crate::source_companion_plan::Plan,
+        MirLocalId,
+        MirLocalId,
+    )>,
     /// HIR 类 → MIR 类定义。
     pub(crate) class_map: &'a FxHashMap<ryupy_hir::ClassId, crate::mir::ClassDefId>,
     #[cfg(feature = "native-type-factory")]

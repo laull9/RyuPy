@@ -17,6 +17,10 @@ impl FunctionBuilder<'_> {
             fn_globals: self.fn_globals,
             fn_defaults: self.fn_defaults,
             fn_sources: self.fn_sources,
+            #[cfg(feature = "native-source-companion")]
+            companion_calls: self.companion_calls,
+            #[cfg(feature = "native-source-companion")]
+            companion_body: self.companion_body,
             class_globals: self.hir_class_globals,
             module_vars: self.module_vars,
             globals: self.globals,

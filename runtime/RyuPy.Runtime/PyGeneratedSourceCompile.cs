@@ -6,6 +6,15 @@ namespace RyuPy.Runtime;
 
 public sealed partial class PyCompiledExecObject
 {
+#if NATIVE_SOURCE_COMPANION
+    // 仅编译器封闭调用边消费：真实wrapper与真实生成者分别匹配定义点私有身份。
+    // 不在失败支路执行任何业务；调用者仍通过原实际callable及已经求完的实参运行。
+    internal static bool SourceCompanionGuard(object?[] args) =>
+        args.Length == 6 && args[0] is PyFunction && ReferenceEquals(args[0], args[1])
+        && args[2] is string expected && args[3] is string actual
+        && args[4] is PyFunction && ReferenceEquals(args[4], args[5])
+        && String.Equals(expected, actual, StringComparison.Ordinal);
+#endif
     internal static object? CompileGenerated(string operation, object?[] args)
     {
         if (args.Length != 8) throw new PyRuntimeError("invalid generated compile call site");

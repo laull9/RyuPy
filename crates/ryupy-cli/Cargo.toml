@@ -9,6 +9,7 @@ publish.workspace = true
 [features]
 # 有限原生生成来源独立实验，不改变普通compile-unit或默认产品。
 native-source-generator-proof = ["native-compile-units", "ryupy-driver/native-source-generator-proof"]
+native-source-companion = ["native-source-generator-proof", "ryupy-driver/native-source-companion"]
 native-compile-units = ["native-exec-units", "ryupy-driver/native-compile-units"]
 native-exec-units = ["ryupy-driver/native-exec-units"]
 # 只签发真实 module 直接派生布局，与编译期私名机制独立。

@@ -1,4 +1,5 @@
 //! MIR 数据结构定义。
+pub use crate::function_core::FunctionCore;
 pub use crate::operations::{BinOp, CastKind, DynOp, UnaryOp};
 use crate::{GlobalStorage, ModuleExecutionKind};
 
@@ -215,23 +216,6 @@ pub struct Function {
     pub env: Option<LocalId>,
     /// 已收敛为Dynamic的Python函数才有尾owner；不属于Python参数元数据。
     pub dynamic_origin: Option<DynamicFunctionOrigin>,
-}
-
-/// 同一Python定义的独立CIL核心关系；旧函数和模块入口保持Ordinary。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum FunctionCore {
-    #[default]
-    Ordinary,
-    /// 只由真实状态机拆分签发，链接仅允许重定位；不作为公开 Python 函数。
-    #[cfg(feature = "native-coroutines")]
-    #[doc(hidden)]
-    InstanceResume(crate::generators::instance_resume::Binding),
-    /// 显式候选静态薄体；真实Python形参后只接受object lease。
-    StockThinStatic,
-    /// 原typed核心保持ABI，冷缺省入口使用指定的通用体。
-    TypedWithGeneric { generic: FnId },
-    /// 只拥有通用参数/CFG和实际owner，不分配第二份Python元数据。
-    GenericCompanion { canonical: FnId },
 }
 
 #[derive(Debug)]

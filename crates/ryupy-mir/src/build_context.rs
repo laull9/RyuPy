@@ -38,6 +38,10 @@ impl<'a> FunctionBuilder<'a> {
             fn_globals,
             fn_defaults,
             fn_sources,
+            #[cfg(feature = "native-source-companion")]
+            companion_calls: None,
+            #[cfg(feature = "native-source-companion")]
+            companion_body: None,
             class_map,
             #[cfg(feature = "native-type-factory")]
             owned_declarations: FxHashMap::default(),

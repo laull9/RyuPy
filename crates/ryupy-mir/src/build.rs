@@ -282,6 +282,16 @@ pub(crate) fn build_program_cores(
     }
 
     let work = crate::generic_cores::allocate(hir, types, &fn_map, &mut functions, generic);
+    #[cfg(feature = "native-source-companion")]
+    let (work, companion_plans) = crate::source_companion_plan::allocate(
+        hir,
+        types,
+        &fn_map,
+        &fn_sources,
+        &mut functions,
+        work,
+        trace_product,
+    );
     let source = crate::source_provenance::allocate(
         hir,
         &fn_map,
@@ -321,6 +331,13 @@ pub(crate) fn build_program_cores(
             hir_fn_id,
         );
 
+        let is_private_companion = functions[mir_fn_id].core.is_private_companion();
+        #[cfg(feature = "native-source-companion")]
+        let companion_plan = companion_plans.bodies.get(&mir_fn_id);
+        #[cfg(feature = "native-source-companion")]
+        if !is_private_companion {
+            builder.companion_calls = Some(&companion_plans);
+        }
         if let Some(slots) = eager_deletes.get(&hir_fn_id) {
             builder.eager_delete_slots = slots;
         }
@@ -328,7 +345,7 @@ pub(crate) fn build_program_cores(
             builder.types.generic = Some(hir_fn_id);
             builder.ret_ty = MirType::Dynamic;
         }
-        if origins.is_some() && !is_generic {
+        if origins.is_some() && !is_private_companion {
             builder.trace_expressions = Some(Vec::new());
         }
         builder.trace_product = trace_product;
@@ -388,6 +405,33 @@ pub(crate) fn build_program_cores(
         }
 
         builder.add_module_state(&mut params);
+        #[cfg(feature = "native-source-companion")]
+        if let Some(plan) = companion_plan {
+            // 私有证明参数绝不进入Python签名；实际canonical动态owner仍是最后一个CIL参数。
+            let actual = builder.locals.alloc(LocalDecl {
+                ty: MirType::Dynamic,
+                name: None,
+                is_cell: false,
+            });
+            let original = builder.locals.alloc(LocalDecl {
+                ty: MirType::Dynamic,
+                name: None,
+                is_cell: false,
+            });
+            params.extend([actual, original]);
+            builder.companion_body = Some((plan, actual, original));
+            if let crate::FunctionCore::SourceProofCompanion {
+                source,
+                actual_generator,
+                origin_generator,
+                ..
+            } = &mut functions[mir_fn_id].core
+            {
+                *source = builder.local_map[&plan.source];
+                *actual_generator = actual;
+                *origin_generator = original;
+            }
+        }
         builder.add_dynamic_owner(&mut params);
 
         // 函数入口：为每个 cell 局部分配 cell 对象。参数 cell 先把实参装箱进
@@ -477,14 +521,14 @@ pub(crate) fn build_program_cores(
                 .dynamic_owner
                 .map(|owner| crate::mir::DynamicFunctionOrigin {
                     owner,
-                    source_global: (!is_generic)
+                    source_global: (!is_private_companion)
                         .then(|| fn_sources.get(&hir_fn_id).copied())
                         .flatten(),
                 });
         for (class, definition) in std::mem::take(&mut builder.class_cells) {
             classes[class].class_cell = Some(definition);
         }
-        if let Some(origins) = origins.as_deref_mut().filter(|_| !is_generic) {
+        if let Some(origins) = origins.as_deref_mut().filter(|_| !is_private_companion) {
             origins.bodies.insert(
                 hir_fn_id,
                 crate::trace_lowering::FunctionOrigin {

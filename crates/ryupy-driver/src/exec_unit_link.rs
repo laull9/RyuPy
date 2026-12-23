@@ -164,6 +164,33 @@ pub(crate) fn append(
                         );
                         continue;
                     }
+                    if cfg!(feature = "native-source-companion") && op == "@source-companion-guard"
+                    {
+                        ensure!(
+                            meta.execution == ModuleExecutionKind::LegacySingleton
+                                && meta.name == "__main__"
+                                && !meta.is_package
+                                && f.module_state.is_none()
+                                && !trace
+                                && sess.cpython_provider.is_none()
+                                && sess.cpython_provider_state.plan.is_none()
+                                && kw.is_empty()
+                                && vals.is_empty()
+                                && matches!(
+                                    pos.as_slice(),
+                                    [
+                                        Operand::Local(_),
+                                        Operand::Local(_),
+                                        Operand::Const(Constant::Str(_)),
+                                        Operand::Local(_),
+                                        Operand::Local(_),
+                                        Operand::Local(_)
+                                    ]
+                                ),
+                            "源码伴生守卫不是同源普通调用"
+                        );
+                        continue;
+                    }
                     let generated = cfg!(feature = "native-source-generator-proof")
                         && op == "@compile-generated-unit";
                     let compiling = (cfg!(feature = "native-compile-units")

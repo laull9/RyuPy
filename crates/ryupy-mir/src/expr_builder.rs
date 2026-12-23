@@ -38,6 +38,14 @@ pub struct ExprBuilder<'a> {
     pub fn_globals: &'a FxHashMap<ryupy_hir::FuncId, crate::mir::GlobalId>,
     pub fn_defaults: &'a FxHashMap<ryupy_hir::FuncId, Option<crate::mir::GlobalId>>,
     pub fn_sources: &'a FxHashMap<ryupy_hir::FuncId, crate::mir::GlobalId>,
+    #[cfg(feature = "native-source-companion")]
+    pub(crate) companion_calls: Option<&'a crate::source_companion_plan::Plans>,
+    #[cfg(feature = "native-source-companion")]
+    pub(crate) companion_body: Option<(
+        &'a crate::source_companion_plan::Plan,
+        MirLocalId,
+        MirLocalId,
+    )>,
     /// HIR 类 → 类对象静态槽位（普通类与 dataclass 类对象都从这里读取）。
     pub class_globals: &'a FxHashMap<ryupy_hir::ClassId, crate::mir::GlobalId>,
     /// HIR 模块变量 → 静态槽位。
@@ -572,25 +580,6 @@ impl<'a> ExprBuilder<'a> {
         } else {
             result
         }
-    }
-
-    /// 生成一次带数组实参的运行时调用。
-    pub(crate) fn call_with_args(
-        &mut self,
-        callee: RuntimeFn,
-        prefix: Vec<Operand>,
-        args: Vec<Operand>,
-    ) -> Operand {
-        let dest = self.alloc_temp(MirType::Dynamic);
-        self.push_stmt(Statement::Assign {
-            dest,
-            value: Rvalue::CallWithArgs {
-                callee,
-                prefix,
-                args,
-            },
-        });
-        Operand::Local(dest)
     }
 
     // ───────────────────────── 字面量 ─────────────────────────

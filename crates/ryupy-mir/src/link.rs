@@ -215,6 +215,22 @@ pub(crate) fn link_with_origins(
                         canonical: fn_map[&canonical],
                     }
                 }
+                #[cfg(feature = "native-source-companion")]
+                crate::FunctionCore::SourceProofCompanion {
+                    canonical,
+                    caller,
+                    generator,
+                    source,
+                    actual_generator,
+                    origin_generator,
+                } => crate::FunctionCore::SourceProofCompanion {
+                    canonical: fn_map[&canonical],
+                    caller: fn_map[&caller],
+                    generator: fn_map[&generator],
+                    source,
+                    actual_generator,
+                    origin_generator,
+                },
             };
             let mut locals: Arena<LocalDecl> = Arena::default();
             for (_, decl) in func.body.locals.iter() {

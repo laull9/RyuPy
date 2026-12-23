@@ -39,9 +39,9 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                 != function.param_meta.len()
                     + usize::from(function.env.is_some())
                     + usize::from(function.module_state.is_some())
+                    + function.core.private_proof_parameters()
                     + 1
-            || (function.signature_global.is_none()
-                && !matches!(function.core, FunctionCore::GenericCompanion { .. }))
+            || (function.signature_global.is_none() && !function.core.is_private_companion())
         {
             errors.push(format!(
                 "函数 `{}` 的Dynamic owner必须是Python参数/env之后的独立Dynamic尾参数",

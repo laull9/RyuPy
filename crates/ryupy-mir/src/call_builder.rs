@@ -46,6 +46,10 @@ impl ExprBuilder<'_> {
         args: &[CallArg],
         call_expr: ExprId,
     ) -> Operand {
+        #[cfg(feature = "native-source-companion")]
+        if let Some(result) = self.source_companion_call(callee, args, call_expr) {
+            return result;
+        }
         let call_ty = self.ty_of(call_expr);
         if args.is_empty()
             && let Some(result) = self.direct_globals_call(call_expr, callee)

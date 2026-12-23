@@ -38,6 +38,23 @@ public sealed class PyGeneratedSourceCompileTests
         Assert.True(l.TryGet("n",out var result)); Assert.Equal(1024L,result);
     }
 
+#if NATIVE_SOURCE_COMPANION
+    [Fact]
+    public void PrivateCompanionGuardRequiresBothActualFrozenFunctionIdentities()
+    {
+        const string text = "value = 1";
+        var bridge=PyNativeFunctions.Create("bridge",[],[],0,_=>text);
+        var builder=PyNativeFunctions.Create("builder",[],[],0,_=>text);
+        var other=PyNativeFunctions.Create("other",[],[],0,_=>text);
+        Assert.True(PyCompiledExecObject.SourceCompanionGuard([bridge,bridge,text,new string(text.ToCharArray()),builder,builder]));
+        Assert.False(PyCompiledExecObject.SourceCompanionGuard([other,bridge,text,text,builder,builder]));
+        Assert.False(PyCompiledExecObject.SourceCompanionGuard([bridge,bridge,text,text,other,builder]));
+        Assert.False(PyCompiledExecObject.SourceCompanionGuard([bridge,bridge,text,"other",builder,builder]));
+        Assert.False(PyCompiledExecObject.SourceCompanionGuard([bridge,PyNone.Instance,text,text,builder,builder]));
+        Assert.False(PyCompiledExecObject.SourceCompanionGuard([bridge,bridge,text,text,builder,PyNone.Instance]));
+    }
+#endif
+
     [Fact]
     public void ReplacementReceivesActualSourceAndOriginalThreeArguments()
     {
