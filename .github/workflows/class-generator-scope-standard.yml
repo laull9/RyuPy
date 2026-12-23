@@ -1,0 +1,56 @@
+name: 普通类genexpr完整标准make check
+on:
+  push:
+    branches: [wip/main-class-generator-scope-standard-20261223-v1]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/class-gen-standard-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 对真实产品精确树执行完整原CI命令
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 3fe117e8ea1a397a3f56a02a48b66caa619bbda5
+          test "$(git rev-parse 'HEAD^^{tree}')" = 9e8a42ff79c81ce166f54b1b2aafda6c99cf6c76
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/class-generator-scope-standard.yml"
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv venv --managed-python --python 3.12.13 "$t/cp"
+          export PYTHON="$t/cp/bin/python" RYUPY_FOREACH_PYTHON="$t/cp/bin/python"
+          test "$("$PYTHON" -V)" = "Python 3.12.13"
+          test "$(dotnet --version)" = 10.0.403
+          export CARGO_TARGET_DIR="$t/target-standard"
+          git rev-parse HEAD 'HEAD^{tree}' HEAD^ 'HEAD^^{tree}'
+          sha256sum "$PYTHON" Cargo.lock
+          "$PYTHON" -B scripts/test_release_tag.py
+          "$PYTHON" -B tests/cpython/test_portable.py
+          make check
