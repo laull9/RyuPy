@@ -7,3 +7,7 @@
 代际、参数来源与本次调用，在正常生成执行后检查真实结果。生成前缀观察/失败、替换 compile
 目标、globals/locals/代码常量所有权与真实异常均不可省略。先固定双 CP + 精确旧 CLI 红，
 后续按通用证明范围实施，不因应用名字或第三方项目特判。
+
+native-only 负控 unproven_equal.py 从实际stdin读取恰等于billing成功源码的文本，保真实
+生成调用、副作用和替代compile callable，但canonical未知来源/公共dict槽均拒绝；CP
+正源由同次原始billing生成证明，不以fixture中的字符串相等作为授权。
