@@ -1,0 +1,36 @@
+name: Exact source proof companion private MIR gate
+on:
+  push:
+    branches: [wip/main-source-companion-20261223-check-v1]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  old:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '51dd42ebf0d0c0692da22385ec5c71a38ea45252', fetch-depth: 2, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 实际编译opt-in/MIR真实试验
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 51dd42ebf0d0c0692da22385ec5c71a38ea45252
+          test "$(git rev-parse HEAD^{tree})" = aa5b7ec0330e24399477035dff2ab5f842851663
+          cargo fmt --all --check
+          cargo test --locked -p ryupy-mir --features native-source-companion source_companion -- --nocapture
+          cargo build --locked -p ryupy-cli --features native-source-companion
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release -p:NativeSourceCompanion=true -p:NativeSourceGeneratorProof=true -p:NativeCompileUnits=true --filter FullyQualifiedName~PyGeneratedSourceCompileTests
