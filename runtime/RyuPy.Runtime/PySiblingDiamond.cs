@@ -18,19 +18,25 @@ public static partial class PyOps
         if (PyTraceback.CallerSource(1).Origin is not ModuleExecutionSource { Source.IsInstance: false } owner)
             throw SiblingError();
         var members = owner.NativeSiblingBases ??= new(StringComparer.Ordinal);
-        string[] keys = expected.Length == 0 ? [] : expected.Split(',');
-        if (members.ContainsKey(name) || keys.Length != bases.Length || keys.Length > 2) throw SiblingError();
+        // @roots 要求每一项来自本执行的不同、已终结、无普通父类的真实类。
+        bool roots = expected.StartsWith("@roots:", StringComparison.Ordinal);
+        string names = roots ? expected[7..] : expected;
+        string[] keys = names.Length == 0 ? [] : names.Split(',');
+        if (members.ContainsKey(name) || keys.Length != bases.Length
+            || (roots ? keys.Length < 2 : keys.Length > 2)) throw SiblingError();
+        HashSet<PyClass>? distinct = roots ? new(ReferenceEqualityComparer.Instance) : null;
         for (int i = 0; i < keys.Length; i++)
         {
             if (!members.TryGetValue(keys[i], out PyClass? expectedBase) || !ReferenceEquals(expectedBase, bases[i]))
                 throw SiblingError();
+            if (roots && (expectedBase.BaseClass is not null || !distinct!.Add(expectedBase))) throw SiblingError();
             ValidateSibling(expectedBase, members);
         }
         PyClass cls;
-        if (bases is [PyClass left, PyClass right])
+        if (roots || bases.Length == 2)
         {
-            if (ReferenceEquals(left, right) || left.BaseClass is null || !ReferenceEquals(left.BaseClass, right.BaseClass))
-                throw SiblingError();
+            if (!roots && (bases is not [PyClass left, PyClass right] || ReferenceEquals(left, right)
+                || left.BaseClass is null || !ReferenceEquals(left.BaseClass, right.BaseClass))) throw SiblingError();
             cls = new PyClass(name);
             cls.PrepareMultipleBases(bases);
             PyClassNamespaceMetadata.Capture(cls);

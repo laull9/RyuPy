@@ -97,7 +97,7 @@ def check(o, src):
     assert cp == oracle(src, o.cp39)
     label = src.stem
     # 旧试验要求固定 return 结构。本切编译真实函数，反转的返回值必须真正得到执行。
-    reject = o.baseline and label != "shadow" or label.startswith("reject_") and label != "reject_reversed"
+    reject = o.baseline and label != "shadow" or label.startswith("reject_") and label not in ("reject_reversed", "reject_new")
     proof = o.evidence / label
     proof.mkdir()
     (proof / "cp.stdout").write_bytes(cp)
@@ -116,7 +116,7 @@ def check(o, src):
                 assert result["exit"] == 0 and (out, err) == (cp, b""), (label, out, err[-1200:])
                 dll = verified_managed(base / "__pycache__" / label, label)
                 assert gate.sha256(dll.parent / "RyuPy.Runtime.dll") == o.runtime_sha
-    if o.onefile and not reject and label in ("entry", "locked"):
+    if o.onefile and not reject and label in ("entry", "locked", "allocation"):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             path = base / src.name
@@ -152,5 +152,5 @@ if __name__ == "__main__":
     whole(opts, *prepare(opts))
     cases = sorted((opts.evidence / "cases312").glob("*.py"))
     assert len(cases) == 12
-    for source in [HERE / "entry.py", PROBE / "dispatch.py", *cases]:
+    for source in [HERE / "entry.py", HERE / "allocation.py", PROBE / "dispatch.py", *cases]:
         check(opts, source)

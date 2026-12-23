@@ -86,6 +86,30 @@ public class PySiblingDiamondTests
         Assert.Throws<PyNotImplementedError>(() => PyAbc.GuardNativeSequenceBases(new PyClass("Bad"), [parent]));
     });
 
+
+    [Fact]
+    public void IndependentRootsUseRealDistinctPublishedParents() => InModule(() =>
+    {
+        var a = Member("A");
+        var b = Member("B");
+        var c = Member("C");
+        var derived = Member("Child", "A", a);
+        b.SetAttr("pick", "from-b");
+        c.SetAttr("pick", "from-c");
+        var abc = Member("ABC", "@roots:A,B,C", a, b, c);
+        var acb = Member("ACB", "@roots:A,C,B", a, c, b);
+        Assert.True(abc.TryLookup("pick", out var origin, out var value));
+        Assert.Same(b, origin);
+        Assert.Equal("from-b", value);
+        Assert.True(acb.TryLookup("pick", out origin, out value));
+        Assert.Same(c, origin);
+        Assert.Equal("from-c", value);
+        Assert.Throws<PyNotImplementedError>(() => Prepare("Repeat", "@roots:A,B,B", a, b, b));
+        Assert.Throws<PyNotImplementedError>(() => Prepare("Forged", "@roots:A,B,C", a, c, b));
+        Assert.Throws<PyNotImplementedError>(() => Prepare("NonRoot", "@roots:Child,B", derived, b));
+        Assert.Throws<PyNotImplementedError>(() => Prepare("Short", "@roots:A", a));
+    });
+
     [Theory]
     [InlineData("__bases__")]
     [InlineData("__base__")]

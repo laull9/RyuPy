@@ -195,6 +195,7 @@ mod lexical_class_boundary_tests;
 mod direct_globals_tests;
 
 mod direct_globals;
+pub use direct_globals::ordinary_direct_globals_required;
 
 #[cfg(test)]
 mod coroutine_tests;

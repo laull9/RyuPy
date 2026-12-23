@@ -48,7 +48,14 @@ impl ModuleEnvironmentPlan {
 }
 
 pub(crate) fn plan(session: &Session, source: &SourceModule, aot: bool) -> ModuleEnvironmentPlan {
-    plan_validated(session, source, aot, usize::MAX, None)
+    plan_validated(
+        session,
+        source,
+        aot,
+        usize::MAX,
+        None,
+        direct_globals_candidate(session, source),
+    )
 }
 
 // 身份只取本次闭图事实，绝不迁移子模块、入口、候选来源、AOT或provider。
@@ -65,12 +72,33 @@ pub(crate) fn package_globals_allowed(session: &Session, source: &SourceModule, 
         && source.catalog.is_none()
 }
 
+/// 源码角色来自本次硬依赖图；不改变入口、包、provider 或已有显式策略的决策。
+pub(crate) fn direct_globals_candidate(session: &Session, source: &SourceModule) -> bool {
+    session.module_environment_policy != ModuleEnvironmentPolicy::ExplicitOnly
+        && session.instance_modules.is_empty()
+        && session.include_modules.is_empty()
+        && !session.fixed_binding_build
+        && session.cpython_provider.is_none()
+        && session.cpython_provider_state.plan.is_none()
+        && !session.experimental_stock_thin_functions
+        && !session.experimental_stock_module_namespaces
+        && session.distribution_metadata.is_none()
+        && !session.trace_product_v1
+        && source.kind == SourceKind::ModuleFile
+        && source.hard
+        && !source.candidate
+        && source.catalog.is_none()
+        && source.parse_diagnostics.is_empty()
+        && ryupy_hir::ordinary_direct_globals_required(&source.parsed)
+}
+
 pub(crate) fn plan_validated(
     session: &Session,
     source: &SourceModule,
     aot: bool,
     index: usize,
     validated: Option<&crate::instance_modules::ValidatedAot>,
+    direct_candidate: bool,
 ) -> ModuleEnvironmentPlan {
     if session.experimental_stock_module_namespaces {
         return ModuleEnvironmentPlan {
@@ -101,6 +129,20 @@ pub(crate) fn plan_validated(
         };
     }
     let admitted = !aot || validated.is_some_and(|v| v.selects(index));
+    if admitted && direct_candidate {
+        return ModuleEnvironmentPlan {
+            capabilities: ryupy_base::InstanceCapabilities {
+                direct_globals: true,
+                ordinary_name_handlers: true,
+                relative_from_import: true,
+                aot_class_guards: aot,
+                ..Default::default()
+            },
+            execution: ModuleExecutionKind::InstanceGlobals,
+            automatic: true,
+            reason: "ordinary-direct-globals".into(),
+        };
+    }
     let ordered = session.experimental_instance_star_plan.as_deref();
     let ordinal = ordered.and_then(|names| {
         names

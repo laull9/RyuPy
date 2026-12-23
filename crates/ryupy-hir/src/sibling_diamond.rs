@@ -1,4 +1,4 @@
-//! NativeAOT 仅为同一模块直属的普通兄弟菱形选择独立冷入口。
+//! NativeAOT 为同一模块直属的普通兄弟菱形和独立根类组合选择冷入口。
 //! 计划只给出静态绑定键，运行时另核对本次执行的真实基值、布局及命名空间。
 use crate::hir::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -65,7 +65,32 @@ pub fn aot_sibling_candidates(body: &[ast::Stmt]) -> FxHashMap<String, Vec<Strin
         {
             continue;
         }
-        match c.arguments.as_ref().map_or(&[][..], |a| a.args.as_ref()) {
+        let bases = c.arguments.as_ref().map_or(&[][..], |a| a.args.as_ref());
+        // 只有已遇到、未重绑的不同隐式 object 根可组成此族；不从名称推断运行时身份。
+        if bases.len() >= 2 {
+            let roots: Option<Vec<&str>> = bases
+                .iter()
+                .map(|base| match base {
+                    ast::Expr::Name(n) if chain.get(n.id.as_str()) == Some(&None) => {
+                        Some(n.id.as_str())
+                    }
+                    _ => None,
+                })
+                .collect();
+            if let Some(roots) = roots
+                && roots.iter().copied().collect::<FxHashSet<_>>().len() == roots.len()
+            {
+                for root in &roots {
+                    plan.insert((*root).to_owned(), Vec::new());
+                }
+                plan.insert(
+                    name.to_owned(),
+                    roots.into_iter().map(str::to_owned).collect(),
+                );
+                continue;
+            }
+        }
+        match bases {
             [] => {
                 chain.insert(name, None);
             }

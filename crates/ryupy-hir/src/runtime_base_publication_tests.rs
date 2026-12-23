@@ -85,7 +85,7 @@ fn reject_integer(source: &str) {
 fn int_subclass_fails_closed_for_other_bodies() {
     for body in [
         "__slots__ = ()",
-        "def __new__(cls): return 0",
+        "@staticmethod\n    def __new__(cls): return 0",
         "def __init__(self): pass",
         "def __float__(self): return 4.0",
         "def __add__(self, rhs): return 8",
@@ -110,7 +110,7 @@ fn int_subclass_fails_closed_for_other_bodies() {
 #[test]
 fn int_subclass_preserves_visible_identity_and_source_shadowing() {
     let module = lower(
-        "class M(int): pass\nclass N(int):\n    'doc'\n    def __reduce__(item, f=type(None), a=()): return f, a\n",
+        "class M(int):\n    def __new__(cls, x): return int.__new__(cls, x)\nclass N(int):\n    'doc'\n    def __reduce__(item, f=type(None), a=()): return f, a\n",
         false,
     );
     assert_eq!(module.classes.len(), 2);
