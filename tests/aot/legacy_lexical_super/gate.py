@@ -6,6 +6,10 @@ sys.path.insert(0,str(HERE.parents[1]))
 from aot.bound_method_cache.gate import run_cases
 
 def verify(case, stock, expected, off, on):
+    if case=="rebound":
+        # 既有动态基能力本身仍不覆盖裸函数；新签发不能使原有效绑定调用编译失败。
+        assert expected==b"replacement\nreplacement\n" and off==on==b"replacement\nRuntimeError\n"
+        return "签发拒绝；保留动态基旧边界，非 CPython 成功"
     if not stock:
         assert off==on==expected,(case,off,on,expected)
         return
@@ -14,4 +18,4 @@ def verify(case, stock, expected, off, on):
     assert b"live ('root', 'a') ('root', 'a')" in on
 
 if __name__=="__main__":
-    run_cases(HERE,lambda stock:("main",) if stock else ("main","chain"),verify)
+    run_cases(HERE,lambda stock:("main","rebound") if stock else ("main","chain","rebound"),verify)

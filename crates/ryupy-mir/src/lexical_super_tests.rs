@@ -318,4 +318,9 @@ fn static_class_frame_only_accepts_its_definition_live_receiver_and_exact_name_r
     );
     assert!(!pretty::dump(&plain).contains("instance.zero_call"));
     assert!(plain.classes.iter().all(|(_, c)| c.class_cell.is_none()));
+    let dynamic = compile(
+        "class A:\n    def item(self):return 1\nclass B:\n    def item(self):return 2\nA=B\nclass C(A):\n    def f(self):return super().item()\n",
+        false,
+    );
+    assert!(dynamic.classes.iter().all(|(_, c)| c.class_cell.is_none()));
 }

@@ -169,9 +169,9 @@ pub(crate) fn analyze(
     #[cfg(feature = "native-legacy-lexical-super")]
     let owned = {
         let mut signed = owned;
-        if instance_classes.is_none() {
+        if instance_classes.is_none() && !globals.foreign_class_construction {
             let mut ordinary = FxHashMap::default();
-            legacy_super_classes(&parsed.module.body, definitions, &mut ordinary);
+            legacy_super_classes(&parsed.module.body, definitions, globals, &mut ordinary);
             for (range, id) in ordinary {
                 if let std::collections::hash_map::Entry::Vacant(slot) = signed.entry(range) {
                     classes[id].legacy_super_cell = true;
@@ -215,6 +215,7 @@ pub(crate) fn analyze(
 fn legacy_super_classes(
     body: &[ast::Stmt],
     definitions: &FxHashMap<TextRange, ClassId>,
+    globals: &crate::scope::GlobalScope,
     signed: &mut FxHashMap<TextRange, ClassId>,
 ) {
     use ryupy_syntax::ast::visitor::walk_expr;
@@ -261,7 +262,13 @@ fn legacy_super_classes(
         });
         let bare = base.is_none_or(|a| a.args.is_empty() && a.keywords.is_empty());
         let mut used = Use::default();
-        let ok = c.decorator_list.is_empty()
+        let n = Name::from(c.name.as_str());
+        let stable = !globals.dynamic_names.contains(&n)
+            && !globals.deleted_names.contains(&n)
+            && !globals.ordinary_mi.contains(&c.range)
+            && matches!(globals.names.get(&n),Some(crate::scope::Resolution::Class(id)) if Some(id)==definitions.get(&c.range));
+        let ok = stable
+            && c.decorator_list.is_empty()
             && c.type_params.is_none()
             && (bare || parent.is_some_and(|n| plain.contains(n)))
             && c.body.iter().all(|s| match s {
