@@ -1,0 +1,82 @@
+name: 独立对比硬源包真实位置、可见元数据与单文件
+on:
+  push:
+    branches: [wip/main-hard-package-aot-locations-20261224-ci1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [old, candidate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      PRODUCT: 54ff6688185ae947d7f3251084f03fd1454233b1
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/pair-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 验证分离的产品树和测试基线
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse $PRODUCT^)" = 5d57104b192c32adcf33a62f9c97dc4003552b52
+          test "$(git rev-parse $PRODUCT~7)" = f6a7c36ac3e10e6d30ab3719e22656e4348bea1a
+          test "$(git rev-parse $PRODUCT^{tree})" = a8ed4ee7bf7b01ebd2a55e133a4964cf044708d7
+          test "$(git rev-parse $PRODUCT^^{tree})" = 928c2e919b4d5cee65e35c522a5793248ed474ee
+          test -z "$(git diff --name-only $PRODUCT~7 $PRODUCT^ | grep -v -e '^tests/' -e '^runtime/RyuPy.Runtime.Tests/' || true)"
+          if test "${{ matrix.arm }}" = old; then base=$PRODUCT^; else base=$PRODUCT; fi
+          git worktree add --detach "$t/fixed" "$base"
+          echo "DOTNET_ROOT=$DOTNET_INSTALL_DIR" >> "$GITHUB_ENV"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          uv venv --managed-python --python 3.12.13 "$t/cp312"
+          uv venv --managed-python --python 3.9.25 "$t/cp39"
+      - name: 真正两版解释器、默认 JIT、删除项目后搬迁 OneFile
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          harness=$GITHUB_WORKSPACE/tests/validation/native_source_bindings/package_paths.py
+          cd "$t/fixed"
+          export PYTHON="$t/cp312/bin/python"
+          cargo build --locked -p ryupy-cli
+          arm=()
+          if test "${{ matrix.arm }}" = candidate; then arm=(--candidate); fi
+          status=0
+          for k in path metadata competition explicit sortedcontainers tomli; do
+            if test "${{ matrix.arm }}" = old && [[ "$k" = sortedcontainers || "$k" = tomli ]]; then continue; fi
+            "$PYTHON" -IBS "$harness" ./target/debug/ryupy "$t/cp39/bin/python" "$PYTHON" "${arm[@]}" --only "$k" || status=1
+          done
+          exit "$status"
+      - name: 默认全仓原套件，不改选择器与历史测试
+        if: always() && matrix.arm == 'candidate'
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          cd "$t/fixed"
+          export PYTHON="$t/cp312/bin/python"
+          make check PYTHON="$PYTHON"
