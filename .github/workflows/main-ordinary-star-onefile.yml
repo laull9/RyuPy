@@ -1,0 +1,101 @@
+name: 双实例星号 · 唯一 OneFile 实物搬迁
+on:
+  push:
+    branches: [wip/main-ordinary-star-pair-20261223-onefile1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      PRODUCT: df5993b04e9e1dec9a86c194b5c8a2c73587a27d
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/pair-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定两项独立产品依赖，仅运行精确试点源树
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse $PRODUCT^1)" = 25a2590d070f238f0fc4d43f9651eb8eff0b8417
+          test "$(git rev-parse $PRODUCT^2)" = 0a3d6b6c68621e327d4a1b00f649a8921d53a4b1
+          test "$(git rev-parse $PRODUCT^{tree})" = aebeeffc1a1ffb035b3873cf55c061f5d09c8711
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/main-ordinary-star-onefile.yml"
+          git worktree add --detach "$t/fixed" "$PRODUCT"
+          echo "DOTNET_ROOT=$DOTNET_INSTALL_DIR" >> "$GITHUB_ENV"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          uv venv --managed-python --python 3.12.13 "$t/cp312"
+          uv venv --managed-python --python 3.9.25 "$t/cp39"
+      - name: 冷源与迟到错误保留前缀，重构完整载荷，只交付原版启动器
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          cd "$t/fixed"
+          cargo build --locked -p ryupy-cli --features native-ordinary-star
+          cli="$PWD/target/debug/ryupy"
+          sha256sum "$cli"
+          root="$t/pair-onefile"
+          mkdir -p "$root/src" "$root/pack" "$t/搬迁终点" "$t/只读消费者" "$t/ld" "$t/empty-temp"
+          fixture=tests/validation/instance_star/pair_cold
+          cp "$fixture/main.py" "$root/src/entry.py"
+          cp "$fixture/palette.py" "$fixture/mirror.py" "$fixture/resources.json" "$root/src/"
+          cmp "$fixture/main.py" "$root/src/entry.py"
+          for v in cp39 cp312; do
+            "$t/$v/bin/python" -BS "$root/src/entry.py" > "$t/$v.out" 2> "$t/$v.err"
+            test ! -s "$t/$v.err"
+          done
+          cmp "$t/cp39.out" "$t/cp312.out"
+          "$cli" --native --experimental-ordinary-star --instance-module mirror --instance-module palette build "$root/src/entry.py" --onefile --resources "$root/src/resources.json" -o "$root/build"
+          test -n "$(find "$root/build" -name '*.ilc.rsp' -print -quit)"
+          test -z "$(find "$root/build/entry.dist" -type f \( -name '*.py' -o -name '*.pyc' -o -iname '*libpython*' \) -print -quit)"
+          test "$(find "$root/build/entry.onefile" -type f | wc -l)" -eq 1
+          cp runtime/RyuPy.OneFile/Pack.cs runtime/RyuPy.OneFile/Pack.csproj "$root/pack/"
+          ROOT="$root" SRC="$PWD" "$t/cp312/bin/python" -IBS - <<'PY'
+          import os,sys,hashlib,subprocess
+          from pathlib import Path
+          t=Path(os.environ["ROOT"])
+          sys.path.insert(0, str(Path(os.environ["SRC"])/"tests/general_projects"))
+          from onnx_cpu.stages.pack import mirror,unique
+          pack=t/"pack"
+          raw,br=pack/"payload.raw",pack/"payload.br"
+          stats=mirror(t/"build/entry.dist",raw,entry=b"entry")
+          subprocess.run(["dotnet","run","--project","Pack.csproj","-c","Release"],cwd=pack,check=True)
+          launcher=t/"build/entry.onefile/entry"
+          print("RYUPYOF1",stats,hashlib.sha256(raw.read_bytes()).hexdigest(),hashlib.sha256(br.read_bytes()).hexdigest(),"unique offset",unique(launcher,br))
+          PY
+          mv "$root/build/entry.onefile/entry" "$t/搬迁终点/app"
+          rm -rf "$root" "$t/fixed/$fixture" "$GITHUB_WORKSPACE/$fixture"
+          cd "$t/只读消费者"
+          chmod a-w .
+          env -i PATH= HOME="$PWD" TMPDIR="$t/empty-temp" DOTNET_ROOT=/invalid PYTHONHOME=/invalid PYTHONPATH=/invalid LC_ALL=C.UTF-8 LD_DEBUG=files LD_DEBUG_OUTPUT="$t/ld/receipt" "$t/搬迁终点/app" > "$t/onefile.out" 2> "$t/onefile.err"
+          cmp "$t/cp39.out" "$t/onefile.out"
+          test ! -s "$t/onefile.err"
+          test -z "$(ls -A "$t/empty-temp")"
+          test "$(grep -l 'transferring control:' "$t"/ld/receipt.* | wc -l)" -ge 2
+          if grep -iE 'libpython|ryupy\.cpython|libcoreclr|libhostfxr' "$t"/ld/receipt.*; then exit 3; fi
+          sha256sum "$t/搬迁终点/app" "$t/onefile.out"
+          echo ORDINARY_PAIR_TRUE_ONEFILE_ACCEPTED
