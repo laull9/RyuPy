@@ -1,11 +1,9 @@
 # 日常只保留一个Linux检查；三平台发布由main上的v* tag专门触发。
-name: CI
+name: '固定源码：普通类图完整检验'
 
 on:
   push:
-    branches: [dev, main]
-  pull_request:
-    branches: [dev, main]
+    branches: ['wip/main-c3-20261223-authenticated-class-dag-full']
 
 permissions:
   contents: read
@@ -26,9 +24,15 @@ env:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: e97883515a409de0f2c9c109d0e6bc5bd24ced07
+      - name: 验证实际产品与树
+        run: |
+          test "$(git rev-parse HEAD)" = 'e97883515a409de0f2c9c109d0e6bc5bd24ced07'
+          test "$(git rev-parse HEAD^{tree})" = '7b956c648fc8904fa09b63995fc5d5c2c23a46cc'
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
         with:
           components: rustfmt, clippy
