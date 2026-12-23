@@ -20,9 +20,10 @@ public static class PyPaths
         PyFunction constructor = PyNativeFunctions.CreateVariadic("Path", args => new PyPath(
             args.Length == 0 ? "." : PyOsPath.Join(args)));
         var path = new PyNativeType("Path", "pathlib", constructor.Invoke, value => value is PyPath);
-        var posix = new PyNativeType("PosixPath", "pathlib", constructor.Invoke,
+        var posix = new PyNativeType("PosixPath", "pathlib", OperatingSystem.IsWindows() ? null : constructor.Invoke,
             value => value is PyPath && !OperatingSystem.IsWindows(), "Path");
-        var windows = new PyNativeType("WindowsPath", "pathlib", null, _ => false, "Path");
+        var windows = new PyNativeType("WindowsPath", "pathlib", OperatingSystem.IsWindows() ? constructor.Invoke : null,
+            value => value is PyPath && OperatingSystem.IsWindows(), "Path");
         foreach (PyNativeType type in new[] { path, posix, windows })
             type.SetAttr("cwd", PyNativeFunctions.Create("cwd", [], [], 0,
                 _ => type.Invoke([Directory.GetCurrentDirectory()], [], [])));
@@ -58,6 +59,8 @@ public sealed class PyPath : PyNativeObject
         "parent" => Parent,
         "parts" => Parts(),
         "anchor" => Anchor,
+        "drive" => OperatingSystem.IsWindows() ? PyWindowsPathPrefix.Read(Value).Drive : "",
+        "root" => OperatingSystem.IsWindows() ? PyWindowsPathPrefix.Read(Value).Root : Anchor,
         "__fspath__" => Method(name, [], [], 0, _ => Value),
         "__str__" => Method(name, [], [], 0, _ => Value),
         "__eq__" => Method(name, ["other"], [null], 1, a => a[0] is PyPath other
@@ -68,8 +71,8 @@ public sealed class PyPath : PyNativeObject
         "__truediv__" => Method(name, ["other"], [null], 1, a => new PyPath(PyOsPath.Join([Value, a[0]]))),
         "__rtruediv__" => Method(name, ["other"], [null], 1, a => new PyPath(PyOsPath.Join([a[0], Value]))),
         "joinpath" => PyNativeFunctions.CreateVariadic(name, args => new PyPath(PyOsPath.Join([Value, .. args]))),
-        "is_absolute" => Method(name, [], [], 0, _ => System.IO.Path.IsPathRooted(Value)),
-        "absolute" => Method(name, [], [], 0, _ => new PyPath(System.IO.Path.IsPathRooted(Value) ? Value : PyOsPath.Join([Directory.GetCurrentDirectory(), Value]))),
+        "is_absolute" => Method(name, [], [], 0, _ => IsAbsolute),
+        "absolute" => Method(name, [], [], 0, _ => Absolute()),
         "as_posix" => Method(name, [], [], 0, _ => OperatingSystem.IsWindows() ? Value.Replace('\\', '/') : Value),
         "exists" => Method(name, [], [], 0, _ => PyPathQueries.Probe(Value) is not null),
         "is_file" => Method(name, [], [], 0, _ => PyPathQueries.Probe(Value) is FileAttributes attributes && (attributes & FileAttributes.Directory) == 0),
@@ -101,9 +104,28 @@ public sealed class PyPath : PyNativeObject
         Func<object?[], object?> body, string[]? kinds = null) =>
         PyNativeFunctions.Create(name, names, defaults, required, body, kinds);
 
-    private string Anchor => !OperatingSystem.IsWindows() && Value.StartsWith("//", StringComparison.Ordinal)
+    private string Anchor => OperatingSystem.IsWindows() ? PyWindowsPathPrefix.Read(Value).Anchor
+        : Value.StartsWith("//", StringComparison.Ordinal)
         ? "//" : System.IO.Path.GetPathRoot(Value) ?? "";
-    private string Name => Value == "." || Value == Anchor ? "" : PyOsPath.BaseName(Value);
+    private string Name => Value == "." || Value == Anchor ? ""
+        : OperatingSystem.IsWindows() ? Value[Math.Max(Anchor.Length, Value.LastIndexOf('\\') + 1)..] : PyOsPath.BaseName(Value);
+
+    private bool IsAbsolute => OperatingSystem.IsWindows()
+        ? System.IO.Path.IsPathFullyQualified(Value) : System.IO.Path.IsPathRooted(Value);
+
+    private PyPath Absolute()
+    {
+        if (IsAbsolute) return this;
+        string cwd = Directory.GetCurrentDirectory();
+        if (OperatingSystem.IsWindows())
+        {
+            // 盘符相对路径需该盘的当前目录；只解析盘符基准，不将用户尾部的 .. 消去。
+            var prefix = PyWindowsPathPrefix.Read(Value);
+            if (prefix.Drive.Length != 0)
+                cwd = PyOs.Guard(() => System.IO.Path.GetFullPath(prefix.Drive + "."));
+        }
+        return new PyPath(PyOsPath.Join([cwd, Value]));
+    }
     private string Suffix
     {
         get
@@ -167,8 +189,7 @@ public sealed class PyPath : PyNativeObject
 
     private static string Clean(string value)
     {
-        PyOsPath.EnsureLexicalPlatform(OperatingSystem.IsWindows());
-        if (OperatingSystem.IsWindows()) value = value.Replace('/', '\\');
+        if (OperatingSystem.IsWindows()) return PyWindowsPathPrefix.Clean(value);
         char separator = System.IO.Path.DirectorySeparatorChar;
         string anchor = System.IO.Path.GetPathRoot(value) ?? "";
         if (!OperatingSystem.IsWindows() && value.StartsWith("//", StringComparison.Ordinal)
