@@ -157,8 +157,12 @@ pub(super) fn compile_linked_traced(
         .collect();
     let stars =
         instance_star.unwrap_or_else(|| legacy_star::plans(sess, &sources, &plans, &packages));
-    #[cfg(any(feature = "native-linked-diamond", feature = "native-declared-slots"))]
-    let mut linked_classes = if sess.cpython_provider.is_none()
+    let mut linked_classes = if (aot_locations
+        || cfg!(any(
+            feature = "native-linked-diamond",
+            feature = "native-declared-slots"
+        )))
+        && sess.cpython_provider.is_none()
         && sess.cpython_provider_state.plan.is_none()
         && !sess.experimental_stock_module_namespaces
         && !sess.experimental_stock_thin_functions
@@ -166,8 +170,9 @@ pub(super) fn compile_linked_traced(
     {
         // 不相干的 catalog/Instance 单元可存在，但不能成为普通用户类的证据。
         // 只允许硬活动源码；每个成员在下方必须产生真实普通构造，不能由候选或 stub 补位。
-        ordinary_mi::linked_diamond::plan(sources.iter().zip(&plans).filter_map(
-            |(source, plan)| {
+        ordinary_mi::linked_diamond::plan(
+            aot_locations,
+            sources.iter().zip(&plans).filter_map(|(source, plan)| {
                 (source.hard
                     && !source.candidate
                     && source.catalog.is_none()
@@ -177,8 +182,8 @@ pub(super) fn compile_linked_traced(
                         modules::SourceKind::ModuleFile | modules::SourceKind::Entry
                     ))
                 .then_some(source)
-            },
-        ))
+            }),
+        )
     } else {
         Default::default()
     };
@@ -281,7 +286,6 @@ pub(super) fn compile_linked_traced(
                 stop_if_errors(sess)?;
             }
         }
-        #[cfg(any(feature = "native-linked-diamond", feature = "native-declared-slots"))]
         if let Some(family) = linked_classes.remove(&module.name) {
             anyhow::ensure!(trace_proof.is_none(), "普通类图不能借用 trace 构造");
             ordinary_mi::linked_diamond::select(sess, module, &mut program, &family);

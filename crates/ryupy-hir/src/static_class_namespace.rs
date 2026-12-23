@@ -1,0 +1,95 @@
+//! 普通跨源码类的有限命名空间证明。仅判资格；已有 HIR 按源码顺序执行每项并发布实际方法对象。
+use rustc_hash::FxHashMap;
+use ryupy_syntax::ast;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Value {
+    Data,
+    Function,
+}
+
+pub(crate) fn eligible(c: &ast::StmtClassDef) -> bool {
+    if c.type_params.is_some() {
+        return false;
+    }
+    let mut locals = FxHashMap::<&str, Value>::default();
+    for stmt in &c.body {
+        match stmt {
+            ast::Stmt::Pass(_) => {}
+            ast::Stmt::Expr(e) if matches!(&*e.value, ast::Expr::StringLiteral(_)) => {}
+            ast::Stmt::FunctionDef(f) if super::safe_method(f) => {
+                if locals.insert(f.name.as_str(), Value::Function).is_some() {
+                    return false;
+                }
+            }
+            ast::Stmt::Assign(a) => {
+                let [ast::Expr::Name(n)] = a.targets.as_slice() else {
+                    return false;
+                };
+                let key = n.id.as_str();
+                if key.starts_with("__") {
+                    return false;
+                }
+                let value = match &*a.value {
+                    ast::Expr::StringLiteral(_)
+                    | ast::Expr::NumberLiteral(_)
+                    | ast::Expr::BooleanLiteral(_)
+                    | ast::Expr::NoneLiteral(_) => Value::Data,
+                    // 这里只认类体中已经发布的对象，不能把未写入的类域或模块全局名当成本地。
+                    ast::Expr::Name(rhs) => {
+                        let Some(&v) = locals.get(rhs.id.as_str()) else {
+                            return false;
+                        };
+                        v
+                    }
+                    _ => return false,
+                };
+                // 普通标量字段可连续写入；方法既不会按新名字复制，也不会被第二个声明偷换。
+                if let Some(old) = locals.insert(key, value)
+                    && (old != Value::Data || value != Value::Data)
+                {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn static_namespace_tracks_visible_fields_and_exact_methods_in_source_order() {
+        for (src, yes) in [
+            (
+                "x=1\ny=x\nx=2\ndef m(self): return self.y\nalias=m\nsaved=alias",
+                true,
+            ),
+            ("x=before\nbefore=1", false),
+            ("x=1\nx=build()", false),
+            ("def m(self): pass\nm=1", false),
+            ("x=1\ndef x(self): pass", false),
+            ("def m(self): pass\nx=m\nx=2", false),
+            ("@same\ndef m(self): pass", false),
+            ("__slots__=()", false),
+            ("x=[1]", false),
+        ] {
+            let source = format!(
+                "class T:\n{}",
+                src.lines()
+                    .map(|s| format!("    {s}\n"))
+                    .collect::<String>()
+            );
+            let mut db = ryupy_base::SourceDb::default();
+            let file = db.add("ordinary.py", source.as_str());
+            let (module, ds) = ryupy_syntax::parse(file, &source);
+            assert!(ds.is_empty(), "{ds:?}");
+            let ast::Stmt::ClassDef(class) = &module.module.body[0] else {
+                panic!("class")
+            };
+            assert_eq!(eligible(class), yes, "{src}");
+        }
+    }
+}

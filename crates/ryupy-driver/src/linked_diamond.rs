@@ -1,14 +1,24 @@
 //! 编译期闭图：四个不同源码单元，两个稳定导入的普通单基共同指向同一根。
 use std::collections::BTreeMap;
-#[cfg(feature = "native-linked-diamond")]
 type Key = (String, String);
 type Plans = BTreeMap<String, BTreeMap<String, String>>;
 
-pub(crate) fn plan<'a>(sources: impl Iterator<Item = &'a crate::modules::SourceModule>) -> Plans {
+pub(crate) fn plan<'a>(
+    _aot: bool,
+    sources: impl Iterator<Item = &'a crate::modules::SourceModule>,
+) -> Plans {
     let mut selected = Plans::new();
     #[cfg(feature = "native-linked-diamond")]
     let mut nodes: BTreeMap<Key, Vec<Key>> = BTreeMap::new();
-    for source in sources {
+    let inputs: Vec<_> = sources.collect();
+    #[cfg(not(feature = "native-linked-diamond"))]
+    let nodes = if _aot && !cfg!(feature = "native-declared-slots") {
+        static_nodes(&inputs)
+    } else {
+        BTreeMap::new()
+    };
+    #[cfg(any(feature = "native-declared-slots", feature = "native-linked-diamond"))]
+    for source in inputs {
         if source.candidate || !source.parse_diagnostics.is_empty() {
             continue;
         }
@@ -39,7 +49,11 @@ pub(crate) fn plan<'a>(sources: impl Iterator<Item = &'a crate::modules::SourceM
             }
         }
     }
-    #[cfg(feature = "native-linked-diamond")]
+    // 默认窄布局由完整模块键区分类；旧显式实验仍保留原来的不同拼写约束。
+    let live = !cfg!(any(
+        feature = "native-linked-diamond",
+        feature = "native-declared-slots"
+    ));
     for (child, names) in &nodes {
         let [left, right] = names.as_slice() else {
             continue;
@@ -56,7 +70,7 @@ pub(crate) fn plan<'a>(sources: impl Iterator<Item = &'a crate::modules::SourceM
         if members.iter().enumerate().any(|(i, k)| {
             members[..i]
                 .iter()
-                .any(|other| k.0 == other.0 || k.1 == other.1)
+                .any(|other| k.0 == other.0 || (!live && k.1 == other.1))
         }) {
             continue;
         }
@@ -72,13 +86,72 @@ pub(crate) fn plan<'a>(sources: impl Iterator<Item = &'a crate::modules::SourceM
             {
                 return Plans::new();
             }
-            selected
-                .entry(key.0.clone())
-                .or_default()
-                .insert(key.1.clone(), format!("@linked:{proof}"));
+            selected.entry(key.0.clone()).or_default().insert(
+                key.1.clone(),
+                format!("@linked:{}{proof}", if live { "@live:" } else { "" }),
+            );
         }
     }
     selected
+}
+
+/// 先预筛真正的双基定义，再只为其两层祖先分析绑定。不会对整份导入图无条件做 HIR 证明。
+#[cfg(not(feature = "native-linked-diamond"))]
+fn static_nodes(sources: &[&crate::modules::SourceModule]) -> BTreeMap<Key, Vec<Key>> {
+    use crate::modules::SourceModule;
+    use ryupy_syntax::ast;
+    let sources: BTreeMap<_, _> = sources
+        .iter()
+        .copied()
+        .filter(|s| !s.candidate && s.parse_diagnostics.is_empty() && s.name != "__main__")
+        .map(|s| (s.name.as_str(), s))
+        .collect();
+    let mut by_module = BTreeMap::<String, BTreeMap<String, Vec<Key>>>::new();
+    let mut nodes = BTreeMap::new();
+    let mut frontier = Vec::new();
+    let lookup = |m: &SourceModule| -> BTreeMap<_, _> {
+        ryupy_hir::static_linked_candidates(&m.package, &m.parsed.module.body)
+            .into_iter()
+            .collect()
+    };
+    for (&module, source) in &sources {
+        if !source.parsed.module.body.iter().any(|s| {
+            matches!(s,ast::Stmt::ClassDef(c)
+            if c.arguments.as_ref().is_some_and(|a|a.args.len()==2 && a.keywords.is_empty()
+                && a.args.iter().all(|arg|matches!(arg,ast::Expr::Name(_)))))
+        }) {
+            continue;
+        }
+        let members = lookup(source);
+        for (name, parents) in &members {
+            if parents.len() == 2 {
+                nodes.insert((module.to_owned(), name.clone()), parents.clone());
+                frontier.extend(parents.iter().cloned());
+            }
+        }
+        by_module.insert(module.to_owned(), members);
+    }
+    // 深度固定为二；不递归跟随任意导入，也不借其他文件的同名类填补缺口。
+    for _ in 0..2 {
+        for key in std::mem::take(&mut frontier) {
+            if nodes.contains_key(&key) {
+                continue;
+            }
+            let Some(&source) = sources.get(key.0.as_str()) else {
+                continue;
+            };
+            let members = by_module
+                .entry(key.0.clone())
+                .or_insert_with(|| lookup(source));
+            if let Some(parents) = members.get(&key.1) {
+                if parents.len() == 1 {
+                    frontier.extend(parents.iter().cloned());
+                }
+                nodes.insert(key, parents.clone());
+            }
+        }
+    }
+    nodes
 }
 
 pub(crate) fn select(
@@ -88,7 +161,9 @@ pub(crate) fn select(
     plan: &BTreeMap<String, String>,
 ) {
     use ryupy_mir::{Callee, Constant, Operand, RuntimeFn, Rvalue, Statement};
-    let mut pending = plan.clone();
+    let mut found = std::collections::BTreeSet::new();
+    let mut selected = Vec::new();
+    let mut invalid = false;
     for (_, block) in program.functions[program.entry].body.blocks.iter_mut() {
         for stmt in &mut block.stmts {
             let Statement::Assign {
@@ -118,11 +193,12 @@ pub(crate) fn select(
             else {
                 continue;
             };
-            let Some(proof) = pending.get(name) else {
+            let Some(proof) = plan.get(name) else {
                 continue;
             };
             let arity = proof.matches(',').count();
-            if arity != bases.len()
+            if !found.insert(name.clone())
+                || arity != bases.len()
                 || !match *op {
                     RuntimeFn::MakeClass => {
                         arity <= 1 && matches!(tail, [Operand::Const(Constant::Null)])
@@ -132,15 +208,14 @@ pub(crate) fn select(
                     _ => false,
                 }
             {
+                invalid = true;
                 continue;
             }
-            let proof = pending.remove(name).unwrap();
-            *op = RuntimeFn::PrepareSiblingClass;
-            args.truncate(2);
-            args.push(Operand::Const(Constant::Str(proof)));
+            selected.push((op, args, proof));
         }
     }
-    if !pending.is_empty() {
+    // 先核完整构造清单，防止错签名或重复 lowered 调用被当成唯一发布地点。
+    if invalid || found.len() != plan.len() {
         session.diagnostics.push(
             ryupy_base::Diagnostic::error(
                 ryupy_base::Span::new(source.parsed.file, ryupy_base::TextRange::default()),
@@ -148,5 +223,19 @@ pub(crate) fn select(
             )
             .with_code("E0100"),
         );
+        return;
+    }
+    for (op, args, proof) in selected {
+        *op = RuntimeFn::PrepareSiblingClass;
+        args.truncate(2);
+        args.push(Operand::Const(Constant::Str(proof.clone())));
     }
 }
+
+#[cfg(all(
+    test,
+    not(feature = "native-linked-diamond"),
+    not(feature = "native-declared-slots")
+))]
+#[path = "static_linked_tests.rs"]
+mod tests;

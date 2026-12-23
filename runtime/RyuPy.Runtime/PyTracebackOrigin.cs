@@ -40,6 +40,15 @@ public static partial class PyTraceback
     public static long PushFrameWithOrigin(string file, string function, object? origin) =>
         PushFrameCore(file, function, origin);
 
+    // 仅供编译普通类的冷路径核对同次外层模块执行。只看有效深度内的对象身份，
+    // 不按可写模块名搜索，不把曾经弹出的帧、函数或签名冒充模块初始化者。
+    internal static bool ContainsActiveModuleExecution(ModuleExecutionSource owner)
+    {
+        for (int i = _depth - 1; i >= 0; --i)
+            if (ReferenceEquals(_origins[i], owner)) return true;
+        return false;
+    }
+
     /// <summary>类定义冷路只认最内模块来源；实例直接读自身字典，legacy保注册槽语义。</summary>
     internal static bool TryGetClassDefinitionModule(out object? value)
     {

@@ -98,7 +98,10 @@ if __name__ == "__main__":
     cli, disabled, evidence = args.cli.resolve(), args.disabled_cli.resolve(), args.evidence
     evidence.mkdir(parents=True)
     one("positive", GRAPH, cli, evidence)
-    one("flag-off", GRAPH, disabled, evidence, static=True)
+    # 普通方法的隐式字典布局已由默认 AOT 单独证明；需执行工厂函数的类体字段保留显式实验对照。
+    wider = GRAPH | {"source_a": ARM.replace("class Row(Base):", "def make_marker(): return 1\nclass Row(Base):\n    marker = make_marker()")}
+    one("feature-only-class-field", wider, cli, evidence)
+    one("flag-off-unproved-class-field", wider, disabled, evidence, static=True)
     for name, changes in STATIC.items():
         one(name, GRAPH | changes, cli, evidence, static=True)
     one("rebind", GRAPH | {"decoy": "class Row: pass\n",

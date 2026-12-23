@@ -78,18 +78,13 @@ fn relative_bindings(body: &[ast::Stmt]) -> FxHashSet<&str> {
     rel.0
 }
 
-fn layout(c: &ast::StmtClassDef, mut slots: FxHashSet<String>) -> Option<FxHashSet<String>> {
-    if c.type_params.is_some() {
-        return None;
-    }
-    let mut explicit = false;
-    let mut methods = FxHashSet::default();
-    for stmt in &c.body {
-        match stmt {
-            ast::Stmt::Pass(_) => (),
-            ast::Stmt::Expr(e) if matches!(&*e.value, ast::Expr::StringLiteral(_)) => (),
-            ast::Stmt::FunctionDef(f)
-                if f.decorator_list.is_empty()
+#[path = "static_class_namespace.rs"]
+mod static_class_namespace;
+pub(crate) use static_class_namespace::eligible as plain_dictionary_class;
+
+// 两种纯原生类体证明共用方法定义期合同；不会执行或忽略装饰器及动态注解。
+fn safe_method(f: &ast::StmtFunctionDef) -> bool {
+    f.decorator_list.is_empty()
                     && !f.is_async
                     && f.type_params.is_none()
                     // 方法体延迟执行；默认值和注解却能在类体执行期间改变布局或基值。
@@ -120,7 +115,19 @@ fn layout(c: &ast::StmtClassDef, mut slots: FxHashSet<String>) -> Option<FxHashS
                             | "__dict__"
                             | "__weakref__"
                     )
-                    && methods.insert(f.name.as_str()) => {}
+}
+
+fn layout(c: &ast::StmtClassDef, mut slots: FxHashSet<String>) -> Option<FxHashSet<String>> {
+    if c.type_params.is_some() {
+        return None;
+    }
+    let mut explicit = false;
+    let mut methods = FxHashSet::default();
+    for stmt in &c.body {
+        match stmt {
+            ast::Stmt::Pass(_) => (),
+            ast::Stmt::Expr(e) if matches!(&*e.value, ast::Expr::StringLiteral(_)) => (),
+            ast::Stmt::FunctionDef(f) if safe_method(f) && methods.insert(f.name.as_str()) => {}
             ast::Stmt::Assign(a)
                 if !explicit
                     && matches!(a.targets.as_slice(),
