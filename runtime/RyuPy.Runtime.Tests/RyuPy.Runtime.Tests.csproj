@@ -6,6 +6,7 @@
     <DefineConstants Condition="'$(NativeTypeFactory)' == 'true'">$(DefineConstants);NATIVE_TYPE_FACTORY</DefineConstants>
     <DefineConstants Condition="'$(NativeModuleSubclass)' == 'true'">$(DefineConstants);NATIVE_MODULE_SUBCLASS</DefineConstants>
     <Nullable>enable</Nullable>
+    <DefineConstants Condition="'$(NativeUtf8Buffer)' == 'true'">$(DefineConstants);NATIVE_UTF8_BUFFER</DefineConstants>
     <IsPackable>false</IsPackable>
     <!-- 显式隔离CP oracle构建；默认测试不读取外部oracle也不包含此Fact。 -->
     <DefineConstants Condition="'$(RecordsCpOracleTest)' == 'true'">$(DefineConstants);RECORDS_CP_ORACLE_TEST</DefineConstants>

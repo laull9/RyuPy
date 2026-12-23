@@ -15,6 +15,11 @@ public sealed class PyIOBinary : PyIOStream
     public PyIOBinary(Stream stream, bool readable = true, bool writable = true,
         string? name = null, string mode = "rb+", bool append = false, bool raw = false) : base(readable, writable)
     { _stream = stream; _name = name; _mode = mode; _append = append; _raw = raw; }
+#if NATIVE_UTF8_BUFFER
+    // 仅在验证存储、所有权和能力后借同一内存流，绝不按可篡改的类型名授权。
+    internal MemoryStream? BorrowBytes() => _name is null && !_raw && !_append && CanRead && CanWrite
+        && _stream.GetType() == typeof(MemoryStream) ? (MemoryStream)_stream : null;
+#endif
     /// <inheritdoc/>
     public override string TypeName => _name is null ? "BytesIO" : _raw ? "FileIO" : CanRead && CanWrite ? "BufferedRandom"
         : CanRead ? "BufferedReader" : "BufferedWriter";

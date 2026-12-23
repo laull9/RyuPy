@@ -7,6 +7,7 @@
     <DefineConstants Condition="'$(NativeTypeFactory)' == 'true'">$(DefineConstants);NATIVE_TYPE_FACTORY</DefineConstants>
     <DefineConstants Condition="'$(NativeModuleSubclass)' == 'true'">$(DefineConstants);NATIVE_MODULE_SUBCLASS</DefineConstants>
     <!-- 符号随同一DLL字节交付，NativeAOT无需回读共享obj目录的外部PDB。 -->
+    <DefineConstants Condition="'$(NativeUtf8Buffer)' == 'true'">$(DefineConstants);NATIVE_UTF8_BUFFER</DefineConstants>
     <DebugType>embedded</DebugType>
     <!-- 与 codegen-cil/assembly_refs.rs 的运行时引用身份同步；独立于 SDK/TFM 版本 -->
     <AssemblyVersion>1.0.0.0</AssemblyVersion>

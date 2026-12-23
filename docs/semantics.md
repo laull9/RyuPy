@@ -2148,3 +2148,16 @@ schema，保留用户替换 API 后的实际对象；未启用 profile 的旧诊
 自定义元类构造或初始化、描述符与子类初始化钩子、弱引用和其它布局均不纳入本切。
 这不改变默认三参 `type` 或普通类的原有边界。独立用例见
 `tests/aot/owned_type/factory_cell.py` 与 `factory_bare_cell.py`，不代表第三方包通过。
+
+### 4.26 实验：UTF-8 文本视图与 BytesIO 共享所有权
+
+仅 Cargo 显式 `native-utf8-buffer` 的纯托管构建支持 `io.TextIOWrapper` 从精确
+`io.BytesIO` 存储构造；须显式 UTF-8、strict 错误策略和真正的布尔开关。保留原始
+buffer 身份、二进制游标、8 KiB 写缓冲、line_buffering/write_through、UTF-8 分块读、
+通用换行状态、flush、close 与 detach。关闭底层对所有视图即时生效；拆离先刷新，
+成功后原流仍打开。显式关闭与拆离不同于垃圾回收，本合同不规定析构时机。
+
+非内存流、任意用户流、子类分配 / __del__、源码装饰类、跨 provider 和名称仿冒均无授权。
+分块读仍有未消费内容时不生成不透明 tell cookie；迭代、readline、truncate 与
+reconfigure 不在本门，不能把拒绝算作 CPython 对等。跨平台、吞吐与整包 Click 均未验收。
+通用回归与未改 TOML 消费者见 `tests/aot/utf8_buffer/`；不更改默认构建或固定 20 项分母。

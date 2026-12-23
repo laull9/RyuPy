@@ -5,8 +5,17 @@ namespace RyuPy.Runtime;
 internal static class PyTextStreamIdentity
 {
     internal static bool Accepts(object? value) =>
+#if NATIVE_UTF8_BUFFER
+        value is PyUtf8Buffer ||
+#endif
         value is PyStandardStream or PyIOTextFile or PyGzipFile { IsText: true };
 
     internal static readonly PyNativeType Type =
-        new("TextIOWrapper", "_io", null, Accepts, "TextIOBase", "IOBase");
+        new("TextIOWrapper", "_io",
+#if NATIVE_UTF8_BUFFER
+            PyUtf8Buffer.Create,
+#else
+            null,
+#endif
+            Accepts, "TextIOBase", "IOBase");
 }

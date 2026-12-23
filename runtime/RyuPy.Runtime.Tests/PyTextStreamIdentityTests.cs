@@ -24,7 +24,11 @@ public sealed class PyTextStreamIdentityTests
             Assert.False(root.Accepts(other));
             Assert.NotSame(root, PyObject.TypeOf(other));
         }
+#if NATIVE_UTF8_BUFFER
+        Assert.Throws<PyTypeError>(() => root.Invoke([], [], []));
+#else
         Assert.Throws<PyNotImplementedError>(() => root.Invoke([], [], []));
+#endif
         Assert.Throws<PyNotImplementedError>(() => PyRuntimeBases.Validate(root));
     }
 
