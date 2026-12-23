@@ -1,0 +1,102 @@
+# 隔离验收，源代码与测试 workflow 分属不同树；禁止发布、推送或写权限。
+name: 原生冻结代码对象 eval 的真实产品验证
+on:
+  push:
+    branches: [wip/main-exec-20261223-getattr-code-v1-check]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '741b5865de4c43b493f5212781e62967144c15ea', path: product, persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '741b5865de4c43b493f5212781e62967144c15ea', path: assays, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 锁定产品、源文件和双 CP 的真行为
+        run: |
+          set -euo pipefail
+          test "$(git -C product rev-parse HEAD)" = 741b5865de4c43b493f5212781e62967144c15ea; test "$(git -C product rev-parse HEAD^{tree})" = 0856d5e904468096d061650241d4773673e6ac21
+          test "$(git -C assays rev-parse HEAD)" = 741b5865de4c43b493f5212781e62967144c15ea
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do (cd "$root"; dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable); done
+          sudo apt-get update -qq; sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13; py="$(uv python find --managed-python 3.12.13)"; echo "PYTHON=$py" >> "$GITHUB_ENV"; echo "RYUPY_FOREACH_PYTHON=$py" >> "$GITHUB_ENV"
+          top="$RUNNER_TEMP/eval"; mkdir -p "$top"/{inputs,relocated/only,relocated/empty,relocated/temp,relocated/home}
+          cp assays/tests/validation/native_getattr_code/*.py "$top/inputs/"
+          cd "$top/inputs"; sha256sum *.py |tee "$top/input.sha"
+          for v in 3.9.25 3.12.13; do py="$(uv python find --managed-python "$v")"; for app in entry physical_old; do "$py" -EBS "$app.py" >"$top/$app.$v" 2>"$top/$app.$v.err"; test ! -s "$top/$app.$v.err"; done; done
+          cmp "$top/entry.3.9.25" "$top/entry.3.12.13"; cat "$top/entry.3.12.13"
+          cmp "$top/physical_old.3.9.25" "$top/physical_old.3.12.13"; grep -F 'getter 12' "$top/physical_old.3.12.13"
+          sha256sum -c "$top/input.sha"
+      - name: 固定原生 CLI
+        working-directory: product
+        run: |
+          set -euo pipefail
+          cargo fmt --all --check; cargo build --locked -p ryupy-cli --features native-compile-units
+          echo "CLI=$PWD/target/debug/ryupy" >> "$GITHUB_ENV"
+      - name: 真 getter、两代 receiver、假对象与任意动态文本
+        working-directory: product
+        run: |
+          set -euo pipefail
+          top="$RUNNER_TEMP/eval"; cd "$top/inputs"
+          cp "$GITHUB_WORKSPACE/product/tests/validation/native_getattr_code/resources.json" .
+          for v in 3.9.25 3.12.13; do py="$(uv python find --managed-python "$v")"; for label in refusals generation; do "$py" -EBS "$label.py" >"$top/$label.$v" 2>"$top/$label.$v.err";test ! -s "$top/$label.$v.err";done;done
+          cmp "$top/refusals.3.9.25" "$top/refusals.3.12.13";cmp "$top/generation.3.9.25" "$top/generation.3.12.13"; cat "$top/refusals.3.12.13" "$top/generation.3.12.13"
+          for label in entry physical_old refusals generation; do flags=(--native); if [ "$label" = generation ];then flags+=(--instance-module owner --instance-direct-globals);fi
+            "$CLI" "${flags[@]}" run "$label.py" >"$top/$label.jit" 2>"$top/$label.err" || { cat "$top/$label.jit" "$top/$label.err"; exit 1; }; test ! -s "$top/$label.err";cat "$top/$label.jit"
+          done
+          cmp "$top/entry.jit" "$top/entry.3.12.13"; cmp "$top/physical_old.jit" "$top/physical_old.3.12.13"
+          printf 'fake canonical refused False\nspoof getter refused False\ndynamic refused False\nimplicit refused\n' |cmp - "$top/refusals.jit"
+          printf 'failed False 1\nold True False 12\nnew refused False\ncache protected True\n'|cmp - "$top/generation.jit"
+          mkdir "$top/collision"; cd "$top/collision"
+          printf 'def exec(*args):\n    print("impostor ran")\n' >builtins.py; printf 'import builtins\ng={}\ngetattr(builtins,"exec")("x=3",g)\nprint(g["x"])\n' >main.py
+          for v in 3.9.25 3.12.13;do py="$(uv python find --managed-python "$v")";"$py" -EBS main.py >"$top/collision.$v";grep -Fx 3 "$top/collision.$v";done
+          for cmd in run build;do args=(); if [ "$cmd" = build ];then args=(--onefile -o "$PWD/out");fi; if "$CLI" --native "$cmd" main.py "${args[@]}" >"$top/collision-$cmd.out" 2>"$top/collision-$cmd.err";then exit 1;fi; grep -F '反射内建冻结调用缺少唯一原生闭图来源' "$top/collision-$cmd.err";done
+          test ! -e out/main.onefile/main
+      - name: 实际 ILC 的 getter capture/真实代码委托与四枚单文件搬迁
+        working-directory: product
+        run: |
+          set -euo pipefail
+          top="$RUNNER_TEMP/eval"; src="$PWD/tests/validation/native_getattr_code"
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -v q
+          reader="$PWD/tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll"
+          cd "$top/inputs"; sha256sum -c "$top/input.sha"
+          for label in entry physical_old refusals generation; do flags=(--native); resources=(); if [ "$label" = generation ];then flags+=(--instance-module owner --instance-direct-globals);resources=(--resources resources.json);fi
+            "$CLI" "${flags[@]}" build "$label.py" --onefile "${resources[@]}" -o "$PWD/out-$label"
+            mapfile -t rsp < <(find "out-$label/$label.build" -name '*.ilc.rsp'); test "${#rsp[@]}" = 1
+            asm="$(awk -v target="$label.dll" 'index($0,"/"target)>0 && $0~/[.]dll"?$/ {sub(/^-r:/,"");gsub(/^"|"$/,""); print}' "${rsp[0]}")"; test -f "$asm"; dotnet "$reader" "$asm" >"$top/$label.pe"
+            if [ "$label" = entry ] || [ "$label" = physical_old ];then kind=full;if [ "$label" = physical_old ];then kind=small;fi;"$PYTHON" "$src/audit.py" "$top/$label.pe" "out-$label" "$kind";fi
+            test "$(ls -A "out-$label/$label.onefile"|wc -l)" = 1; mkdir "$top/relocated/$label"; cp "out-$label/$label.onefile/$label" "$top/relocated/$label/app"
+          done
+          sha256sum -c "$top/input.sha"; cd "$top/relocated/empty"; rm -r "$top/inputs"
+          for label in entry physical_old refusals generation;do
+            file "$top/relocated/$label/app"|grep 'ELF 64-bit'; sha256sum "$top/relocated/$label/app"
+            env -i PATH= PYTHONHOME=/absent DOTNET_ROOT=/absent HOME="$top/relocated/home" TMPDIR="$top/relocated/temp" LC_ALL=C.UTF-8 LD_DEBUG=libs LD_DEBUG_OUTPUT="$top/ld-$label" "$top/relocated/$label/app" >"$top/$label.aot" 2>"$top/err";test ! -s "$top/err";cmp "$top/$label.aot" "$top/$label.jit";test "$(find "$top" -maxdepth 1 -name "ld-$label.*" -size +0c|wc -l)" -ge 2;if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$top/ld-$label".*;then exit 1;fi;echo "MOVED_NATIVE_GETATTR_CODE $label"
+          done
+      - name: 全量可选及默认 ABI，不默认开放 getter code
+        working-directory: product
+        run: |
+          set -euo pipefail
+          cargo test --locked -p ryupy-driver -p ryupy-hir -p ryupy-codegen-cil -p ryupy-mir --features ryupy-driver/native-compile-units --lib
+          cargo clippy --locked -p ryupy-cli --features native-compile-units -- -D warnings
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release -p:NativeExecUnits=true -p:NativeCompileUnits=true
+          make check
+          cargo build --locked -p ryupy-cli
+          "$PWD/target/debug/ryupy" --native run tests/validation/native_getattr_code/physical_old.py >"$RUNNER_TEMP/default.out" 2>"$RUNNER_TEMP/default.err";test ! -s "$RUNNER_TEMP/default.err";grep -Fx 'old getter refused' "$RUNNER_TEMP/default.out"
