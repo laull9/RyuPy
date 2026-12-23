@@ -31,9 +31,11 @@ def main():
     owner=local(il[index-1]);assert owner is not None
     public=[(j,i) for j,i in enumerate(il) if i["Op"]=="stsfld" and re.search(r"__mv\d+_Owner:",str(i["Arg"]))]
     assert len(public)==1 and public[0][0]>index,public
-    internal=[(j,i) for j,i in enumerate(il) if j>index and i["Op"]=="stsfld"
+    internal=[(j,i) for j,i in enumerate(il) if index<j<public[0][0] and i["Op"]=="stsfld"
               and "__class_" in str(i["Arg"]) and local(il[j-1])==owner]
-    assert internal and all(i["Arg"] not in [x["Arg"] for x in il[:index] if x["Op"]=="stsfld"] for _,i in internal),internal
-    assert any(i["Op"]=="call" and "PyOps::SetAttr[" in str(i["Arg"]) for i in il[:index])
+    assert len(internal)==1 and all(i["Arg"] not in [x["Arg"] for x in il[:index] if x["Op"]=="stsfld"] for _,i in internal),internal
+    pubsource=il[public[0][0]-1]
+    assert local(pubsource)==owner or (pubsource["Op"]=="ldsfld" and pubsource["Arg"]==internal[0][1]["Arg"]),pubsource
+    assert any(i["Op"]=="call" and any(f"{owner}::SetAttr[" in str(i["Arg"]) for owner in ("PyOps","PyPic")) for i in il[:index])
     print("实际 PE：owner local",owner,"callback",call["Offset"],"internal",internal[0][1]["Offset"],"public",public[0][1]["Offset"],"严格后置；默认和字面量类 PE 物理不变")
 if __name__=="__main__":main()
