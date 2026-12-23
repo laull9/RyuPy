@@ -1,0 +1,98 @@
+name: 未改产品 · 多级目录默认真实 OneFile 与显式旧拒绝
+on:
+  push:
+    branches: [wip/main-native-registry-tree-baseline-20261224-ci1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      PRODUCT: fd294ddc2df4870c5298b5b0a16657dc3461ba1a
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/pair-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定原产品、纯测试树与真实未变 CLI 源
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse $PRODUCT^)" = 4ff7284ed3aa8fd38304d0232a3999e31794b4ad
+          test "$(git rev-parse $PRODUCT^{tree})" = e183ac6368a93b083502204bff4a6aab16e77e89
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/main-native-registry-tree-old.yml
+          test "$(git diff --name-only $PRODUCT^ $PRODUCT | wc -l)" = 6
+          test -z "$(git diff --name-only $PRODUCT^ $PRODUCT | grep -v '^tests/fixtures/native_registry_lineage_' || true)"
+          git worktree add --detach "$t/fixed" "$PRODUCT"
+          echo "DOTNET_ROOT=$DOTNET_INSTALL_DIR" >> "$GITHUB_ENV"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          uv venv --managed-python --python 3.12.13 "$t/cp312"
+          uv venv --managed-python --python 3.9.25 "$t/cp39"
+      - name: 精确旧显式 JIT 与 OneFile 构建拒绝 · 默认真实 JIT 与两份删源 OneFile
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          cd "$t/fixed"
+          test "$(dotnet --version)" = 10.0.403
+          cargo build --locked -p ryupy-cli --features native-qualified-origins
+          "$t/cp312/bin/python" -IBS - "$t" <<'PY'
+          from pathlib import Path
+          import hashlib,os,shutil,subprocess,sys
+          t=Path(sys.argv[1]); fixed=Path.cwd();cli=fixed/"target/debug/ryupy"
+          def run(argv,cwd,env=None):
+              p=subprocess.run(list(map(str,argv)),cwd=cwd,env=env,capture_output=True,timeout=600)
+              return p.returncode,p.stdout,p.stderr
+          for case,owner in [('tree','boreal'),('retry','estuary')]:
+              root=t/('old-'+case);root.mkdir();src=root/'source'
+              shutil.copytree(fixed/'tests/fixtures'/('native_registry_lineage_'+case),src)
+              entry=src/'entry.py'
+              a,b=[run([t/ver/'bin/python','-BS',entry],root) for ver in ('cp39','cp312')]
+              assert a==b and a[0]==0 and a[1] and not a[2],(a,b)
+              pref=[cli,'--native','--experimental-origin-values',owner]
+              for argv in ([*pref,'run',entry],[*pref,'build',entry,'--onefile','-o',root/'refused']):
+                  rejected=run(argv,root)
+                  assert rejected[0]!=0 and not rejected[1] and '根外源：xml.etree.ElementTree'.encode() in rejected[2],rejected
+              assert not list((root/'refused').rglob('*.ilc.rsp'))
+              old=run([cli,'--native','run',entry],root)
+              if case=='tree':assert old[0]!=0 and old[1]==b'True True True\n xml xml.etree\n' and b"module 'xml' has no attribute '__path__'" in old[2],old
+              else:assert old==a,old
+              build=root/'out';pub=run([cli,'--native','build',entry,'--onefile','-o',build],root);assert pub[0]==0,pub
+              assert list(build.rglob('*.ilc.rsp'))
+              for p in (build/'entry.dist').rglob('*'):
+                  assert not p.is_file() or (p.suffix not in ('.py','.pyc') and 'libpython' not in p.name.lower())
+              moved=root/'搬迁';moved.mkdir();app=moved/'app';shutil.move(build/'entry.onefile/entry',app)
+              shutil.rmtree(build);shutil.rmtree(src);shutil.rmtree(root/'refused',ignore_errors=True)
+              pwd=root/'empty';pwd.mkdir();e=dict(PATH='',HOME=str(pwd),TMPDIR=str(pwd),DOTNET_ROOT='/missing',PYTHONHOME='/missing',PYTHONPATH='/missing',LC_ALL='C.UTF-8',LD_DEBUG='files',LD_DEBUG_OUTPUT=str(root/'loader'))
+              got=run([app],pwd,e)
+              if case=='tree':
+                  assert got[0]==old[0] and got[1]==old[1] and b"module 'xml' has no attribute '__path__'" in got[2],(old,got)
+              else:assert got==a,(a,got)
+              logs=[p.read_bytes().lower() for p in root.glob('loader.*')]
+              assert sum(b'transferring control:' in q for q in logs)>=2
+              assert not any(v in q for q in logs for v in (b'libcoreclr',b'libpython',b'libhostfxr',b'ryupy.cpython'))
+              assert not list(pwd.iterdir())
+              print('OLD_DEFAULT_ONEFILE',case,got[0],hashlib.sha256(app.read_bytes()).hexdigest(),got[1],flush=True)
+          PY
