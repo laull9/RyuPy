@@ -1,0 +1,83 @@
+name: Humanize 固定原源码：旧产品实际可用 include AOT
+on:
+  push:
+    branches: [wip/main-enum-20261223-humanize-old-include]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/c3-sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 精确产品编译、CPython 差分与无源码搬迁
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'd5b296d0975028b4a8871b144b08d5df0ed14eb5'
+          gate="$GITHUB_WORKSPACE/tools/enum-ordering-probe/check.py"
+          git worktree add --detach "$RUNNER_TEMP/product" 'd5b296d0975028b4a8871b144b08d5df0ed14eb5'
+          cd "$RUNNER_TEMP/product"
+          test "$(git rev-parse HEAD^{tree})" = '3006905a1839430706608fb17763eecca961fd08'
+          test -z "$(git status --porcelain)"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+          out="$RUNNER_TEMP/c3-proof"
+          mkdir "$out"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$RUNNER_TEMP/$v"
+            test "$("$RUNNER_TEMP/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$RUNNER_TEMP/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$RUNNER_TEMP/3.12.13/bin/python" CARGO_TARGET_DIR="$RUNNER_TEMP/c3-target"
+          unset RYUPY_RUNTIME_DIR
+          candidate="$CARGO_TARGET_DIR"
+          cd "$RUNNER_TEMP/product"
+          export CARGO_TARGET_DIR="$candidate"
+          cargo fmt --all --check
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$out/default.jsonl"
+          cp "$CARGO_TARGET_DIR/debug/ryupy" "$RUNNER_TEMP/default-cli"
+          "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$out/default.jsonl"
+          export IO_FEED="$RUNNER_TEMP/c3-feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          runtime="$("$PYTHON" -IB -c 'import json,sys; from pathlib import Path; rows=[x for x in map(json.loads,open(sys.argv[1])) if x["reason"]=="build-script-executed" and "/crates/ryupy-driver#" in x["package_id"]]; assert len(rows)==1,rows; p=Path(rows[0]["out_dir"])/"dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"; assert p.is_file() and Path(sys.argv[2]).resolve() in p.resolve().parents; print(p)' "$out/default.jsonl" "$CARGO_TARGET_DIR")"
+          sha256sum "$runtime" | tee "$out/runtime.sha256"
+          export ENUM_ARM=old
+          failed=0
+          mkdir "$RUNNER_TEMP/humanize-proof"
+          export WORKROOT="$RUNNER_TEMP/humanize-proof" CP39="$RUNNER_TEMP/3.9.25/bin/python" EXACT_CLI="$RUNNER_TEMP/default-cli"
+          "$PYTHON" -IB "$GITHUB_WORKSPACE/tools/enum-ordering-probe/humanize.py" |tee "$out/humanize.log" || failed=1
+          exit "$failed"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: enum-ordering-proof
+          path: ${{ runner.temp }}/c3-proof
+          retention-days: 5
+          if-no-files-found: warn
