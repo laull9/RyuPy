@@ -373,6 +373,7 @@ public static partial class PyModules
             }
         }
         var submodule = moduleName + "." + name;
+        if (TryWarmSourceChild(module, moduleName, submodule, out var warm)) return warm;
         if (PyProvider.Current?.Owns(submodule) == true || Registry.ContainsKey(submodule) || CandidateRoots.Contains(submodule) || ActiveUnavailable.ContainsKey(submodule))
         {
             PyModule? imported = null;

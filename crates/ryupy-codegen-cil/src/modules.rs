@@ -207,6 +207,16 @@ pub(crate) fn append_module_registration(
         &crate::fixed_binding_refs::BindingRefs,
     )>,
 ) {
+    let warm = (!program.warm_source_pairs.is_empty()).then(|| {
+        let runtime = deployment_owner.2;
+        let m = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModules in #runtime });
+        let m: MethodType = BaseType::class(m).into();
+        let i = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleInit in #runtime });
+        let i: MethodType = BaseType::class(i).into();
+        res.push_method_reference(
+            method_ref! { static void @m::BindWarmSourceChild(string,string,@i,@i) },
+        )
+    });
     let candidates = program
         .optional_sources
         .as_ref()
@@ -333,6 +343,23 @@ pub(crate) fn append_module_registration(
         } else {
             refs.module_register
         }));
+    }
+    if let Some(warm) = warm {
+        for (p, c) in &program.warm_source_pairs {
+            let (p, c) = (&program.modules[*p], &program.modules[*c]);
+            instructions.push(Instruction::load_string(p.name.clone()));
+            instructions.push(Instruction::load_string(c.name.clone()));
+            for module in [p, c] {
+                instructions.push(Instruction::LoadNull);
+                instructions.push(Instruction::LoadMethodPointer(MethodSource::User(
+                    UserMethod::Definition(fn_indices[&module.init]),
+                )));
+                instructions.push(Instruction::NewObject(UserMethod::Reference(
+                    refs.module_init_ctor,
+                )));
+            }
+            instructions.push(Instruction::call(warm));
+        }
     }
     crate::instance_refs::bind_ordered_stars(instructions, program, refs.instances.as_ref());
     if let Some(payload) = &program.optional_sources {

@@ -424,6 +424,7 @@ pub(super) fn compile_linked_traced(
     )?;
     linked.distribution_metadata = sess.default_source_state.plan.payload.clone();
     linked.candidate_modules = candidate_names;
+    linked.warm_source_pairs = warm_source_pairs::plan(sess, &sources, &linked);
     linked.optional_sources = if automatic {
         let plan = resource_plan.as_mut().context("自动位置计划丢失")?;
         let (payload, audit) = default_aot::finish(sess, &sources, &selected, mapping, plan)?;

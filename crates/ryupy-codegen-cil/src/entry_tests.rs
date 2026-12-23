@@ -63,6 +63,7 @@ fn empty_program() -> LinkedProgram {
         optional_sources: None,
         distribution_metadata: None,
         trace_product: None,
+        warm_source_pairs: Vec::new(),
         ordered_parent_read: None,
         functions,
         modules,
