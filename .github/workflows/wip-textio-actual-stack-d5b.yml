@@ -1,0 +1,102 @@
+name: Exact d5b TextIO whole-app allocation stack confirmation
+on:
+  push:
+    branches: [wip/main-perf-20261223-textio-actual-stack-d5b]
+permissions:
+  contents: read
+jobs:
+  classifier:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+      PRODUCT: d5b296d0975028b4a8871b144b08d5df0ed14eb5
+    steps:
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          "CARGO_HOME=D:\c" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: actions/checkout@v4
+        with:
+          ref: d5b296d0975028b4a8871b144b08d5df0ed14eb5
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: e82854dd24b0008a2f5b5d4ba881cdd0cbdfa612
+          path: data
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: 独立固定编译器和两份解释器，搬走单文件前后比较完整原始流
+        working-directory: stock
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if ((git rev-parse HEAD) -ne $env:PRODUCT) { throw "产品不符" }
+          $parent=if($IsWindows){'D:\'}else{if($IsMacOS){'/private/tmp'}else{'/tmp'}}
+          $env:WORKROOT=Join-Path $parent ("bd"+[Guid]::NewGuid().ToString('N').Substring(0,7))
+          New-Item -ItemType Directory -Path $env:WORKROOT | Out-Null
+          $env:TMPDIR=Join-Path $env:WORKROOT t
+          New-Item -ItemType Directory -Path $env:TMPDIR | Out-Null
+          if($IsWindows){
+            $linker=(Get-Command link.exe -ErrorAction Stop).Source
+            if ($linker -notmatch 'VC\\Tools\\MSVC') { throw "错误的链接器: $linker" }
+            $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker
+            $env:TEMP=$env:TMPDIR; $env:TMP=$env:TMPDIR
+          }
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o $env:GITHUB_WORKSPACE
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o $env:WORKROOT
+          if ((dotnet --version) -ne '10.0.403') { throw '未安装固定 SDK' }
+          uv venv --managed-python --python 3.12.13 (Join-Path $env:WORKROOT c3)
+          uv venv --managed-python --python 3.9.25 (Join-Path $env:WORKROOT c9)
+          $bin=if($IsWindows){'Scripts/python.exe'}else{'bin/python'}
+          $CP=Join-Path (Join-Path $env:WORKROOT c3) $bin
+          $env:CP39=Join-Path (Join-Path $env:WORKROOT c9) $bin
+          $env:PYTHON=$CP
+          $env:RYUPY_FOREACH_PYTHON=$CP
+          make runtime
+          cargo build --locked --release -p ryupy-cli
+          "RECEIPT_DIR=$env:WORKROOT/receipts" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          & $CP -B ../harness/tests/validation/managed_stack_sampling/textio_apps.py
+      - name: Qualified allocation stack receipts, not timings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: actual-textio-managed-stacks
+          path: ${{ env.RECEIPT_DIR }}
+          if-no-files-found: ignore
+          retention-days: 7
