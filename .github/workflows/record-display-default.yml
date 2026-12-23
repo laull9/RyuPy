@@ -1,0 +1,80 @@
+# 两代默认产品分别构建并删源搬迁；与同轮禁用 PIC 和双 CP 原件对照。
+name: Verify promoted typed record display
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/main-default-record-display-20261223-check-v2]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/main-default-record-display-20261223-check-v2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/dataclass-child-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 对照基线与真实 Linux 搬迁 OneFile
+        shell: bash
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = "f35b15c830be4e6462e195b909c7f4f84911c208"
+          test "$(git rev-parse HEAD^^)" = "f6a7c36ac3e10e6d30ab3719e22656e4348bea1a"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/record-display-default.yml"
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          # 五个产品前像、结果及所有 CLR 试验按历史实验钉住；新测试不重新实现它。
+          python3 -IBS - <<'PY'
+          from pathlib import Path
+          from hashlib import sha256
+          import ast, subprocess
+          src=Path('tests/validation/namedtuple_display/overlay.py').read_text()
+          rows=ast.literal_eval(next(n.value for n in ast.parse(src).body if isinstance(n,ast.Assign) and n.targets[0].id=='EXPECTED'))
+          for name,(old,new) in rows.items():
+              if old: assert sha256(subprocess.check_output(['git','show','HEAD^^:'+name])).hexdigest()==old,name
+              assert sha256(Path(name).read_bytes()).hexdigest()==new,name
+          print("VERIFIED_HISTORICAL_OVERLAY",len(rows))
+          PY
+          git diff --quiet HEAD^^ HEAD^ -- crates Cargo.toml Cargo.lock
+          cargo fmt --all --check
+          export CARGO_TARGET_DIR="$t/newtarget"
+          cargo build --locked -p ryupy-cli
+          cli="$CARGO_TARGET_DIR/debug/ryupy"
+          export PYTHON="$t/3.12.13/bin/python"
+          "$PYTHON" -IBS tests/aot/typed_record_display/gate.py "$cli" "$t/3.9.25/bin/python" "$t/receipts" new
+          url=$(awk -F '\t' '$1=="pyparsing" {print $5}' tests/projects/lock.tsv)
+          test -n "$url"
+          curl -fsSL --retry 2 "$url" -o "$t/pyparsing.tar.gz"
+          "$PYTHON" -IBS tests/aot/typed_record_display/upstream.py "$cli" "$t/3.9.25/bin/python" "$t/pyparsing.tar.gz"
+          test ! -e "$t/tests"
+          ln -s "$GITHUB_WORKSPACE/tests" "$t/tests"
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release --artifacts-path "$t/full" -m:1 -nr:false -p:UseSharedCompilation=false
+          cargo test --locked -p ryupy-hir -p ryupy-mir -p ryupy-ty -p ryupy-driver -p ryupy-codegen-cil --lib
+          echo NATIVE_DEFAULT_TYPED_RECORD_DISPLAY_ACCEPTED
