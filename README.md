@@ -68,6 +68,13 @@ Linux glibc x64 可用 `ryupy app.py --onefile --onefile-symbols detached -o out
 
 ## 当前验收
 
+2026-12-23：纯 RyuPy 固定 20 项在产品提交 `441c5de1` 上，默认 JIT 与 NativeAOT OneFile
+均为 14/20。剩余 6 项为 `six`（`exec`）、`pyparsing`（`from ... import *`）、`attrs`
+（内建基类 `int`）、`networkx`（装饰异常 / dataclass / Enum 基类，OneFile 另阻于
+NativeAOT 多继承 C3）、`python-dateutil`（默认路径 `globals`）、`click`（特殊类与元类
+协议）。该成绩只登记纯原生执行率。本轮 Linux `make check` 通过，详见 [TODO](TODO.md)。
+CPython provider 的产品功能兼容率继续单独登记。
+
 2026-11-16：显式整模块/入口委派、编译类继承 CPython 类型、Tk 资源与发布旁件处理已接入。
 macOS arm64 的真实 FastAPI 和原业务编译 SanBudget 均通过 JIT、standalone、onefile
 删除输入后的搬迁行为验收，见[通用项目验收](tests/general_projects/README.md)。
@@ -80,7 +87,8 @@ macOS arm64 的真实 FastAPI 和原业务编译 SanBudget 均通过 JIT、stand
 三平台Release单文件CLI、普通/src布局及动态插件已通过独立验收；Python3.9–3.15的21项矩阵全部通过，实际结果见[版本验收](tests/cpython/version_README.md)。
 
 固定20项目CPython provider在macOS的JIT、NativeAOT及输入删除搬迁各通过19项，attrs缺入口
-模块活字典。纯RyuPy保留门为13通过、6未支持、1失败，独立登记。范围见
+模块活字典。2026-11-14 当时纯RyuPy保留门为13通过、6未支持、1失败；当前纯原生
+固定20项以文首 2026-12-23 的 14/20 为准，独立登记。范围见
 [兼容性清单](docs/compatibility.md)、[平台状态](docs/cpython-platform-support.md)和[TODO](TODO.md)。
 
 ## 从源码构建

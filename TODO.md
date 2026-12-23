@@ -1,5 +1,81 @@
 # TODO
 
+## 2026-12-23 当前主线状态与重排后的任务队列
+
+本节登记当前可审查主线的实测边界。下方各历史章节的勾选、日期和验收口径保持原记录，不因本次重排改写。产品功能兼容率与纯 RyuPy 原生执行率继续分列；桥接结果只计入前者。未在本轮重跑的矩阵不写成“本次通过”。
+
+### 主线位置
+
+- 产品开发提交：`441c5de14a6863ff667e00ff5a3efd93956c1ecd`（`Preserve islice errors and close only the slice`）。
+- 对照：`main` 仍停在 `b34a88a9`（2026-11-03）；`dev` 停在 `5d36db1e`（2026-11-16）。当前产品线相对 `main` 超前，需以指向 `main` 的收束 PR 审查，不强制推送 `main`，不删除远端历史 `wip/*`。
+- 本轮在该产品提交上做了门禁最小修复：`rustfmt`、stable `clippy::needless_range_loop`、enumerate 分量测试与 12-21 捕获语义对齐、粗粒度时间戳环境下的冻结拒绝测试，以及推导式外层 GET_ITER 不再走会交还用户迭代器的公开 `iter()`。
+
+### 本次 `make runtime` / `make check` 实测
+
+环境：Linux x64，Rust stable 1.100.1（fmt/clippy 同时用 CI 钉住的 1.99.1 复核），.NET SDK 10.0.405，固定 CPython 3.12.13。
+
+- `make runtime`：Release 构建成功，0 warning / 0 error。
+- 完整 `make check`：退出码 0。
+  - `cargo fmt --all --check` 通过；`cargo clippy --workspace --all-targets -- -D warnings` 通过。
+  - C# `RyuPy.Runtime.Tests`：3864 通过，3 跳过，0 失败。
+  - 编译 e2e：608 通过，299 ignored，0 失败。
+  - 用例自检 `cases-selftest`：903 通过。
+  - 其余 Rust 工作区测试（不含 e2e 与 cases-selftest）：882 通过。
+- 本轮**没有**重跑固定 20 项默认 JIT / NativeAOT OneFile 矩阵，因此不把 14/20 写成本次本地实测。
+
+### 12 月纯原生产品进展与边界
+
+下列语义已进入 `441c5de1` 产品树；独立 WIP 验收分支只增加诊断夹具，不改变该提交的 `runtime/` 与 `crates/`。
+
+- `import` 与普通类共享公开绑定；条件导入可重绑根类。
+- `range`：保留被遮蔽的 `range` 调用；修正 i64 计数循环终止边界；静态 range 在进入循环前拒绝运行期零步长。
+- `itertools.cycle`：惰性回放，`type()` 返回规范原生类型。
+- `iter`：原生可调用源与哨兵迭代器；公开单参数 `iter` 返回用户迭代器对象。
+- `zip`：跨迭代器边界保留默认 `next` 语义。
+- `enumerate`：保留显式 `next` 结果与推进时捕获的当前值。
+- `islice`：保留输入错误，关闭时只结束切片本身；[源码删除 OneFile 验收](https://github.com/laull9/RyuPy/actions/runs/51207215277) 记录 `ISLICE_ERRORS_ACCEPTED`。
+- 显式开关 `--instance-direct-globals`：默认路径仍拒绝内建 `globals`。同一产品提交上的[边界探测](https://github.com/laull9/RyuPy/actions/runs/51235957034)显示，默认 JIT 报 `内建名称 globals 尚未实现`；显式选择后 JIT 与删除输入 OneFile 输出与 CPython 3.12.13 / 3.9.25 对照一致。该开关尚未默认化，也不增加固定 20 项分子。
+
+### 纯原生固定 20 项（与产品兼容率分列）
+
+2026-12-23，[固定 20 项联合门](https://github.com/laull9/RyuPy/actions/runs/51235610389)在产品提交 `441c5de1` 上复测：CPython 对照 20/20；默认 JIT 与 NativeAOT OneFile 均为 **14/20**（5 项明确不支持、1 项失败/运行错误）。通过项：`sortedcontainers`、`toml`、`tomli`、`docopt`、`pyfiglet`、`tabulate`、`texttable`、`markdown`、`chardet`、`wcwidth`、`colorama`、`termcolor`、`binaryornot`、`progress`。
+
+剩余 6 项阻塞点（按当次原诊断登记，禁止按包名特判）：
+
+| 项目 | 默认 JIT | NativeAOT OneFile |
+| --- | --- | --- |
+| `six` | 不支持：内建名称 `exec` 尚未实现 | 同左 |
+| `pyparsing` | 不支持：暂不支持 `from ... import *` | 同左 |
+| `attrs` | 不支持：未知基类 `int` | 同左 |
+| `networkx` | 不支持：装饰后的异常类、dataclass 或已定义 Enum 作为基类 | 不支持：普通多继承 C3 目前仅 Legacy JIT，NativeAOT 尚未验证 |
+| `python-dateutil` | 不支持：默认路径内建名称 `globals` 尚未实现 | 同左 |
+| `click` | 失败：运行期基类要求普通用户类；特殊类与元类协议尚未支持 | 运行错误 |
+
+CPython provider / 自动环境成绩属于产品功能兼容率，不得加到上述 14 上。README 旧文“纯原生 13 通过、6 未支持、1 失败”已落后于该 14/20 复测。
+
+### 重排后的任务队列
+
+#### P0 主线收束与分支 / workflow 治理
+
+- [ ] 审查并收束指向 `main` 的当前产品 PR；不合入前不把 `wip/*` 或专项 workflow 冒充 `main` 验收。
+- [ ] 由仓库主人决定旧 PR [#1](https://github.com/laull9/RyuPy/pull/1)（`dev` → `main`）与 [#3](https://github.com/laull9/RyuPy/pull/3)（`feat/adr0208-cil-execution` → `main`）的关闭或替代；二者均落后于当前产品提交。
+- [ ] 盘点远端 `wip/*`、`ci/*` 与仍留在 `.github/workflows/` 的专项 workflow。日常 CI 口径仍是单个 Linux `make check`；专项门保持独立，不在未审查时批量删除历史分支。
+- [ ] 将 12 月已合入产品树的语义边界同步到 `docs/semantics.md` / `docs/compatibility.md` 的当前口径，历史日期记录保留。
+
+#### P1 `direct-globals` 默认化与剩余共性语义
+
+- [ ] 在默认纯原生路径实现内建 `globals`，覆盖 `python-dateutil` 的默认路径阻塞；显式 `--instance-direct-globals` 只作为已验对照，不按包名开特例。完成后重跑固定 20 项 JIT 与 OneFile，保护现有 14 项。
+- [ ] 按共性语义收口其余 5 项，而不是为单个第三方库写分支：`exec`、`from ... import *`、内建基类 `int`、装饰异常 / dataclass / Enum 基类、NativeAOT 普通多继承 C3、特殊类与元类协议。
+- [ ] 为上述共性语义补常驻回归：e2e 或 Runtime 单测进入 `make check`；固定 20 项仍用原入口、原版本，JIT 与 OneFile 分列。
+- [ ] 推导式、生成器表达式与公开 `iter()` 的迭代器身份继续作为保护组：最左 iterable 只 GET_ITER 一次，公开单参数 `iter` 仍返回用户对象。
+
+#### P2 文档、多平台与后续性能
+
+- [ ] 同步 README / 兼容性清单 / 路线图中的当前 14/20 与 6 项阻塞，避免再引用 11 月 13/20 作为现状。
+- [ ] 在 macOS / Windows 复验本轮 Linux 已记录的纯原生边界；未跑平台保持“未测”。
+- [ ] C4 业务闭包、C5 默认晋升仍按原阶段门独立验收；本轮 14/20 不代表 C4/C5 完成。
+- [ ] NativeAOT 峰值内存与 OneFile 启动成本继续单列，不与兼容分子混计。
+
 ## 全 CIL 执行长期主线（2026-11-16，实施中）
 
 目标：应用、标准库和第三方业务函数体逐步迁入 CIL，复用原版 libpython、静态 shim 和
