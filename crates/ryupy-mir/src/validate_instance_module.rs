@@ -126,6 +126,18 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                     validate_frame_write(function, value, block_id, statement_index, errors);
                     crate::provider_import::validate(function, value, errors);
                     if let Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::InstanceImportOrdinaryStar),
+                        args,
+                    } = value
+                        && (id != program.entry
+                            || caps.stable_star != ryupy_base::StableStarRole::OrdinaryOwner
+                            || caps.package_globals
+                            || !matches!(stmt, Statement::Eval(_))
+                            || !matches!(args.as_slice(),[Operand::Local(state),Operand::Const(Constant::Str(owner)),Operand::Const(Constant::Str(from))] if Some(*state)==function.module_state && owner!=from && !owner.contains('.') && !from.contains('.')))
+                    {
+                        errors.push("普通星号不是已声明的实例初始化站点".into());
+                    }
+                    if let Rvalue::Call {
                         callee:
                             Callee::Runtime(
                                 op @ (RuntimeFn::InstancePublishOrderedName
@@ -216,6 +228,7 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                                 | RuntimeFn::InstanceMakeClass
                                 | RuntimeFn::InstanceRelativeImport
                                 | RuntimeFn::InstanceRelativeImportAttr
+                                | RuntimeFn::InstanceImportOrdinaryStar
                                 | RuntimeFn::InstanceImportGuard
                                 | RuntimeFn::InstanceImportStar
                                 | RuntimeFn::InstanceImportStableStar

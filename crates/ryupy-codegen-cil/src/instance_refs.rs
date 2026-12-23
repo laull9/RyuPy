@@ -12,6 +12,7 @@ pub(crate) struct InstanceRefs {
     pub store_name: MethodRefIndex,
     pub execution_source: MethodRefIndex,
     pub import_guard: MethodRefIndex,
+    pub ordinary_star: Option<(MethodRefIndex, MethodRefIndex)>,
     pub import_star: Option<MethodRefIndex>,
     pub import_stable_star: Option<MethodRefIndex>,
     pub import_ordered_star: Option<MethodRefIndex>,
@@ -53,6 +54,7 @@ impl InstanceRefs {
             relative_attribute: res.push_method_reference(method_ref! { static object @instances::RelativeImportAttr(object, object, string) }),
             import_name: res.push_method_reference(method_ref! { static object @instances::ImportName(object, string, long, object, bool) }),
             import_attribute: res.push_method_reference(method_ref! { static object @instances::ImportAttribute(object, object, string) }),
+            ordinary_star: None,
             import_star: None,
             import_stable_star: None,
             import_ordered_star: None,
@@ -119,6 +121,10 @@ pub(crate) fn for_program(
         .any(|(_, module)| module.execution == ryupy_mir::ModuleExecutionKind::InstanceGlobals)
         .then(|| {
             let mut refs = InstanceRefs::build(res, runtime);
+            if program.modules.iter().any(|(_,m)|m.instance_capabilities.stable_star==ryupy_base::StableStarRole::OrdinaryOwner) {
+                let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime}); let t:MethodType=BaseType::class(t).into();
+                refs.ordinary_star=Some((res.push_method_reference(method_ref!{static void @t::BindOrdinaryStar(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportOrdinaryStar(object,string,string)})));
+            }
             // 普通实例程序不新增引用或改变现有 token。
             if program.functions.iter().any(|(_, f)| {
                 f.instance_capabilities.package_globals && f.body.blocks.iter().any(|(_, b)| {
@@ -173,6 +179,17 @@ pub(crate) fn bind_ordered_stars(
     refs: Option<&InstanceRefs>,
 ) {
     use ryupy_base::StableStarRole as Role;
+    if let Some((bind, _)) = refs.and_then(|r| r.ordinary_star) {
+        for role in [Role::OrdinaryOwner, Role::OrdinarySource] {
+            let (_, m) = program
+                .modules
+                .iter()
+                .find(|(_, m)| m.instance_capabilities.stable_star == role)
+                .expect("validated ordinary endpoint");
+            ins.push(Instruction::load_string(&m.name));
+        }
+        ins.push(Instruction::call(bind));
+    }
     let Some(bind) = refs.and_then(|r| r.bind_ordered_star) else {
         return;
     };

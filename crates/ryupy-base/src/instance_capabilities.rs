@@ -28,6 +28,8 @@ pub enum StableStarRole {
     Leaf,
     OrderedOwner(usize),
     OrderedLeaf(usize),
+    OrdinaryOwner,
+    OrdinarySource,
 }
 
 /// 用户选择的是来源序列与键；命名语句相对于同来源星号的位置只能由源码给出。

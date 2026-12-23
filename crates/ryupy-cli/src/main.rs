@@ -81,6 +81,7 @@ fn main() -> ExitCode {
         instance_direct_globals: cli.instance_direct_globals,
         experimental_package_globals: cli.experimental_package_globals,
         experimental_instance_star_source: cli.experimental_instance_star_source,
+        experimental_ordinary_star: cli.experimental_ordinary_star,
         experimental_instance_star_overlap: cli.experimental_instance_star_overlap,
         experimental_instance_star_plan: cli
             .experimental_instance_star_plan

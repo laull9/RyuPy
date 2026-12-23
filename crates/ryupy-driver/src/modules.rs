@@ -182,6 +182,13 @@ pub(crate) fn load_program_with_discovery(
         let package = module_package(&name, &path);
         let source = read_module(sess, &path, &name, &package, kind)?;
         collect_requests(&source.parsed, &source.package, &mut queue);
+        if sess.experimental_ordinary_star
+            && let [owner, from] = sess.instance_modules.as_slice()
+            && owner == &source.name
+            && ryupy_hir::legacy_star::ordinary_sites(&source.parsed).any(|(_, n)| n == from)
+        {
+            queue.push(from.clone());
+        }
         crate::legacy_star::enqueue(sess, &source, &mut queue);
         modules.insert(name, source);
     }

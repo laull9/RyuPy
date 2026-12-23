@@ -1,5 +1,7 @@
 //! 只为原生 Legacy 普通源码叶子规划星号导入；真实值与模块初始化一律留到语句执行时。
 mod instance;
+mod ordinary;
+pub use ordinary::{ordinary_pair, ordinary_sites};
 mod leaf;
 pub use leaf::{plan, plan_composed};
 mod ordered;

@@ -119,7 +119,7 @@ pub(super) fn compile_linked_traced(
     let mut units = Vec::new();
     let mut trace_proofs = Vec::new();
     let mut summaries = Vec::new();
-    let plans: Vec<_> = sources
+    let mut plans: Vec<_> = sources
         .iter()
         .enumerate()
         .map(|(index, source)| {
@@ -132,6 +132,12 @@ pub(super) fn compile_linked_traced(
             )
         })
         .collect();
+    let pair = crate::ordinary_star_pair::Pair::check(sess, &sources, &plans)?;
+    if let Some(pair) = &pair {
+        for (m, p) in sources.iter().zip(&mut plans) {
+            pair.shape(&m.name, p);
+        }
+    }
     module_environments::record(sess, &sources, &plans);
     let candidate_names = sources
         .iter()
@@ -223,7 +229,9 @@ pub(super) fn compile_linked_traced(
                     &native_exceptions,
                     (
                         &plan,
-                        stars.for_module(&module.name),
+                        pair.as_ref()
+                            .and_then(|p| p.leaves(&module.name))
+                            .unwrap_or_else(|| stars.for_module(&module.name)),
                         stars.package_key_guards(module),
                         direct,
                     ),
