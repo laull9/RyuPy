@@ -1,0 +1,81 @@
+name: Exact old native exception super initializer diagnostic
+on:
+  push:
+    branches: [wip/main-exception-super-20261223-old-check]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '8562b5fd76f21961f6d9cfaac5ec2855a0fc4337', fetch-depth: 2, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 精确旧源码与唯一fixture、双固定CP
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 8562b5fd76f21961f6d9cfaac5ec2855a0fc4337
+          test "$(git rev-parse HEAD^{tree})" = b6045b643ff8638997f6d0ce603afa30e5d0c360
+          test "$(git rev-parse HEAD^)" = 911f8f17b78be8995175f1986f2deb3cc48a56e2
+          test "$(git rev-parse HEAD^^{tree})" = a02af1e5ad801628cd842db3bb2ddf635b3e9445
+          test "$(git diff --name-only HEAD^ HEAD)" = tests/validation/native_exception_init_super/entry.py
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          work="$RUNNER_TEMP/exception-super";mkdir -p "$work/master" "$work/relocated/empty" "$work/relocated/home" "$work/relocated/tmp"
+          cp tests/validation/native_exception_init_super/entry.py "$work/master/"
+          cd "$work/master";sha256sum entry.py >"$work/source.sha";cat "$work/source.sha"
+          for v in 3.9.25 3.12.13;do
+            "$(uv python find --managed-python "$v")" -EBS entry.py >"$work/cp.$v.out" 2>"$work/cp.$v.err"
+            test ! -s "$work/cp.$v.err";cat "$work/cp.$v.out"
+          done
+          cmp "$work/cp.3.9.25.out" "$work/cp.3.12.13.out"
+          test "$(wc -l <"$work/cp.3.12.13.out")" = 20
+          if grep -E '^failed |^wrong exception ' "$work/cp.3.12.13.out";then exit 1;fi
+      - name: 真旧JIT完整原始差分
+        run: |
+          set -euo pipefail
+          cargo build --locked -p ryupy-cli
+          work="$RUNNER_TEMP/exception-super";cli="$PWD/target/debug/ryupy";cp -a "$work/master" "$work/jit";cd "$work/jit";sha256sum -c "$work/source.sha"
+          if LC_ALL=C.UTF-8 "$cli" --native run entry.py >"$work/jit.out" 2>"$work/jit.err";then status=0;else status=$?;fi
+          echo "$status" >"$work/jit.exit";echo "ACTUAL_OLD_EXCEPTION_SUPER_JIT $status";cat "$work/jit.out" "$work/jit.err"
+          if cmp -s "$work/jit.out" "$work/cp.3.12.13.out" && test "$status" = 0 && test ! -s "$work/jit.err";then exit 1;fi
+      - name: 真旧ILC PE与删除源后移动ELF原始差分
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/exception-super";root="$PWD";cli="$root/target/debug/ryupy"
+          cp -a "$work/master" "$work/build";cd "$work/build";sha256sum -c "$work/source.sha"
+          "$cli" --native build entry.py --onefile -o "$work/out"
+          rsp="$(find "$work/out/entry.build" -name '*.ilc.rsp')";test -f "$rsp"
+          asm="$(awk 'index($0,"/entry.dll")>0 && $0~/[.]dll"?$/ {sub(/^-r:/,"");gsub(/^"|"$/,"");print}' "$rsp")";test -f "$asm";sha256sum "$asm"
+          cd "$root";dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -v q
+          dotnet tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll "$asm" >"$work/entry.pe"
+          "$(uv python find --managed-python 3.12.13)" - "$work/entry.pe" <<'PY'
+          import json,sys
+          data=json.load(open(sys.argv[1]));calls=[i["Arg"] for m in data["Methods"] for i in m["IL"] if i["Op"] in ("call","callvirt") and isinstance(i["Arg"],str)]
+          assert calls and not any("RyuPy.CPython" in c for c in calls),calls
+          print("ACTUAL_OLD_EXCEPTION_SUPER_PE",len(calls))
+          PY
+          test "$(ls -A "$work/out/entry.onefile"|wc -l)" = 1;cp "$work/out/entry.onefile/entry" "$work/relocated/app"
+          cd "$work/relocated/empty";rm -r "$work/master" "$work/build" "$work/out" "$work/jit"
+          app="$work/relocated/app";file "$app"|grep 'ELF 64-bit';sha256sum "$app"
+          if env -i PATH= PYTHONHOME=/absent DOTNET_ROOT=/absent HOME="$work/relocated/home" TMPDIR="$work/relocated/tmp" LC_ALL=C.UTF-8 LD_DEBUG=libs LD_DEBUG_OUTPUT="$work/ld" "$app" >"$work/aot.out" 2>"$work/aot.err";then status=0;else status=$?;fi
+          echo "$status" >"$work/aot.exit";echo "ACTUAL_OLD_EXCEPTION_SUPER_MOVED $status";cat "$work/aot.out" "$work/aot.err"
+          test "$(find "$work" -maxdepth 1 -name 'ld.*' -size +0c|wc -l)" -ge 2
+          if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$work"/ld.*;then exit 1;fi
+          cmp "$work/aot.exit" "$work/jit.exit";cmp "$work/aot.out" "$work/jit.out";cmp "$work/aot.err" "$work/jit.err"
+          if cmp -s "$work/aot.out" "$work/cp.3.12.13.out" && test "$status" = 0 && test ! -s "$work/aot.err";then exit 1;fi
