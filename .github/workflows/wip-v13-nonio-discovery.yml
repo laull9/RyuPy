@@ -1,4 +1,4 @@
-name: Exact v13 TextIO accepted product: independent non-IO whole-app discovery
+name: 'Exact v13 TextIO accepted product: independent non-IO whole-app discovery'
 on:
   push:
     branches: [wip/main-perf-20261223-v13-nonio-discovery]
