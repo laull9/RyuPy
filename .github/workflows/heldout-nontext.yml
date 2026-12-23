@@ -1,4 +1,4 @@
-name: Original encoding detector on complete pinned mixed binary corpus
+name: Box lifetime inventory on original independent application data
 on:
   push:
     branches: [wip/main-perf-20261223-heldout-nontext]
@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 3467c364d6c8ac95401cde2a50c7626f25a19406
+          ref: c6dff985d21cd79ec40e1c82b7bc758355f251ed
           path: stock
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -38,7 +38,7 @@ jobs:
         working-directory: stock
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 3467c364d6c8ac95401cde2a50c7626f25a19406
+          test "$(git rev-parse HEAD)" = c6dff985d21cd79ec40e1c82b7bc758355f251ed
           sudo apt-get update
           sudo apt-get install -y clang zlib1g-dev patchelf binutils
           dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$GITHUB_WORKSPACE"
@@ -47,6 +47,6 @@ jobs:
           "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py
           make runtime
           cargo build --locked --release -p ryupy-cli
-      - name: 类型校准及项目真实数据；不采 CPU、不改权限、不计时
+      - name: 原始整数装箱位置及大小；不采 CPU、不改权限、不计时
         working-directory: stock
-        run: '"$RUNNER_TEMP/cp/bin/python" -B ../harness/tests/validation/nontext_types/encoding_corpus.py'
+        run: '"$RUNNER_TEMP/cp/bin/python" -B ../harness/tests/validation/nontext_types/box_attribution.py'
