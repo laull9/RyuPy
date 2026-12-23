@@ -1,5 +1,5 @@
 # 仅测试精确产品父提交；不触发 main/dev 或日常 workflow，不评分耗时。
-name: Verify streaming OneFile build
+name: Inspect real-project cold output and rebuild footprint
 on:
   push:
     branches: [wip/main-perf-20261223-pack-stream-ci2]
@@ -18,11 +18,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 3
+          ref: e674b20a7b2d587909583af6896379bdc37720a9
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
         with:
           toolchain: '1.99.1'
-          components: rustfmt
       - name: 设置独立 SDK 位置
         run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/onefile-dotnet" >> "$GITHUB_ENV"
       - uses: actions/setup-dotnet@v4
@@ -36,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y clang zlib1g-dev patchelf binutils strace
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
           dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
           dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
           uv venv --managed-python --python "$(cat tests/pinned-python.txt)" "$RUNNER_TEMP/cp"
@@ -46,80 +45,61 @@ jobs:
           git status --porcelain
           test -z "$(git status --porcelain)"
           test "$(dotnet --version)" = 10.0.403
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "e674b20a7b2d587909583af6896379bdc37720a9"
-          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = ".github/workflows/stream-pack-proof.yml"
+          test "$(git rev-parse HEAD)" = e674b20a7b2d587909583af6896379bdc37720a9
           cargo build --locked --release -p ryupy-cli
-      - name: 归档管道、生产者和压缩器故障、真实双层进程
-        run: |
-          set -euo pipefail
-          cargo fmt --all --check
-          cargo test --locked --release -p ryupy-driver --lib onefile:: | tee "$RUNNER_TEMP/pack-unit.log"
-          grep -F 'onefile::pack::tests::pipe_matches_file_and_discards_partial_output ... ok' "$RUNNER_TEMP/pack-unit.log"
-          cargo test --locked --release -p ryupy-driver --lib onefile::tests::onefile_native_process -- --exact --ignored | tee "$RUNNER_TEMP/native-process.log"
-          grep -F 'onefile::tests::onefile_native_process ... ok' "$RUNNER_TEMP/native-process.log"
-      - name: 原版 tomli 两档位的 CLI 搬迁、同次真实归档字节和文件访问
+      - name: 初建、原路径重建和独占暂存历史，不计速度
         run: |
           "$RUNNER_TEMP/cp/bin/python" -B - <<'PY'
-          import hashlib, os, pathlib, shlex, shutil, subprocess as sp, sys
+          import hashlib, json, os, pathlib, shutil, subprocess as sp, sys
           from types import SimpleNamespace
-          import tempfile
           P=pathlib.Path
           sys.path.insert(0,'tests')
           from run_projects_onefile import ROOT, source_dirs, load_inputs, audit_sources, verified_native
-          from general_projects.onnx_cpu.stages.pack import mirror, unique
-          env=dict(os.environ)
-          base='f6a7c36ac3e10e6d30ab3719e22656e4348bea1a'
-          proof=P(env['RUNNER_TEMP'])/'stream-pack-proof'; proof.mkdir()
-          legacy=proof/'historical'; legacy.mkdir()
-          def h(p): return hashlib.sha256(p.read_bytes()).hexdigest()
-          for name in ('Pack.cs','Pack.csproj'):
-              data=sp.check_output(['git','show',base+':runtime/RyuPy.OneFile/'+name],cwd=ROOT)
-              (legacy/name).write_bytes(data)
-          sp.run(['dotnet','build','Pack.csproj','-c','Release','-o',str(legacy/'tool')],cwd=legacy,check=True)
-          cli=ROOT/'target/release/ryupy'
-          _, rows=load_inputs(ROOT); row=next(v for v in rows if v['id']=='tomli')
-          original=ROOT/'third_party/projects'
-          for profile in ('default','balanced'):
-              top=proof/profile; top.mkdir(); work=top/'inputs'; work.mkdir()
-              src=work/'locked'; (src/'_dist').mkdir(parents=True)
-              package='tomli-2.0.1'; archive=package+'.tar.gz'
-              shutil.copytree(original/package,src/package)
-              shutil.copyfile(original/'_dist'/archive,src/'_dist'/archive)
-              audit_sources(ROOT,src,[row])
-              # 输入字节未改，仅改入口名以复用仓库的 entry 归档复建器。
-              entry=work/'entry.py'; shutil.copyfile(ROOT/'tests/projects'/row['entry'],entry)
-              includes=source_dirs([row],src)
-              cp=sp.run([sys.executable,'-BS',entry],env=dict(env,PYTHONPATH=os.pathsep.join(includes),PYTHONHASHSEED='0'),capture_output=True,check=True)
+          _,rows=load_inputs(ROOT)
+          store=ROOT/'third_party/projects'; cli=ROOT/'target/release/ryupy'
+          def tree(path):
+              files=[p for p in path.rglob('*') if p.is_file()]
+              assert not any(p.is_symlink() for p in path.rglob('*'))
+              return dict(files=len(files),logical_B=sum(p.stat().st_size for p in files),allocated_B=sum(p.stat().st_blocks*512 for p in files))
+          def stamp(result): return (result.returncode,result.stdout,result.stderr)
+          for ident in ('tomli','pyfiglet'):
+              row=next(r for r in rows if r['id']==ident)
+              top=P(os.environ['RUNNER_TEMP'])/('cost-'+ident); top.mkdir()
+              work=top/'inputs'; work.mkdir(); local=work/'locked'; (local/'_dist').mkdir(parents=True)
+              name=f"{row['pypi']}-{row['version']}"; arc=name+'.tar.gz'
+              shutil.copytree(store/name,local/name); shutil.copy2(store/'_dist'/arc,local/'_dist'/arc)
+              audit_sources(ROOT,local,[row]); includes=source_dirs([row],local)
+              entry=work/P(row['entry']).name; shutil.copyfile(ROOT/'tests/projects'/row['entry'],entry)
+              cp=sp.run([sys.executable,'-BS',entry],cwd=work,env=dict(os.environ,PYTHONPATH=os.pathsep.join(includes),PYTHONHASHSEED='0'),capture_output=True,check=True)
               assert cp.stdout and not cp.stderr
-              out=work/'build'; trace=top/'trace.txt'
-              # 只记录本次普通子进程的文件调用；不提权，不把追踪器延迟计为性能。
-              cmd=['strace','-qq','-f','-s','512','-e','trace=%file','-o',str(trace),str(cli),'--native','build',str(entry),'--onefile','-o',str(out)]
-              if profile=='balanced': cmd+=['--onefile-compression','balanced']
-              for inc in includes: cmd+=['-I',str(inc)]
-              result=sp.run(cmd,env=env,cwd=work,capture_output=True,timeout=600)
-              assert result.returncode==0,(result.stdout[-2000:],result.stderr[-3000:])
-              with trace.open(errors='replace') as f:
-                  logs=[s.rstrip() for s in f if any(key in s for key in ('payload.raw','payload.br','pack-tool/Pack.dll','/ilc"'))]
-              trace.unlink()
-              assert not any('payload.raw' in line for line in logs), logs
-              assert any('payload.br' in line and ('O_WRONLY' in line or 'O_RDWR' in line) for line in logs), logs
-              assert any('pack-tool/Pack.dll' in line for line in logs),logs
-              assert any('/ilc"' in line and 'execve(' in line for line in logs),logs[:30]
-              exe=verified_native(out,SimpleNamespace(name='entry'),result.stderr,mode='onefile')
-              dist=out/'entry.dist'
-              assert dist.is_dir() and not any(p.name.startswith('libpython') or p.name=='cpython-provider.json' for p in dist.rglob('*'))
-              old=work/'old'; old.mkdir()
-              stats=mirror(dist,old/'payload.raw',entry=b'entry')
-              sp.run(['dotnet',str(legacy/'tool/Pack.dll')]+(['balanced'] if profile=='balanced' else []),cwd=old,check=True)
-              stats['offset']=unique(exe,old/'payload.br')
-              stats['compressed_bytes']=(old/'payload.br').stat().st_size
-              stats['compressed_sha256']=h(old/'payload.br')
-              delivery=top/'delivery';delivery.mkdir();moved=delivery/'entry';shutil.copy2(exe,moved)
-              shutil.rmtree(work);assert not work.exists() and list(delivery.iterdir())==[moved]
-              tmp=top/'temp';tmp.mkdir();runenv={'PATH':'','LC_ALL':'C.UTF-8','HOME':str(top),'TMPDIR':str(tmp)}
-              got=sp.run([moved],cwd=top,env=runenv,capture_output=True,timeout=60)
-              assert (got.returncode,got.stdout,got.stderr)==(0,cp.stdout,b'')
-              assert not list(tmp.iterdir())
-              print('PACK_STREAM_VERIFIED',profile,stats,'raw_accesses=0 source_removed=True empty_temp=True',flush=True)
+              out=work/'build'
+              cmd=[cli,'--native','build',entry,'--onefile','-o',out]
+              for inc in includes: cmd+=['-I',inc]
+              products=[]; receipts=[]; past={}
+              for number in range(1,4):
+                  got=sp.run(cmd,cwd=work,capture_output=True,timeout=600)
+                  assert got.returncode==0,(ident,number,got.stderr[-3000:])
+                  exe=verified_native(out,SimpleNamespace(name=entry.stem),got.stderr,mode='onefile')
+                  build=out/(entry.stem+'.build'); dist=out/(entry.stem+'.dist'); owner=build/'ryupy-build-owner.json'
+                  assert not any(p.name.startswith('libpython') or p.name=='cpython-provider.json' for p in dist.rglob('*'))
+                  attempts={p.name:p for p in build.glob('attempt-*') if p.is_dir()}; current=set(attempts)-set(past)
+                  assert len(attempts)==number and len(current)==1,(attempts,past)
+                  for k,v in past.items():
+                    stat=tree(attempts[k]); assert (stat['files'],stat['logical_B'])==(v['files'],v['logical_B'])
+                  latest=attempts[current.pop()]; states={k:tree(v) for k,v in attempts.items()}
+                  assert any(b'RyuPy.Runtime' in p.read_bytes() for p in latest.rglob('*.ilc.rsp'))
+                  oldback=latest/'previous-dist';assert oldback.is_dir()==(number>1)
+                  ownerdata=json.loads(owner.read_bytes());assert set(ownerdata)=={'version','source','stem','build','dist'} and ownerdata['version']==1
+                  lateststats=states[latest.name]
+                  receipt=dict(project=ident,sample=number,attempts=len(attempts),attempt_files=lateststats['files'],new_attempt_logical_B=lateststats['logical_B'],all_attempt_logical_B=sum(x['logical_B'] for x in states.values()),prior_attempt_logical_B=sum(v['logical_B'] for v in past.values()),previous_dist_logical_B=tree(oldback)['logical_B'] if number>1 else 0,owned_build=tree(build),owner_entries=len(ownerdata['build']),owner_json_B=owner.stat().st_size,dist=tree(dist),onefile_B=exe.stat().st_size)
+                  print('BUILD_FOOTPRINT '+json.dumps(receipt,sort_keys=True),flush=True); receipts.append(receipt)
+                  destination=top/str(number);destination.mkdir();binary=destination/exe.name;shutil.copy2(exe,binary);products.append(binary)
+                  past=states
+              assert all(b['owner_entries']>a['owner_entries'] and b['owned_build']['logical_B']>a['owned_build']['logical_B'] for a,b in zip(receipts,receipts[1:]))
+              shutil.rmtree(work); assert not work.exists()
+              temp=top/'temp';temp.mkdir();home=top/'home';home.mkdir()
+              for p in products:
+                  got=sp.run([p],cwd=home,env={'PATH':'','HOME':str(home),'TMPDIR':str(temp),'LC_ALL':'C.UTF-8','NO_COLOR':'1'},capture_output=True,timeout=60)
+                  assert stamp(got)==stamp(cp) and not list(temp.iterdir()),(p,stamp(got),stamp(cp))
+              print('BUILD_FOOTPRINT_ACCEPTED',ident,'3/3 moved, exact CPython',sys.version.split()[0],hashlib.sha256(cp.stdout).hexdigest(),flush=True)
           PY
