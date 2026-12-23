@@ -1,0 +1,194 @@
+name: Exact trusted wheel metadata hardened candidate Linux/Mac and refusal
+on:
+  push:
+    branches: [wip/main-perf-20261223-locked-wheel-metadata-final]
+permissions:
+  contents: read
+jobs:
+  classifier:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+      PRODUCT: e9270ab89d230713a6b547649900fb6d081a5f35
+    steps:
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          "CARGO_HOME=D:\c" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: actions/checkout@v4
+        with:
+          ref: e9270ab89d230713a6b547649900fb6d081a5f35
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: 独立固定编译器和两份解释器，搬走单文件前后比较完整原始流
+        working-directory: stock
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if ((git rev-parse HEAD) -ne $env:PRODUCT) { throw "产品不符" }
+          $parent=if($IsWindows){'D:\'}else{if($IsMacOS){'/private/tmp'}else{'/tmp'}}
+          $env:WORKROOT=Join-Path $parent ("bd"+[Guid]::NewGuid().ToString('N').Substring(0,7))
+          New-Item -ItemType Directory -Path $env:WORKROOT | Out-Null
+          $env:TMPDIR=Join-Path $env:WORKROOT t
+          New-Item -ItemType Directory -Path $env:TMPDIR | Out-Null
+          if($IsWindows){
+            $linker=(Get-Command link.exe -ErrorAction Stop).Source
+            if ($linker -notmatch 'VC\\Tools\\MSVC') { throw "错误的链接器: $linker" }
+            $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker
+            $env:TEMP=$env:TMPDIR; $env:TMP=$env:TMPDIR
+          }
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o $env:GITHUB_WORKSPACE
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o $env:WORKROOT
+          if ((dotnet --version) -ne '10.0.403') { throw '未安装固定 SDK' }
+          uv venv --managed-python --python 3.12.13 (Join-Path $env:WORKROOT c3)
+          uv venv --managed-python --python 3.9.25 (Join-Path $env:WORKROOT c9)
+          $bin=if($IsWindows){'Scripts/python.exe'}else{'bin/python'}
+          $CP=Join-Path (Join-Path $env:WORKROOT c3) $bin
+          $env:CP39=Join-Path (Join-Path $env:WORKROOT c9) $bin
+          $env:PYTHON=$CP
+          $env:RYUPY_FOREACH_PYTHON=$CP
+          cargo build --locked --release -p ryupy-cli
+          if($IsMacOS){cargo test --locked -p ryupy-driver --lib}
+          else{cargo test --locked -p ryupy-driver --lib distribution_metadata::trusted::tests}
+          cargo test --locked -p ryupy-driver --lib selected_groups_bind_exact_source_not_metadata_discovery
+          cargo test --locked -p ryupy-driver --lib lock_versions_do_not_merge_ambiguous_or_duplicate_fields
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj --filter FullyQualifiedName~PyDistributionMetadataTests
+          & $CP -B ../harness/tests/validation/locked_wheel_metadata/check.py
+
+  format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e9270ab89d230713a6b547649900fb6d081a5f35
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt
+      - name: Exact source formatting
+        run: cargo fmt --all --check
+      - name: Formatting receipt
+        if: failure()
+        run: |
+          cargo fmt --all
+          echo 'FMT_DIFF_BEGIN'
+          git diff --no-color -- crates
+          echo 'FMT_DIFF_END'
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e9270ab89d230713a6b547649900fb6d081a5f35
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: Native test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Release tag guard and portable download regressions
+        run: |
+          python -B scripts/test_release_tag.py
+          python -B tests/cpython/test_portable.py
+      - name: Check source and runtime
+        # 差分oracle要求绝对解释器路径；make在无uv时的python3回退不满足该合同。
+        env:
+          PYTHON: ${{ steps.python.outputs.python-path }}
+          RYUPY_FOREACH_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: make check
+  refusal:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+    steps:
+      - shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          "CARGO_HOME=D:\c" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: actions/checkout@v4
+        with:
+          ref: e9270ab89d230713a6b547649900fb6d081a5f35
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          $linker=(Get-Command link.exe -ErrorAction Stop).Source
+          if ($linker -notmatch 'VC\\Tools\\MSVC') { throw "错误的链接器: $linker" }
+          $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker
+          if ((git rev-parse HEAD) -ne 'e9270ab89d230713a6b547649900fb6d081a5f35') { throw '产品不符' }
+          cargo test --locked -p ryupy-cli wheel_resources_is_a_separate_native_aot_intent
+          cargo build --locked --release -p ryupy-cli
+          $root=Join-Path 'D:\' ("mw"+[Guid]::NewGuid().ToString('N').Substring(0,8))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $entry=Join-Path $root 'app.py';Set-Content -Path $entry -Value 'print("ready")' -Encoding ascii
+          $lock=Join-Path $root 'lock.json'
+          Set-Content -Path $lock -Value '{"schema_version":3,"wheels":[{"wheel":"owned.whl","sha256":"0000000000000000000000000000000000000000000000000000000000000000","top_level":"owned","packages":[],"metadata":{"entry_point_groups":[]}}]}' -Encoding ascii
+          $out=Join-Path $root 'out'
+          $PSNativeCommandUseErrorActionPreference=$false
+          $result=(& target/release/ryupy.exe --native build $entry --onefile --wheel-resources $lock -o $out 2>&1 | Out-String)
+          $code=$LASTEXITCODE
+          if($code -eq 0 -or $result -notmatch 'Linux glibc x64 / macOS arm64' -or (Test-Path "$out/app.dist") -or (Test-Path "$out/app.onefile/app.exe")){throw "Windows 锁轮未正确拒绝: $code $result"}
+          Write-Host "WINDOWS_SCHEMA3_PLATFORM_REFUSAL $code $result"
