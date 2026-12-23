@@ -136,10 +136,11 @@ public static partial class PyObject
             => PyOps.PrepareMethod(obj, name),
         // 方法和包装的真实底层身份优先于函数普通字典中可伪装的同名属性。
         PyBoundMethod method when name == "__func__" => method.Target,
-        PyBoundMethod method when name == "__self__" && PyAbc.IsRegistration(method.Target) => method.Self,
+        PyBoundMethod method when name == "__self__" => method.Self,
+        PyBoundMethod when name == "__class__" => PyType.Get("method"),
         PyStaticMethod method when name == "__func__" => method.Value,
         PyClassMethod method when name == "__func__" => method.Value,
-        PyBoundMethod method => PyTypingIo.BoundMetadata(method, name),
+        PyBoundMethod method => GetAttr(method.Target, name),
         PyProperty property => property.GetAccessor(name),
         _ => throw new PyAttributeError(
             $"'{PyRepr.TypeName(obj)}' object has no attribute '{name}'"
@@ -175,6 +176,10 @@ public static partial class PyObject
             case PyNativeObject native:
                 native.SetAttr(name, value);
                 return;
+            case PyBoundMethod when name == "__class__":
+                throw PyFunction.ImmutableClassAssignment(value);
+            case PyBoundMethod when name is "__self__" or "__func__":
+                throw new PyAttributeError("readonly attribute");
             case PyFunction function:
                 function.SetMetadata(name, value);
                 return;

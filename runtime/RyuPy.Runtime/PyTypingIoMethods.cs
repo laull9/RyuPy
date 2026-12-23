@@ -97,15 +97,4 @@ internal static partial class PyTypingIo
             or "__reduce__" or "__reduce_ex__")
             if (Functions.ContainsKey(function)) throw Unsupported("changing typing IO function reflection is not supported");
     }
-
-    internal static object? BoundMetadata(PyBoundMethod method, string name)
-    {
-        if (method.Target is PyFunction function && Functions.ContainsKey(function))
-        {
-            if (name == "__self__") return method.Self;
-            if (name == "__func__") return function;
-            if (name == "__class__") return PyType.Get("method");
-        }
-        return PyObject.GetAttr(method.Target, name);
-    }
 }

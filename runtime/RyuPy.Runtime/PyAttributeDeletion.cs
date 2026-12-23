@@ -35,12 +35,17 @@ internal static class PyAttributeDeletion
             throw Error(new PyAttributeError("readonly attribute"));
         if (value is PyType type)
             throw Error(new PyTypeError($"cannot set '{name}' attribute of immutable type '{type.Name}'"));
-        // __qualname__交给真实函数元数据处理TypeError；typing.IO仍由自身修改守卫拒绝。
+        if (value is PyBoundMethod)
+        {
+            if (name == "__class__") throw Error(new PyTypeError("can't delete __class__ attribute"));
+            if (name is "__self__" or "__func__") throw Error(new PyAttributeError("readonly attribute"));
+        }
+        // __qualname__和__class__交给真实函数元数据处理TypeError；typing.IO仍由自身修改守卫拒绝。
         if (value is PyFunction && name is "__class__"
             or "__code__" or "__closure__" or "__type_params__")
         {
             // 所有真实function的closure都是只读描述符；未证读取也不能落入普通属性字典。
-            if (name == "__closure__") return;
+            if (name is "__closure__" or "__class__") return;
             throw Unsupported($"function {name} deletion is not supported");
         }
         if (value is PyClass cls)

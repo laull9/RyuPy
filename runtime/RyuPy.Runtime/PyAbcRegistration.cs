@@ -13,9 +13,6 @@ public static partial class PyAbc
     private static long _registrationToken;
     internal static long RegistrationToken => Volatile.Read(ref _registrationToken);
 
-    internal static bool IsRegistration(object? function) =>
-        Register.IsValueCreated && ReferenceEquals(function, Register.Value);
-
     internal static bool TryRegistration(PyClass cls, out object? method)
     {
         method = null;

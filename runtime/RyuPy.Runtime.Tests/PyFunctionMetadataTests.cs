@@ -92,6 +92,43 @@ public class PyFunctionMetadataTests
     }
 
     [Fact]
+    public void MethodReceiversAndFunctionClassCannotBeMaskedByFunctionAttributes()
+    {
+        var function = Function();
+        var cls = (PyClass)PyOps.MakeClass("Owner", [], null);
+        object left = cls.Invoke([], [], [])!, right = cls.Invoke([], [], [])!;
+        var first = new PyBoundMethod(cls, left, function);
+        var second = new PyBoundMethod(cls, right, function);
+        var classMethod = new PyBoundMethod(cls, cls, function);
+        var attributes = Assert.IsType<PyDict>(PyObject.GetAttr(function, "__dict__"));
+        attributes.Set("__self__", "ordinary");
+        attributes.Set("__class__", "mask");
+        Assert.Equal("ordinary", PyObject.GetAttr(function, "__self__"));
+        Assert.Same(PyType.Get("function"), PyObject.GetAttr(function, "__class__"));
+        Assert.Same(function, PyObject.GetAttr(first, "__func__"));
+        Assert.Same(left, PyObject.GetAttr(first, "__self__"));
+        Assert.Same(right, PyObject.GetAttr(second, "__self__"));
+        Assert.Same(cls, PyObject.GetAttr(classMethod, "__self__"));
+        Assert.Same(PyType.Get("method"), PyObject.GetAttr(first, "__class__"));
+        Assert.Same(attributes, PyObject.GetAttr(first, "__dict__"));
+        foreach (object target in new object[] { first, function })
+        {
+            Assert.Equal("__class__ assignment only supported for mutable types or ModuleType subclasses",
+                Assert.Throws<PyTypeError>(() => PyObject.SetAttr(target, "__class__", PyObject.TypeOf(target))).Message);
+            Assert.Equal("__class__ must be set to a class, not 'NoneType' object",
+                Assert.Throws<PyTypeError>(() => PyObject.SetAttr(target, "__class__", PyNone.Instance)).Message);
+            Assert.Equal("can't delete __class__ attribute",
+                Assert.Throws<PyTypeError>(() => PyObject.DelAttr(target, "__class__")).Message);
+        }
+        Assert.Equal("readonly attribute",
+            Assert.Throws<PyAttributeError>(() => PyObject.SetAttr(first, "__self__", right)).Message);
+        Assert.Equal("readonly attribute",
+            Assert.Throws<PyAttributeError>(() => PyObject.DelAttr(first, "__func__")).Message);
+        Assert.Equal("mask", attributes.Get("__class__"));
+        Assert.Same(left, PyObject.GetAttr(first, "__self__"));
+    }
+
+    [Fact]
     public void MetadataAbiRejectsMalformedInputsWithoutClrErrors()
     {
         Assert.Throws<PyTypeError>(() => PyOps.FunctionMetadata(42L, null, [], []));
