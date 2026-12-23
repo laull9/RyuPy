@@ -139,7 +139,7 @@ impl FunctionBuilder<'_> {
                         String::new()
                     };
                     self.push_stmt(Statement::Eval(Rvalue::Call {
-                        callee: Callee::Runtime(if self.hir.star_flow_sources.contains(&module) {
+                        callee: Callee::Runtime(if self.hir.star_flow_sources.contains(module) {
                             RuntimeFn::ImportFlowStar
                         } else {
                             RuntimeFn::ImportStar

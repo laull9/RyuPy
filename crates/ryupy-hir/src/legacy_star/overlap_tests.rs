@@ -180,6 +180,7 @@ fn another_star_protocol_cannot_inherit_the_first_exemption() {
     let source = "import re\nfrom .leaf import *\nfrom .other import *\n";
     for extra in [
         plan(&parse("__all__ = ['token']")).unwrap(),
+        plan(&parse("if flag: token=1\nelse: token=2")).unwrap(),
         crate::legacy_star::facade(
             &parse("from .child import token"),
             "p.other",

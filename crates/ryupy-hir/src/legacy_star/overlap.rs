@@ -118,7 +118,7 @@ pub(super) fn accepted(
     // 不能对同一接收方混入旧 facade 特例或 __all__；否则撤销导入认证会影响另一条边。
     let body = &parsed.module.body;
     for (site, source) in edges(parsed, parent) {
-        if !leaves.get(&source).is_some_and(|p| !p.explicit && !p.facade)
+        if !leaves.get(&source).is_some_and(|p| !p.explicit && !p.facade && !p.flow)
             || !body.iter().any(|stmt| {
                 matches!(stmt, ast::Stmt::ImportFrom(i) if i.range == site && i.level == 1
                     && i.module.as_ref().is_some_and(|m| !m.as_str().contains('.') && m.as_str() != owner))

@@ -27,7 +27,8 @@ public static partial class PyModules
             throw UnsupportedStar("expected a fully initialized plain source module");
         if (flow)
         {
-            if (explicitNames || source.Publications is not { Flow: true } receipt
+            if (explicitNames || PyProvider.Current is not null || target.State != 1
+                || source.Publications is not { Flow: true } receipt
                 || source.ReturnedDuringInitialization || !MatchesFlowSource(source, module)
                 || !MatchesFlowSource(target, owner) || !Cache.TryGetValue(owner, out var liveTarget)
                 || !ReferenceEquals(target, liveTarget) || ReadStar(source, "__path__", out _)
