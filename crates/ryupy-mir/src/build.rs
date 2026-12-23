@@ -540,7 +540,17 @@ pub(crate) fn build_program_cores(
             &fn_map,
             &hir_class_globals,
         );
-        crate::module_star_flow::instrument(&mut program, &hir.info.name, &flow_exports);
+        if crate::module_star_flow::instrument(&mut program, &hir.info.name, &flow_exports)
+            .is_none()
+        {
+            diagnostics.push(
+                Diagnostic::error(
+                    ryupy_base::Span::new(hir.file, hir.functions[hir.main].range),
+                    "星号控制流发布收据缺少真实 Legacy 初始化前言",
+                )
+                .with_code("E0305"),
+            );
+        }
     }
     let generator_layouts = crate::generator_product::finish_build(
         &mut program,

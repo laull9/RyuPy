@@ -145,3 +145,47 @@ fn text_before<'a>(statements: &'a [Statement], value: &'a Operand) -> Option<&'
     }
     None
 }
+
+/// 复用同次 Legacy 来源表核验的真实合成 name 发布位置；新增初始化前言不能越过此证据。
+pub(crate) fn legacy_name_publication(
+    program: &Program,
+    exports: &[ModuleExport],
+) -> Option<usize> {
+    let mut sources = program
+        .globals
+        .iter()
+        .filter_map(|(_, g)| match &g.storage {
+            GlobalStorage::CodeSource {
+                entry,
+                legacy_entry: Some(legacy),
+                ..
+            } if *entry == program.entry => Some(legacy),
+            _ => None,
+        });
+    let initial = sources.next()?;
+    if sources.next().is_some() {
+        return None;
+    }
+    let function = &program.functions[program.entry];
+    let store = entry_name(function, initial)?;
+    let mut names = exports.iter().filter(|e| e.name == "__name__");
+    let export = names.next()?;
+    if names.next().is_some() || export.value != initial.name_global {
+        return None;
+    }
+    match export.guard {
+        ExportGuard::ValueSentinel => Some(store + 1),
+        ExportGuard::BoundFlag(flag)
+            if function.body.blocks[function.body.entry]
+                .stmts
+                .get(store + 1)
+                == Some(&Statement::SetGlobal {
+                    dest: flag,
+                    value: Operand::Const(Constant::Bool(true)),
+                }) =>
+        {
+            Some(store + 2)
+        }
+        _ => None,
+    }
+}

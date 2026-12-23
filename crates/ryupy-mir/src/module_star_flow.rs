@@ -13,7 +13,14 @@ fn call(op: RuntimeFn, names: &[&str]) -> Statement {
     })
 }
 
-pub(crate) fn instrument(program: &mut Program, owner: &str, exports: &[ModuleExport]) {
+pub(crate) fn instrument(
+    program: &mut Program,
+    owner: &str,
+    exports: &[ModuleExport],
+) -> Option<()> {
+    // 不能破坏已有来源表对合成 name 与帧前言的实际顺序校验。
+    let open_at = crate::source_provenance::legacy_name_publication(program, exports)?;
+
     let mut values = FxHashMap::default();
     let mut flags = FxHashMap::default();
     for e in exports.iter().filter(|e| !e.name.starts_with('_')) {
@@ -53,5 +60,6 @@ pub(crate) fn instrument(program: &mut Program, owner: &str, exports: &[ModuleEx
     let body = &mut program.functions[program.entry].body;
     body.blocks[body.entry]
         .stmts
-        .insert(0, call(RuntimeFn::OpenFlowStar, &[owner]));
+        .insert(open_at, call(RuntimeFn::OpenFlowStar, &[owner]));
+    Some(())
 }
