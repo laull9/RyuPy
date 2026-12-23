@@ -26,8 +26,7 @@ print("level", handler.level, handler.get_name(), handler.lock, len(silent.handl
 handler.name = "quiet"
 print("name", handler.get_name(), handler.createLock(), handler.acquire(), handler.release(),
       handler.handle(Poison()), handler.emit(Poison()), handler.flush(), handler.lock)
-handler.close()
-print("closed", handler._closed, silent.handlers[0] is handler)
+print("closed", handler.close(), silent.handlers[0] is handler)
 parent = logging.getLogger("quiet")
 out = io.StringIO()
 stream = logging.StreamHandler(out)

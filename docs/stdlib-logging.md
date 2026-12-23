@@ -29,7 +29,7 @@
 
 ## NullHandler（原生无输出处理器）
 
-- NullHandler(level=NOTSET) 为独立实例，不是 StreamHandler，不创建流或锁。真实活动 level、name（目前 name 仅支持 str 或 None）、formatter、filters 列表和 _closed 状态；setLevel、get_name/set_name、setFormatter、close 分别操作该实例。createLock、acquire、release、flush 与 handle(record)/emit(record) 返回 None，后两者不读取 record、不调用 filters、不格式化；不支持赋非 None 的自定义 lock。
+- NullHandler(level=NOTSET) 为独立实例，不是 StreamHandler，不创建流或锁。真实活动 level、name（目前 name 仅支持 str 或 None）、formatter、filters 列表和 _closed 状态（当前原生版本与 CPython 3.12 对齐；CPython 3.9 未公开该私有字段，不承诺跨版本相同）；setLevel、get_name/set_name、setFormatter、close 分别操作该实例。createLock、acquire、release、flush 与 handle(record)/emit(record) 返回 None，后两者不读取 record、不调用 filters、不格式化；不支持赋非 None 的自定义 lock。
 - addHandler/removeHandler 与 lastResort 接受真实 NullHandler；即使日志低于该处理器等级也计入找到处理器，且不阻断父 Logger 传播。原 StreamHandler 直接分派仍然保留。
 - 这里只验证 NullHandler 的无输出协议与真实祖先身份；通用 Handler/Filterer 构造、过滤器调度（包括直接读取 filter/addFilter/removeFilter）、公开 LogRecord、复杂锁、自定义同名/外部对象、用户子类、类型成员描述符、全局 Handler 名字索引/关闭调度不在本竖切。filters 是实际列表而非快照，但不因此开放通用过滤器调用。未证明的行为明确拒绝或维持既有不支持。
 
