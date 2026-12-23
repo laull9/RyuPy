@@ -1,0 +1,133 @@
+name: Native codec stream lifecycle old probe
+on:
+  push:
+    branches: [wip/main-native-codec-registry-20261223-v4-lifecycle-probe]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '452d002c81f0514b5e75bb2612ded29298ecc148', persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Exact old native stream lifecycle and controls
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 452d002c81f0514b5e75bb2612ded29298ecc148
+          test "$(git rev-parse HEAD^{tree})" = 57c86b42d5c70ff66d728f3c820965797203232c
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          uv python install 3.9.25 3.12.13
+          work="$RUNNER_TEMP/codec-lifecycle";mkdir "$work"
+          cat >"$work/probe.py" <<'PY'
+          """独立真实旧红：每个生命周期阶段均执行，不能由首个缺属性遮盖其余控制。"""
+          import codecs
+          import io
+          
+          class Sentinel(Exception):
+              pass
+          
+          def report(label, action, callback):
+              try:
+                  print(label, action, "ok", callback())
+              except (AttributeError, TypeError, ValueError, NotImplementedError) as error:
+                  print(label, action, "error", type(error).__name__, str(error))
+          
+          def base_binding():
+              stream = io.BytesIO()
+              first = stream.close
+              second = stream.close
+              return (type(first).__name__, hasattr(first,"__self__"),
+                      getattr(first,"__self__",None) is stream, first is second, first == second)
+          
+          def closed(factory):
+              stream = io.BytesIO()
+              wrapper = factory(stream)
+              before = wrapper.closed
+              stream.close()
+              return (wrapper.stream is stream, before, wrapper.closed, stream.closed)
+          
+          def direct(factory):
+              stream = io.BytesIO()
+              wrapper = factory(stream)
+              method = wrapper.close
+              result = method()
+              return (result is None, method() is None, wrapper.closed, stream.closed,
+                      method.__self__ is stream, method == stream.close)
+          
+          def normal(factory):
+              stream = io.BytesIO()
+              wrapper = factory(stream)
+              with wrapper as value:
+                  identity = value is wrapper and value.stream is stream and not stream.closed
+              return (identity, wrapper.closed, stream.closed)
+          
+          def exceptional(factory):
+              stream = io.BytesIO()
+              wrapper = factory(stream)
+              sentinel = Sentinel("marker")
+              try:
+                  with wrapper as value:
+                      assert value is wrapper and value.stream is stream
+                      raise sentinel
+              except Sentinel as actual:
+                  return (actual is sentinel, wrapper.closed, stream.closed)
+              raise AssertionError("exceptional context silently suppressed sentinel")
+          
+          def after_close(factory, reader):
+              stream = io.BytesIO()
+              wrapper = factory(stream)
+              stream.close()
+              try:
+                  if reader:
+                      wrapper.read()
+                  else:
+                      wrapper.write("A")
+              except ValueError as error:
+                  return (wrapper.stream is stream, stream.closed, str(error))
+              raise AssertionError("closed operation did not fail")
+          
+          report("BytesIO", "binding", base_binding)
+          for label in ("utf8","ascii","latin1"):
+              info = codecs.lookup(label)
+              for reader in (False, True):
+                  factory = info.streamreader if reader else info.streamwriter
+                  key = label + (":reader" if reader else ":writer")
+                  report(key, "closed", lambda: closed(factory))
+                  report(key, "direct", lambda: direct(factory))
+                  report(key, "normal", lambda: normal(factory))
+                  report(key, "exceptional", lambda: exceptional(factory))
+                  report(key, "after-close", lambda: after_close(factory, reader))
+          PY
+          echo "1528dc2c25adab5bbcd8d810df5e41bd622cb0c6a05e173ddbf92e0370fd428c  $work/probe.py"|sha256sum -c
+          for v in 3.9.25 3.12.13;do
+            py="$(uv python find --managed-python "$v")";"$py" -EBS "$work/probe.py" >"$work/cp.$v" 2>"$work/cp.$v.err";test ! -s "$work/cp.$v.err"
+          done
+          cmp "$work/cp.3.9.25" "$work/cp.3.12.13";cat "$work/cp.3.12.13"
+          cargo fmt --all --check;cargo build --locked -p ryupy-cli
+          cli="$PWD/target/debug/ryupy";cd "$work"
+          "$cli" --native run probe.py >jit.out 2>jit.err;test ! -s jit.err;cat jit.out
+          "$(uv python find --managed-python 3.12.13)" - <<'PY'
+          from pathlib import Path
+          cp=Path("cp.3.12.13").read_text().splitlines();actual=Path("jit.out").read_text().splitlines()
+          assert len(cp)==len(actual)==31,(cp,actual)
+          assert actual[0]!=cp[0] and actual[0].startswith("BytesIO binding ok "),actual[0]
+          for expected,old in zip(cp[1:],actual[1:]):
+              if " after-close " in expected:assert old==expected,(old,expected)
+              else:assert old.startswith(expected.split(" ok ",1)[0]+" error "),(old,expected)
+          print("EXACT_LIFECYCLE_OLD_RED",25,"unchanged_after_close_controls",6)
+          PY
