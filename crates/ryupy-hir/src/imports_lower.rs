@@ -69,7 +69,19 @@ impl StmtLowerCtx<'_> {
                 };
                 let mut names = Vec::new();
                 let mut star_explicit = None;
-                let mut star_ordinal = None;
+                // 混合图也给命名语句独立签发 AST 序号；没有签发的普通 fromlist 不走此 ABI。
+                let mut star_ordinal = self
+                    .module_scope
+                    .then(|| {
+                        self.global_scope
+                            .star_imports
+                            .get(&from.range)?
+                            .graph_sites
+                            .as_ref()?
+                            .get(&from.range)
+                            .copied()
+                    })
+                    .flatten();
                 for alias in &from.names {
                     let name = alias.name.as_str();
                     if name == "*" {

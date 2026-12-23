@@ -7,6 +7,7 @@
 //! 约束：本 crate 不得依赖任何其它 `ryupy-*` crate。
 
 mod instance_capabilities;
+pub mod mixed_fromlist;
 pub use instance_capabilities::{
     InstanceCapabilities, MAX_PACKAGE_STAR_SITES, PublicationSite, StableStarRole,
     ordered_private_member,

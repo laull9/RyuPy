@@ -44,6 +44,10 @@ impl PackageGraph {
     }
     /// DAG 每节点自行出具站点表；非根成员不继承包的命名空间或 globals 能力。
     pub fn dag(root: &str, owner: &str, body: &ParsedModule) -> Option<(Self, bool)> {
+        let classes = Self::body(root, owner, body)?;
+        Some((Self::collect(root, owner, body, true)?, classes))
+    }
+    pub(super) fn body(root: &str, owner: &str, body: &ParsedModule) -> Option<bool> {
         if root.is_empty()
             || root.contains(['.', ',', '|', ';'])
             || (root != owner
@@ -97,7 +101,7 @@ impl PackageGraph {
                 return None;
             }
         }
-        Some((Self::collect(root, owner, body, true)?, classes))
+        Some(classes)
     }
     fn collect(root: &str, owner: &str, body: &ParsedModule, dag: bool) -> Option<Self> {
         let mut scan = All::default();

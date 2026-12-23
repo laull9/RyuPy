@@ -72,6 +72,9 @@ pub(super) struct Cli {
     /// 仅认证同根包及直接普通子模块间的静态星号 DAG。
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_package_star_dag: Option<String>,
+    /// 混合命名/星号来源及活跃父包发布键的独立试点。
+    #[arg(long, global = true, hide = true)]
+    pub(super) experimental_package_star_mixed: Option<String>,
     /// 显式普通Instance的直接globals冷路；不支持推导式或间接builtin调用
     #[arg(long, global = true, hide = true)]
     pub(super) instance_direct_globals: bool,
@@ -258,6 +261,7 @@ impl Cli {
             &self.experimental_package_star_chain,
             &self.experimental_package_star_graph,
             &self.experimental_package_star_dag,
+            &self.experimental_package_star_mixed,
         ]
         .into_iter()
         .filter(|v| v.is_some())

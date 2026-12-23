@@ -172,7 +172,10 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
                 if matches!(
                     v,
                     Rvalue::Call {
-                        callee: Callee::Runtime(RuntimeFn::InstanceImportPackageDagStar),
+                        callee: Callee::Runtime(
+                            RuntimeFn::InstanceImportPackageDagStar
+                                | RuntimeFn::InstanceImportMixedSite
+                        ),
                         ..
                     }
                 ) {
@@ -284,10 +287,12 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
     }
     if (dag_calls > 0
         || program.package_star_dag.is_some()
-        || program
-            .modules
-            .iter()
-            .any(|(_, m)| matches!(m.instance_capabilities.stable_star, Role::PackageDagNode(_))))
+        || program.modules.iter().any(|(_, m)| {
+            matches!(
+                m.instance_capabilities.stable_star,
+                Role::PackageDagNode(_) | Role::PackageMixedNode(_)
+            )
+        }))
         && !star_dag::validate(program, dag_calls)
     {
         errors.push("DAG 来源、位置或控制流与冻结节点不一致".into());

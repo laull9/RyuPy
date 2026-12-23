@@ -222,7 +222,13 @@ public static partial class PyModuleInstances
         throw new PyNameError($"name '{name}' is not defined");
     }
     /// <summary>所有公开名字写入唯一globals，不经过第二份镜像。</summary>
-    public static void StoreName(object state, string name, object? value) => Context(state).State.Set(name, value);
+    public static void StoreName(object state, string name, object? value)
+    {
+        var context=Context(state);
+        context.State.Set(name,value);
+        if(StarDags is not null && CurrentDag is {Watched:not null} active && ReferenceEquals(active.Context,context))
+            NoteMixed(active,name,value,null,null,null);
+    }
     /// <summary>来源保存实例state，绝不按模块名字回注册表寻找另一实例。</summary>
     public static object ExecutionSource(object state) => PyTraceback.CreateModuleExecutionSource(Context(state).State);
     internal static bool IsInstance(PyModule module) => States.TryGetValue(module, out _);

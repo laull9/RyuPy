@@ -60,6 +60,7 @@ pub struct PackageStarGraph {
 /// 凭本次硬源实体签发，每个接收方有独立顺序，类能力亦以源证据冻结。
 #[derive(Debug)]
 pub struct PackageStarDag {
+    pub mixed: Option<Vec<(ModuleId, Vec<ryupy_base::mixed_fromlist::MixedFrom>)>>,
     pub root: ModuleId,
     pub nodes: Vec<(ModuleId, Vec<ModuleId>, bool)>,
 }

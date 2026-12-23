@@ -66,6 +66,11 @@ public static partial class PyModules
     {
         if (imported is not PyModule module || !PyModuleInstances.TryNativePackageGlobals(module, out var globals))
             throw new PyRuntimeError("invalid prepared native package");
+        return ReadActualFromList(module,globals,name);
+    }
+    // 已核验真实来源字典的非包命名站点也复用相同 ImportError.name/path、缓存和异常创建语义。
+    internal static object? ReadActualFromList(PyModule module,PyDict globals,string name)
+    {
         try { return module.GetAttr(name); }
         catch (PyAttributeError) { }
         string? publicName = null;

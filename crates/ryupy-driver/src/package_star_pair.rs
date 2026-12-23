@@ -11,7 +11,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
+#[path = "package_star_mixed.rs"]
+mod mixed;
 struct DagNode {
+    kinds: Option<Vec<ryupy_base::mixed_fromlist::MixedFrom>>,
     sites: Vec<usize>,
     leaves: Leaves,
     class: bool,
@@ -30,13 +33,18 @@ impl Pair {
         roots: &[PathBuf],
     ) -> Result<Option<Self>> {
         let dag = s.experimental_package_star_dag.as_deref();
+        let mixed = s.experimental_package_star_mixed.as_deref();
+        ensure!(
+            mixed.is_none() || (dag.is_none() && s.experimental_package_star_graph.is_none()),
+            "不能混用混合/纯星号图"
+        );
         let graph = s.experimental_package_star_graph.as_deref();
         ensure!(dag.is_none() || graph.is_none(), "不能混用图计划");
         let chosen: Vec<&str> = match (
             s.experimental_package_star.as_deref(),
             s.experimental_package_star_chain.as_deref(),
         ) {
-            (None, None) if graph.is_some() || dag.is_some() => vec![],
+            (None, None) if graph.is_some() || dag.is_some() || mixed.is_some() => vec![],
             (None, None) => return Ok(None),
             (Some(one), None) => vec![one],
             (None, Some(text)) => {
@@ -50,7 +58,7 @@ impl Pair {
             _ => anyhow::bail!("有序两边和单边不能混用"),
         };
         ensure!(
-            (graph.is_none() && dag.is_none()) || chosen.is_empty(),
+            (graph.is_none() && dag.is_none() && mixed.is_none()) || chosen.is_empty(),
             "包星号选择不唯一"
         );
         ensure!(
@@ -66,7 +74,7 @@ impl Pair {
                 && !s.experimental_instance_star_overlap,
             "包星号需要单根独立原生域"
         );
-        let name = match graph.or(dag) {
+        let name = match graph.or(dag).or(mixed) {
             Some(n) => n,
             None => {
                 chosen[0]
@@ -129,6 +137,22 @@ impl Pair {
         let (owner, dest) = endpoint(name, SourceKind::Package)?;
         let mut leaves = Leaves::new();
         let mut endpoints = Vec::new();
+        if mixed.is_some() {
+            let nodes = super::package_star_pair::mixed::collect(
+                owner,
+                name,
+                sources,
+                &endpoint,
+                &mut endpoints,
+            )?;
+            return Ok(Some(Self {
+                owner,
+                endpoints,
+                graph_order: None,
+                dag: Some(nodes),
+                leaves,
+            }));
+        }
         if dag.is_some() {
             let mut nodes = BTreeMap::new();
             let mut work = vec![owner];
@@ -159,6 +183,7 @@ impl Pair {
                 nodes.insert(
                     i,
                     DagNode {
+                        kinds: None,
                         sites,
                         leaves: l,
                         class,
@@ -268,6 +293,17 @@ impl Pair {
         if let Some(dag) = &self.dag {
             p.package_star_dag = Some(Box::new(ryupy_mir::PackageStarDag {
                 root: id(self.owner)?,
+                mixed: if dag[&self.owner].kinds.is_some() {
+                    Some(
+                        dag.iter()
+                            .map(|(i, n)| {
+                                Ok((id(*i)?, n.kinds.clone().context("混合节点缺来源种类")?))
+                            })
+                            .collect::<Result<_>>()?,
+                    )
+                } else {
+                    None
+                },
                 nodes: dag
                     .iter()
                     .map(|(i, n)| {
@@ -291,15 +327,20 @@ impl Pair {
     pub(super) fn shape(&self, plans: &mut [ModuleEnvironmentPlan]) {
         if let Some(d) = &self.dag {
             for (i, n) in d {
+                let role = if n.kinds.is_some() {
+                    Role::PackageMixedNode(n.sites.len() as u32)
+                } else {
+                    Role::PackageDagNode(n.sites.len() as u32)
+                };
                 if *i == self.owner {
-                    plans[*i].capabilities.stable_star = Role::PackageDagNode(n.sites.len() as u32);
+                    plans[*i].capabilities.stable_star = role;
                 } else {
                     plans[*i] = ModuleEnvironmentPlan {
                         execution: ryupy_mir::ModuleExecutionKind::InstanceGlobals,
                         automatic: false,
                         reason: "explicit-package-star-dag".into(),
                         capabilities: ryupy_base::InstanceCapabilities {
-                            stable_star: Role::PackageDagNode(n.sites.len() as u32),
+                            stable_star: role,
                             relative_from_import: true,
                             ordinary_name_handlers: true,
                             aot_class_guards: n.class,
@@ -528,3 +569,7 @@ mod graph_tests {
 #[cfg(all(test, feature = "native-ordinary-star", target_os = "linux"))]
 #[path = "package_star_dag_tests.rs"]
 mod dag_tests;
+
+#[cfg(all(test, feature = "native-ordinary-star", target_os = "linux"))]
+#[path = "package_mixed_tests.rs"]
+mod mixed_tests;

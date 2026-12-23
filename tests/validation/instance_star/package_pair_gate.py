@@ -20,11 +20,13 @@ def main():
     ap.add_argument("--chain",action="store_true")
     ap.add_argument("--graph",action="store_true")
     ap.add_argument("--dag",action="store_true")
+    ap.add_argument("--mixed",action="store_true")
     args=ap.parse_args()
     cli=args.cli.resolve(); refs=[p.resolve() for p in (args.cp39,args.cp312)]
     cases=(("native_star_two_edges","pulley.zinc,pulley.amber"),("native_star_two_retry","lot.pre,lot.post")) if args.chain else (("native_star_membership","uno.exports"),("native_star_package_retry","neb.table"))
     if args.graph:cases=(("native_star_site_graph","pulley"),("native_star_site_retry","lot"))
     if args.dag:cases=(("native_star_dag_reexport","landing"),("native_star_dag_diamond","panel"),("native_star_dag_retry","bay"))
+    if args.mixed:cases=(("native_star_mixed_aliases","amber"),("native_star_mixed_diamond","planet"),("native_star_mixed_retry","bay"))
     for name,endpoint in cases:
         with tempfile.TemporaryDirectory(prefix="ryupy-package-star-") as tmp:
             root=Path(tmp); source=root/"src"
@@ -34,6 +36,9 @@ def main():
             assert a==b and a[0]==0 and a[1] and not a[2],(a,b)
             default=run([cli,"--native","run",entry],root)
             assert default[0]!=0 and not default[1] and b"E0100" in default[2],default
+            if args.mixed:
+                rejected=run([cli,"--native","--experimental-package-star-dag",endpoint,"run",entry],root)
+                assert rejected[0]!=0 and not rejected[1] and "未证明".encode() in rejected[2],rejected
             if args.dag:
                 old=run([cli,"--native","--experimental-package-star-graph",endpoint,"run",entry],root)
                 assert old[0]!=0 and not old[1] and "封闭".encode() in old[2],old
@@ -46,7 +51,7 @@ def main():
                 for flag,names in [("--experimental-package-star",one),("--experimental-package-star-chain",two+","+one),("--experimental-package-star-chain",one+","+one)]:
                     rejected=run([cli,"--native",flag,names,"run",entry],root)
                     assert rejected[0]!=0 and not rejected[1] and ("合同内".encode() in rejected[2] or "不同".encode() in rejected[2]),rejected
-            pref=[cli,"--native","--experimental-package-star-dag" if args.dag else "--experimental-package-star-graph" if args.graph else "--experimental-package-star-chain" if args.chain else "--experimental-package-star",endpoint]
+            pref=[cli,"--native","--experimental-package-star-mixed" if args.mixed else "--experimental-package-star-dag" if args.dag else "--experimental-package-star-graph" if args.graph else "--experimental-package-star-chain" if args.chain else "--experimental-package-star",endpoint]
             check=run([*pref,"run",entry],root)
             assert check==a,(check,a)
             print(name,"JIT",hashlib.sha256(a[1]).hexdigest(),flush=True)

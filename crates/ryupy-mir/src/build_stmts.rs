@@ -103,6 +103,15 @@ impl FunctionBuilder<'_> {
                 relative,
                 names,
             } => {
+                if self.build_mixed_site(
+                    module,
+                    *star_ordinal,
+                    star_explicit.is_some(),
+                    relative.as_ref().is_some_and(|(_, s)| s.is_empty()),
+                    names,
+                ) {
+                    return;
+                }
                 // 在初始化任何依赖之前开启首次发布日志；依赖可先于当前语句向父包挂接。
                 let facade = self.hir.legacy_facade.then(|| {
                     let temp = self.alloc_temp(MirType::Dynamic);

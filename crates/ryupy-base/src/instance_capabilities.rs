@@ -37,6 +37,8 @@ pub enum StableStarRole {
     PackageGraphOwner(u32),
     /// 单个已冻结 DAG 成员的真实出边数，零为纯来源。
     PackageDagNode(u32),
+    /// 冻结的命名/星号混合方案；不获得纯星号操作权限。
+    PackageMixedNode(u32),
     PackageGraphLeaf,
 }
 

@@ -2,6 +2,8 @@
 mod instance;
 mod ordinary;
 mod package_graph;
+mod package_mixed;
+pub use package_mixed::MixedNode;
 mod package_pair;
 pub use ordinary::{ordinary_pair, ordinary_sites};
 pub use package_graph::PackageGraph;

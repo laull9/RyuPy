@@ -106,7 +106,7 @@ fn check(
 pub(super) fn register(info: &ModuleInfo, leaves: &Leaves, globals: &mut GlobalScope) {
     if !(info.instance_capabilities.stable_star == ryupy_base::StableStarRole::OrdinaryOwner
         && info.package.is_empty())
-        && !(matches!(info.instance_capabilities.stable_star,ryupy_base::StableStarRole::PackageDagNode(n) if n>0)
+        && !(matches!(info.instance_capabilities.stable_star,ryupy_base::StableStarRole::PackageDagNode(n)|ryupy_base::StableStarRole::PackageMixedNode(n) if n>0)
             && info
                 .name
                 .rsplit_once('.')

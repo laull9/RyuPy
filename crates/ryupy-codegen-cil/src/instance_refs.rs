@@ -13,6 +13,7 @@ pub(crate) struct InstanceRefs {
     pub execution_source: MethodRefIndex,
     pub import_guard: MethodRefIndex,
     pub package_star: Option<(MethodRefIndex, MethodRefIndex)>,
+    pub mixed_dag: Option<(MethodRefIndex, MethodRefIndex)>,
     pub package_dag: Option<(MethodRefIndex, MethodRefIndex)>,
     pub package_graph: Option<(MethodRefIndex, MethodRefIndex)>,
     pub ordinary_star: Option<(MethodRefIndex, MethodRefIndex)>,
@@ -65,6 +66,7 @@ impl InstanceRefs {
             package_star:None,
             package_graph:None,
             package_dag:None,
+            mixed_dag:None,
             import_star: None,
             import_stable_star: None,
             import_ordered_star: None,
@@ -140,7 +142,10 @@ pub(crate) fn for_program(
                 let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime}); let t:MethodType=BaseType::class(t).into();
                 refs.package_star=Some((res.push_method_reference(method_ref!{static void @t::BindPackageStarChain(string,string,string)}),res.push_method_reference(method_ref!{static void @t::ImportPackageStarChain(object,string,string)})));
             }
-            if program.package_star_dag.is_some(){
+            if program.package_star_dag.as_ref().is_some_and(|g|g.mixed.is_some()){
+                let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime}); let t:MethodType=BaseType::class(t).into();
+                refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindPackageMixedDag(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportMixedSite(object,string,string,long,string)})));
+            } else if program.package_star_dag.is_some(){
                 let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime});let t:MethodType=BaseType::class(t).into();
                 refs.package_dag=Some((res.push_method_reference(method_ref!{static void @t::BindPackageStarDag(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportPackageStarDag(object,string,string,long)})));
             }
@@ -202,6 +207,31 @@ pub(crate) fn bind_ordered_stars(
     refs: Option<&InstanceRefs>,
 ) {
     use ryupy_base::StableStarRole as Role;
+    if let Some((bind, _)) = refs.and_then(|r| r.mixed_dag)
+        && let Some(d) = &program.package_star_dag
+        && let Some(spec) = &d.mixed
+    {
+        let tags: std::collections::HashMap<_, _> = spec.iter().map(|(i, s)| (*i, s)).collect();
+        let rows = d
+            .nodes
+            .iter()
+            .map(|(i, s, _)| {
+                format!(
+                    "{}|{}",
+                    program.modules[*i].name,
+                    s.iter()
+                        .zip(&tags[i][..])
+                        .map(|(id, k)| format!("{}!{}", program.modules[*id].name, k.tape()))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(";");
+        ins.push(Instruction::load_string(&program.modules[d.root].name));
+        ins.push(Instruction::load_string(&rows));
+        ins.push(Instruction::call(bind));
+    }
     if let Some((bind, _)) = refs.and_then(|r| r.package_dag)
         && let Some(dag) = &program.package_star_dag
     {

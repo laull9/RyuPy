@@ -37,6 +37,36 @@ pub(super) fn validate(p: &LinkedProgram, calls: usize) -> bool {
     {
         return false;
     }
+    use ryupy_base::mixed_fromlist::{MixedFrom, MixedNodes, prove_mixed};
+    let mut first = std::collections::BTreeMap::new();
+    let ix = |id: crate::ModuleId| id.into_raw().into_u32() as usize;
+    let tags = g.mixed.as_ref().map(|items| {
+        items
+            .iter()
+            .map(|(i, k)| (*i, k))
+            .collect::<FxHashMap<_, _>>()
+    });
+    let mut topology = MixedNodes::new();
+    if let Some(rows) = &tags {
+        if rows.len() != g.nodes.len() || rows.len() != g.mixed.as_ref().map_or(0, Vec::len) {
+            return false;
+        }
+        for (i, ss, _) in &g.nodes {
+            let Some(tags) = rows.get(i) else {
+                return false;
+            };
+            if tags.len() != ss.len() {
+                return false;
+            }
+            topology.insert(
+                ix(*i),
+                ss.iter()
+                    .zip(tags.iter())
+                    .map(|(j, k)| (ix(*j), k.clone()))
+                    .collect(),
+            );
+        }
+    }
     let mut deg: FxHashMap<_, usize> = by_id.keys().map(|id| (*id, 0)).collect();
     let mut total = 0usize;
     for (id, sites, _) in &g.nodes {
@@ -47,7 +77,13 @@ pub(super) fn validate(p: &LinkedProgram, calls: usize) -> bool {
         if total > calls {
             return false;
         }
-        for t in sites {
+        for (index, t) in sites.iter().enumerate() {
+            if tags
+                .as_ref()
+                .is_some_and(|rows| matches!(rows[id][index], MixedFrom::Parent(_)))
+            {
+                continue;
+            }
             let Some(n) = deg.get_mut(t) else {
                 return false;
             };
@@ -64,7 +100,13 @@ pub(super) fn validate(p: &LinkedProgram, calls: usize) -> bool {
     let mut reached = 0;
     while let Some(id) = work.pop() {
         reached += 1;
-        for t in by_id[&id].0 {
+        for (index, t) in by_id[&id].0.iter().enumerate() {
+            if tags
+                .as_ref()
+                .is_some_and(|rows| matches!(rows[&id][index], MixedFrom::Parent(_)))
+            {
+                continue;
+            }
             let Some(n) = deg.get_mut(t) else {
                 return false;
             };
@@ -109,7 +151,12 @@ pub(super) fn validate(p: &LinkedProgram, calls: usize) -> bool {
                 m.location,
                 ModuleLocation::SourceAbsolute(_) | ModuleLocation::ExecutableRelative(_)
             )
-            || caps.stable_star != Role::PackageDagNode(sites.len() as u32)
+            || caps.stable_star
+                != if tags.is_some() {
+                    Role::PackageMixedNode(sites.len() as u32)
+                } else {
+                    Role::PackageDagNode(sites.len() as u32)
+                }
             || caps.provider_namespace
             || caps.entry_namespace
             || !caps.relative_from_import
@@ -141,6 +188,42 @@ pub(super) fn validate(p: &LinkedProgram, calls: usize) -> bool {
                 return false;
             };
             for s in &block.stmts {
+                if let Some(rows) = &tags {
+                    if pkg
+                        && let Statement::Eval(Rvalue::Call {
+                            callee: Callee::Runtime(RuntimeFn::InstanceStoreName),
+                            args,
+                        }) = s
+                        && let [Operand::Local(st), Operand::Const(Constant::Str(key)), _] =
+                            &args[..]
+                        && Some(*st) == f.module_state
+                    {
+                        first.entry(key.clone()).or_insert(next);
+                    }
+                    if let Statement::Eval(Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::InstanceImportMixedSite),
+                        args,
+                    }) = s
+                    {
+                        let Some(kind) = rows[&id].get(next) else {
+                            return false;
+                        };
+                        let Some(target) = sites.get(next).and_then(|i| modules.get(i)) else {
+                            return false;
+                        };
+                        if !matches!(args.as_slice(),[Operand::Local(c),Operand::Const(Constant::Str(o)),Operand::Const(Constant::Str(n)),Operand::Const(Constant::I64(i)),Operand::Const(Constant::Str(recipe))] if Some(*c)==f.module_state && o==&m.name && n==&target.name && *i==next as i64 && recipe==&kind.tape())
+                        {
+                            return false;
+                        }
+                        next += 1;
+                        if pkg {
+                            for (_, alias) in kind.names() {
+                                first.entry(alias.clone()).or_insert(next);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 let Statement::Eval(Rvalue::Call {
                     callee: Callee::Runtime(RuntimeFn::InstanceImportPackageDagStar),
                     args,
@@ -166,5 +249,5 @@ pub(super) fn validate(p: &LinkedProgram, calls: usize) -> bool {
             }
         }
     }
-    true
+    tags.is_none() || prove_mixed(ix(g.root), &topology, &first)
 }
