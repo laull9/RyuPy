@@ -6,6 +6,8 @@ use ryupy_mir::{FnId, LinkedProgram, ModuleExecutionKind};
 
 pub(crate) struct Refs {
     pub register: MethodRefIndex,
+    #[cfg(feature = "native-compile-units")]
+    pub named_register: Option<MethodRefIndex>,
     load: MethodRefIndex,
     store: MethodRefIndex,
     entries: FxHashSet<FnId>,
@@ -56,6 +58,19 @@ impl Refs {
             constant: res.push_method_reference(
                 method_ref! {static object @owner::OwnedConstant(object,object)},
             ),
+            #[cfg(feature = "native-compile-units")]
+            named_register: program
+                .modules
+                .iter()
+                .any(|(_, m)| {
+                    matches!(m.execution, ModuleExecutionKind::CompiledExec { .. })
+                        && m.file != "<string>"
+                })
+                .then(|| {
+                    res.push_method_reference(
+                        method_ref! {static void @owner::RegisterNamed(string,string,@delegate)},
+                    )
+                }),
             register: res.push_method_reference(
                 method_ref! {static void @owner::Register(string,@delegate)},
             ),

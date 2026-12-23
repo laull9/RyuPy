@@ -4,8 +4,14 @@ internal static class PyModuleBuiltins
 {
     internal static readonly PyDict Default = Create();
     // 默认有限域中已知但未实现的builtin必须明确拒绝；不影响用户字典缺键的NameError。
-    internal static bool IsUnsupported(string name) => (name == "exec" && !StaticExecAdmitted) || name is
-        "aiter" or "anext" or "breakpoint" or "compile" or
+    internal static bool IsUnsupported(string name) => (name == "exec" && !StaticExecAdmitted)
+#if NATIVE_COMPILE_UNITS
+        || (name=="compile" && !PyCompiledExecObject.Admitted)
+#else
+        || name=="compile"
+#endif
+        || name is
+        "aiter" or "anext" or "breakpoint" or
         "credits" or "copyright" or "eval" or
         "help" or "license" or "vars" or "BaseExceptionGroup" or "ExceptionGroup" or
         "BlockingIOError" or "BrokenPipeError" or "ChildProcessError" or "ConnectionAbortedError" or

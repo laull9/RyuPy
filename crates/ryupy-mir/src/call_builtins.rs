@@ -75,6 +75,48 @@ impl ExprBuilder<'_> {
                     MirType::Dynamic,
                 )
             }
+            #[cfg(feature = "native-compile-units")]
+            Builtin::Dynamic("@compile-unit") => {
+                if let [
+                    target,
+                    CallArg::Positional(source),
+                    CallArg::Positional(file),
+                    CallArg::Positional(mode),
+                ] = args
+                {
+                    let text = |i| match &self.hir.functions[self.current_hir_fn].body.exprs[i].kind
+                    {
+                        ryupy_hir::ExprKind::Literal(ryupy_hir::Literal::Str(s)) => {
+                            Some(s.to_string())
+                        }
+                        _ => None,
+                    };
+                    if let (Some(source), Some(file), Some(mode)) =
+                        (text(*source), text(*file), text(*mode))
+                        && mode == "exec"
+                    {
+                        let (mut pos, keys, values) =
+                            self.build_call_arrays(std::slice::from_ref(target));
+                        pos.insert(0, Operand::Const(Constant::Str(source.clone())));
+                        pos.extend(
+                            [source, file, mode]
+                                .into_iter()
+                                .map(|v| Operand::Const(Constant::Str(v))),
+                        );
+                        return self.runtime_call(
+                            RuntimeFn::DynBuiltin,
+                            vec![
+                                Operand::Const(Constant::Str("@compile-unit".into())),
+                                Operand::Array(pos),
+                                Operand::Array(keys),
+                                Operand::Array(values),
+                            ],
+                            MirType::Dynamic,
+                        );
+                    }
+                }
+                self.call_builtin_by_name("@invalid-compile-site", args)
+            }
             Builtin::Print => self.call_builtin_by_name("print", args),
             Builtin::Dynamic("locals") if self.supports_function_locals() => {
                 self.build_function_locals(args)

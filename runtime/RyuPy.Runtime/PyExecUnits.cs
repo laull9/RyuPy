@@ -9,7 +9,7 @@ namespace RyuPy.Runtime;
 /// <summary>仅编译器选中的静态调用点可调用已链接正文；不是运行时字符串编译器。</summary>
 public static class PyExecUnits
 {
-    private sealed record Unit(PyModuleExecute Body);
+    private sealed record Unit(PyModuleExecute Body,string Filename);
     private sealed class Tables
     {
         internal readonly Dictionary<string, Unit> Code = new(StringComparer.Ordinal);
@@ -18,17 +18,22 @@ public static class PyExecUnits
     private static readonly Lazy<Tables> Registry = new(() => new Tables());
 
     /// <summary>登记不可变的编译器令牌与独立 CIL 委托；拒绝其它产物对同一令牌的覆盖。</summary>
-    public static void Register(string token, PyModuleExecute body)
+    public static void Register(string token, PyModuleExecute body)=>RegisterUnit(token,"<string>",body);
+#if NATIVE_COMPILE_UNITS
+    /// <summary>真实来源文件与 CIL 委托共同绑定；不能仅改代码对象展示的文件名。</summary>
+    public static void RegisterNamed(string token,string filename,PyModuleExecute body)=>RegisterUnit(token,filename,body);
+#endif
+    private static void RegisterUnit(string token,string filename,PyModuleExecute body)
     {
         var registry = Registry.Value.Code;
         lock (registry)
         {
             if (registry.TryGetValue(token, out var old))
             {
-                if (old.Body != body)
+                if (old.Body != body || !String.Equals(old.Filename,filename,StringComparison.Ordinal))
                     throw new PyNotImplementedError("multiple compiled exec product owners");
             }
-            else registry.Add(token, new Unit(body));
+            else registry.Add(token, new Unit(body,filename));
         }
     }
 
@@ -64,14 +69,23 @@ public static class PyExecUnits
         if (op == "@exec-unit-syntax") throw PyExecSyntaxError.Create(token,source);
         if (op != "@exec-unit") throw new PyNotImplementedError("exec source is outside the compiled code-unit contract");
         if (b is not PyDict builtins) throw new PyNotImplementedError("compiled exec requires a native builtins dict");
+        return Execute(Lookup(token),new PyExecConstants(),globals,localsView,builtins);
+    }
+    internal static PyModuleExecute Lookup(string token,string expectedFile="<string>")
+    {
         Unit? unit;
         var registry = Registry.Value;
         lock(registry.Code) registry.Code.TryGetValue(token,out unit);
-        if(unit is null) throw new PyRuntimeError("compiled exec unit provenance mismatch");
-        var owner = new PyModuleExecutionContext(PyModuleInstanceState.ForExec(globals,new PyExecConstants()),builtins);
-        registry.Active.Add(owner,localsView);
-        try { unit.Body(owner); }
-        finally { registry.Active.Remove(owner); }
+        if(unit is null || !String.Equals(unit.Filename,expectedFile,StringComparison.Ordinal)) throw new PyRuntimeError("compiled exec unit provenance mismatch");
+        return unit.Body;
+    }
+    internal static object Execute(PyModuleExecute body,PyExecConstants constants,PyDict globals,PyDict localsView,PyDict builtins)
+    {
+        var owner = new PyModuleExecutionContext(PyModuleInstanceState.ForExec(globals,constants),builtins);
+        var active=Registry.Value.Active;
+        active.Add(owner,localsView);
+        try { body(owner); }
+        finally { active.Remove(owner); }
         return PyNone.Instance;
     }
 }

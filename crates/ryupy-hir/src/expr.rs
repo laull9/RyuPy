@@ -495,6 +495,10 @@ impl<'a> ExprLowerCtx<'a> {
     /// 绑定（谁对应哪个参数、默认值、重复绑定报错）属于语义层，放在 ty / MIR 处理，
     /// HIR 只负责忠实记录源码里写出来的形态。
     fn lower_call(&mut self, call: &ast::ExprCall) -> ExprKind {
+        #[cfg(feature = "native-compile-units")]
+        if let Some(kind) = self.named_compile_site(call) {
+            return kind;
+        }
         if let Some(kind) = self.static_exec(call) {
             return kind;
         }

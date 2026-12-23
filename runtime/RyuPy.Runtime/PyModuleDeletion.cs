@@ -28,6 +28,9 @@ public static partial class PyOps
         // 不缓存或复制内建值，也不把 Default 加入 PyOps 的静态初始化路径。
         if (PyModuleBuiltins.Default.TryGet(name, out object? builtin)) return builtin!;
         // map/filter冷回退已闭合；实际默认键被删除后按支持域报NameError，不谎称未实现。
+#if NATIVE_COMPILE_UNITS
+        if(name=="compile")return LoadDefaultBuiltin(name)!;
+#endif
         if (name is "map" or "filter" or "exec") return LoadDefaultBuiltin(name)!;
         // 维持其它既有未实现内建与未知名称的错误分类，不改变普通槽读取的热路径。
         CheckGlobalBound(false, name);

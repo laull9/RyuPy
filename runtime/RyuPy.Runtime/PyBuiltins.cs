@@ -29,6 +29,12 @@ public static partial class PyOps
         "@frozen-forward-exec" when kwNames.Length == 0 => PyFrozenForward.Publish(args),
         "@frozen-forward-update" when kwNames.Length == 0 => PyFrozenForward.Merge(args),
 #endif
+#if NATIVE_COMPILE_UNITS
+        "@compile-unit" or "@compile-unit-refused" or "@compile-unit-syntax" when kwNames.Length==0
+            => PyCompiledExecObject.Compile(name,args),
+        "exec" when args.Length>0 && args[0] is PyCompiledExecObject code => code.Execute(args,kwNames),
+        "compile" => throw new PyNotImplementedError("native compile requires a statically compiled source, filename and mode"),
+#endif
 #if NATIVE_EXEC_UNITS
         "@exec-unit" or "@exec-unit-refused" or "@exec-unit-syntax" => PyExecUnits.Dispatch(name, args),
 #endif

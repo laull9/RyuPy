@@ -7,6 +7,20 @@ pub(crate) fn for_program(
     program: &LinkedProgram,
     runtime: AssemblyRefIndex,
 ) -> Option<MethodRefIndex> {
+    #[cfg(feature="native-compile-units")]
+    let compile=program.functions.iter().any(|(_,f)|f.body.blocks.iter().any(|(_,block)|block.stmts.iter().any(|stmt|{
+        let (Statement::Assign{value,..}|Statement::Eval(value))=stmt else{return false;};
+        matches!(value,Rvalue::Call{callee:Callee::Runtime(RuntimeFn::DynBuiltin),args} if matches!(args.first(),Some(Operand::Const(Constant::Str(op))) if matches!(op.as_str(),"@compile-unit"|"@compile-unit-refused"|"@compile-unit-syntax"|"@compile-callable-value")))
+    })));
+    #[cfg(feature = "native-compile-units")]
+    if compile {
+        let owner =
+            res.push_type_reference(type_ref! {RyuPy.Runtime.PyCompiledExecObject in #runtime});
+        let owner: MethodType = BaseType::class(owner).into();
+        return Some(
+            res.push_method_reference(method_ref! {static void @owner::AdmitCompiledSites()}),
+        );
+    }
     let admitted = program.functions.iter().any(|(_, f)|
         f.body.blocks.iter().any(|(_, b)|
             b.stmts.iter().any(|stmt| {
@@ -47,7 +61,11 @@ pub(crate) fn callable_value(value: &Rvalue) -> Option<&Operand> {
     let [got @ Operand::Local(_)] = pos.as_slice() else {
         return None;
     };
-    (op == "@exec-callable-value" && k.is_empty() && v.is_empty()).then_some(got)
+    ((op == "@exec-callable-value"
+        || (cfg!(feature = "native-compile-units") && op == "@compile-callable-value"))
+        && k.is_empty()
+        && v.is_empty())
+    .then_some(got)
 }
 
 #[cfg(all(test, feature = "native-exec-units"))]

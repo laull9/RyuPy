@@ -70,6 +70,11 @@ pub(crate) fn build() {
                 "-p:NativeFrozenForward=false"
             },
         )
+        .arg(if cfg!(feature = "native-compile-units") {
+            "-p:NativeCompileUnits=true"
+        } else {
+            "-p:NativeCompileUnits=false"
+        })
         .arg(if cfg!(feature = "native-exec-units") {
             "-p:NativeExecUnits=true"
         } else {

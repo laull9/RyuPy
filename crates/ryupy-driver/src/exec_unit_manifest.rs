@@ -53,9 +53,19 @@ pub(super) fn validate(report: &EmissionReport) -> Result<()> {
 }
 pub(super) fn extend(mut value: Value, report: &EmissionReport) -> Value {
     if !report.exec_units.is_empty() {
+        #[cfg(feature = "native-compile-units")]
+        let filenames: Vec<_> = report
+            .exec_units
+            .iter()
+            .map(|u| json!({"id":u.slot,"filename":u.filename}))
+            .collect();
         value["compiled_exec_units"] = json!({"schema":1,"target_python":"3.12.13","inherited_flags":0,
             "units":report.exec_units.iter().map(|u|json!({"id":u.slot,"source_sha256":hex(&u.source_sha256),
                 "init":method(&u.init),"init_slot":u.init_slot,"function_id":u.function_id})).collect::<Vec<_>>()});
+        #[cfg(feature = "native-compile-units")]
+        {
+            value["compiled_exec_units"]["source_filenames"] = json!(filenames);
+        }
     }
     value
 }

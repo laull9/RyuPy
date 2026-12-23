@@ -258,8 +258,17 @@ pub(crate) fn append_module_registration(
         #[cfg(feature = "native-exec-units")]
         if let ryupy_mir::ModuleExecutionKind::CompiledExec { slot, .. } = module.execution {
             let exec = exec_units.expect("linked exec-unit references");
+            instructions.push(Instruction::load_string(slot.to_string()));
+            #[cfg(feature = "native-compile-units")]
+            let registration = if module.file != "<string>" {
+                instructions.push(Instruction::load_string(&module.file));
+                exec.named_register.expect("编译文件具名登记")
+            } else {
+                exec.register
+            };
+            #[cfg(not(feature = "native-compile-units"))]
+            let registration = exec.register;
             instructions.extend([
-                Instruction::load_string(slot.to_string()),
                 Instruction::LoadNull,
                 Instruction::LoadMethodPointer(MethodSource::User(UserMethod::Definition(
                     fn_indices[&module.init],
@@ -267,7 +276,7 @@ pub(crate) fn append_module_registration(
                 Instruction::NewObject(UserMethod::Reference(
                     refs.instances.as_ref().expect("instance ABI").execute_ctor,
                 )),
-                Instruction::call(exec.register),
+                Instruction::call(registration),
             ]);
             continue;
         }

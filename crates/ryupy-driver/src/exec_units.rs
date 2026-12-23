@@ -51,13 +51,22 @@ pub fn stage_literal_exec(
     target: PythonVersion,
     inherited_flags: u32,
 ) -> Result<Staging, NotStaged> {
+    stage_named(db, text, target, inherited_flags, "<string>")
+}
+pub(super) fn stage_named(
+    db: &mut SourceDb,
+    text: &str,
+    target: PythonVersion,
+    inherited_flags: u32,
+    filename: &str,
+) -> Result<Staging, NotStaged> {
     if inherited_flags != 0 {
         return Err(NotStaged::InheritedFlags(inherited_flags));
     }
     if text.len() > 1 << 20 {
         return Err(NotStaged::SourceTooLarge);
     }
-    let source = db.add("<string>", text);
+    let source = db.add(filename, text);
     let (parsed, diagnostics) =
         ryupy_syntax::parse_for_version(source, text, PySourceType::Python, target);
     if !diagnostics.is_empty() {
@@ -69,7 +78,7 @@ pub fn stage_literal_exec(
     // 借用现有动态名称/函数所有者的 HIR 和 MIR 形状。不合并两个字典，不创建 __main__。
     let info = ryupy_hir::ModuleInfo {
         instance_globals: true,
-        file: "<string>".into(),
+        file: filename.into(),
         ..Default::default()
     };
     let (hir, diagnostics) = ryupy_hir::lower_module(&parsed, &info, text);

@@ -23,7 +23,7 @@ pub(crate) fn append(
     modules: &mut Vec<(Program, UnitMeta)>,
     trace: bool,
 ) -> Result<()> {
-    let mut plans = BTreeMap::<String, Site>::new();
+    let mut plans = BTreeMap::<(String, String), Site>::new();
     let mut append = Vec::new();
     let mut total = 0;
     for (program, _) in modules.iter_mut() {
@@ -49,7 +49,10 @@ pub(crate) fn append(
                     else {
                         continue;
                     };
-                    if op == "@exec-callable-value" {
+                    if op == "@exec-callable-value"
+                        || (cfg!(feature = "native-compile-units")
+                            && op == "@compile-callable-value")
+                    {
                         ensure!(
                             !trace
                                 && sess.cpython_provider.is_none()
@@ -61,7 +64,8 @@ pub(crate) fn append(
                         );
                         continue;
                     }
-                    if op != "@exec-unit" {
+                    let compiling = cfg!(feature = "native-compile-units") && op == "@compile-unit";
+                    if op != "@exec-unit" && !compiling {
                         continue;
                     }
                     ensure!(
@@ -74,6 +78,28 @@ pub(crate) fn append(
                         kw.is_empty() && vals.is_empty() && (4..=5).contains(&pos.len()),
                         "无效的编译器 exec 调用形状"
                     );
+                    let filename = if compiling {
+                        let [
+                            _,
+                            _,
+                            _,
+                            Operand::Const(Constant::Str(file)),
+                            Operand::Const(Constant::Str(mode)),
+                        ] = pos.as_slice()
+                        else {
+                            anyhow::bail!("编译目标失去不可变来源");
+                        };
+                        ensure!(
+                            mode == "exec"
+                                && !file.is_empty()
+                                && file.len() <= 1024
+                                && file.bytes().all(|b| (32..127).contains(&b)),
+                            "不支持的显式 compile 单元模式/文件名"
+                        );
+                        file.clone()
+                    } else {
+                        "<string>".into()
+                    };
                     let [
                         Operand::Const(Constant::Str(token)),
                         _,
@@ -84,17 +110,19 @@ pub(crate) fn append(
                         anyhow::bail!("静态 exec 单元失去不可变来源");
                     };
                     ensure!(token == source, "静态 exec 原文不一致");
-                    let plan = if let Some(plan) = plans.get(source) {
+                    let key = (source.clone(), filename.clone());
+                    let plan = if let Some(plan) = plans.get(&key) {
                         plan.clone()
                     } else if plans.len() >= 128 || total + source.len() > 131072 {
                         Site::Refused
                     } else {
                         total += source.len();
-                        let plan = match exec_units::stage_literal_exec(
+                        let plan = match exec_units::stage_named(
                             &mut sess.sources,
                             source,
                             PythonVersion::PY312,
                             0,
+                            &filename,
                         ) {
                             Ok(Staging::Unlinked(unit)) if permitted(&mut sess.sources, source) => {
                                 let slot = u32::try_from(append.len())?;
@@ -113,7 +141,7 @@ pub(crate) fn append(
                                         protected_exports: vec![],
                                         name: format!("<exec-unit:{slot}>"),
                                         package: String::new(),
-                                        file: "<string>".into(),
+                                        file: filename,
                                         exports: vec![],
                                     },
                                 ));
@@ -127,17 +155,27 @@ pub(crate) fn append(
                             }
                             _ => Site::Refused,
                         };
-                        plans.insert(source.clone(), plan.clone());
+                        plans.insert(key, plan.clone());
                         plan
                     };
                     match plan {
                         Site::Compiled(slot) => *token = slot.to_string(),
                         Site::Syntax(line) => {
-                            *op = "@exec-unit-syntax".into();
+                            *op = if compiling {
+                                "@compile-unit-syntax"
+                            } else {
+                                "@exec-unit-syntax"
+                            }
+                            .into();
                             *token = line.to_string();
                         }
                         Site::Refused => {
-                            *op = "@exec-unit-refused".into();
+                            *op = if compiling {
+                                "@compile-unit-refused"
+                            } else {
+                                "@exec-unit-refused"
+                            }
+                            .into();
                             token.clear();
                         }
                     }

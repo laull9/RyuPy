@@ -22,6 +22,8 @@ pub struct FunctionEmission {
 pub struct ExecUnitEmission {
     pub slot: u32,
     pub source_sha256: [u8; 32],
+    #[cfg(feature = "native-compile-units")]
+    pub filename: String,
     pub function_id: u32,
     pub init: MethodDescriptor,
     pub init_slot: u32,
@@ -152,6 +154,8 @@ pub(crate) fn collect(
             exec_units.push(ExecUnitEmission {
                 slot,
                 source_sha256,
+                #[cfg(feature = "native-compile-units")]
+                filename: module.file.clone(),
                 function_id,
                 init: identities[&init].clone(),
                 init_slot: slots[&init],

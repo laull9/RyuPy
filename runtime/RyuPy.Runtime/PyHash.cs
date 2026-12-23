@@ -62,6 +62,9 @@ public static partial class PyHash
 #if NATIVE_INT_SUBCLASS
         PyIntSubclass.Value integer => Of(integer.Exact()),
 #endif
+#if NATIVE_COMPILE_UNITS
+        PyCompiledExecObject => throw new PyNotImplementedError("compiled code structural hash is not supported"),
+#endif
         IPyForeignObject foreign => foreign.Hash(),
         PyInstance { ForeignInstance: { } foreignDerived } => foreignDerived.Hash(),
         null or PyNone => 0x1F2A3B4C5D6E7F80L,
@@ -142,6 +145,9 @@ public static partial class PyHash
     {
 #if NATIVE_INT_SUBCLASS
         if (a is not null && b is not null) PyIntSubclass.NormalizePair(ref a, ref b);
+#endif
+#if NATIVE_COMPILE_UNITS
+        if(a is PyCompiledExecObject first && b is PyCompiledExecObject second)return first.SameDefinition(second);
 #endif
         if (a is IPyForeignObject left) return left.Compare(PyOps.Eq, b, false);
         if (a is PyInstance { ForeignInstance: { } leftDerived }) return leftDerived.Compare(PyOps.Eq, b, false);

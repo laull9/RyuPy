@@ -104,8 +104,9 @@ impl ExprLowerCtx<'_> {
 
     pub(crate) fn lower_scoped_name(&mut self, expr: &ast::ExprName) -> Option<ExprKind> {
         #[cfg(feature = "native-exec-units")]
-        if expr.id.as_str() == "exec"
-            && let Some(kind) = self.exec_callable_value(expr, &Name::from("exec"))
+        if (expr.id.as_str() == "exec"
+            || (cfg!(feature = "native-compile-units") && expr.id.as_str() == "compile"))
+            && let Some(kind) = self.exec_callable_value(expr, &Name::from(expr.id.as_str()))
         {
             return Some(kind);
         }
@@ -119,7 +120,8 @@ impl ExprLowerCtx<'_> {
         expr: &ast::ExprName,
         name: &Name,
     ) -> Option<ExprKind> {
-        if name.as_str() != "exec"
+        if !(name.as_str() == "exec"
+            || (cfg!(feature = "native-compile-units") && name.as_str() == "compile"))
             || expr.ctx != ast::ExprContext::Load
             || !self.global_scope.exec_values_enabled
             || self.class_names.is_some()
@@ -130,12 +132,9 @@ impl ExprLowerCtx<'_> {
             return None;
         }
         #[cfg(feature = "native-forward")]
-        if self
-            .global_scope
-            .forward_sites
-            .as_ref()
-            .is_some_and(|s| s.exec == expr.start().to_usize())
-        {
+        if self.global_scope.forward_sites.as_ref().is_some_and(|s| {
+            s.exec == expr.start().to_usize() || s.compile == expr.start().to_usize()
+        }) {
             return None;
         }
         let got = self.module_vars.get(name).map_or_else(
@@ -146,7 +145,12 @@ impl ExprLowerCtx<'_> {
             kind: got,
             range: expr.range,
         });
-        let site = self.static_exec_call("@exec-callable-value", vec![target], expr.range);
+        let op = if name.as_str() == "compile" {
+            "@compile-callable-value"
+        } else {
+            "@exec-callable-value"
+        };
+        let site = self.static_exec_call(op, vec![target], expr.range);
         Some(self.body.exprs[site].kind.clone())
     }
 
@@ -212,6 +216,79 @@ impl ExprLowerCtx<'_> {
         }
         let result = self.static_exec_call("@exec-unit", args, at);
         Some(self.body.exprs[result].kind.clone())
+    }
+
+    /// 只冻结内建 compile 的三份实际字面量；其它 callable 仍原样收到三个原值。
+    #[cfg(feature = "native-compile-units")]
+    pub(crate) fn named_compile_site(&mut self, call: &ast::ExprCall) -> Option<ExprKind> {
+        #[cfg(feature = "native-forward")]
+        if self.global_scope.forward_sites.is_some() {
+            return None;
+        }
+        if !self.global_scope.exec_units_enabled
+            || !self.global_scope.exec_values_enabled
+            || self.global_scope.postponed_annotations
+            || self.class_names.is_some()
+            || !call.arguments.keywords.is_empty()
+            || crate::generator_scan::call_suspends(call)
+        {
+            return None;
+        }
+        let ast::Expr::Name(expr) = &*call.func else {
+            return None;
+        };
+        let [
+            ast::Expr::StringLiteral(body),
+            ast::Expr::StringLiteral(file),
+            ast::Expr::StringLiteral(mode),
+        ] = &*call.arguments.args
+        else {
+            return None;
+        };
+        let text = body.value.to_str();
+        let filename = file.value.to_str();
+        if mode.value.to_str() != "exec"
+            || !text.is_ascii()
+            || text.len() > 16384
+            || text.contains(['\r', '\0'])
+            || filename.is_empty()
+            || filename.len() > 1024
+            || !filename.bytes().all(|b| (32..127).contains(&b))
+        {
+            return None;
+        }
+        let name = Name::from(expr.id.as_str());
+        let is_builtin = name.as_str() == "compile"
+            && !self.global_scope.names.contains_key(&name)
+            && !self.func_scope.locals.contains_key(&name)
+            && !self.func_scope.free.contains_key(&name);
+        if !is_builtin
+            && !self
+                .func_scope
+                .locals
+                .get(&name)
+                .is_some_and(|id| self.body.locals[*id].is_param)
+        {
+            return None;
+        }
+        let target = if is_builtin {
+            self.module_vars.get(&name).map_or_else(
+                || ExprKind::UnresolvedGlobal(name.clone()),
+                |slot| ExprKind::ModuleVar(*slot),
+            )
+        } else {
+            self.lower_name(expr)
+        };
+        let range = call.range();
+        let target = self.body.exprs.alloc(Expr {
+            kind: target,
+            range: call.func.range(),
+        });
+        let source = self.static_exec_literal(Literal::Str(text.into()), range);
+        let path = self.static_exec_literal(Literal::Str(filename.into()), range);
+        let mode = self.static_exec_literal(Literal::Str("exec".into()), range);
+        let site = self.static_exec_call("@compile-unit", vec![target, source, path, mode], range);
+        Some(self.body.exprs[site].kind.clone())
     }
 
     fn static_exec_literal(&mut self, value: Literal, range: TextRange) -> ExprId {

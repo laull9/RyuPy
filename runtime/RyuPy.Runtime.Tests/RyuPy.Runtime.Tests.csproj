@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <DefineConstants Condition="'$(NativeCompileUnits)' == 'true'">$(DefineConstants);NATIVE_COMPILE_UNITS</DefineConstants>
     <DefineConstants Condition="'$(NativeExecUnits)' == 'true'">$(DefineConstants);NATIVE_EXEC_UNITS</DefineConstants>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

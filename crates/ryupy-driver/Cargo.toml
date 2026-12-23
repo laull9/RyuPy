@@ -7,6 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
+native-compile-units = ["native-exec-units", "ryupy-hir/native-compile-units", "ryupy-codegen-cil/native-compile-units"]
 native-exec-units = ["experimental-exec-units","ryupy-hir/native-exec-units","ryupy-codegen-cil/native-exec-units"]
 # 只暴露独立源码单元的编译暂存 API；默认 CLI / 链接器不选择它。
 experimental-exec-units = []
