@@ -105,6 +105,13 @@ public static partial class PyOps
         // 避免“多写了参数却被静默忽略”。
         if (kwNames.Length > 0)
         {
+            // 精确二进制载体的单 encoding 关键字与位置调用同义；复用解码器，
+            // 不改无关键字热路，不接管用户方法、错误处理策略或注册新 codec。
+            if (name == "decode" && args.Length == 0 && kwNames.Length == 1 && kwNames[0] == "encoding")
+            {
+                if (obj is PyBytes bytes) return BytesMethod(bytes, name, kwValues);
+                if (obj is PyByteArray buffer) return ByteArrayMethod(buffer, name, kwValues);
+            }
             if (obj is PySet checkedSet && name == "clear")
                 return CallSetClear(checkedSet, args, kwNames);
             if (obj is PyList checkedList && name is "clear" or "pop" or "reverse" or "copy")

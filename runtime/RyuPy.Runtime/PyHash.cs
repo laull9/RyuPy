@@ -97,7 +97,7 @@ public static partial class PyHash
 
     // 两个不可重绑的捕获字段决定本地键身份；热调用不缓存位或申请辅助表。不要按类版本、
     // 函数字典、__hash__ 或未来的 schema 元数据选择哈希，以免插入后键值漂移。
-    private static bool HasCompiledMethodKey(PyBoundMethod method) => method.Target is PyFunction
+    internal static bool HasCompiledMethodKey(PyBoundMethod method) => method.Target is PyFunction
         && (method.Self is PyClass || method.Self is PyInstance { ForeignInstance: null } item && item.GetType() == typeof(PyInstance));
 
     /// <summary>调用用户 `__hash__`；没有定义时返回 <c>null</c>。</summary>
