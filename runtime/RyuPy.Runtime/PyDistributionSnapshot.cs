@@ -59,7 +59,8 @@ public static class PyDistributionSnapshot
             using var document = JsonDocument.Parse(value);
             var root = document.RootElement;
             Fields(root, "schema_version", "mode", "roots", "distributions");
-            if (root.GetProperty("schema_version").GetInt32() != 1 || root.GetProperty("mode").GetString() != "closed_snapshot")
+            int schema = root.GetProperty("schema_version").GetInt32();
+            if (schema is not (1 or 2) || root.GetProperty("mode").GetString() != "closed_snapshot")
                 throw Unsupported("unknown snapshot schema");
             var roots = new HashSet<string>(StringComparer.Ordinal);
             foreach (var item in root.GetProperty("roots").EnumerateArray())
@@ -69,13 +70,27 @@ public static class PyDistributionSnapshot
             var keys = new HashSet<string>(StringComparer.Ordinal);
             foreach (var dist in root.GetProperty("distributions").EnumerateArray())
             {
-                Fields(dist, "root", "path", "kind", "metadata_name", "metadata_version", "discovery_key", "shadowed", "directories", "files");
+                if (schema == 1)
+                    Fields(dist, "root", "path", "kind", "metadata_name", "metadata_version", "discovery_key", "shadowed", "directories", "files");
+                else
+                {
+                    Fields(dist, "root", "path", "kind", "metadata_name", "metadata_version", "discovery_key", "shadowed", "directories", "files", "entry_point_groups");
+                    var groups = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var item in dist.GetProperty("entry_point_groups").EnumerateArray())
+                    {
+                        if (item.GetString() is not { Length: > 0 and <= 128 } group || !groups.Add(group) || groups.Count > 64)
+                            throw Unsupported("invalid trusted wheel entry point groups");
+                        foreach (char ch in group)
+                            if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch is '_' or '.' or '-'))
+                                throw Unsupported("invalid trusted wheel entry point group name");
+                    }
+                }
                 if (++count > 256 || !roots.Contains(dist.GetProperty("root").GetString()!)) throw Unsupported("invalid distribution root/count");
                 foreach (string field in new[] { "path", "metadata_name", "metadata_version", "discovery_key" })
                     if (dist.GetProperty(field).GetString() is not { Length: > 0 }) throw Unsupported("missing distribution identity");
-                if (dist.GetProperty("kind").GetString() is not ("dist-info" or "egg-info")) throw Unsupported("unknown distribution kind");
+                if (dist.GetProperty("kind").GetString() is not ("dist-info" or "egg-info") || (schema == 2 && dist.GetProperty("kind").GetString() != "dist-info")) throw Unsupported("unknown distribution kind");
                 bool shadowed = !keys.Add(dist.GetProperty("discovery_key").GetString()!);
-                if (dist.GetProperty("shadowed").GetBoolean() != shadowed) throw Unsupported("incoherent distribution precedence");
+                if (dist.GetProperty("shadowed").GetBoolean() != shadowed || (schema == 2 && shadowed)) throw Unsupported("incoherent distribution precedence");
                 foreach (var directory in dist.GetProperty("directories").EnumerateArray()) _ = directory.GetString();
                 var names = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var file in dist.GetProperty("files").EnumerateArray())

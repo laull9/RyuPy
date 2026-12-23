@@ -50,22 +50,30 @@ public static class PyImportlibMetadata
         }
         using var document = JsonDocument.Parse(PyDistributionSnapshot.Require());
         var output = new List<PyEntryPoint>();
+        bool trustedWheel = document.RootElement.GetProperty("schema_version").GetInt32() == 2;
         foreach (var dist in document.RootElement.GetProperty("distributions").EnumerateArray())
         {
             if (dist.GetProperty("shadowed").GetBoolean()) continue;
+            HashSet<string>? allowedGroups = null;
+            if (trustedWheel)
+            {
+                allowedGroups = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var group in dist.GetProperty("entry_point_groups").EnumerateArray())
+                    allowedGroups.Add(group.GetString()!);
+            }
             foreach (var file in dist.GetProperty("files").EnumerateArray())
             {
                 if (file.GetProperty("path").GetString() != "entry_points.txt") continue;
                 string text;
                 try { text = new UTF8Encoding(false, true).GetString(Convert.FromHexString(file.GetProperty("hex").GetString()!)); }
                 catch (DecoderFallbackException) { throw new PyValueError("entry_points.txt is not UTF-8"); }
-                Parse(text, owner, output);
+                Parse(text, owner, output, allowedGroups);
             }
         }
         return new PyEntryPoints(output.ToArray());
     }
     // 保留组/条目顺序及未知组；未加载目标的value不在发现阶段验证。
-    private static void Parse(string text, PyModule owner, List<PyEntryPoint> output)
+    private static void Parse(string text, PyModule owner, List<PyEntryPoint> output, HashSet<string>? allowedGroups)
     {
         string? group = null;
         foreach (string raw in text.Split('\n'))
@@ -75,7 +83,7 @@ public static class PyImportlibMetadata
             if (line.StartsWith('[') && line.EndsWith(']')) { group = line[1..^1]; continue; }
             int equals = line.IndexOf('=');
             if (group is null || equals < 0) throw new PyValueError("malformed entry_points.txt");
-            output.Add(new PyEntryPoint(owner, line[..equals].Trim(), line[(equals + 1)..].Trim(), group));
+            output.Add(new PyEntryPoint(owner, line[..equals].Trim(), line[(equals + 1)..].Trim(), group, allowedGroups is null || allowedGroups.Contains(group)));
         }
     }
 }

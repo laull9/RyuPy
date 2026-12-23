@@ -9,14 +9,15 @@ public sealed class PyEntryPoint : PyNativeObject
     /// <summary>实际公开类型，构造暂未开放。</summary>
     public static readonly PyNativeType Type = new("EntryPoint", "importlib.metadata", null, value => value is PyEntryPoint);
     private readonly PyModule owner;
+    private readonly bool loadAuthorized;
     /// <summary>入口名称。</summary>
     public string Name { get; }
     /// <summary>原始加载目标文本。</summary>
     public string Value { get; }
     /// <summary>原始分组名称。</summary>
     public string Group { get; }
-    internal PyEntryPoint(PyModule owner, string name, string value, string group)
-    { this.owner = owner; Name = name; Value = value; Group = group; }
+    internal PyEntryPoint(PyModule owner, string name, string value, string group, bool loadAuthorized = true)
+    { this.owner = owner; Name = name; Value = value; Group = group; this.loadAuthorized = loadAuthorized; }
     /// <summary>Python类型名。</summary>
     public override string TypeName => "EntryPoint";
     /// <summary>已支持的属性与真实绑定方法。</summary>
@@ -32,6 +33,7 @@ public sealed class PyEntryPoint : PyNativeObject
     /// <summary>读取所属metadata模块的实时import_module并逐层访问属性。</summary>
     public object? Load()
     {
+        if (!loadAuthorized) throw PyDistributionSnapshot.Unsupported("entry point group not selected in trusted wheel snapshot: " + Group);
         if (Value.Contains('[')) throw PyDistributionSnapshot.Unsupported("entry point extras loading");
         var match = Regex.Match(Value, @"^(?<module>[\w.]+)\s*(:\s*(?<attr>[\w.]+)\s*)?$", RegexOptions.CultureInvariant);
         if (!match.Success) throw new PyAttributeError("'NoneType' object has no attribute 'group'");

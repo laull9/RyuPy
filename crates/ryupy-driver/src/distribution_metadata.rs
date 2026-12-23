@@ -22,6 +22,12 @@ macro_rules! environment_ensure {
 
 #[path = "distribution_metadata_files.rs"]
 mod files;
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[path = "distribution_metadata_trusted.rs"]
+pub(crate) mod trusted;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -207,11 +213,12 @@ pub(crate) fn prepare(sess: &mut crate::Session) -> Result<Option<String>> {
         !(sess.fixed_binding_build && sess.distribution_metadata.is_some()),
         "分发快照首切不支持native binding宿主"
     );
-    let distribution_payload = sess
-        .distribution_metadata
-        .as_deref()
-        .map(collect)
-        .transpose()?;
+    let distribution_payload = if let Some(payload) = sess.wheel_snapshot_state.metadata_payload() {
+        ensure!(sess.distribution_metadata.is_none(), "可信 wheel 不接受其他分发元数据来源");
+        Some(payload.to_owned())
+    } else {
+        sess.distribution_metadata.as_deref().map(collect).transpose()?
+    };
     if let Some(payload) = &distribution_payload {
         record_payload(sess, payload)?;
     }

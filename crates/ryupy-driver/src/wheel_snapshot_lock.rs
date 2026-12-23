@@ -1,5 +1,6 @@
 //! 显式单轮(schema1)或多轮(schema2)锁来源的验证与合并；不读环境，不写快照。
 use super::{absolute, archive, ordinary_name, read_snapshot};
+use crate::distribution_metadata::trusted;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -18,6 +19,7 @@ const MAX_RESOURCES: usize = 1024;
 enum Lock {
     Single(Single),
     Multiple(Multiple),
+    WithMetadata(WithMetadata),
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +44,58 @@ struct Wheel {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct WithMetadata {
+    schema_version: u32,
+    wheels: Vec<MetadataWheel>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MetadataWheel {
+    wheel: PathBuf,
+    sha256: String,
+    top_level: String,
+    packages: Vec<Package>,
+    #[serde(default)]
+    metadata: Option<Metadata>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Metadata {
+    entry_point_groups: Vec<String>,
+}
+
+struct Declared {
+    wheel: PathBuf,
+    sha256: String,
+    top_level: Option<String>,
+    packages: Vec<Package>,
+    metadata: Option<Metadata>,
+}
+impl From<Wheel> for Declared {
+    fn from(wheel: Wheel) -> Self {
+        Self {
+            wheel: wheel.wheel,
+            sha256: wheel.sha256,
+            top_level: None,
+            packages: wheel.packages,
+            metadata: None,
+        }
+    }
+}
+impl From<MetadataWheel> for Declared {
+    fn from(wheel: MetadataWheel) -> Self {
+        Self {
+            wheel: wheel.wheel,
+            sha256: wheel.sha256,
+            top_level: Some(wheel.top_level),
+            packages: wheel.packages,
+            metadata: wheel.metadata,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Package {
     anchor: String,
     roots: Vec<String>,
@@ -53,6 +107,9 @@ pub(super) struct VerifiedInputs {
     proofs: BTreeMap<String, String>,
     pub(super) bytes: BTreeMap<String, Vec<u8>>,
     pub(super) selections: Vec<(String, Vec<String>)>,
+    pub(super) metadata_payload: Option<String>,
+    pub(super) metadata_modules: BTreeSet<String>,
+    metadata_groups: BTreeMap<String, Vec<String>>,
     compressed: usize,
     decoded: u64,
     entries: u64,
@@ -74,16 +131,20 @@ pub(super) fn verify(lock_path: &Path) -> Result<VerifiedInputs> {
             ensure!(v.schema_version == 1, "单 wheel 锁版本必须为1");
             (
                 1,
-                vec![Wheel {
+                vec![Declared::from(Wheel {
                     wheel: v.wheel,
                     sha256: v.sha256,
                     packages: v.packages,
-                }],
+                })],
             )
         }
         Lock::Multiple(v) => {
             ensure!(v.schema_version == 2, "多 wheel 锁版本必须为2");
-            (2, v.wheels)
+            (2, v.wheels.into_iter().map(Declared::from).collect())
+        }
+        Lock::WithMetadata(v) => {
+            ensure!(v.schema_version == 3, "显式元数据 wheel 锁版本必须为3");
+            (3, v.wheels.into_iter().map(Declared::from).collect())
         }
     };
     ensure!(
@@ -95,16 +156,21 @@ pub(super) fn verify(lock_path: &Path) -> Result<VerifiedInputs> {
         proofs: BTreeMap::new(),
         bytes: BTreeMap::new(),
         selections: Vec::new(),
+        metadata_payload: None,
+        metadata_modules: BTreeSet::new(),
+        metadata_groups: BTreeMap::new(),
         compressed: 0,
         decoded: 0,
         entries: 0,
     };
     let mut budget = ResourceBudget::default();
+    let mut metadata = trusted::Builder::default();
     let mut paths = BTreeSet::new();
     let mut hashes = BTreeSet::new();
     for wheel in wheels {
         ensure!(
-            (1..=MAX_ANCHORS).contains(&wheel.packages.len())
+            wheel.packages.len() <= MAX_ANCHORS
+                && (!wheel.packages.is_empty() || wheel.metadata.is_some())
                 && wheel.sha256.len() == 64
                 && wheel
                     .sha256
@@ -112,14 +178,14 @@ pub(super) fn verify(lock_path: &Path) -> Result<VerifiedInputs> {
                     .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')),
             "wheel lock 版本/摘要/声明数不符"
         );
-        let top = wheel.packages[0]
-            .anchor
-            .split('.')
-            .next()
-            .context("缺首个包")?
-            .to_owned();
+        let top = if let Some(top) = wheel.top_level {
+            top
+        } else {
+            wheel.packages.first().context("缺首个包")?.anchor
+                .split('.').next().context("缺首个包")?.to_owned()
+        };
         ensure!(
-            ordinary_name(&top)
+            ordinary_name(&top) && !top.contains('.')
                 && !result
                     .proofs
                     .keys()
@@ -155,11 +221,27 @@ pub(super) fn verify(lock_path: &Path) -> Result<VerifiedInputs> {
         )?;
         result.decoded += all.values().map(|bytes| bytes.len() as u64).sum::<u64>();
         result.entries += all.len() as u64;
+        if schema == 3 {
+            let record = all.keys()
+                .find(|n| n.ends_with(".dist-info/RECORD") && n.matches('/').count() == 1)
+                .context("缺分发根")?;
+            let prefix = format!("{}/", record.split('/').next().context("缺分发根")?);
+            let grant = wheel.metadata.map(|metadata| metadata.entry_point_groups);
+            let targets = metadata.add(&top, &prefix, &all, grant.clone())?;
+            if let Some(groups) = grant {
+                result.metadata_modules.insert(top.clone());
+                result.metadata_modules.extend(targets);
+                result.metadata_groups.insert(top.clone(), groups);
+            }
+        }
         merge_wheel(&mut result, &mut budget, &top, all, wheel.packages)?;
         ensure!(
             result.proofs.insert(top, wheel.sha256).is_none(),
             "重复 wheel 来源"
         );
+    }
+    if schema == 3 {
+        result.metadata_payload = Some(metadata.finish()?);
     }
     Ok(result)
 }
@@ -271,7 +353,7 @@ impl VerifiedInputs {
             return Ok(true);
         }
         // schema1仍保持既有精确名选择；多分发声明不允许同名大小写别名加入真实源图。
-        if self.schema == 2 {
+        if self.schema >= 2 {
             ensure!(
                 !self.proofs.keys().any(|key| key.eq_ignore_ascii_case(top)),
                 "多 wheel 源码顶级包大小写遮蔽"
@@ -297,11 +379,16 @@ impl VerifiedInputs {
                     .iter()
                     .filter(|(anchor, _)| anchor.split('.').next() == Some(top.as_str()))
                     .collect();
-                json!({"wheel_sha256":hash,"top_level":top,"resource_anchors":anchors})
+                let mut row = json!({"wheel_sha256":hash,"top_level":top,"resource_anchors":anchors});
+                if self.schema == 3 {
+                    row["metadata_entry_point_groups"] = json!(self.metadata_groups.get(top));
+                    row["metadata_hard_modules"] = json!(self.metadata_modules.iter().filter(|name| name.split('.').next() == Some(top.as_str())).collect::<Vec<_>>());
+                }
+                row
             })
             .collect();
         Ok(
-            json!({"schema_version":2,"wheels":wheels,"resource_anchors":self.selections,
+            json!({"schema_version":self.schema,"wheels":wheels,"resource_anchors":self.selections,
             "source_authority":"locked_archive_bytes","format":"strict-pure-wheel-zip32",
             "compressed_bytes":self.compressed,"decoded_bytes":self.decoded,"entries":self.entries}),
         )
@@ -317,6 +404,9 @@ impl VerifiedInputs {
             ]),
             bytes,
             selections: vec![],
+            metadata_payload: None,
+            metadata_modules: BTreeSet::new(),
+            metadata_groups: BTreeMap::new(),
             compressed: 0,
             decoded: 0,
             entries: 0,
@@ -343,6 +433,12 @@ mod tests {
             )
             .unwrap(),
             Lock::Multiple(_)
+        ));
+        assert!(matches!(
+            serde_json::from_str::<Lock>(
+                r#"{"schema_version":3,"wheels":[{"wheel":"c.whl","sha256":"x","top_level":"demo","packages":[],"metadata":{"entry_point_groups":[]}}]}"#
+            ).unwrap(),
+            Lock::WithMetadata(_)
         ));
         assert!(serde_json::from_str::<Lock>(r#"{"schema_version":2,"schema_version":1,"wheel":"a.whl","sha256":"x","packages":[]}"#).is_err());
         assert!(

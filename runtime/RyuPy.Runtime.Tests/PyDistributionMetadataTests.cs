@@ -86,6 +86,11 @@ public class PyDistributionMetadataTests
             finally { metadata.SetAttr("entry_points", discover); }
             object? points = PyOps.CallValue(metadata.GetAttr("entry_points"), [], ["group"], ["demo"]);
             Assert.Equal(2L, PyOps.Len(points)); Assert.Equal(0, calls); Assert.Equal(0, initialized);
+            // 即使目标已经在活动模块注册，可信锁轮中未授权组也不调用实时 importer。
+            var blocked = new PyEntryPoint(metadata, "blocked", "metadata_probe:Box", "unselected", false);
+            Assert.Equal("unselected", blocked.Group);
+            Assert.Throws<PyNotImplementedError>(() => blocked.Load());
+            Assert.Equal(0, calls); Assert.Equal(0, initialized);
             var iterator = PyIter.Create(points); Assert.True(iterator.MoveNext());
             Assert.Equal("first", PyObject.GetAttr(iterator.Current(), "name"));
             object? point = PyOps.GetItem(points, "first");

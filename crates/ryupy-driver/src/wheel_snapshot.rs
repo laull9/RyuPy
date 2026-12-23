@@ -204,11 +204,16 @@ impl Plan {
         &self.root
     }
     pub(crate) fn anchors(&self) -> Vec<String> {
-        self.inputs
-            .selections
-            .iter()
-            .map(|(a, _)| a.clone())
-            .collect()
+        let mut names: Vec<String> = self.inputs.selections.iter().map(|(a, _)| a.clone()).collect();
+        for name in &self.inputs.metadata_modules {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        names
+    }
+    pub(crate) fn metadata_payload(&self) -> Option<&str> {
+        self.inputs.metadata_payload.as_deref()
     }
     pub(crate) fn selections(&self) -> &[(String, Vec<String>)] {
         &self.inputs.selections
@@ -249,6 +254,12 @@ impl Plan {
                     "wheel 编译源码不是审核硬源码"
                 );
             }
+        }
+        for name in &self.inputs.metadata_modules {
+            ensure!(
+                sources.iter().any(|source| source.name == *name && source.hard && !source.candidate),
+                "可信 wheel 入口点未进入认证硬源码图"
+            );
         }
         for (anchor, _) in &self.inputs.selections {
             ensure!(

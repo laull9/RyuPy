@@ -129,6 +129,10 @@ pub(super) fn children(path: &Path) -> Result<Vec<(String, PathBuf)>> {
 }
 pub(super) fn record(path: &Path, name: &str, budget: &mut Budget) -> Result<Record> {
     let bytes = read(path, 1024 * 1024)?;
+    record_bytes(name, &bytes, budget)
+}
+/// 同一封闭快照预算/协议字段，已验证内存归档不需要再次打开宿主文件。
+pub(super) fn record_bytes(name: &str, bytes: &[u8], budget: &mut Budget) -> Result<Record> {
     budget.files += 1;
     budget.bytes += bytes.len();
     environment_ensure!(
@@ -139,7 +143,7 @@ pub(super) fn record(path: &Path, name: &str, budget: &mut Budget) -> Result<Rec
     Ok(Record {
         path: name.to_owned(),
         size: bytes.len(),
-        sha256: super::snapshot_digest(&bytes),
+        sha256: super::snapshot_digest(bytes),
         hex,
     })
 }

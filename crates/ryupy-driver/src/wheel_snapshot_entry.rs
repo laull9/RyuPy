@@ -34,6 +34,16 @@ impl WheelSnapshotState {
             false
         }
     }
+    pub(crate) fn metadata_payload(&self) -> Option<&str> {
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
+        if let Some(plan) = &self.plan {
+            return plan.metadata_payload();
+        }
+        None
+    }
     pub(crate) fn source_text(
         &self,
         name: &str,
