@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 45
     defaults:
       run:
-        shell: bash
+        shell: pwsh
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,8 +64,7 @@ jobs:
         env:
           EXPECT_RID: ${{ matrix.rid }}
         run: |
-          py="$PYTHON_BIN"; if [[ "$RUNNER_OS" == Windows ]]; then py=$(cygpath -u "$py"); fi
-          "$py" -B - <<'PY'
+          @'
           import json, os, platform, subprocess as sp, sys
           from pathlib import Path
           assert sys.version_info[:3]==(3,12,13)
@@ -79,23 +78,29 @@ jobs:
               f=(path/'global.json'); assert not f.exists(); f.write_text(json.dumps(sdk))
               assert sp.check_output(['dotnet','--version'],cwd=path,text=True).strip()=='10.0.403'
           print('STREAM_PLATFORM_ENV',os.environ['EXPECT_RID'],platform.machine(),sys.version,flush=True)
-          PY
+          '@ | & $env:PYTHON_BIN -B -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $linker=(Get-Command link.exe -ErrorAction Stop).Source
+          if ($linker -notmatch 'VC\\Tools\\MSVC') { throw "错误的链接器: $linker" }
+          $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           cargo build --locked --release -p ryupy-cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: 正常和中断的归档管道、真实并发子进程
         id: unit
         run: |
-          set -euo pipefail
-          cargo test --locked --release -p ryupy-driver --lib onefile:: | tee unit-pack.txt
-          grep -F 'onefile::pack::tests::pipe_matches_file_and_discards_partial_output ... ok' unit-pack.txt
-          cargo test --locked --release -p ryupy-driver --lib onefile::tests::onefile_native_process -- --exact --ignored | tee child-pack.txt
-          grep -F 'onefile::tests::onefile_native_process ... ok' child-pack.txt
+          cargo test --locked --release -p ryupy-driver --lib onefile:: | Tee-Object unit-pack.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String 'onefile::pack::tests::pipe_matches_file_and_discards_partial_output ... ok' unit-pack.txt -SimpleMatch)) { throw '未执行语义门' }
+          cargo test --locked --release -p ryupy-driver --lib onefile::tests::onefile_native_process -- --exact --ignored | Tee-Object child-pack.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String 'onefile::tests::onefile_native_process ... ok' child-pack.txt -SimpleMatch)) { throw '未执行 AOT 子进程门' }
       - name: 原锁定项目默认档位、拒绝 Linux 专用档、交付唯一真实二进制
         if: ${{ !cancelled() && steps.cp.outcome == 'success' }}
         env:
           EXPECT_RID: ${{ matrix.rid }}
         run: |
-          py="$PYTHON_BIN"; if [[ "$RUNNER_OS" == Windows ]]; then py=$(cygpath -u "$py"); fi
-          "$py" -B - <<'PY'
+          @'
           import hashlib, os, platform, shutil, subprocess as sp, sys, tarfile, tempfile, urllib.request
           from pathlib import Path
           root=Path.cwd(); rid=os.environ['EXPECT_RID']; win=rid=='win-x64'; ext='.exe' if win else ''
@@ -142,4 +147,5 @@ jobs:
               assert (got.returncode,got.stdout,got.stderr)==(0,cp.stdout,b''),(got.returncode,got.stdout,got.stderr,cp.stdout)
               assert not list(tmp.iterdir())
               print('STREAM_PLATFORM_CLI_OK',rid,'tomli=2.0.1','optimal=pass balanced=rejected',published.stat().st_size,sha,len(rsps),flush=True)
-          PY
+          '@ | & $env:PYTHON_BIN -B -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
