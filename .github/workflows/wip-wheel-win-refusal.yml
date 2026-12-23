@@ -1,0 +1,35 @@
+name: Exact Windows explicit wheel refusal with short tool paths
+on:
+  push:
+    branches: [wip/main-perf-20261223-locked-wheel-win-refusal]
+permissions:
+  contents: read
+jobs:
+  refusal:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+    steps:
+      - shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          "CARGO_HOME=D:\c" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: actions/checkout@v4
+        with:
+          ref: 8548bcfd9351f23fb230b20ae681f612f578f940
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          $linker=(Get-Command link.exe -ErrorAction Stop).Source
+          if ($linker -notmatch 'VC\\Tools\\MSVC') { throw "错误的链接器: $linker" }
+          $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker
+          if ((git rev-parse HEAD) -ne '8548bcfd9351f23fb230b20ae681f612f578f940') { throw '产品不符' }
+          cargo test --locked -p ryupy-cli wheel_resources_is_a_separate_native_aot_intent
