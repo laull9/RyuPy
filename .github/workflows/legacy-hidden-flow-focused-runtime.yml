@@ -1,0 +1,28 @@
+name: Hidden flow receipt focused runtime tests
+on:
+  push:
+    branches: [wip/main-hidden-flow-focused-runtime-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: Exact dependency and focused tests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 9370d0b9260d56c249b800a7e875c39c6ca88c73
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 3fbc278bcf09ead03d00dab5abf9f77b6bebb06b
+          git diff HEAD^ HEAD --exit-code -- crates runtime tests
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter FullyQualifiedName~PyLegacyFlowStarTests --logger "console;verbosity=normal"
