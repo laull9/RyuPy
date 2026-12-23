@@ -1,0 +1,56 @@
+name: Preflight one actual consumer with three independent data distributions
+on:
+  push:
+    branches: [wip/main-perf-20261223-multiwheel-consumer-preflight]
+permissions:
+  contents: read
+jobs:
+  classify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      PRODUCT: 8548bcfd9351f23fb230b20ae681f612f578f940
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8548bcfd9351f23fb230b20ae681f612f578f940
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Native build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Original locked archive and actual dual CP/NativeAOT relocated evidence
+        working-directory: stock
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$PRODUCT"
+          export WORKROOT="$(mktemp -d /tmp/ryu-wh-XXXXXXXX)"
+          mkdir "$WORKROOT/tmp"; export TMPDIR="$WORKROOT/tmp"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$WORKROOT"
+          test "$(dotnet --version)" = 10.0.403
+          uv venv --managed-python --python 3.12.13 "$WORKROOT/c3"
+          uv venv --managed-python --python 3.9.25 "$WORKROOT/c9"
+          export CP39="$WORKROOT/c9/bin/python"
+          cargo build --locked --release -p ryupy-cli
+          "$WORKROOT/c3/bin/python" -B ../harness/tests/validation/multiwheel_consumer_preflight/check.py
