@@ -1,5 +1,5 @@
 # 仅测试精确产品父提交；不触发 main/dev 或日常 workflow，不评分耗时。
-name: Test sparse retention model on exact real AOT build trees
+name: Verify late OneFile failure boundaries on exact main and stream products
 on:
   push:
     branches: [wip/main-perf-20261223-pack-stream-ci2]
@@ -7,9 +7,19 @@ permissions:
   contents: read
 jobs:
   linux-x64:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arm: stock
+            product: f6a7c36ac3e10e6d30ab3719e22656e4348bea1a
+          - arm: stream
+            product: e674b20a7b2d587909583af6896379bdc37720a9
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
+      ARM: ${{ matrix.arm }}
+      PRODUCT: ${{ matrix.product }}
       RUSTUP_TOOLCHAIN: '1.99.1'
       MSBUILDDISABLENODEREUSE: '1'
       DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
@@ -18,10 +28,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: e674b20a7b2d587909583af6896379bdc37720a9
+          ref: ${{ matrix.product }}
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
         with:
           toolchain: '1.99.1'
+          components: rustfmt
       - name: 设置独立 SDK 位置
         run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/onefile-dotnet" >> "$GITHUB_ENV"
       - uses: actions/setup-dotnet@v4
@@ -39,108 +50,79 @@ jobs:
           dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
           dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
           uv venv --managed-python --python "$(cat tests/pinned-python.txt)" "$RUNNER_TEMP/cp"
-          "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py
-          "$RUNNER_TEMP/cp/bin/python" -B tests/test_projects_onefile.py
-          "$RUNNER_TEMP/cp/bin/python" -B tests/test_project_cost.py
-          git status --porcelain
-          test -z "$(git status --porcelain)"
           test "$(dotnet --version)" = 10.0.403
-          test "$(git rev-parse HEAD)" = e674b20a7b2d587909583af6896379bdc37720a9
+          test "$(git rev-parse HEAD)" = "$PRODUCT"
           cargo build --locked --release -p ryupy-cli
-      - name: 初建、原路径重建和独占暂存历史，不计速度
+      - name: 同一入口有效版本，压缩和启动器发布晚失败后分开验真
         run: |
           "$RUNNER_TEMP/cp/bin/python" -B - <<'PY'
-          import collections, hashlib, json, os, pathlib, shutil, subprocess as sp, sys
-          from types import SimpleNamespace
-          P=pathlib.Path
-          sys.path.insert(0,'tests')
-          from run_projects_onefile import ROOT, source_dirs, load_inputs, audit_sources, verified_native
-          _,rows=load_inputs(ROOT)
-          store=ROOT/'third_party/projects'; cli=ROOT/'target/release/ryupy'
-          def tree(path):
-              files=[p for p in path.rglob('*') if p.is_file()]
-              assert not any(p.is_symlink() for p in path.rglob('*'))
-              return dict(files=len(files),logical_B=sum(p.stat().st_size for p in files),allocated_B=sum(p.stat().st_blocks*512 for p in files))
-          def stamp(result): return (result.returncode,result.stdout,result.stderr)
-          import fcntl, tempfile
-          def cow_available(top):
-              with tempfile.TemporaryFile(dir=top) as a, tempfile.TemporaryFile(dir=top) as b:
-                  data=os.urandom(65536); a.write(data); a.flush()
-                  try: fcntl.ioctl(b.fileno(),0x40049409,a.fileno())
-                  except OSError as e:
-                      print('COW_SCOPE none',e.errno,flush=True); return
-                  b.seek(0);assert b.read()==data and os.fstat(b.fileno()).st_ino!=os.fstat(a.fileno()).st_ino
-                  b.seek(0);b.write(b'xx');b.flush();a.seek(0);assert a.read()==data
-                  print('COW_SCOPE positive',flush=True)
-          def sparse_trial(top, tree_root):
-              block=os.statvfs(top).f_frsize
-              assert block==4096
-              total=collections.Counter(); by=collections.defaultdict(collections.Counter)
-              for p in sorted(tree_root.rglob('*')):
-                  if not p.is_file(): continue
-                  assert not p.is_symlink()
-                  rel=p.relative_to(tree_root)
-                  role='previous-dist' if 'previous-dist' in rel.parts else 'sdk' if any(n.startswith('ryupy-aot-') for n in rel.parts) else 'other'
-                  logical=p.stat().st_size
-                  with p.open('rb') as source, tempfile.TemporaryFile(dir=top) as dense, tempfile.TemporaryFile(dir=top) as sparse:
-                      zeroes=0; writes=0
-                      while data:=source.read(1024*1024):
-                          dense.write(data); start=0
-                          for off in range(0,len(data),block):
-                              part=data[off:off+block]
-                              if len(part)!=block or part.count(0)!=block: continue
-                              if start<off: sparse.write(data[start:off]);writes+=off-start
-                              sparse.seek(block,os.SEEK_CUR); zeroes+=block; start=off+block
-                          if start<len(data): sparse.write(data[start:]);writes+=len(data)-start
-                      sparse.truncate(logical);dense.flush();sparse.flush();os.fsync(dense);os.fsync(sparse)
-                      source.seek(0);dense.seek(0);sparse.seek(0)
-                      while True:
-                          raw=source.read(1024*1024);assert dense.read(1024*1024)==sparse.read(1024*1024)==raw
-                          if not raw: break
-                      assert writes+zeroes==logical
-                      o=p.stat();d=os.fstat(dense.fileno());s=os.fstat(sparse.fileno())
-                      stat=dict(files=1,logical_B=logical,zero_B=zeroes,data_write_B=writes,original_allocated_B=o.st_blocks*512,dense_allocated_B=d.st_blocks*512,sparse_allocated_B=s.st_blocks*512)
-                      total.update(stat);by[role].update(stat)
-              print('SPARSE_EXACT',ident,tree_root.name,dict(total),{k:dict(v) for k,v in by.items()},flush=True)
-          for ident in ('tomli','pyfiglet'):
-              row=next(r for r in rows if r['id']==ident)
-              top=P(os.environ['RUNNER_TEMP'])/('cost-'+ident); top.mkdir()
-              work=top/'inputs'; work.mkdir(); local=work/'locked'; (local/'_dist').mkdir(parents=True)
-              name=f"{row['pypi']}-{row['version']}"; arc=name+'.tar.gz'
-              shutil.copytree(store/name,local/name); shutil.copy2(store/'_dist'/arc,local/'_dist'/arc)
-              audit_sources(ROOT,local,[row]); includes=source_dirs([row],local)
-              entry=work/P(row['entry']).name; shutil.copyfile(ROOT/'tests/projects'/row['entry'],entry)
-              cp=sp.run([sys.executable,'-BS',entry],cwd=work,env=dict(os.environ,PYTHONPATH=os.pathsep.join(includes),PYTHONHASHSEED='0'),capture_output=True,check=True)
-              assert cp.stdout and not cp.stderr
-              out=work/'build'
-              cmd=[cli,'--native','build',entry,'--onefile','-o',out]
-              for inc in includes: cmd+=['-I',inc]
-              products=[]; receipts=[]; past={}
-              for number in range(1,3):
-                  got=sp.run(cmd,cwd=work,capture_output=True,timeout=600)
-                  assert got.returncode==0,(ident,number,got.stderr[-3000:])
-                  exe=verified_native(out,SimpleNamespace(name=entry.stem),got.stderr,mode='onefile')
-                  build=out/(entry.stem+'.build'); dist=out/(entry.stem+'.dist'); owner=build/'ryupy-build-owner.json'
-                  assert not any(p.name.startswith('libpython') or p.name=='cpython-provider.json' for p in dist.rglob('*'))
-                  attempts={p.name:p for p in build.glob('attempt-*') if p.is_dir()}; current=set(attempts)-set(past)
-                  assert len(attempts)==number and len(current)==1,(attempts,past)
-                  for k,v in past.items():
-                    stat=tree(attempts[k]); assert (stat['files'],stat['logical_B'])==(v['files'],v['logical_B'])
-                  latest=attempts[current.pop()]; states={k:tree(v) for k,v in attempts.items()}
-                  assert any(b'RyuPy.Runtime' in p.read_bytes() for p in latest.rglob('*.ilc.rsp'))
-                  oldback=latest/'previous-dist';assert oldback.is_dir()==(number>1)
-                  ownerdata=json.loads(owner.read_bytes());assert set(ownerdata)=={'version','source','stem','build','dist'} and ownerdata['version']==1
-                  lateststats=states[latest.name]
-                  receipt=dict(project=ident,sample=number,attempts=len(attempts),attempt_files=lateststats['files'],new_attempt_logical_B=lateststats['logical_B'],all_attempt_logical_B=sum(x['logical_B'] for x in states.values()),prior_attempt_logical_B=sum(v['logical_B'] for v in past.values()),previous_dist_logical_B=tree(oldback)['logical_B'] if number>1 else 0,owned_build=tree(build),owner_entries=len(ownerdata['build']),owner_json_B=owner.stat().st_size,dist=tree(dist),onefile_B=exe.stat().st_size)
-                  print('BUILD_FOOTPRINT '+json.dumps(receipt,sort_keys=True),flush=True); receipts.append(receipt)
-                  destination=top/str(number);destination.mkdir();binary=destination/exe.name;shutil.copy2(exe,binary);products.append(binary)
-                  past=states
-              assert all(b['owner_entries']>a['owner_entries'] and b['owned_build']['logical_B']>a['owned_build']['logical_B'] for a,b in zip(receipts,receipts[1:]))
-              cow_available(top); sparse_trial(top,build); sparse_trial(top,dist)
-              shutil.rmtree(work); assert not work.exists()
-              temp=top/'temp';temp.mkdir();home=top/'home';home.mkdir()
-              for p in products:
-                  got=sp.run([p],cwd=home,env={'PATH':'','HOME':str(home),'TMPDIR':str(temp),'LC_ALL':'C.UTF-8','NO_COLOR':'1'},capture_output=True,timeout=60)
-                  assert stamp(got)==stamp(cp) and not list(temp.iterdir()),(p,stamp(got),stamp(cp))
-              print('BUILD_FOOTPRINT_ACCEPTED',ident,'2/2 moved, exact CPython',sys.version.split()[0],hashlib.sha256(cp.stdout).hexdigest(),flush=True)
+          SHIM_SOURCE="import json, os, pathlib, sys\nargs=sys.argv[1:]; cwd=pathlib.Path.cwd()\nreal=os.environ['LATE_REAL']; fault=os.environ.get('LATE_PHASE','')\nstage='launcher' if args[:2]==['publish','Launcher.csproj'] else 'pack-stock' if args[:3]==['run','--project','Pack.csproj'] else 'pack-stream' if args and pathlib.Path(args[0]).name=='Pack.dll' and '--stdin' in args[1:] else ''\nif stage:\n    assert cwd.parent==pathlib.Path(os.environ['TMPDIR']) and cwd.name.startswith('ryupy-onefile-'),cwd\n    hit=stage==fault\n    if hit and stage.startswith('pack-'):\n        if stage=='pack-stream': prefix=sys.stdin.buffer.read(64)\n        else:\n            with (cwd/'payload.raw').open('rb') as f: prefix=f.read(64)\n        assert prefix.startswith(b'RYUPYOF1')\n        with (cwd/'payload.br').open('xb') as f:f.write(b'intentional-partial-compressor-output')\n    with open(os.environ['LATE_AUDIT'],'a',encoding='utf-8') as f:\n        print(json.dumps(dict(stage=stage,hit=hit,cwd=str(cwd),raw=(cwd/'payload.raw').exists(),br_B=(cwd/'payload.br').stat().st_size if (cwd/'payload.br').exists() else None)),file=f)\n    if hit:\n        print('RYUPY_TEST_LATE_FAULT_'+stage,file=sys.stderr,flush=True)\n        sys.exit(86 if stage.startswith('pack-') else 87)\nos.execv(real,[real,*args])"
+          import hashlib,json,os,pathlib,shutil,subprocess as sp,sys,tempfile
+          P=pathlib.Path; base=P.cwd();sys.path.insert(0,str(base/'tests/aot'))
+          from manifest_verify import image_header
+          arm=os.environ['ARM']; sha=os.environ['PRODUCT']; assert sp.check_output(['git','rev-parse','HEAD'],text=True).strip()==sha
+          top=P(os.environ['RUNNER_TEMP'])/('late-'+arm);top.mkdir()
+          work=top/'inputs';work.mkdir();out=work/'out';temp=work/'tmp';temp.mkdir();audit=work/'audit.jsonl'
+          entry=work/'entry.py';cli=base/'target/release/ryupy'; deliveries=[];oracles={}
+          shim=work/'dotnet-probe';shim.write_text('#!'+sys.executable+'\n'+SHIM_SOURCE+'\n');shim.chmod(0o755)
+          real=str(P(shutil.which('dotnet')).resolve(strict=True)); assert sp.check_output([real,'--version'],cwd=base,text=True).strip()=='10.0.403'
+          env=dict(os.environ,DOTNET=str(shim),LATE_REAL=real,LATE_AUDIT=str(audit),TMPDIR=str(temp))
+          def H(p): return hashlib.sha256(p.read_bytes()).hexdigest()
+          def code(v):
+              entry.write_text(f'print("revision-v{v}")\n')
+              oracle=sp.run([sys.executable,'-BS',entry],cwd=work,capture_output=True,check=True)
+              assert oracle.stdout==f'revision-v{v}\n'.encode() and not oracle.stderr
+              oracles[v]=(oracle.returncode,oracle.stdout,oracle.stderr)
+          def build(phase=''):
+              return sp.run([cli,'--native','build',entry,'--onefile','-o',out],cwd=work,env=dict(env,LATE_PHASE=phase),capture_output=True,timeout=600)
+          shell=out/'entry.onefile'/'entry';dist=out/'entry.dist';inner=dist/'entry';od=out/'entry.build'/'ryupy-build-owner.json';oshell=out/'entry.onefile.build'/'owner.json'
+          def ownership():
+              d=json.loads(od.read_bytes()); s=json.loads(oshell.read_bytes())
+              assert d['source']==s['source']==str(entry) and d['version']==s['schema']==1
+              assert len(d['dist'])==len(list(dist.rglob('*')))
+              for node in d['dist']:
+                  f=dist/node['path'];stat=f.stat()
+                  assert (f.is_dir(),stat.st_size if f.is_file() else 0,stat.st_mtime_ns if f.is_file() else None,stat.st_mode&0o7777)==(node['directory'],node['size'],node['modified'],node['mode']),node
+              stat=shell.stat();assert (stat.st_size,stat.st_mtime_ns,stat.st_mode&0o7777)==(s['file']['size'],s['file']['modified'],s['file']['mode'])
+              assert len(list(shell.parent.iterdir()))==1 and not any(p.name.startswith('libpython') or p.name=='cpython-provider.json' for p in dist.rglob('*'))
+              return (H(od),H(oshell),H(shell))
+          def preserve(label,vs,vd):
+              for kind,target,v in [('shell',shell,vs),('dist',inner,vd)]:
+                  image_header(target,'linux-x64')
+                  dst=top/(label+'-'+kind)
+                  if kind=='shell':dst.mkdir();shutil.copy2(target,dst/'entry')
+                  else:shutil.copytree(dist,dst)
+                  deliveries.append((label,kind,dst/'entry',v))
+          code(1);result=build();assert result.returncode==0,(arm,result.stderr[-4000:])
+          assert any(b'entry.dll' in p.read_bytes() and b'RyuPy.Runtime.dll' in p.read_bytes() for p in (out/'entry.build').rglob('*.ilc.rsp'))
+          ownership();preserve('initial',1,1)
+          for version,phase in ((2,'launcher'),(3,'pack-stream' if arm=='stream' else 'pack-stock')):
+              code(version);before=ownership();old=set((out/'entry.onefile.build').glob('attempt-*'))
+              result=build(phase);assert result.returncode!=0,(arm,phase,result.stderr[-4000:])
+              rows=[json.loads(s) for s in audit.read_text().splitlines()];hit=[r for r in rows if r['hit'] and r['stage']==phase]
+              assert len(hit)==1,(phase,rows);hit=hit[0];root=P(hit['cwd'])
+              assert root.is_dir() and root.parent==temp
+              new=set((out/'entry.onefile.build').glob('attempt-*'))-old;assert len(new)==1
+              failure=new.pop();diagnostic=failure/'build-error.log'; assert diagnostic.stat().st_size and str(root) in diagnostic.read_text()
+              assert not list((failure/'candidate').iterdir()) and not (out/'entry.onefile.lock').exists() and not (out/'entry.build.lock').exists()
+              err=root/('publish.stderr.log' if phase=='launcher' else 'pack.stderr.log')
+              assert 'RYUPY_TEST_LATE_FAULT_'+phase in err.read_text(),(arm,phase,err)
+              br=root/'payload.br';raw=root/'payload.raw'
+              if phase=='launcher':assert br.is_file() and br.stat().st_size==hit['br_B'] and hit['br_B']>1000000 and not raw.exists()
+              elif arm=='stream':assert not br.exists() and not raw.exists()
+              else:assert br.read_bytes()==b'intentional-partial-compressor-output' and raw.is_file()
+              after=ownership()
+              assert after[0]!=before[0] and after[1:]==before[1:],(phase,before,after)
+              preserve('failed-'+phase,version-1,version)
+              print('LATE_PHASE',arm,sha,phase,'shell/owner unchanged; standalone owner advanced', 'partial_br_present='+str(br.exists()), 'raw_present='+str(raw.exists()),'diagnostic_preserved=True',flush=True)
+              retry=build();assert retry.returncode==0,(arm,phase,retry.stderr[-4000:])
+              now=ownership();assert now[1:]!=after[1:] and now[2]!=after[2]
+              preserve('retry-'+phase,version,version)
+          shutil.rmtree(work); assert not work.exists()
+          for label,kind,exe,v in deliveries:
+              space=top/(label+'-'+kind+'-run');space.mkdir();tmp=space/'temp';tmp.mkdir()
+              got=sp.run([exe],cwd=space,env={'PATH':'','LC_ALL':'C.UTF-8','HOME':str(space),'TMPDIR':str(tmp)},capture_output=True,timeout=60)
+              assert (got.returncode,got.stdout,got.stderr)==oracles[v] and not list(tmp.iterdir()),(label,kind,got.stdout,got.stderr)
+              print('LATE_RELOCATED',arm,label,kind,'v'+str(v),H(exe),flush=True)
+          print('LATE_ACCEPTED',arm,sha,len(deliveries),'moved outputs; pinned oracle; old shell distinct from diagnostic dist',flush=True)
           PY
