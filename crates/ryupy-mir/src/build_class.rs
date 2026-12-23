@@ -35,6 +35,17 @@ pub(crate) fn permits_subclass_cell(caps: ryupy_base::InstanceCapabilities) -> b
         && !caps.entry_namespace
 }
 
+// 只有实际执行这类HIR项的普通根类才延后内部和对外的发布。
+fn has_namespace_import(items: &[ryupy_hir::ClassItem]) -> bool {
+    items.iter().any(|item| match &item.kind {
+        ClassItemKind::NamespaceImport { .. } => true,
+        ClassItemKind::If { body, orelse, .. } => {
+            has_namespace_import(body) || has_namespace_import(orelse)
+        }
+        _ => false,
+    })
+}
+
 impl FunctionBuilder<'_> {
     /// 构建一条 `class` 语句。
     pub(crate) fn build_class_def(&mut self, cls_id: ryupy_hir::ClassId) {
@@ -64,7 +75,10 @@ impl FunctionBuilder<'_> {
             ));
         // 冷发布合同不代表实际布局：动态单基由独立运行时入口保留旧单继承能力。
         let template = cls.dataclass_template.clone();
-        let deferred_publication = ordinary_mi || deferred_runtime_base || template.is_some();
+        let deferred_publication = ordinary_mi
+            || deferred_runtime_base
+            || template.is_some()
+            || has_namespace_import(&cls.body);
         let is_exception = cls.is_exception;
         let items = cls.body.clone();
         let mir_cls = self.class_map[&cls_id];
@@ -392,6 +406,16 @@ impl FunctionBuilder<'_> {
                     self.build_class_items(&orelse, class_object.clone(), false);
                     self.terminate_current(crate::mir::Terminator::Goto(join));
                     self.current_bb = join;
+                }
+                ClassItemKind::NamespaceImport {
+                    module,
+                    name,
+                    bind_root,
+                    line,
+                } => {
+                    self.emit_line(line);
+                    let value = self.import_binding_value(&module, bind_root);
+                    self.emit_set_attr(class_object.clone(), name.as_str(), value);
                 }
                 ClassItemKind::Annotation { name, value } => {
                     let value = self.freeze_expression(value);

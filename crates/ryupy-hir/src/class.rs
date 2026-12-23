@@ -433,6 +433,10 @@ pub fn parse_class_def(
         base,
         is_dataclass,
         is_dataclass || enum_members.is_some() || matches!(base, Some(ClassBase::TypedDict { .. })),
+        globals.class_import_roots.contains(&class_def.range)
+            && base.is_none()
+            && decorated_binding.is_some(),
+        line_starts,
         &method_map,
         module_vars,
         nested_funcs,

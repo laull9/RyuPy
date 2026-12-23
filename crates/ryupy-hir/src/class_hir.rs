@@ -109,6 +109,13 @@ pub enum ClassItemKind {
         body: Vec<ClassItem>,
         orelse: Vec<ClassItem>,
     },
+    /// 实际绝对import成功后只写当前类namespace；点分根/别名沿原导入协议。
+    NamespaceImport {
+        module: String,
+        name: Name,
+        bind_root: bool,
+        line: u32,
+    },
     /// 字段标注在可选初值之后求值，写入当前类的__annotations__。
     Annotation { name: Name, value: ExprId },
     /// `name = value` / `name: T = value`：写入类命名空间。

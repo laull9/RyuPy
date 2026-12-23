@@ -201,3 +201,82 @@ fn doc_copy_rejects_unknown_receivers_other_stores_and_special_classes() {
         );
     }
 }
+
+#[test]
+fn ordinary_namespace_imports_bind_only_class_names_and_defer_publication() {
+    let source = "fallback=7\nclass C:\n    import math as direct\n    if True:\n        import pkg.child, math as fallback\n    value=fallback\n    def method(self):\n        return fallback\nclass D:\n    x=1\n";
+    let (module, diagnostics) = lower(source);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let cls = module
+        .classes
+        .iter()
+        .find(|(_, c)| c.name.as_str() == "C")
+        .unwrap()
+        .1;
+    assert!(cls.decorated_binding.is_some());
+    assert!(
+        matches!(&cls.body[0].kind, ClassItemKind::NamespaceImport { module, name, bind_root:false, line:3 } if module=="math" && name.as_str()=="direct")
+    );
+    let ClassItemKind::If { body, .. } = &cls.body[1].kind else {
+        panic!("expected if")
+    };
+    assert!(
+        matches!(&body[0].kind, ClassItemKind::NamespaceImport { module,name,bind_root:true,.. } if module=="pkg.child" && name.as_str()=="pkg")
+    );
+    assert!(
+        matches!(&body[1].kind, ClassItemKind::NamespaceImport { module,name,bind_root:false,.. } if module=="math" && name.as_str()=="fallback")
+    );
+    let ClassItemKind::Attr { value, .. } = &cls.body[2].kind else {
+        panic!("expected read")
+    };
+    assert!(
+        matches!(&module.functions[module.main].body.exprs[*value].kind, ExprKind::ClassLookup {name,..} if name.as_str()=="fallback")
+    );
+    assert!(
+        module
+            .vars
+            .iter()
+            .all(|(_, var)| !matches!(var.name.as_str(), "direct" | "pkg"))
+    );
+    assert!(
+        module
+            .classes
+            .iter()
+            .find(|(_, c)| c.name.as_str() == "D")
+            .unwrap()
+            .1
+            .decorated_binding
+            .is_none()
+    );
+}
+
+#[test]
+fn class_local_import_rejects_other_scope_or_layout_contracts() {
+    for source in [
+        "class C:\n    from math import sqrt\n",
+        "class B: pass\nclass C(B):\n    import math\n",
+        "def decorate(cls): return cls\n@decorate\nclass C:\n    import math\n",
+        "def make():\n    class C:\n        import math\n    return C\n",
+        "class C:\n    import math as __private\n",
+    ] {
+        let (_, diagnostics) = lower(source);
+        assert!(!diagnostics.is_empty(), "{source}");
+    }
+    let source = "class C:\n    import math\n";
+    let mut db = ryupy_base::SourceDb::default();
+    let file = db.add("guard.py", source);
+    let (parsed, _) = ryupy_syntax::parse(file, source);
+    for info in [
+        ModuleInfo {
+            instance_globals: true,
+            ..Default::default()
+        },
+        ModuleInfo {
+            foreign_class_construction: true,
+            ..Default::default()
+        },
+    ] {
+        let (_, diagnostics) = lower_module(&parsed, &info, source);
+        assert!(!diagnostics.is_empty(), "{info:?}");
+    }
+}

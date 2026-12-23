@@ -351,7 +351,8 @@ impl FunctionChecker<'_> {
     fn check_class_items(&mut self, items: &[ryupy_hir::ClassItem]) {
         for item in items {
             match &item.kind {
-                ryupy_hir::ClassItemKind::NestedClass(_) => {}
+                ryupy_hir::ClassItemKind::NestedClass(_)
+                | ryupy_hir::ClassItemKind::NamespaceImport { .. } => {}
                 ryupy_hir::ClassItemKind::If { test, body, orelse } => {
                     self.check_expr(*test);
                     self.check_class_items(body);

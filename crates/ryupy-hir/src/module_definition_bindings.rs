@@ -28,6 +28,39 @@ pub(crate) fn register(
             ensure_slot(name, class.range, vars, slots);
         }
     }
+    // 普通根类含局部import时，类体可失败；必须先留动态公开槽，不泄漏导入别名。
+    if !globals.instance_globals
+        && !globals.provider_namespace
+        && !globals.foreign_class_construction
+    {
+        let mut counts = FxHashMap::<Name, usize>::default();
+        for name in crate::closures_find::collect_def_names(&parsed.module.body) {
+            *counts.entry(name).or_default() += 1;
+        }
+        for stmt in &definitions {
+            let ast::Stmt::ClassDef(class) = stmt else {
+                continue;
+            };
+            let name = Name::from(class.name.as_str());
+            if counts.get(&name) == Some(&1)
+                && !globals.deleted_names.contains(&name)
+                && !name.as_str().starts_with("__")
+                && crate::scope::resolve_builtin(name.as_str()).is_none()
+                && !crate::unresolved_globals::unsupported_builtin(name.as_str())
+                && class.decorator_list.is_empty()
+                && class.type_params.is_none()
+                && class
+                    .arguments
+                    .as_ref()
+                    .is_none_or(|args| args.args.is_empty() && args.keywords.is_empty())
+                && crate::class_body::has_namespace_import(&class.body)
+            {
+                globals.class_import_roots.insert(class.range);
+                globals.dynamic_names.insert(name.clone());
+                ensure_slot(name, class.range, vars, slots);
+            }
+        }
+    }
     for stmt in &definitions {
         if globals.instance_globals {
             let name = match stmt {
