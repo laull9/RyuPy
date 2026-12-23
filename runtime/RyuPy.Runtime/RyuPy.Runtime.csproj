@@ -28,6 +28,7 @@
     <DefineConstants Condition="'$(CilEntryProbe)' == 'true'">$(DefineConstants);CIL_ENTRY_PROBE</DefineConstants>
     <DefineConstants Condition="'$(RyuPyNativeCodecFile)' == 'true'">$(DefineConstants);RYUPY_NATIVE_CODEC_FILE</DefineConstants>
     <DefineConstants Condition="'$(NativeIntSubclass)' == 'true'">$(DefineConstants);NATIVE_INT_SUBCLASS</DefineConstants>
+    <DefineConstants Condition="'$(NativeExceptionEarlyCapture)' == 'true'">$(DefineConstants);NATIVE_EXCEPTION_EARLY_CAPTURE</DefineConstants>
     <DefineConstants Condition="'$(TraceAdapterTest)' == 'true'">$(DefineConstants);TRACE_ADAPTER_TEST</DefineConstants>
   </PropertyGroup>
 

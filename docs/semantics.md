@@ -288,6 +288,16 @@ NaN/Inf/±0短结果保符号规则，非零有限值复用固定.NET10显式有
 现有直接方法捕获时序或 traceback 报告格式化。见
 [固定版本对照](../tests/aot/exception_notes/README.md)。
 
+### 显式真实本机异常方法目标提前捕获（默认关闭）
+
+`native-exception-early-capture` 将已存在真实异常的属性取值加入旧方法目标捕获
+合同；只识别实际无 ForeignObject 的原生异常，不按名称认定。普通用户异常类方法、
+静态方法、实例 callback 及已有 add_note 的属性值在实参前固定；实参改写类成员、
+接收者名字时仍调用原目标。默认运行时和编译器 ABI 不变，外部异常、自定义异常
+getter/descriptor、其它普通布局及异常类型对象不获额外权力。见
+[边界对照](../tests/aot/exception_early_capture/README.md)。未经严格性能验收，
+不将该实验构建默认化。
+
 ### Linux 目录 JIT：内置候选的公开来源
 
 普通目录 JIT 发布时，只有本次令牌和实际交付字节均已验证、已有编译代码的 catalog

@@ -11,6 +11,10 @@ public static partial class PyOps
     {
         // PyList为sealed精确载体；普通list不需捕获，避免逐个探测新增冷布局。
         if (receiver is PyList or PyDict) return false;
+#if NATIVE_EXCEPTION_EARLY_CAPTURE
+        // 本地异常的已有属性协议也必须先于实参求值；实际外部异常沿原入口。
+        if (receiver is PyBaseException { ForeignObject: null }) return true;
+#endif
         return receiver is PyModule or PySuper or PyNamedTupleInstance or PyStringInstance or PyListInstance or PyDictInstance
             || receiver is PyClass { NamedTupleLayout: not null } or PyClass { HasListLayout: true } or PyClass { HasDictLayout: true }
             || receiver is PyType type && (ReferenceEquals(type, PyType.Get("list")) || ReferenceEquals(type, PyType.Get("dict")));
