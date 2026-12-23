@@ -89,3 +89,47 @@ fn actual_guard_cannot_be_replaced_with_true() {
     }
     rejected(&p);
 }
+
+#[test]
+fn same_public_callable_is_not_private_origin_and_duplicate_snapshot_write_is_refused() {
+    let src = include_str!("../../../tests/validation/native_source_companion/billing.py");
+    let mut p = compile(src);
+    let variant = variants(&p)[0];
+    let FunctionCore::SourceProofCompanion { caller, .. } = p.functions[variant].core else {
+        unreachable!()
+    };
+    for (_, b) in p.functions[caller].body.blocks.iter_mut() {
+        for s in &mut b.stmts {
+            if let Statement::Assign {
+                value:
+                    Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::DynBuiltin),
+                        args,
+                    },
+                ..
+            } = s
+                && matches!(args.first(),Some(Operand::Const(Constant::Str(op))) if op=="@source-companion-guard")
+                && let Operand::Array(pos) = &mut args[1]
+            {
+                pos[1] = pos[0].clone();
+            }
+        }
+    }
+    rejected(&p);
+    let mut p = compile(src);
+    let variant = variants(&p)[0];
+    let FunctionCore::SourceProofCompanion { caller, .. } = p.functions[variant].core else {
+        unreachable!()
+    };
+    for (_, b) in p.functions[caller].body.blocks.iter_mut() {
+        if let Some((i,local))=b.stmts.iter().enumerate().find_map(|(i,s)|match s {
+            Statement::Assign{value:Rvalue::Call{callee:Callee::Runtime(RuntimeFn::DynBuiltin),args},..}
+                if matches!(args.first(),Some(Operand::Const(Constant::Str(op))) if op=="@source-companion-guard")
+                => match &args[1] {Operand::Array(pos)=>match pos[3] {Operand::Local(local)=>Some((i,local)),_=>None},_=>None},
+            _=>None
+        }) {
+            b.stmts.insert(i+1,Statement::Assign{dest:local,value:Rvalue::Use(Operand::Const(Constant::Str("forged".into())))});
+        }
+    }
+    rejected(&p);
+}

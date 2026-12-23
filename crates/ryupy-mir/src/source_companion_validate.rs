@@ -93,7 +93,28 @@ fn same(f: &Function, a: &Operand, b: &Operand, block: BlockId, index: usize) ->
         definition(f, b, block, index),
     ) {
         (Some((x, ..)), Some((y, ..))) => x == y,
-        _ => a == b && !matches!(a, Operand::Global(_) | Operand::Array(_)),
+        _ if a == b => match a {
+            Operand::Const(_) => true,
+            Operand::Local(local) => {
+                let writes = f
+                    .body
+                    .blocks
+                    .iter()
+                    .flat_map(|(_, b)| b.stmts.iter())
+                    .filter(|s| matches!(s,Statement::Assign{dest,..} if dest==local))
+                    .count();
+                if f.params.contains(local) {
+                    writes == 0
+                } else {
+                    writes == 1
+                        && crate::validate_instance_module::context_dominates(
+                            f, *local, block, index,
+                        )
+                }
+            }
+            _ => false,
+        },
+        _ => false,
     }
 }
 fn capture(
@@ -264,7 +285,14 @@ fn guarded_edge(
     {
         return false;
     }
-    let alternative = &f.body.blocks[*no];
+    let Some(alternative) = f
+        .body
+        .blocks
+        .iter()
+        .find_map(|(id, b)| (id == *no).then_some(b))
+    else {
+        return false;
+    };
     let mut fallbacks = alternative
         .stmts
         .iter()
@@ -352,6 +380,12 @@ pub(crate) fn validate(
                 || f.param_meta != canonical_f.param_meta
                 || p == 0
                 || f.params.len() != p + 3
+                || f.params
+                    .iter()
+                    .copied()
+                    .collect::<rustc_hash::FxHashSet<_>>()
+                    .len()
+                    != f.params.len()
                 || f.params[0] != source
                 || f.params[p] != actual_generator
                 || f.params[p + 1] != origin_generator
