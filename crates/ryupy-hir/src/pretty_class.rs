@@ -56,6 +56,14 @@ pub(crate) fn dump_items(
                 )
                 .unwrap();
             }
+            crate::hir::ClassItemKind::GeneratorAttr { name, value } => {
+                writeln!(
+                    out,
+                    "{pad}    generator namespace {name} = {}",
+                    dump_expr(module, body, *value)
+                )
+                .unwrap();
+            }
             crate::hir::ClassItemKind::Attr { name, value } => {
                 writeln!(
                     out,

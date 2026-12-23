@@ -86,10 +86,20 @@ impl crate::expr::ExprLowerCtx<'_> {
             );
             return ExprKind::Missing;
         }
+        // 仅认证直属Legacy普通类RHS中的真实单for生成器站点。
+        // 外层仍有class namespace，隐式函数已经由既有模块闭包发现器以module-parent登记；
+        // 不把类内部名字当free/cell，不允许该标记流向任何其它推导式。
+        let class_site = self.class_names.is_some_and(|scope| {
+            comp.kind == ComprehensionKind::Generator
+                && scope
+                    .generator_plan
+                    .as_ref()
+                    .is_some_and(|plan| plan.permits(comp.range))
+        });
         let function = self
             .nested_funcs
             .get(&comp.range)
-            .filter(|_| self.class_names.is_none());
+            .filter(|_| self.class_names.is_none() || class_site);
         let Some(&func) = function else {
             self.diagnostics.push(
                 Diagnostic::error(

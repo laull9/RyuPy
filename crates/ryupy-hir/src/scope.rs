@@ -52,6 +52,8 @@ pub struct GlobalScope {
     pub(crate) ordinary_mi: FxHashSet<TextRange>,
     /// 仅模块旧模式的普通无基类定义；按实际定义位置选择延后发布。
     pub(crate) class_import_roots: FxHashSet<TextRange>,
+    /// 仅直属普通类RHS的真实生成器站点，保持语句/隐式函数的不同作用域。
+    pub(crate) class_generator_roots: FxHashMap<TextRange, crate::class_generator::Plan>,
     /// TypedDict仅登记候选语法，真实根/父身份仍在执行定义时验证。
     pub(crate) typed_dict_roots: FxHashSet<Name>,
     pub(crate) typed_dict_modules: FxHashSet<Name>,

@@ -120,6 +120,8 @@ pub enum ClassItemKind {
     Annotation { name: Name, value: ExprId },
     /// `name = value` / `name: T = value`：写入类命名空间。
     Attr { name: Name, value: ExprId },
+    /// 实际直属普通类、已认证RHS含单for惰性生成器：赋值仍原序，类发布待全部body成功。
+    GeneratorAttr { name: Name, value: ExprId },
     /// 先取源对象的文档，再写实际目标对象，不向类命名空间增加绑定。
     StoreDoc { target: ExprId, value: ExprId },
     /// 真实 callee 在赋值位置求值；不把用户同名函数或普通类当作 auto。

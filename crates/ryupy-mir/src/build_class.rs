@@ -35,12 +35,12 @@ pub(crate) fn permits_subclass_cell(caps: ryupy_base::InstanceCapabilities) -> b
         && !caps.entry_namespace
 }
 
-// 只有实际执行这类HIR项的普通根类才延后内部和对外的发布。
-fn has_namespace_import(items: &[ryupy_hir::ClassItem]) -> bool {
+// 只有含真实受证冷namespace项的普通根类才延后内部和对外的发布。
+fn needs_deferred_namespace(items: &[ryupy_hir::ClassItem]) -> bool {
     items.iter().any(|item| match &item.kind {
-        ClassItemKind::NamespaceImport { .. } => true,
+        ClassItemKind::NamespaceImport { .. } | ClassItemKind::GeneratorAttr { .. } => true,
         ClassItemKind::If { body, orelse, .. } => {
-            has_namespace_import(body) || has_namespace_import(orelse)
+            needs_deferred_namespace(body) || needs_deferred_namespace(orelse)
         }
         _ => false,
     })
@@ -78,7 +78,7 @@ impl FunctionBuilder<'_> {
         let deferred_publication = ordinary_mi
             || deferred_runtime_base
             || template.is_some()
-            || has_namespace_import(&cls.body);
+            || needs_deferred_namespace(&cls.body);
         let is_exception = cls.is_exception;
         let items = cls.body.clone();
         let mir_cls = self.class_map[&cls_id];
@@ -463,6 +463,14 @@ impl FunctionBuilder<'_> {
                             doc,
                         ],
                     }));
+                }
+                ClassItemKind::GeneratorAttr { name, value } => {
+                    // 真实当前class对象只接收外层表达式完整结果；genexpr内部已编译独立函数。
+                    // 此新语句绝不走静态链接的namespace值/函数来源快速通道。
+                    let raw = self.expr_builder().build_expr(value);
+                    let ty = self.expr_builder().ty_of(value);
+                    let result = self.expr_builder().coerce(raw, &ty, &MirType::Dynamic);
+                    self.emit_set_attr(class_object.clone(), name.as_str(), result);
                 }
                 ClassItemKind::Attr { name, value } => {
                     let v = if let Some(key) = self.hir.linked_class_sites.values.get(&item.range) {

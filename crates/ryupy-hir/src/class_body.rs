@@ -358,6 +358,12 @@ pub(crate) fn lower_items(
                             callee: value,
                             line,
                         }
+                    } else if class_names
+                        .generator_plan
+                        .as_ref()
+                        .is_some_and(|plan| plan.assignment(assign.range()))
+                    {
+                        ClassItemKind::GeneratorAttr { name, value }
                     } else {
                         ClassItemKind::Attr { name, value }
                     },

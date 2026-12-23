@@ -28,7 +28,7 @@ pub(crate) fn register(
             ensure_slot(name, class.range, vars, slots);
         }
     }
-    // 普通根类含局部import时，类体可失败；必须先留动态公开槽，不泄漏导入别名。
+    // 普通根类局部import/已认证RHS生成器会抛错；只为这些新的真实冷定义位置预留公开动态槽。
     if !globals.instance_globals
         && !globals.provider_namespace
         && !globals.foreign_class_construction
@@ -37,6 +37,15 @@ pub(crate) fn register(
         for name in crate::closures_find::collect_def_names(&parsed.module.body) {
             *counts.entry(name).or_default() += 1;
         }
+        let direct_classes: FxHashSet<_> = parsed
+            .module
+            .body
+            .iter()
+            .filter_map(|stmt| match stmt {
+                ast::Stmt::ClassDef(class) => Some(class.range),
+                _ => None,
+            })
+            .collect();
         for stmt in &definitions {
             let ast::Stmt::ClassDef(class) = stmt else {
                 continue;
@@ -53,11 +62,23 @@ pub(crate) fn register(
                     .arguments
                     .as_ref()
                     .is_none_or(|args| args.args.is_empty() && args.keywords.is_empty())
-                && crate::class_body::has_namespace_import(&class.body)
             {
-                globals.class_import_roots.insert(class.range);
-                globals.dynamic_names.insert(name.clone());
-                ensure_slot(name, class.range, vars, slots);
+                let imports = crate::class_body::has_namespace_import(&class.body);
+                let generator_plan = direct_classes
+                    .contains(&class.range)
+                    .then(|| crate::class_generator::plan(&class.body))
+                    .filter(|plan| !plan.is_empty());
+                if imports {
+                    globals.class_import_roots.insert(class.range);
+                }
+                let has_generator = generator_plan.is_some();
+                if let Some(plan) = generator_plan {
+                    globals.class_generator_roots.insert(class.range, plan);
+                }
+                if imports || has_generator {
+                    globals.dynamic_names.insert(name.clone());
+                    ensure_slot(name, class.range, vars, slots);
+                }
             }
         }
     }

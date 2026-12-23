@@ -9,6 +9,8 @@ pub struct ClassScope {
     pub(crate) lexical_class: Option<crate::ClassId>,
     pub(crate) outer_class_cell: Option<crate::ClassId>,
     pub(crate) legacy_class_body: bool,
+    /// 只由模块所属普通根类填充；方法/条件沿原名字作用域，但不新增站点。
+    pub(crate) generator_plan: Option<crate::class_generator::Plan>,
     /// 真正的 provider 普通类体，任意 LOAD_NAME 均可命中 prepared mapping。
     pub(crate) prepared_namespace: bool,
     pub(crate) unsupported_outer_cell: bool,
@@ -33,6 +35,7 @@ impl ClassScope {
         self.lexical_class = left.lexical_class;
         self.outer_class_cell = left.outer_class_cell;
         self.legacy_class_body = left.legacy_class_body;
+        self.generator_plan = left.generator_plan.clone();
         self.prepared_namespace = left.prepared_namespace;
         self.unsupported_outer_cell = left.unsupported_outer_cell;
         self.lexical_bindings = left.lexical_bindings.clone();
