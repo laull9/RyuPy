@@ -12,14 +12,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
-        with:
-          toolchain: '1.85.1'
+      - name: Install and verify actual minimum Rust independently
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal
+          rustc +1.85.1 --version
+          test "$(rustc +1.85.1 --version | cut -d' ' -f2)" = 1.85.1
       - name: Compile safe parser at its minimum Rust
         working-directory: tests/validation/strict_wheel_preflight
         run: |
-          cargo build --release
-          cargo tree --edges normal
+          cargo +1.85.1 build --release
+          cargo +1.85.1 tree --edges normal
           cat Cargo.lock
       - name: Original locked wheels and benign negative controls
         working-directory: tests/validation/strict_wheel_preflight
