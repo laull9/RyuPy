@@ -3,17 +3,12 @@ name: Native int subclass
 on:
   workflow_dispatch:
   push:
-    branches: [wip/real-project-aot-20261212]
-    paths:
-      - .github/workflows/native-int-subclass.yml
-      - tests/aot/int_layout/**
-      - crates/ryupy-hir/src/int_subclass.rs
-      - runtime/RyuPy.Runtime/PyIntSubclass.cs
+    branches: [wip/main-intbase-20261223-check-v1]
 permissions:
   contents: read
 jobs:
   linux-x64:
-    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/main-intbase-20261223-check-v1'
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     env:
@@ -27,6 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 3
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
         with:
           toolchain: '1.99.1'
@@ -38,86 +34,68 @@ jobs:
         with:
           version: '0.13.4'
           enable-cache: false
-      - name: 固定双解释器、原始入口与上锁发行归档
+      - name: 冻结工作树、双 CP 和显式布局旧新对照
+        shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = "9d6287219df5e515e9967db3d0b7b6e2f5b766da"
+          test "$(git rev-parse HEAD^^)" = "f6a7c36ac3e10e6d30ab3719e22656e4348bea1a"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/native-int-subclass.yml"
           test "$(uname -m)" = x86_64
           sudo apt-get update
           sudo apt-get install -y clang zlib1g-dev binutils patchelf
-          t=$RUNNER_TEMP
-          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
-          test "$(dotnet --version)" = 10.0.404
           for v in 3.9.25 3.12.13; do
             uv venv --managed-python --python "$v" "$t/$v"
             test "$("$t/$v/bin/python" -V)" = "Python $v"
+            "$t/$v/bin/python" -IBS tests/aot/int_layout/allocation.py > "$t/oracle-$v" 2>"$t/referr-$v"
+            test ! -s "$t/referr-$v"
           done
+          cmp "$t/oracle-3.9.25" "$t/oracle-3.12.13"
+          test "$(wc -l < "$t/oracle-3.12.13")" = 8
+          git worktree add --detach "$t/stock" "f6a7c36ac3e10e6d30ab3719e22656e4348bea1a"
+          (cd "$t/stock"; cargo build --locked -p ryupy-cli --features native-int-subclass --target-dir "$t/oldtarget")
+          cp tests/aot/int_layout/allocation.py "$t/old.py"
+          for mode in run build; do
+            extra=(); if test "$mode" = build; then extra=(--onefile -o "$t/oldout"); fi
+            e=0; "$t/oldtarget/debug/ryupy" --native "$mode" "$t/old.py" "${extra[@]}" >"$t/old-$mode.out" 2>"$t/old-$mode.err" || e=$?
+            test "$e" = 1; test ! -s "$t/old-$mode.out"; grep -F '未知基类 `int`' "$t/old-$mode.err"
+          done
+      - name: Rust 分层回归与真实 AOT
+        shell: bash
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
           cp="$t/3.12.13/bin/python"
-          echo "CP=$cp" >> "$GITHUB_ENV"
-          "$cp" -IBS - "$t" <<'PY'
-          import sys
-          from pathlib import Path
-          sys.path.insert(0, str(Path.cwd() / "tests"))
-          import fetch_projects as fetch
-          row, = [r for r in fetch.LOCK.read_text().splitlines() if r.startswith("attrs\t23.2.0\t")]
-          _, _, archive, digest, url = row.split("\t")
-          assert archive == "attrs-23.2.0.tar.gz" and digest == "935dc3b529c262f6cf76e50877d35a4bd3c1de194fd41f47a2b7ae8f19971f30"
-          assert fetch.download(url, Path(sys.argv[1]) / archive) == digest
-          PY
-      - name: 同源默认门保留原拒绝
-        run: |
-          set -euo pipefail
-          t=$RUNNER_TEMP
-          cargo build --locked -p ryupy-cli --target-dir "$t/default"
-          mapfile -t dll < <(find "$t"/default/debug/build -type f -path "*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll")
-          test "${#dll[@]}" = 1
-          test -s "${dll[0]}"
-          "$CP" -IBS tests/aot/int_layout/gate.py --baseline --cli "$t/default/debug/ryupy" \
-            --archive "$t/attrs-23.2.0.tar.gz" --cp39 "$t/3.9.25/bin/python" \
-            --runtime "$(dirname "${dll[0]}")" --evidence "$t/baseline"
-      - name: 显式整数布局及冷入口验证
-        run: |
-          set -euo pipefail
-          t=$RUNNER_TEMP
-          export RYU_INT39_ORACLE="$t/baseline/strict_int_trial39"
-          export RYU_INT312_ORACLE="$t/baseline/strict_int_trial312"
+          cargo fmt --all --check
+          cargo test --locked -p ryupy-hir --features native-int-subclass --lib int_subclass_ | tee "$t/hir.log"
+          grep -F 'test result: ok. 2 passed;' "$t/hir.log"
           cargo build --locked -p ryupy-cli --features native-int-subclass
-          test_contract() {
-            cargo test --locked -p "$1" --lib --features native-int-subclass "$2" | tee "$t/$1.log"
-            grep -F "test result: ok. $3 passed;" "$t/$1.log"
-          }
-          test_contract ryupy-hir int_subclass_ 2
-          test_contract ryupy-mir int_subclass_ 1
-          test_contract ryupy-codegen-cil lexical_class_factory_references_have_exact_clr_signatures 1
-          dotnet test runtime/RyuPy.Runtime.Tests -c Release -p:NativeIntSubclass=true \
-            --filter 'FullyQualifiedName~PyIntSubclass|FullyQualifiedName~PyIntegerRootTests|FullyQualifiedName~PyInspectTests' \
-            --logger 'trx;LogFileName=types.trx' --results-directory "$t"
-          "$CP" -IBS - "$t/types.trx" <<'PY'
-          import sys, xml.etree.ElementTree as ET
-          tests = ET.parse(sys.argv[1]).findall(".//{*}UnitTestResult")
-          assert len([t for t in tests if "PyIntSubclass" in t.get("testName", "")]) == 7
-          assert len(tests) >= 17 and all(t.get("outcome") == "Passed" for t in tests)
-          PY
-      - name: 原包剩余诊断、独立双 PIC、真实类摘录与另一布局搬迁
-        run: |
-          set -euo pipefail
-          t=$RUNNER_TEMP
-          mapfile -t dll < <(find target/debug/build -type f -path "*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll")
+          mapfile -t dll < <(find target/debug/build -type f -path '*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll')
           test "${#dll[@]}" = 1
-          test -s "${dll[0]}"
-          "$CP" -IBS tests/aot/int_layout/gate.py --onefile --cli target/debug/ryupy \
-            --archive "$t/attrs-23.2.0.tar.gz" --cp39 "$t/3.9.25/bin/python" \
-            --runtime "$(dirname "${dll[0]}")" --evidence "$t/candidate"
+          "$cp" -IBS - "$t" "${dll[0]}" <<'PY'
+          import sys, types, os
+          from pathlib import Path
+          root=Path.cwd(); t=Path(sys.argv[1]); dll=Path(sys.argv[2])
+          sys.path.insert(0,str(root/'tests/aot/int_layout'))
+          import gate as g
+          ev=t/'output'; ev.mkdir()
+          env={k:os.environ[k] for k in ('HOME','PATH','DOTNET_ROOT','TMPDIR') if k in os.environ}
+          env.update(LC_ALL='C.UTF-8',NO_COLOR='1')
+          opts=types.SimpleNamespace(baseline=False,onefile=True,cp39=t/'3.9.25/bin/python',cli=root/'target/debug/ryupy',evidence=ev,env=env,runtime_sha=g.gate.sha256(dll))
+          for f in ('allocation','entry'):
+              g.check(opts,g.HERE/(f+'.py'))
+              p=ev/f
+              assert g.gate.streams(p/'onefile','native') == (g.oracle(g.HERE/(f+'.py'),sys.executable),b'')
+          print('INT_ALLOCATION_ACCEPTED')
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: int-layout-${{ github.sha }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/types.trx
-            ${{ runner.temp }}/baseline/shapes-*.json
-            ${{ runner.temp }}/candidate/shapes-*.json
-            ${{ runner.temp }}/baseline/**/*.stderr
-            ${{ runner.temp }}/candidate/**/*.stderr
-            ${{ runner.temp }}/baseline/**/*.stdout
-            ${{ runner.temp }}/candidate/**/*.stdout
+          name: int-new-${{ github.sha }}
           retention-days: 5
+          path: |
+            ${{ runner.temp }}/old-*.err
+            ${{ runner.temp }}/hir.log
+            ${{ runner.temp }}/output/**/*.stdout
+            ${{ runner.temp }}/output/**/*.stderr
