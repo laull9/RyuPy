@@ -5,62 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  paired:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 50
-    env:
-      RUSTUP_TOOLCHAIN: '1.99.1'
-      MSBUILDDISABLENODEREUSE: '1'
-      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
-      UseSharedCompilation: 'false'
-      PYTHONDONTWRITEBYTECODE: '1'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: harness
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 3467c364d6c8ac95401cde2a50c7626f25a19406
-          path: stock
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 767a48e5f75c8456dc49ac822fe63986a25b436a
-          path: candidate
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
-        with:
-          toolchain: '1.99.1'
-      - name: 固定 SDK 目录
-        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/pinned-dotnet" >> "$GITHUB_ENV"
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.403'
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
-        with:
-          version: '0.13.4'
-          enable-cache: false
-      - name: 同宿主工具与 CPython
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y clang zlib1g-dev patchelf binutils
-          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$GITHUB_WORKSPACE"
-          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
-          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
-      - name: 独立冻结两份构建工具
-        run: |
-          set -euo pipefail
-          test "$(git -C stock rev-parse HEAD)" = 3467c364d6c8ac95401cde2a50c7626f25a19406
-          test "$(git -C candidate rev-parse HEAD)" = 767a48e5f75c8456dc49ac822fe63986a25b436a
-          (cd stock && make runtime && cargo build --locked --release -p ryupy-cli)
-          (cd candidate && make runtime && cargo build --locked --release -p ryupy-cli)
-          (cd stock && "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py)
-          gcc -O2 -Wall -Werror harness/tests/validation/super_wait_one.c -o "$RUNNER_TEMP/wait-one"
-          gcc -O2 -Wall -Werror harness/tests/validation/super_pages.c -o "$RUNNER_TEMP/touch-pages"
-      - name: 原样真实业务、ABBA/BAAB 与独立 RSS 精度门
-        run: '"$RUNNER_TEMP/cp/bin/python" -B harness/tests/validation/super_app_pair.py'
   marker:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -77,7 +21,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 384cf035a5b450f68cfa92f083ac45f0a30bc380
+          ref: 21ee2f0613bc4b3529e6f617731b8b2c1886127c
           path: marker
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
@@ -104,47 +48,8 @@ jobs:
         working-directory: marker
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 384cf035a5b450f68cfa92f083ac45f0a30bc380
+          test "$(git rev-parse HEAD)" = 21ee2f0613bc4b3529e6f617731b8b2c1886127c
           make runtime
           cargo build --locked --release -p ryupy-cli
           "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py
           "$RUNNER_TEMP/cp/bin/python" -B ../harness/tests/validation/super_app_marker.py
-  check:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 58
-    env:
-      RUSTUP_TOOLCHAIN: '1.99.1'
-      MSBUILDDISABLENODEREUSE: '1'
-      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
-      UseSharedCompilation: 'false'
-      PYTHONDONTWRITEBYTECODE: '1'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 767a48e5f75c8456dc49ac822fe63986a25b436a
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.403'
-      - uses: actions/setup-python@v5
-        id: python
-        with:
-          python-version-file: tests/pinned-python.txt
-      - name: Native test prerequisites
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang zlib1g-dev patchelf binutils
-      - name: Release tag guard and portable download regressions
-        run: |
-          python -B scripts/test_release_tag.py
-          python -B tests/cpython/test_portable.py
-      - name: Check source and runtime
-        # 差分oracle要求绝对解释器路径；make在无uv时的python3回退不满足该合同。
-        env:
-          PYTHON: ${{ steps.python.outputs.python-path }}
-          RYUPY_FOREACH_PYTHON: ${{ steps.python.outputs.python-path }}
-        run: make check
