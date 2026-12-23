@@ -53,7 +53,9 @@ internal sealed class PyUtf8BufferReader
         int n = checked((int)Math.Min(limit, Math.Max(0, source.Length - source.Position)));
         byte[] bytes = new byte[checked(n + tail.Length)]; tail.CopyTo(bytes, 0);
         if (n != 0) source.ReadExactly(bytes.AsSpan(tail.Length));
-        tail = []; at = 0; text = "";
+        // 增量解码器只在成功返回后换代缓冲。若本次字节非法，旧尾字节仍须在下一次
+        // read 再次参与解码，但这轮新取的字节已经使原始 BytesIO 的游标前进。
+        byte[] nextTail = [];
         if (n == 0) final = true;
         // 只对实际缓冲区解码；错误也消耗已预取的字节但不伪造成功的字符。
         int end = bytes.Length;
@@ -67,9 +69,13 @@ internal sealed class PyUtf8BufferReader
                 if (i + j == end)
                 {
                     if (final) throw new DecodeError(bytes, i, end, "unexpected end of data");
-                    tail = bytes[i..]; end = i; break;
+                    nextTail = bytes[i..]; end = i; break;
                 }
                 int value = bytes[i + j];
+                // ED A0..BF 这个未完整的三字节序列在非 final 模式由 CP 解码器留到下一块，
+                // 只有收到第三字节或明确 EOF 时才报告首个字节非法。
+                if (!final && first == 0xed && j == 1 && value is >= 0xa0 and <= 0xbf && i + 2 == end)
+                { nextTail = bytes[i..]; end = i; break; }
                 if (value is < 128 or > 191 || (j == 1 && ((first == 0xe0 && value < 160)
                     || (first == 0xed && value >= 160) || (first == 0xf0 && value < 144) || (first == 0xf4 && value >= 144))))
                     throw new DecodeError(bytes, i, i + j, "invalid continuation byte");
@@ -92,7 +98,7 @@ internal sealed class PyUtf8BufferReader
             }
             if (newline is null) decoded = decoded.Replace("\r\n", "\n").Replace('\r', '\n');
         }
-        text = decoded;
+        tail = nextTail; text = decoded; at = 0;
         if (!final) { long points = PyText.Length(text); ratio = points == 0 ? 0 : (double)n / points; }
         return n != 0;
     }

@@ -41,3 +41,13 @@ b.close()
 print(w.closed, w.close())
 try: TextIOWrapper(b, encoding="utf-8")
 except ValueError as err: print(str(err))
+
+# 失败的增量解码不能提交尾字节。有限读到 EOF 的错误可重复；直接 read-all 没有先前尾字节。
+for bad in (b"\xc2", b"\xe0\x80", b"\xe2\x82", b"\xed\xa0", b"\xf4\x90", b"\xf0\x9f\x98"):
+    for pad in (0, 8190, 8191):
+        raw = BytesIO(b"x" * pad + bad)
+        w = TextIOWrapper(raw, encoding="utf-8")
+        for size in (pad + 1, -1):
+            try: print("ok", len(w.read(size)), raw.tell())
+            except UnicodeDecodeError as err: print("bad", str(err), raw.tell())
+        print(w.detach() is raw)
