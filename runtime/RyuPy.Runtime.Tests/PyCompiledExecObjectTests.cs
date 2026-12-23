@@ -6,6 +6,27 @@ namespace RyuPy.Runtime.Tests;
 public class PyCompiledExecObjectTests
 {
     [Fact]
+    public void OnlyActualExecutionFrameRetainsTopCodeAfterFailure()
+    {
+        PyModuleExecutionContext? holder=null;ModuleExecutionSource? captured=null;
+        var source=PyTraceback.CreateCodeSource("test","frames.py",null);
+        void Body(object ctx){
+            holder=(PyModuleExecutionContext)ctx;
+            captured=(ModuleExecutionSource)PyTraceback.CreateModuleExecutionSourceWithCode(source,ctx);
+            throw new PyNameError("missing");
+        }
+        PyExecUnits.RegisterNamed("frame-owner-test","frames.py",Body);
+        var code=Assert.IsType<PyCompiledExecObject>(PyCompiledExecObject.Compile("@compile-unit",
+            ["frame-owner-test",PyOps.BuiltinFunction("compile"),"x=missing","frames.py","exec"]));
+        Assert.Throws<PyNameError>(()=>code.Execute([code,new PyDict()],[]));
+        Assert.Null(holder!.State.ActiveTopCode); Assert.Same(code,captured!.ExecutingCode);
+        var frame=new PyNativeFrame("frames.py","<module>",1,captured);
+        Assert.Same(code,frame.GetAttr("f_code"));
+        Assert.Throws<PyRuntimeError>(()=>new PyNativeFrame("wrong.py","<module>",1,captured));
+        Assert.Throws<PyRuntimeError>(()=>new PyNativeFrame("frames.py","wrong",1,captured));
+    }
+
+    [Fact]
     public void FilenameBoundToRealDelegateAndNotAnExecution()
     {
         int runs=0;void Body(object scope){runs++;PyExecUnits.StoreTop(scope,"n",PyExecUnits.OwnedConstant(scope,1024L));}

@@ -67,6 +67,12 @@ internal sealed class PyNativeFrame : PyNativeObject
         Line = line; _file = file; _function = function;
         // frame只需代码定义身份，不能因延迟f_code而额外保活整个函数及其闭包。
 #if NATIVE_EXEC_UNITS
+#if NATIVE_COMPILE_UNITS
+        if(origin is ModuleExecutionSource {ExecutingCode:{ } top}) {
+            if(!top.IsFrame(file,function))throw new PyRuntimeError("compiled execution and traceback origin disagree");
+            _origin=top;return;
+        }
+#endif
         if (origin is PyFunction owned && PyExecConstants.Code(owned) is { } code)
         { _origin=code; return; }
 #endif
@@ -77,6 +83,9 @@ internal sealed class PyNativeFrame : PyNativeObject
     /// <inheritdoc/>
     public override object? GetAttr(string name) => name switch
     {
+#if NATIVE_COMPILE_UNITS
+        "f_code" when _origin is PyCompiledExecObject top => top,
+#endif
         "f_code" => (_code ??= PyNativeCode.For(_file, _function, _origin))
             ?? throw new PyNotImplementedError("native frame code origin is not registered"),
         "f_lineno" => (long)PyTraceback.NativeFrameLine(this),

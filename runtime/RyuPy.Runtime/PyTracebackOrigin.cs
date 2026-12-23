@@ -6,6 +6,10 @@ namespace RyuPy.Runtime;
 internal sealed class ModuleExecutionSource
 {
     internal readonly object Module;
+#if NATIVE_COMPILE_UNITS
+    // 真实活动帧快照；不按文件名、签名或字典逆向查找代码对象。
+    internal readonly PyCompiledExecObject? ExecutingCode;
+#endif
     internal readonly CompiledCodeSource? Source;
     internal readonly object? Globals;
     // 只有具context的新来源捕获；旧构造器保持未知，不能从可变globals反推快照。
@@ -25,7 +29,12 @@ internal sealed class ModuleExecutionSource
     internal ModuleExecutionSource(object module, CompiledCodeSource source, object? globals, object entry)
     { Module = module; Source = source; Globals = globals; EntryModule = entry; }
     internal ModuleExecutionSource(object module, CompiledCodeSource source, object globals, object entry,
-        object builtins) : this(module, source, globals, entry) => Builtins = builtins;
+        object builtins) : this(module, source, globals, entry) {
+        Builtins=builtins;
+#if NATIVE_COMPILE_UNITS
+        if(module is PyModuleInstanceState state)ExecutingCode=state.ActiveTopCode;
+#endif
+    }
 }
 
 public static partial class PyTraceback

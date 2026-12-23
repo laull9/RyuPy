@@ -39,8 +39,12 @@ public sealed class PyCompiledExecObject : PyNativeObject
         var locals=args.Length==3 && args[2] is PyDict l ? l :globals;
         if(!globals.TryGet("__builtins__",out var builtins))globals.Set("__builtins__",builtins=PyModuleBuiltins.Default);
         if(builtins is not PyDict b)throw new PyNotImplementedError("compiled code requires native builtins");
-        return PyExecUnits.Execute(_body,_constants,globals,locals,b);
+        return PyExecUnits.Execute(_body,_constants,globals,locals,b,this);
     }
+    internal bool IsFrame(string filename,string function)=>
+        function=="<module>" && String.Equals(filename,_filename,StringComparison.Ordinal);
+    /// <inheritdoc/>
+    public override string PythonRepr()=>throw new PyNotImplementedError("compiled code repr is not supported");
     internal bool SameDefinition(PyCompiledExecObject other)=>
         String.Equals(_source,other._source,StringComparison.Ordinal) ? true
             : throw new PyNotImplementedError("comparison of different compiled source structures is not supported");

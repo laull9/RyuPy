@@ -21,6 +21,10 @@ internal sealed class PyModuleInstanceState
     internal int BoundStatus;
 #if NATIVE_EXEC_UNITS
     internal readonly PyExecConstants? ExecConstants;
+#if NATIVE_COMPILE_UNITS
+    // 只在代码对象顶层执行时持有；退出后逃逸的函数状态不能保活其父代码对象。
+    internal PyCompiledExecObject? ActiveTopCode;
+#endif
     internal static PyModuleInstanceState ForExec(PyDict globals, PyExecConstants code) => new(globals, code);
     private PyModuleInstanceState(PyDict globals, PyExecConstants code) { NativeGlobals = globals; ExecConstants = code; }
 #endif

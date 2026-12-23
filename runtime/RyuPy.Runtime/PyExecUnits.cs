@@ -79,13 +79,26 @@ public static class PyExecUnits
         if(unit is null || !String.Equals(unit.Filename,expectedFile,StringComparison.Ordinal)) throw new PyRuntimeError("compiled exec unit provenance mismatch");
         return unit.Body;
     }
-    internal static object Execute(PyModuleExecute body,PyExecConstants constants,PyDict globals,PyDict localsView,PyDict builtins)
+    internal static object Execute(PyModuleExecute body,PyExecConstants constants,PyDict globals,PyDict localsView,PyDict builtins
+#if NATIVE_COMPILE_UNITS
+        ,PyCompiledExecObject? compiled=null
+#endif
+        )
     {
-        var owner = new PyModuleExecutionContext(PyModuleInstanceState.ForExec(globals,constants),builtins);
+        var state=PyModuleInstanceState.ForExec(globals,constants);
+#if NATIVE_COMPILE_UNITS
+        state.ActiveTopCode=compiled;
+#endif
+        var owner = new PyModuleExecutionContext(state,builtins);
         var active=Registry.Value.Active;
         active.Add(owner,localsView);
         try { body(owner); }
-        finally { active.Remove(owner); }
+        finally {
+            active.Remove(owner);
+#if NATIVE_COMPILE_UNITS
+            state.ActiveTopCode=null;
+#endif
+        }
         return PyNone.Instance;
     }
 }
