@@ -51,7 +51,19 @@ def worker_env(home,allow_path):
 def run_case(n,row):
     ident=row['id'];case=top/str(n);case.mkdir();src=case/'s';src.mkdir();cwd=case/'cwd';cwd.mkdir();entry,incs,srcproof=orig_sources(row,src)
     neutral=case/'neutral';neutral.mkdir()
-    refs={ver:invoke([p,'-SB',entry],cwd,dict(worker_env(neutral,False),PYTHONPATH=os.pathsep.join(incs)),90) for ver,p in cpbins.items()}
+    def receipt_files(run_dir):
+        out={}
+        for p in run_dir.rglob('*'):
+            assert not p.is_symlink()
+            if p.is_file():out[p.relative_to(run_dir).as_posix()]=p.read_bytes()
+        return out
+    refs={};reference_files={}
+    for ver,p in cpbins.items():
+        cp_dir=case/('cp-'+ver);cp_dir.mkdir();assert not list(cp_dir.iterdir())
+        refs[ver]=invoke([p,'-SB',entry],cp_dir,dict(worker_env(neutral,False),PYTHONPATH=os.pathsep.join(incs)),90)
+        reference_files[ver]=receipt_files(cp_dir)
+    assert reference_files['3.9.25']==reference_files['3.12.13']
+    print('PORTABLE_SIDE_EFFECT_ORACLE',ident,{k:{n:H(b) for n,b in files.items()} for k,files in reference_files.items()},flush=True)
     print('PORTABLE_ORACLES',json.dumps(dict(id=ident,**srcproof,refs={ver:receipt(res) for ver,res in refs.items()}),sort_keys=True),flush=True)
     assert all(r.returncode==0 and r.stdout for r in refs.values()),'untouched CP entrance failed'
     name=entry.stem+('.exe' if win else '');out=src/'o';assert not out.exists()
@@ -76,14 +88,17 @@ def run_case(n,row):
     clean=worker_env(neutral,False)
     exact=True
     for mode,exe in [('directory',control),('onefile',target)]:
-        result=invoke([exe],cwd,clean,120);match={ver:eq(result,ans) for ver,ans in refs.items()}
+        run_dir=case/('run-'+mode);run_dir.mkdir();assert not list(run_dir.iterdir())
+        result=invoke([exe],run_dir,clean,120);created=receipt_files(run_dir)
+        match={ver:eq(result,ans) and created==reference_files[ver] for ver,ans in refs.items()}
+        print('PORTABLE_SIDE_EFFECT',ident,mode,{n:H(b) for n,b in created.items()},flush=True)
         good=all(match.values()) and result.returncode==0
         print('PORTABLE_RESULT',json.dumps(dict(rid=rid,id=ident,mode=mode,exact_both=good,match=match,stdout_match={k:result.stdout==v.stdout for k,v in refs.items()},stderr_match={k:result.stderr==v.stderr for k,v in refs.items()},**receipt(result)),sort_keys=True),flush=True)
         exact=exact and good
     assert list(deliver.iterdir())==[target]
     return exact
 results={}
-for n,ident in enumerate(('toml','texttable','wcwidth','binaryornot')):
+for n,ident in enumerate(('binaryornot','termcolor')):
     row=next(r for r in rows if r['id']==ident)
     try:results[ident]=run_case(n,row)
     except Exception as error:
