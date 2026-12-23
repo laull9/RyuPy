@@ -1,0 +1,192 @@
+name: Exact native source companion physical and whole gates
+on:
+  push:
+    branches: [wip/main-source-companion-20261223-check-v2b]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '44675c4c6fefad881d7e1d56c16d17ca49c870f0', fetch-depth: 3, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 精确已验opt-in父及唯一真实fixture变更，固定双CP
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 44675c4c6fefad881d7e1d56c16d17ca49c870f0
+          test "$(git rev-parse HEAD^{tree})" = 8166d9e62670eb2e2e0688431ac9eb2a92b7fb7d
+          test "$(git rev-parse HEAD^)" = 51dd42ebf0d0c0692da22385ec5c71a38ea45252
+          test "$(git rev-parse HEAD^^{tree})" = aa5b7ec0330e24399477035dff2ab5f842851663
+          test "$(git diff --name-only HEAD^ HEAD | wc -l)" = 3
+          git diff --exit-code HEAD^^ HEAD -- tests/validation/native_source_companion
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          work="$RUNNER_TEMP/source-companion";mkdir -p "$work/master" "$work/relocated/empty" "$work/relocated/home" "$work/relocated/tmp"
+          cp tests/validation/native_source_companion/*.py "$work/master/"
+          cd "$work/master";sha256sum *.py >"$work/sources.sha";cat "$work/sources.sha"
+          printf 'def record():\n    return value' >"$work/record.source"
+          for v in 3.9.25 3.12.13;do
+            py="$(uv python find --managed-python "$v")";"$py" --version
+            for label in billing telemetry;do "$py" -EBS "$label.py" >"$work/$label.cp.$v.out" 2>"$work/$label.cp.$v.err";test ! -s "$work/$label.cp.$v.err";cat "$work/$label.cp.$v.out";done
+            "$py" -EBS -c 'import sys;s=sys.stdin.read();g={"value":7};l={};exec(compile(s,"record.indirect.py","exec"),g,l);assert l["record"]()==7;print("same actual source",s)' <"$work/record.source" >"$work/record.cp.$v.out"
+          done
+          for label in billing telemetry;do cmp "$work/$label.cp.3.9.25.out" "$work/$label.cp.3.12.13.out";done
+          cmp "$work/record.cp.3.9.25.out" "$work/record.cp.3.12.13.out"
+          cat >"$work/limits.expected" <<'EOF'
+          direct compiled control 7 record.indirect.py
+          uncertified runtime same bytes ['bridge']
+          uncertified dynamic wrapper [('generator', 'record'), 'bridge']
+          uncertified escaped public value ['bridge']
+          uncertified dynamic alias [('generator', 'record'), 'bridge']
+          actual wrapper replacement [('generator', 'record'), 'replacement wrapper']
+          uncertified restored public alias [('generator', 'record'), 'bridge']
+          actual compile replacement ['bridge', ('replacement compile', 'record.indirect.py', 'exec')]
+          EOF
+      - name: 真实新private companion JIT：直传阳性、wrapper真实替换与间接新实物
+        run: |
+          set -euo pipefail
+          cargo test --locked -p ryupy-mir --features native-source-companion source_companion -- --nocapture
+          cargo build --locked -p ryupy-cli --features native-source-companion
+          work="$RUNNER_TEMP/source-companion";cli="$PWD/target/debug/ryupy";py="$(uv python find --managed-python 3.12.13)"
+          cp -a "$work/master" "$work/jit";cd "$work/jit";sha256sum -c "$work/sources.sha"
+          for label in billing telemetry limits;do
+            input=/dev/null;if test "$label" = limits;then input="$work/record.source";fi
+            if LC_ALL=C.UTF-8 "$cli" --native run "$label.py" <"$input" >"$work/$label.jit.out" 2>"$work/$label.jit.err";then status=0;else status=$?;fi
+            echo "$status" >"$work/$label.jit.exit";echo "ACTUAL_COMPANION_SOURCE_JIT $label $status";cat "$work/$label.jit.out" "$work/$label.jit.err"
+          done
+          "$py" - "$work" <<'PY'
+          import pathlib,sys
+          w=pathlib.Path(sys.argv[1])
+          for label in ("billing","telemetry"):
+              out=(w/(label+".jit.out")).read_bytes(); oracle=(w/(label+".cp.3.12.13.out")).read_bytes()
+              assert out==oracle,(label,out,oracle)
+              assert (w/(label+".jit.exit")).read_text().strip()=="0"
+              assert not (w/(label+".jit.err")).read_bytes()
+              print("VERIFIED_NEW_INDIRECT_EXACT",label,len(out))
+          assert (w/"limits.jit.exit").read_text().strip()=="0" and not (w/"limits.jit.err").read_bytes()
+          assert (w/"limits.jit.out").read_bytes()==(w/"limits.expected").read_bytes()
+          PY
+      - name: 实际ILC PE私有受证与真实branch、删源真搬迁三个用例
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/source-companion";root="$PWD";cli="$root/target/debug/ryupy";py="$(uv python find --managed-python 3.12.13)"
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -v q
+          reader="$root/tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll"
+          for label in billing telemetry limits;do
+            dir="$work/build-$label";mkdir "$dir";cp -a "$work/master" "$dir/src";cd "$dir/src";sha256sum -c "$work/sources.sha"
+            LC_ALL=C.UTF-8 "$cli" --native build "$label.py" --onefile -o "$dir/out"
+            rsp="$(find "$dir/out/$label.build" -name '*.ilc.rsp')";test -f "$rsp"
+            asm="$(awk -v target="$label.dll" 'index($0,"/"target)>0 && $0~/[.]dll"?$/ {sub(/^-r:/,"");gsub(/^"|"$/,"");print}' "$rsp")";test -f "$asm";sha256sum "$asm"
+            dotnet "$reader" "$asm" >"$work/$label.pe"
+            "$py" - "$work/$label.pe" "$label" <<'PY'
+          import json,sys
+          d=json.load(open(sys.argv[1]));label=sys.argv[2]
+          generated=[(m["Name"],i["Arg"]) for m in d["Methods"] for i in m["IL"] if i["Op"]=="ldstr" and isinstance(i["Arg"],str) and i["Arg"].startswith("@compile-generated-unit")]
+          variants=[m for m in d["Methods"] if "$source_proof$" in m["Name"]]
+          guards=[(m,j) for m in d["Methods"] for j,i in enumerate(m["IL"]) if i["Op"]=="ldstr" and i["Arg"]=="@source-companion-guard"]
+          expected=0 if label=="limits" else 1
+          assert len(variants)==len(guards)==expected,(label,variants,guards)
+          assert len(generated)==1+expected and all(v=="@compile-generated-unit" for _,v in generated),(label,generated)
+          assert sum("m0_direct" in m for m,v in generated)==1,(label,generated)
+          if expected:
+              variant=variants[0];owner,index=guards[0];name=variant["Name"];il=owner["IL"]
+              assert variant["Attributes"]&7==1,(name,variant["Attributes"])
+              assert sum(m==name for m,v in generated)==1 and "m0_issue" in owner["Name"]
+              calls=[j for j,i in enumerate(il) if i["Op"]=="call" and i["Arg"]==name]
+              assert len(calls)==1 and not any(i["Op"]=="ldftn" and i["Arg"]==name for m in d["Methods"] for i in m["IL"])
+              call=calls[0]
+              branch=[j for j,i in enumerate(il) if index<j<call and i["Op"].startswith(("brtrue","brfalse"))]
+              assert len(branch)==1,(label,il)
+              j=branch[0];jump=il[j]["Arg"];offsets={i["Offset"]:n for n,i in enumerate(il)}
+              def path(start):
+                  todo=[start];seen=set()
+                  while todo:
+                      k=todo.pop()
+                      if k in seen or not 0<=k<len(il):continue
+                      seen.add(k);i=il[k];op=i["Op"]
+                      if op in ("ret","throw","rethrow"):continue
+                      if op in ("br","br.s"):todo.append(offsets[i["Arg"]]);continue
+                      if op.startswith(("brtrue","brfalse")):todo.append(offsets[i["Arg"]])
+                      todo.append(k+1)
+                  return seen
+              yes,no=(path(offsets[jump]),path(j+1)) if il[j]["Op"].startswith("brtrue") else (path(j+1),path(offsets[jump]))
+              assert call in yes and call not in no,(label,call,yes,no)
+              assert any(il[k]["Op"]=="call" and "PyOps::CallValue[" in str(il[k]["Arg"]) for k in no-yes),(label,il)
+              print("ACTUAL_PRIVATE_PE",label,name,variant["Signature"],variant["Attributes"],"guard",il[index]["Offset"],"branch",il[j]["Offset"],il[j]["Op"],jump,"call",il[call]["Offset"])
+          else:print("ACTUAL_PE_NO_INDIRECT_AUTHORITY",label,generated)
+          PY
+            test "$(ls -A "$dir/out/$label.onefile"|wc -l)" = 1;mkdir "$work/relocated/$label";cp "$dir/out/$label.onefile/$label" "$work/relocated/$label/app"
+            cd "$work/relocated/empty";rm -r "$dir"
+          done
+          cd "$work/relocated/empty";rm -r "$work/master" "$work/jit"
+          for label in billing telemetry limits;do
+            app="$work/relocated/$label/app";file "$app"|grep 'ELF 64-bit';sha256sum "$app";input=/dev/null;if test "$label" = limits;then input="$work/record.source";fi
+            if env -i PATH= PYTHONHOME=/absent DOTNET_ROOT=/absent HOME="$work/relocated/home" TMPDIR="$work/relocated/tmp" LC_ALL=C.UTF-8 LD_DEBUG=libs LD_DEBUG_OUTPUT="$work/ld-$label" "$app" <"$input" >"$work/$label.aot.out" 2>"$work/$label.aot.err";then status=0;else status=$?;fi
+            echo "$status" >"$work/$label.aot.exit";echo "ACTUAL_COMPANION_SOURCE_MOVED $label $status";cat "$work/$label.aot.out" "$work/$label.aot.err"
+            test "$(find "$work" -maxdepth 1 -name "ld-$label.*" -size +0c|wc -l)" -ge 2
+            if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$work/ld-$label".*;then exit 1;fi
+            cmp "$work/$label.aot.exit" "$work/$label.jit.exit";cmp "$work/$label.aot.out" "$work/$label.jit.out";cmp "$work/$label.aot.err" "$work/$label.jit.err"
+          done
+  default_full:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '44675c4c6fefad881d7e1d56c16d17ca49c870f0', fetch-depth: 3, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Actual full default_full product gate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 44675c4c6fefad881d7e1d56c16d17ca49c870f0
+          test "$(git rev-parse HEAD^{tree})" = 8166d9e62670eb2e2e0688431ac9eb2a92b7fb7d
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.12.13
+          export PYTHON="$(uv python find --managed-python 3.12.13)"
+          make check
+  optin_full:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '44675c4c6fefad881d7e1d56c16d17ca49c870f0', fetch-depth: 3, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Actual full optin_full product gate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 44675c4c6fefad881d7e1d56c16d17ca49c870f0
+          test "$(git rev-parse HEAD^{tree})" = 8166d9e62670eb2e2e0688431ac9eb2a92b7fb7d
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.12.13
+          export PYTHON="$(uv python find --managed-python 3.12.13)"
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release -p:NativeExecUnits=true -p:NativeCompileUnits=true -p:NativeSourceGeneratorProof=true -p:NativeSourceCompanion=true
+          make check CARGO_FEATURES=native-source-companion
