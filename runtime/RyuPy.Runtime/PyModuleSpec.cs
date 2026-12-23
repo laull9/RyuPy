@@ -14,6 +14,9 @@ public static partial class PyModuleSpec
     // 冷公开创建入口在首次未知描述符/回调之前拒绝；比较真实属性身份允许恢复原定义。
     internal static bool IsOriginal(PyInstance spec) => ReferenceEquals(spec.Class, Type)
         && PyCompiledModuleLoader.AttributesUnchanged(Type, OriginalAttributes!);
+#if RYUPY_NATIVE_ORIGIN
+    internal static bool CanBuildRegistrySpec()=>PyCompiledModuleLoader.AttributesUnchanged(Type,OriginalAttributes!);
+#endif
     /// <summary>每次模块登记共享同一个已构造完成的公开类型。</summary>
     public static Dictionary<string, object?> CreateAttributes() => new() { ["ModuleSpec"] = Type };
 

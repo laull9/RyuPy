@@ -253,9 +253,9 @@ public static partial class PyModules
         => RegisterNativeDictionary(name, attributes, initialize ?? (static () => { }), beforeSet, true);
 
     private static void RegisterNativeDictionary(string name, Dictionary<string, object?> attributes,
-        PyModuleInit initialize, Action<string, object?>? beforeSet, bool bootstrap)
+        PyModuleInit initialize, Action<string, object?>? beforeSet, bool bootstrap, string? declaredPackage = null)
     {
-        var registration = NewNativeRegistration(name, name.Contains('.') ? name[..name.LastIndexOf('.')] : "", "", initialize,
+        var registration = NewNativeRegistration(name, declaredPackage ?? (name.Contains('.') ? name[..name.LastIndexOf('.')] : ""), "", initialize,
             key => attributes.TryGetValue(key, out object? value) ? value
                 : throw new PyAttributeError($"module '{name}' has no attribute '{key}'"),
             (_, key, value) => { beforeSet?.Invoke(key, value); attributes[key] = value; });
@@ -338,6 +338,9 @@ public static partial class PyModules
             throw PyErrors.FromClr(new PyModuleNotFoundError($"No module named '{name}'"));
         }
 
+#if RYUPY_NATIVE_ORIGIN
+        if(RegistryChildren.TryGetValue(registration,out var childOrigin))RequireIndexedChild(childOrigin,parent);
+#endif
         RequireSourceImportPath(name, parent, childName, registration);
         return InitializeRegisteredModule(name, parent, childName, registration);
     }
@@ -362,6 +365,9 @@ public static partial class PyModules
             module.Metadata = source.Kind == 0
                 ? PyModuleMetadata.WithoutLocation(name, source.IsPackage)
                 : new PyModuleMetadata(name, registration.ResolvedFile, source.IsPackage);
+#if RYUPY_NATIVE_ORIGIN
+        if(RegistryPackages.TryGetValue(registration,out var catalog))PrepareRegistryPackage(catalog,module);
+#endif
         // 必须先登记再执行：循环导入的另一端需要看到「初始化中」的模块对象。
         if (registration.ResourceLocation is { } resourceLocation && !ResourceLocations.TryGetValue(module, out _))
             ResourceLocations.Add(module, resourceLocation);

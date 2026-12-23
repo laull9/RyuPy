@@ -11,13 +11,14 @@ public static partial class PyModules
     private static readonly ConditionalWeakTable<PyModule,Registration> CompletedDictionaries=new();
     private static void NoteOriginalDictionary(string name,Registration registration,Dictionary<string,object?> values)
     {
-        if(name.Contains('.') || !(ReferenceEquals(values.Comparer,StringComparer.Ordinal) ||
+        if(!(ReferenceEquals(values.Comparer,StringComparer.Ordinal) ||
             ReferenceEquals(values.Comparer,EqualityComparer<string>.Default)))return;
         OriginalDictionaries.Add(registration,new(values,new(values.Keys,StringComparer.Ordinal)));
     }
 
     // 一个站点的选定键。只有编译器证明站点后方可传入；公开字典的值本身永远不是授权。
-    internal sealed class NativeDictionaryNames
+    internal interface INativeNames { PyModule Import();object? Read(PyModule module,string key); }
+    internal sealed class NativeDictionaryNames : INativeNames
     {
         private readonly string name;
         private readonly Registration registration;
@@ -40,10 +41,13 @@ public static partial class PyModules
                 || original.Store.ContainsKey("__path__") || original.Store.ContainsKey("__getattr__"))throw Reject();
         }
         internal static NativeDictionaryNames Bind(string module,params string[] requested)
+            =>BindCore(module,requested,false);
+        internal static NativeDictionaryNames BindCore(string module,string[] requested,bool child)
         {
-            if(!Ident(module) || requested.Length==0 || !Registry.TryGetValue(module,out var registration)
+            int dot=module.LastIndexOf('.');
+            if((child ? dot<=0 || !Ident(module[..dot]) || !Ident(module[(dot+1)..]):!Ident(module)) || requested.Length==0 || !Registry.TryGetValue(module,out var registration)
                 || !registration.NativeRegistration || registration.InstanceCode is not null || registration.ResourceLocation is not null
-                || registration.Package!="" || registration.File!="" || !OriginalDictionaries.TryGetValue(registration,out var original))
+                || registration.Package!=(dot<0?"":module[..dot]) || registration.File!="" || !OriginalDictionaries.TryGetValue(registration,out var original))
                 throw Reject();
             // 原生假包可能不公开 __path__；拒绝它的任何已登记子模块，不冒领包的两阶段 fromlist。
             string prefix=module+".";
@@ -67,6 +71,7 @@ public static partial class PyModules
                 || module.DynamicAttributes.Count!=0)throw Reject();
         }
         // 必须在原语句而非冷绑定处执行真正初始化器；失败让普通注册的事务清除缓存并原样传播。
+        PyModule INativeNames.Import()=>Import();object? INativeNames.Read(PyModule module,string key)=>Read(module,key);
         internal PyModule Import()
         {
             RegistrationStillOwns();
