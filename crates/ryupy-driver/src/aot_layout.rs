@@ -35,6 +35,14 @@ pub(crate) struct OwnedAttempt {
     root: PathBuf,
 }
 impl OwnedAttempt {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    pub(crate) fn create_private_wheel_root(
+        &self,
+        parent: &Path,
+    ) -> Result<(PathBuf, rustix::fd::OwnedFd)> {
+        ensure!(parent == self.root, "wheel 工作根不属于本轮 attempt");
+        crate::wheel_snapshot::create_private_root(parent)
+    }
     pub(crate) fn create_child(&self, parent: &Path, name: &str) -> Result<PathBuf> {
         ensure!(
             matches!(name, "ryupy-binding-0" | "ryupy-aot-0"),

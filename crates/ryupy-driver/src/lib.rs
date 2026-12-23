@@ -56,6 +56,10 @@ mod native_binding;
 mod native_binding_manifest;
 pub mod python_selection;
 mod resources;
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod wheel_snapshot;
+mod wheel_snapshot_entry;
+pub use wheel_snapshot_entry::WheelSnapshotState;
 pub mod runtime;
 mod stage_trace;
 mod trace_product;
@@ -362,6 +366,10 @@ pub fn build_configured(
         resources.is_none() || opts.aot,
         "--resources 仅可与 --aot 同用"
     );
+    anyhow::ensure!(
+        sess.wheel_resources.is_none() || binding.is_none(),
+        "--wheel-resources 不可与绑定入口组合"
+    );
     if let Some(path) = binding {
         return if opts.aot {
             aot_layout::build(opts, |inner, owned| {
@@ -385,6 +393,9 @@ pub fn build_with_resources(
         resource_request.is_none() || opts.aot,
         "--resources 仅可与 --aot 同用"
     );
+    if sess.wheel_resources.is_some() {
+        return wheel_snapshot_entry::build(sess, opts, resource_request);
+    }
     if opts.aot {
         return aot_layout::build(opts, |inner, owned| {
             build_with_resources_inner(sess, inner, resource_request, Some(owned))

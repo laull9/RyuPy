@@ -224,7 +224,11 @@ fn read_module_internal(
     kind: SourceKind,
     report_parse_diagnostics: bool,
 ) -> Result<SourceModule> {
-    let file = sess.load_file(path)?;
+    let file = if let Some(text) = sess.wheel_snapshot_state.source_text(name, path, kind)? {
+        sess.sources.add(path.display().to_string(), text)
+    } else {
+        sess.load_file(path)?
+    };
     let text = sess.sources.get(file).text.clone();
     let (parsed, diags) = sess.parse_python(file, &text)?;
     let parse_diagnostics = if report_parse_diagnostics {

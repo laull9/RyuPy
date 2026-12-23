@@ -22,6 +22,7 @@ pub(crate) struct StagedResources {
     anchors: Vec<String>,
     pub(crate) automatic: Option<crate::default_aot::Audit>,
     pub(crate) declared: bool,
+    wheel_hashes: Vec<Option<String>>,
 }
 
 pub(super) fn checked_total(current: u64, additional: u64) -> Result<u64> {
@@ -54,6 +55,20 @@ fn open_plain(path: &Path) -> Result<Handle> {
     unchanged(&before, &opened)?;
     Ok(Handle::from_file(file)?)
 }
+fn open_for_plan(plan: &ResourcePlan, path: &Path) -> Result<Handle> {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    if plan
+        .wheel_root
+        .as_ref()
+        .is_some_and(|root| path.starts_with(root))
+    {
+        return Ok(Handle::from_file(crate::wheel_snapshot::open_regular(
+            path,
+        )?)?);
+    }
+    let _ = plan;
+    open_plain(path)
+}
 fn same_target_source(first: usize, next: usize, snapshots: &[Snapshot]) -> bool {
     // Windows 的旧 64 位 file index 不能证明 ReFS 同源；仅同一原 lexical 记录复用同一活句柄。
     if cfg!(windows) {
@@ -78,7 +93,7 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
         let id = if let Some(id) = compiled_keys.get(path) {
             *id
         } else {
-            let identity = open_plain(path)?;
+            let identity = open_for_plan(plan, path)?;
             let before = identity.as_file().metadata()?;
             ensure!(before.len() == expected, "编译源码在资源冻结前长度变化");
             let mut input = identity
@@ -98,7 +113,7 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
             }
             ensure!(size == expected, "编译源码在资源冻结时截短");
             unchanged(&before, &identity.as_file().metadata()?)?;
-            let verified = open_plain(path)?;
+            let verified = open_for_plan(plan, path)?;
             ensure!(verified == identity, "编译源码在资源冻结期间被替换");
             unchanged(&before, &verified.as_file().metadata()?)?;
             let id = compiled.len();
@@ -128,11 +143,13 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
     let mut cache: BTreeMap<PathBuf, usize> = BTreeMap::new();
     let mut snapshots: Vec<Snapshot> = Vec::new();
     let mut records = Vec::new();
+    let mut wheel_hashes = Vec::new();
     let mut files = Vec::new();
     let mut total = 0_u64;
     let mut frozen_total = 0_u64;
     for (target, claims) in &plan.claims {
         let mut chosen = None;
+        let mut expected_wheel: Option<String> = None;
         let mut consumers = BTreeSet::new();
         for claim in claims {
             let parent = plan.source_files[claim.source_module]
@@ -140,6 +157,17 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
                 .context("源码没有父目录")?;
             // 不 canonicalize 此 key；另一拼写不能变成 Windows 的同一已验证记录。
             let lexical = parent.join(&claim.file);
+            if let Some(root) = &plan.wheel_root {
+                ensure!(lexical.starts_with(root), "wheel 资源逃出审核快照");
+                let expected = plan
+                    .wheel_hashes
+                    .get(&lexical)
+                    .context("wheel 资源缺审核摘要")?;
+                if let Some(prev) = &expected_wheel {
+                    ensure!(prev == expected, "wheel 同一目标来源摘要冲突");
+                }
+                expected_wheel = Some(expected.clone());
+            }
             let index = if let Some(index) = cache.get(&lexical) {
                 *index
             } else {
@@ -149,7 +177,7 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
                         claim.file, claim.source_module
                     )
                 })?;
-                let identity = open_plain(&checked)?;
+                let identity = open_for_plan(plan, &checked)?;
                 ensure!(
                     !compiled.iter().any(|source| source == &identity),
                     "不能把本次编译源码声明为资源"
@@ -192,7 +220,7 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
                     output.flush()?;
                     output.sync_all()?;
                     unchanged(&before, &identity.as_file().metadata()?)?;
-                    let after_path = open_plain(&checked)?;
+                    let after_path = open_for_plan(plan, &checked)?;
                     ensure!(after_path == identity, "资源路径在冻结期间被替换");
                     unchanged(&before, &after_path.as_file().metadata()?)?;
                     ensure!(size == before.len(), "资源读取长度变化");
@@ -239,12 +267,22 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
         }
         let snapshot = &snapshots[chosen.context("资源声明缺少来源")?];
         total = checked_total(total, snapshot.size)?;
-        records.push(ResourceRecord {
+        let record = ResourceRecord {
             relative_path: target.clone(),
             size: snapshot.size,
             sha256: String::new(),
             consumer_module_ids: consumers.into_iter().collect(),
-        });
+        };
+        if expected_wheel.is_some() {
+            copy_snapshot(
+                &snapshot.path,
+                &record,
+                &mut std::io::sink(),
+                expected_wheel.as_deref(),
+            )?;
+        }
+        records.push(record);
+        wheel_hashes.push(expected_wheel);
         files.push(snapshot.path.clone());
     }
     #[cfg(target_os = "linux")]
@@ -277,12 +315,29 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
             .collect::<std::io::Result<Vec<_>>>()?,
         records,
         files,
+        wheel_hashes,
     })
 }
 
 /// staging 与已发布资源重核同走有界读取；检查活句柄前后状态，不退回路径无界 digest。
-fn copy_snapshot(path: &Path, record: &ResourceRecord, output: &mut dyn Write) -> Result<()> {
-    let identity = open_plain(path)?;
+fn copy_snapshot(
+    path: &Path,
+    record: &ResourceRecord,
+    output: &mut dyn Write,
+    expected: Option<&str>,
+) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let open = |path: &Path| -> Result<Handle> {
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        if expected.is_some() {
+            return Ok(Handle::from_file(crate::wheel_snapshot::open_regular(
+                path,
+            )?)?);
+        }
+        open_plain(path)
+    };
+    let identity = open(path)?;
+    let mut digest = expected.map(|_| Sha256::new());
     let before = identity.as_file().metadata()?;
     ensure!(before.len() == record.size, "资源快照长度变化");
     let mut input = identity.as_file().take(record.size + 1);
@@ -296,10 +351,19 @@ fn copy_snapshot(path: &Path, record: &ResourceRecord, output: &mut dyn Write) -
         copied += count as u64;
         ensure!(copied <= record.size, "资源快照读取时增长");
         output.write_all(&buffer[..count])?;
+        if let Some(h) = &mut digest {
+            h.update(&buffer[..count]);
+        }
+    }
+    if let (Some(expected), Some(h)) = (expected, digest) {
+        ensure!(
+            format!("{:x}", h.finalize()) == expected,
+            "wheel 发布资源偏离已审核摘要"
+        );
     }
     ensure!(copied == record.size, "资源快照字节与冻结记录不同");
     unchanged(&before, &identity.as_file().metadata()?)?;
-    let after = open_plain(path)?;
+    let after = open(path)?;
     ensure!(after == identity, "资源快照路径在读取时被替换");
     unchanged(&before, &after.as_file().metadata()?)?;
     Ok(())
@@ -336,18 +400,21 @@ impl StagedResources {
                 .write(true)
                 .create_new(true)
                 .open(&temporary)?;
-            copy_snapshot(source, record, &mut output)?;
+            let expected = self.wheel_hashes[index].as_deref();
+            copy_snapshot(source, record, &mut output, expected)?;
             output.flush()?;
             output.sync_all()?;
             drop(output);
             ensure!(!destination.try_exists()?, "资源发布不能覆盖已有项");
             std::fs::rename(&temporary, &destination)?;
-            copy_snapshot(&destination, record, &mut std::io::sink())?;
+            copy_snapshot(&destination, record, &mut std::io::sink(), expected)?;
             // 同次发布直接比较快照字节，保留复制正确性而不计算普通文件摘要。
-            ensure!(
-                std::fs::read(source)? == std::fs::read(&destination)?,
-                "资源发布字节与快照不同"
-            );
+            if expected.is_none() {
+                ensure!(
+                    std::fs::read(source)? == std::fs::read(&destination)?,
+                    "资源发布字节与快照不同"
+                );
+            }
         }
         Ok(())
     }
