@@ -63,13 +63,24 @@ pub(crate) fn select_sibling_classes(
                 bases.len() <= 1 && matches!(tail, [Operand::Const(Constant::Null)])
             }
             RuntimeFn::PrepareRuntimeDerivedClass => bases.len() == 1 && tail.is_empty(),
-            RuntimeFn::PrepareOrdinaryMiClass => bases.len() == 2 && tail.is_empty(),
+            RuntimeFn::PrepareOrdinaryMiClass => bases.len() >= 2 && tail.is_empty(),
             _ => false,
         };
         if !valid || !seen.insert(name.clone()) || expected.len() != bases.len() {
             return;
         }
-        selected.push((op, args, expected.join(",")));
+        let keys = expected.join(",");
+        // 单独标记独立根合同，避免二根类被误当成原有共享直接父类的菱形。
+        let keys = if expected.len() >= 2
+            && expected
+                .iter()
+                .all(|base| plan.get(base).is_some_and(Vec::is_empty))
+        {
+            format!("@roots:{keys}")
+        } else {
+            keys
+        };
+        selected.push((op, args, keys));
     }
     if selected.len() != plan.len() {
         return;

@@ -1,4 +1,4 @@
-//! 同模块普通菱形冷入口审计：只验证编译路由，真 C3/调用另有差分与运行时门。
+//! 同模块普通菱形与独立根组合的冷入口审计：只验证编译路由，真 C3/调用另有差分与运行时门。
 use ryupy_mir::{Callee, Constant, Operand, RuntimeFn, Rvalue, Statement};
 
 const FIXTURE: &str = include_str!("../../../tests/aot/ordinary_mi/sibling.py");
@@ -112,4 +112,82 @@ fn native_sibling_diamond_refuses_special_layout_rebindings_and_hooks() {
         );
         assert!(!session.diagnostics.is_empty(), "{source}");
     }
+}
+
+#[test]
+fn native_mixin_roots_keep_duplicate_and_inconsistent_mro_closed() {
+    for source in [
+        "class A: pass\nclass B: pass\nclass Bad(A,B,A): pass\n",
+        "class A: pass\nclass B: pass\nclass X(A,B): pass\nclass Y(B,A): pass\nclass Bad(X,Y): pass\n",
+        "class A: pass\nclass B: pass\nA=B\nclass Bad(A,B): pass\n",
+    ] {
+        let root = crate::test_temp::Root::new("root-mixin-refuse");
+        let path = root.join("entry.py");
+        std::fs::write(&path, source).unwrap();
+        let mut session = crate::Session::default();
+        assert!(
+            crate::compile_linked_locations(&mut session, &path, &[], true, None, true).is_err(),
+            "{source}"
+        );
+        assert!(!session.diagnostics.is_empty(), "{source}");
+    }
+}
+
+// 首先证明新入口确实被发射；不能把整图偶然走过旧门当成 AOT 准入。
+#[test]
+fn independent_roots_emit_the_exact_ordered_capability() {
+    let root = crate::test_temp::Root::new("root-mixin");
+    let path = root.join("entry.py");
+    std::fs::write(
+        &path,
+        include_str!("../../../tests/e2e/phase3/m3_11_ordinary_mi_root_mixins.py"),
+    )
+    .unwrap();
+    let mut session = crate::Session::default();
+    let (linked, _, _) =
+        crate::compile_linked_locations(&mut session, &path, &[], true, None, true).unwrap();
+    let mut actual = std::collections::BTreeMap::new();
+    for (_, function) in linked.functions.iter() {
+        for (_, block) in function.body.blocks.iter() {
+            for stmt in &block.stmts {
+                let Statement::Assign {
+                    value:
+                        Rvalue::Call {
+                            callee: Callee::Runtime(RuntimeFn::PrepareSiblingClass),
+                            args,
+                        },
+                    ..
+                } = stmt
+                else {
+                    continue;
+                };
+                let [
+                    Operand::Const(Constant::Str(name)),
+                    Operand::Array(bases),
+                    Operand::Const(Constant::Str(keys)),
+                ] = args.as_slice()
+                else {
+                    panic!("意外的构造签名：{args:?}");
+                };
+                assert!(
+                    actual
+                        .insert(name.as_str(), (bases.len(), keys.as_str()))
+                        .is_none()
+                );
+            }
+        }
+    }
+    assert_eq!(
+        actual,
+        [
+            ("Prefix", (0, "")),
+            ("Middle", (0, "")),
+            ("End", (0, "")),
+            ("All", (3, "@roots:Prefix,Middle,End")),
+            ("Pair", (2, "@roots:Middle,End")),
+            ("Swap", (3, "@roots:Middle,Prefix,End"))
+        ]
+        .into_iter()
+        .collect()
+    );
 }

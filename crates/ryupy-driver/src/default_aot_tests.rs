@@ -363,11 +363,11 @@ fn mi_in_parse_rejected_soft_source_stays_deferred() {
 }
 
 #[test]
-fn compiled_ordinary_mi_aot_is_explicitly_rejected() {
+fn compiled_non_root_mixed_ancestry_aot_is_explicitly_rejected() {
     let root = root();
     std::fs::write(
         root.join("entry.py"),
-        "class A: pass\nclass B: pass\nclass D(A,B): pass\nprint(D())\n",
+        "class A: pass\nclass Base: pass\nclass B(Base): pass\nclass D(A,B): pass\nprint(D())\n",
     )
     .unwrap();
     let mut session = Session::default();
@@ -425,7 +425,7 @@ fn native_sequence_abc_keeps_unknown_c3_and_unstable_bindings_closed() {
         "from collections.abc import Sequence as S\nclass C(S): pass\ndef touch():\n    global C\n    del C\nclass D(C): pass\n",
         "from collections.abc import Sequence as S\nclass User: pass\nclass C(User,S): pass\n",
         "from collections.abc import Sequence as S, KeysView as V\nclass C(S,V): pass\n",
-        "from collections.abc import Sequence as S\nclass C(S): pass\nclass A: pass\nclass B: pass\nclass D(A,B): pass\n",
+        "from collections.abc import Sequence as S\nclass C(S): pass\nclass A: pass\nclass B(A): pass\nclass D(A,B): pass\n",
         "from collections.abc import Sequence as S\nclass C(S): pass\nfrom collections.abc import MutableSequence as T\nclass D(T): pass\n",
     ] {
         let root = root();
