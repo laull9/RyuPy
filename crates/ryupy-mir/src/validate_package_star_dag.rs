@@ -14,7 +14,8 @@ pub(super) fn validate(p: &LinkedProgram, calls: usize) -> bool {
     if g.qualified {
         return qualified::check(p, g, calls);
     }
-    if !g.native_sites.is_empty()
+    if !g.structural_ancestors.is_empty()
+        || !g.native_sites.is_empty()
         || p.external_provider.is_some()
         || p.package_star_graph.is_some()
         || !(1..=ryupy_base::MAX_PACKAGE_STAR_SITES).contains(&calls)

@@ -86,6 +86,8 @@ pub struct Session {
     pub experimental_qualified_origins: Option<String>,
     /// 实际文件图外的逐键原生注册来源；与纯源码路径互斥。
     pub experimental_origin_native_names: Option<String>,
+    /// 分离真实普通祖先与限定子树端点。
+    pub experimental_origin_lineage: Option<String>,
     /// 精确的有序来源请求；只在硬源码图逐点验证后生效。
     pub experimental_instance_star_plan: Option<Vec<String>>,
     /// 与实验 JIT 包分离的单包、单根、显式资源闭图模式。

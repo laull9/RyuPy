@@ -30,14 +30,54 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
         || tags.len() != nodes.len()
         || tags.len() != g.mixed.as_ref()?.len()
         || !root.is_package
-        || root.name.contains('.')
+        || root.name.split('.').count() != g.structural_ancestors.len() + 1
+        || g.structural_ancestors.len() > 63
         || !nodes.contains_key(&g.root)
-        || !valid(&root.name)
+        || !root.name.split('.').all(valid)
         || nodes.contains_key(&p.entry)
     {
         return None;
     }
 
+    fn path(loc: &ModuleLocation) -> Option<(&str, bool)> {
+        match loc {
+            ModuleLocation::SourceAbsolute(s) => Some((s, false)),
+            ModuleLocation::ExecutableRelative(s) => Some((s, true)),
+            _ => None,
+        }
+    }
+    let (path_root, kind) = path(&root.location)?;
+    let base = std::path::Path::new(path_root)
+        .ancestors()
+        .nth(2 + g.structural_ancestors.len())?;
+    for ((dot, _), id) in root.name.match_indices('.').zip(&g.structural_ancestors) {
+        let m = all.get(id)?;
+        let c = m.instance_capabilities;
+        let expected = &root.name[..dot];
+        let (actual, k) = path(&m.location)?;
+        if m.name != expected
+            || !m.is_package
+            || m.package != m.name
+            || m.execution != ModuleExecutionKind::InstanceGlobals
+            || !m.file_backed_by_global
+            || !c.direct_globals
+            || !c.package_globals
+            || c.stable_star != Role::None
+            || c.provider_namespace
+            || c.entry_namespace
+            || p.candidate_modules.contains(&m.name)
+            || nodes.contains_key(id)
+            || k != kind
+            || base.join(expected.replace('.', "/")).join("__init__.py")
+                != std::path::Path::new(actual)
+            || functions.get(&m.init)?.module_state_source
+                != Some(InstanceStateSource::ModuleEntryParameter)
+            || functions.get(&m.init)?.instance_capabilities != c
+            || crate::source_provenance::for_function(&p.globals, m.init).is_none()
+        {
+            return None;
+        }
+    }
     let mut total = 0usize;
     let mut all_sites = BTreeMap::new();
     for (owner, ord) in g.native_sites.keys() {
@@ -66,12 +106,18 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
         }
         let parts: Vec<_> = m.name.split('.').collect();
         if parts.len() > 64
-            || parts.first() != Some(&root.name.as_str())
+            || (m.name != root.name
+                && !m
+                    .name
+                    .strip_prefix(&root.name)
+                    .is_some_and(|s| s.starts_with('.')))
             || !parts.iter().all(|v| valid(v))
         {
             return None;
         }
-        let parent = if let Some((n, _)) = m.name.rsplit_once('.') {
+        let parent = if id == g.root {
+            None
+        } else if let Some((n, _)) = m.name.rsplit_once('.') {
             let a = *names.get(n)?;
             if !nodes.contains_key(&a) || !all.get(&a)?.is_package {
                 return None;
@@ -105,16 +151,7 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
         {
             return None;
         }
-        fn path(loc: &ModuleLocation) -> Option<(&str, bool)> {
-            match loc {
-                ModuleLocation::SourceAbsolute(s) => Some((s, false)),
-                ModuleLocation::ExecutableRelative(s) => Some((s, true)),
-                _ => None,
-            }
-        }
-        let (path_root, kind) = path(&root.location)?;
         let (actual, actual_kind) = path(&m.location)?;
-        let base = std::path::Path::new(path_root).parent()?.parent()?;
         let tail = m.name.replace('.', "/");
         let expected = if m.is_package {
             base.join(tail).join("__init__.py")

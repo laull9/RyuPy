@@ -81,6 +81,9 @@ pub(super) struct Cli {
     /// 只额外请求来自确切原生字典注册的命名导入。
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_origin_native_names: Option<String>,
+    /// 已独立认证为默认实例包的祖先不成为星号端点。
+    #[arg(long, global = true, hide = true)]
+    pub(super) experimental_origin_lineage: Option<String>,
     /// 显式普通Instance的直接globals冷路；不支持推导式或间接builtin调用
     #[arg(long, global = true, hide = true)]
     pub(super) instance_direct_globals: bool,
@@ -270,6 +273,7 @@ impl Cli {
             &self.experimental_package_star_mixed,
             &self.experimental_qualified_origins,
             &self.experimental_origin_native_names,
+            &self.experimental_origin_lineage,
         ]
         .into_iter()
         .filter(|v| v.is_some())

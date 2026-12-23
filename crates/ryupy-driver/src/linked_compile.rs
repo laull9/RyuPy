@@ -51,7 +51,7 @@ pub(super) fn compile_linked_traced(
     trace.mark("end", "graph-load", "-");
     // 一次闭图只扫描一次。JIT/AOT 共用完整语法资格，AOT 另须确认部署位置。
     let packages = default_package_globals::select(sess, &sources, &roots);
-    let package_pair = package_star_pair::Pair::check(sess, &sources, &roots)?;
+    let package_pair = package_star_pair::Pair::check(sess, &sources, &roots, &packages)?;
     let direct_globals: Vec<_> = sources
         .iter()
         .enumerate()

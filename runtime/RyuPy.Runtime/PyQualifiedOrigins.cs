@@ -11,6 +11,7 @@ public static partial class PyModuleInstances
     {
         internal readonly PyCompiledModuleCode Code=code;
         internal OriginNode? Parent;
+        internal PyCompiledModuleCode[] Lineage=[];
         internal OriginSite[] Sites=[];
     }
     private sealed record OriginSite(string Target,OriginNode? Source,MixedStep Step,PyModules.NativeDictionaryNames? Native);
@@ -34,9 +35,9 @@ public static partial class PyModuleInstances
 
     /// <summary>另一个显式入口接受带标记的原生逐键请求；旧来源模式始终拒绝该记录。</summary>
     public static void BindQualifiedNativeNames(string root,string tape)=>BindOriginsCore(root,tape,true);
-    private static void BindOriginsCore(string root,string tape,bool allowNative)
+    private static void BindOriginsCore(string root,string tape,bool allowNative,PyCompiledModuleCode[]? lineage=null)
     {
-        if(PyProvider.Current is not null || root.Contains('.') || !Ident(root) || root=="__main__" || tape.Length>1024*1024)
+        if(PyProvider.Current is not null || (lineage is null ? root.Contains('.') || !Ident(root) : !root.Contains('.')) || root=="__main__" || tape.Length>1024*1024)
             throw RefuseStar("invalid qualified origin root");
         var nodes=new Dictionary<string,OriginNode>(StringComparer.Ordinal);
         var rows=new Dictionary<string,string>(StringComparer.Ordinal);
@@ -48,13 +49,13 @@ public static partial class PyModuleInstances
             if(fields.Length!=3 || fields[0] is not ("p" or "m") || nodes.Count>=1024)throw RefuseStar("malformed qualified origin row");
             string name=fields[1]; bool pkg=fields[0]=="p";
             var pieces=name.Split('.');
-            if(pieces.Length>64 || pieces[0]!=root || Array.Exists(pieces,p=>!Ident(p)) || PyModules.TryCached(name,out _))
+            if(pieces.Length>64 || (name!=root && !name.StartsWith(root+".",StringComparison.Ordinal)) || Array.Exists(pieces,p=>!Ident(p)) || PyModules.TryCached(name,out _))
                 throw RefuseStar("invalid or warm qualified source");
             int dot=name.LastIndexOf('.');
-            if(dot<0 && !pkg)throw RefuseStar("not a source package root");
+            if(name==root && !pkg)throw RefuseStar("not a source package root");
             string owner=pkg?name:name[..dot];
             var code=PyModules.StarCode(name,owner,pkg);
-            string tail=dot<0?"":name[(root.Length+1)..].Replace('.',Path.DirectorySeparatorChar);
+            string tail=name==root?"":name[(root.Length+1)..].Replace('.',Path.DirectorySeparatorChar);
             string file=pkg?Path.Combine(rootDir,tail,"__init__.py"):Path.Combine(rootDir,tail+".py");
             if(!string.Equals(file,code.File,StringComparison.Ordinal) || !nodes.TryAdd(name,new(code)))throw RefuseStar("noncanonical code location or duplicate source");
             rows.Add(name,fields[2]);
@@ -63,7 +64,7 @@ public static partial class PyModuleInstances
         int total=0;
         foreach(var (name,node) in nodes){
             int dot=name.LastIndexOf('.');
-            if(dot>=0 && (!nodes.TryGetValue(name[..dot],out node.Parent) || !node.Parent.Code.IsPackage))throw RefuseStar("missing source parent");
+            if(name!=root && dot>=0 && (!nodes.TryGetValue(name[..dot],out node.Parent) || !node.Parent.Code.IsPackage))throw RefuseStar("missing source parent");
             if(rows[name].Length==0)continue;
             var sites=rows[name].Split(',');total+=sites.Length;
             if(total>1024)throw RefuseStar("too many qualified origin sites");
@@ -85,7 +86,12 @@ public static partial class PyModuleInstances
         }
         ProveQualifiedCold(nodes[root],nodes.Count);
         lock(Origins){
-            foreach(var n in nodes.Values)if(Origins.TryGetValue(n.Code,out _) || HasStarDag(n.Code) || !ReferenceEquals(n.Code,PyModules.StarCode(n.Code.Name,n.Code.Package,n.Code.IsPackage)))throw RefuseStar("rebound qualified source");
+            foreach(var n in nodes.Values)if(LineageCodes.TryGetValue(n.Code,out _) || Origins.TryGetValue(n.Code,out _) || HasStarDag(n.Code) || !ReferenceEquals(n.Code,PyModules.StarCode(n.Code.Name,n.Code.Package,n.Code.IsPackage)))throw RefuseStar("rebound qualified source");
+            if(lineage is not null){
+                foreach(var code in lineage)if(Origins.TryGetValue(code,out _) || HasStarDag(code) || !ReferenceEquals(code,PyModules.StarCode(code.Name,code.Package,true)))throw RefuseStar("ancestor acquired endpoint authority");
+                nodes[root].Lineage=lineage;
+                foreach(var code in lineage)LineageCodes.GetValue(code,static _=>new object());
+            }
             foreach(var n in nodes.Values)Origins.Add(n.Code,n);
         }
     }
@@ -101,6 +107,7 @@ public static partial class PyModuleInstances
         if(!registered || !ReferenceEquals(ctx.Builtins,PyModuleBuiltins.Default) || PyProvider.Current is not null
            || (node.Parent is null ? ActiveOrigin is not null || WantedOrigin is not null : !ReferenceEquals(WantedOrigin,node) || ActiveOrigin is not { Busy:true,Poison:false }))
             throw RefuseStar("unexpected qualified source transaction");
+        var structural=node.Lineage.Length==0?null:CheckLineage(node,null);
         _=StarGlobals(code,ctx.State);
         var outer=ActiveOrigin;var requested=WantedOrigin;
         var frame=new OriginFrame(node,ctx,outer);ActiveOrigin=frame;WantedOrigin=null;
@@ -108,6 +115,7 @@ public static partial class PyModuleInstances
             code.Execute(ctx);
             if(frame.Poison || frame.Busy || frame.Next!=node.Sites.Length)throw RefuseStar("incomplete qualified source initialization");
             _=StarGlobals(code,ctx.State);
+            if(structural is not null)_=CheckLineage(node,structural);
             if(!CompletedOrigins.TryAdd(ctx.State,node))throw RefuseStar("duplicate qualified source completion");
         }finally{ActiveOrigin=outer;WantedOrigin=requested;}
         return true;

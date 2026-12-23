@@ -23,6 +23,7 @@ struct DagNode {
     class: bool,
 }
 pub(super) struct Pair {
+    lineage: Vec<usize>,
     native_sites: BTreeMap<(usize, usize), String>,
     qualified_packages: BTreeSet<usize>,
     pub(crate) owner: usize,
@@ -39,12 +40,14 @@ impl Pair {
         s: &Session,
         sources: &[SourceModule],
         roots: &[PathBuf],
+        _packages: &crate::default_package_globals::VerifiedPackages,
     ) -> Result<Option<Self>> {
         if s.experimental_qualified_origins.is_some()
             || s.experimental_origin_native_names.is_some()
+            || s.experimental_origin_lineage.is_some()
         {
             #[cfg(all(feature = "native-qualified-origins", target_os = "linux"))]
-            return qualified::check(s, sources, roots).map(Some);
+            return qualified::check(s, sources, roots, _packages).map(Some);
             #[cfg(not(all(feature = "native-qualified-origins", target_os = "linux")))]
             anyhow::bail!("缺少独立跨层来源实验构建");
         }
@@ -162,6 +165,7 @@ impl Pair {
                 &mut endpoints,
             )?;
             return Ok(Some(Self {
+                lineage: vec![],
                 native_sites: Default::default(),
                 qualified_packages: BTreeSet::new(),
                 owner,
@@ -228,6 +232,7 @@ impl Pair {
             }
             ensure!(count == nodes.len(), "拒绝循环 DAG");
             return Ok(Some(Self {
+                lineage: vec![],
                 native_sites: Default::default(),
                 qualified_packages: BTreeSet::new(),
                 owner,
@@ -256,6 +261,7 @@ impl Pair {
                 .map(|n| ids.get(n).copied().context("源码站点缺少来源"))
                 .collect::<Result<Vec<_>>>()?;
             return Ok(Some(Self {
+                lineage: vec![],
                 native_sites: Default::default(),
                 qualified_packages: BTreeSet::new(),
                 owner,
@@ -285,6 +291,7 @@ impl Pair {
             leaves.insert(child.to_owned(), site);
         }
         Ok(Some(Self {
+            lineage: vec![],
             native_sites: Default::default(),
             qualified_packages: BTreeSet::new(),
             owner,
@@ -317,6 +324,7 @@ impl Pair {
         if let Some(dag) = &self.dag {
             p.package_star_dag = Some(Box::new(ryupy_mir::PackageStarDag {
                 root: id(self.owner)?,
+                structural_ancestors: self.lineage.iter().map(|i| id(*i)).collect::<Result<_>>()?,
                 native_sites: self
                     .native_sites
                     .iter()
@@ -419,7 +427,10 @@ impl Pair {
     ) -> Result<()> {
         let plan = plan.context("包星号 AOT 缺冻结来源")?;
         ensure!(plan.claims.is_empty(), "包星号试点不附加外部资源");
-        for i in std::iter::once(self.owner).chain(self.endpoints.iter().copied()) {
+        for i in std::iter::once(self.owner)
+            .chain(self.endpoints.iter().copied())
+            .chain(self.lineage.iter().copied())
+        {
             let m = &sources[i];
             ensure!(
                 plan.source_files.get(i) == Some(&m.resolved_source_path)

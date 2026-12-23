@@ -60,6 +60,8 @@ pub struct PackageStarGraph {
 /// 凭本次硬源实体签发，每个接收方有独立顺序，类能力亦以源证据冻结。
 #[derive(Debug)]
 pub struct PackageStarDag {
+    /// 最外层至选定根的父包：只具有原普通包注册，不具任何动态星号角色。
+    pub structural_ancestors: Vec<ModuleId>,
     /// 非源码站点没有伪造的 ModuleId；当前模式仅允许已从实际 AST 证明的绝对命名请求。
     pub native_sites: std::collections::BTreeMap<(ModuleId, usize), String>,
     pub qualified: bool,

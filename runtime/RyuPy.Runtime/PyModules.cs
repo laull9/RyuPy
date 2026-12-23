@@ -372,10 +372,16 @@ public static partial class PyModules
         if (initializingSpec is not null) PyModuleSpec.Put(initializingSpec, "_initializing", true);
         Cache[name] = module;
         module.State = 1;
+#if RYUPY_NATIVE_ORIGIN
+        using var structural=PyModuleInstances.BeginLineage(registration.InstanceCode,module);
+#endif
         try
         {
             PyProvider.Current?.Initializing(module);
             module.RunInit();
+#if RYUPY_NATIVE_ORIGIN
+            if(registration.InstanceCode is {IsPackage:true} codeDone)PyModuleInstances.NoteLineageComplete(codeDone,module);
+#endif
             module.State = 2;
 #if RYUPY_NATIVE_ORIGIN
             if (registration.NativeRegistration && OriginalDictionaries.TryGetValue(registration, out _))

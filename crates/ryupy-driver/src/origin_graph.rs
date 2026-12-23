@@ -51,6 +51,7 @@ pub struct Origins {
     module_effects_verified: bool,
     runtime_verified: bool,
     pub(crate) root: usize,
+    pub(crate) lineage: Vec<usize>,
     // 键只在本次真实 resolved SourceModule 图内有效，不是可序列化的代码句柄。
     pub(crate) modules: BTreeMap<usize, Origin>,
     path_events: Vec<schedule::Event>,
@@ -128,7 +129,7 @@ pub fn inspect(entry: &Path, root_name: &str) -> Result<Origins> {
         "加载模块图失败：{}",
         sess.render_diagnostics(false)
     );
-    collect(&sources, &sess, root, root_name, false)
+    collect(&sources, &sess, root, root_name, false, false)
 }
 pub(crate) fn collect(
     sources: &[SourceModule],
@@ -136,6 +137,7 @@ pub(crate) fn collect(
     root: &Path,
     root_name: &str,
     native_requests: bool,
+    structural: bool,
 ) -> Result<Origins> {
     let mut names = BTreeMap::new();
     let mut file_ids = BTreeSet::new();
@@ -157,6 +159,21 @@ pub(crate) fn collect(
         }
         Ok((i, &sources[i]))
     };
+    ensure!(
+        structural == root_name.contains('.'),
+        "限定根和结构祖先选择不一致"
+    );
+    let mut lineage = Vec::new();
+    if structural {
+        for (end, _) in root_name.match_indices('.') {
+            let (ancestor, a) = get(&root_name[..end])?;
+            ensure!(
+                a.kind == SourceKind::Package && lineage.len() < 63,
+                "祖先不是普通源码包"
+            );
+            lineage.push(ancestor);
+        }
+    }
     let (owner, r) = get(root_name)?;
     ensure!(r.kind == SourceKind::Package, "需要根包");
     let mut pending = vec![owner];
@@ -168,7 +185,9 @@ pub(crate) fn collect(
         }
         ensure!(modules.len() < 1024, "超出来源图预算");
         let (_, m) = get(&sources[i].name)?;
-        let parent = if let Some((p, _)) = m.name.rsplit_once('.') {
+        let parent = if i == owner {
+            None
+        } else if let Some((p, _)) = m.name.rsplit_once('.') {
             let (j, parent) = get(p)?;
             ensure!(parent.kind == SourceKind::Package, "祖先不是普通源码包");
             pending.push(j);
@@ -184,7 +203,11 @@ pub(crate) fn collect(
             let raw = f.module.as_ref().map(|n| n.as_str());
             let target = ryupy_hir::imports::absolute_module(raw, f.level, &m.package)
                 .context("相对导入越过根")?;
-            let resolved = if target.split('.').next() == Some(root_name) {
+            let resolved = if target == root_name
+                || target
+                    .strip_prefix(root_name)
+                    .is_some_and(|tail| tail.starts_with('.'))
+            {
                 let (j, _) = get(&target)?;
                 pending.push(j);
                 Target::Source(j)
@@ -262,6 +285,7 @@ pub(crate) fn collect(
         module_effects_verified: false,
         runtime_verified: false,
         root: owner,
+        lineage,
         modules,
         path_events,
     })

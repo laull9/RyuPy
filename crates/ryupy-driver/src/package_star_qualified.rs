@@ -2,15 +2,28 @@
 use super::*;
 use ryupy_base::mixed_fromlist::MixedFrom;
 use ryupy_syntax::ast;
-pub(super) fn check(s: &Session, sources: &[SourceModule], roots: &[PathBuf]) -> Result<Pair> {
+pub(super) fn check(
+    s: &Session,
+    sources: &[SourceModule],
+    roots: &[PathBuf],
+    packages_verified: &crate::default_package_globals::VerifiedPackages,
+) -> Result<Pair> {
     let name = s
         .experimental_qualified_origins
         .as_ref()
         .or(s.experimental_origin_native_names.as_ref())
+        .or(s.experimental_origin_lineage.as_ref())
         .context("无认证根")?;
     ensure!(
-        !(s.experimental_qualified_origins.is_some()
-            && s.experimental_origin_native_names.is_some())
+        [
+            &s.experimental_qualified_origins,
+            &s.experimental_origin_native_names,
+            &s.experimental_origin_lineage
+        ]
+        .into_iter()
+        .filter(|v| v.is_some())
+        .count()
+            == 1
             && roots.len() == 1
             && crate::module_environments::default_direct_allowed(s)
             && !s.experimental_ordinary_star
@@ -56,8 +69,25 @@ pub(super) fn check(s: &Session, sources: &[SourceModule], roots: &[PathBuf]) ->
             && record.text == entry.text,
         "入口文件来源不唯一"
     );
-    let native = s.experimental_origin_native_names.is_some();
-    let proof = crate::origin_graph::collect(sources, s, &base, name, native)?;
+    let structural = s.experimental_origin_lineage.is_some();
+    if structural {
+        // 在访问子树正文或根外来源以前，即要求每一级已通过原普通包合同，而不是用子树资格补签。
+        for (dot, _) in name.match_indices('.') {
+            ensure!(
+                packages_verified
+                    .indices()
+                    .any(|i| sources[i].name == name[..dot]),
+                "结构祖先未经独立的默认源码包验证：{}",
+                &name[..dot]
+            );
+        }
+    }
+    let native = structural || s.experimental_origin_native_names.is_some();
+    let proof = crate::origin_graph::collect(sources, s, &base, name, native, structural)?;
+    ensure!(
+        proof.lineage.iter().all(|i| packages_verified.contains(i)),
+        "结构祖先未经独立的默认源码包验证"
+    );
     let mut native_sites = BTreeMap::new();
     let mut packages = BTreeSet::new();
     let mut dag = BTreeMap::new();
@@ -136,6 +166,7 @@ pub(super) fn check(s: &Session, sources: &[SourceModule], roots: &[PathBuf]) ->
     let owner = proof.root;
     let endpoints = dag.keys().copied().filter(|i| *i != owner).collect();
     Ok(Pair {
+        lineage: proof.lineage,
         native_sites,
         qualified_packages: packages,
         owner,
@@ -161,6 +192,56 @@ mod tests {
         crate::compile_linked(&mut sess, &path, &[], false, None)
             .unwrap()
             .0
+    }
+    #[test]
+    fn structural_ancestors_are_real_normal_packages_not_endpoint_members() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/native_star_lineage_chain/entry.py")
+            .canonicalize()
+            .unwrap();
+        for damage in ["order", "erase", "child", "cap", "file", "role"] {
+            let mut sess = Session {
+                experimental_origin_lineage: Some("harbor.basin.market".into()),
+                ..Default::default()
+            };
+            let (mut p, _, _) = crate::compile_linked(&mut sess, &path, &[], false, None).unwrap();
+            ryupy_mir::validate::validate_linked_exports(&p).unwrap();
+            let dag = p.package_star_dag.as_mut().unwrap();
+            let parent = dag.structural_ancestors[1];
+            assert_eq!(
+                dag.structural_ancestors
+                    .iter()
+                    .map(|i| p.modules[*i].name.as_str())
+                    .collect::<Vec<_>>(),
+                ["harbor", "harbor.basin"]
+            );
+            assert!(
+                dag.structural_ancestors
+                    .iter()
+                    .all(|i| dag.nodes.iter().all(|(node, _, _)| node != i))
+            );
+            match damage {
+                "order" => dag.structural_ancestors.swap(0, 1),
+                "erase" => {
+                    dag.structural_ancestors.remove(1);
+                }
+                "child" => dag.structural_ancestors[1] = dag.root,
+                "cap" => p.modules[parent].instance_capabilities.package_globals = false,
+                "file" => {
+                    p.modules[parent].location = ryupy_mir::ModuleLocation::SourceAbsolute(
+                        "/fake/harbor/basin/__init__.py".into(),
+                    )
+                }
+                "role" => {
+                    p.modules[parent].instance_capabilities.stable_star = Role::QualifiedOrigin(0)
+                }
+                _ => unreachable!(),
+            }
+            assert!(
+                ryupy_mir::validate::validate_linked_exports(&p).is_err(),
+                "{damage}"
+            );
+        }
     }
     #[test]
     fn native_sites_are_not_source_ids_or_authority_for_other_names() {

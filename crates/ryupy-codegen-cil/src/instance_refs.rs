@@ -144,7 +144,9 @@ pub(crate) fn for_program(
             }
             if program.package_star_dag.as_ref().is_some_and(|g|g.mixed.is_some()){
                 let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime}); let t:MethodType=BaseType::class(t).into();
-                if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && !g.native_sites.is_empty()){
+                if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && !g.structural_ancestors.is_empty()){
+                    refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindQualifiedLineage(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));
+                }else if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && !g.native_sites.is_empty()){
                     refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindQualifiedNativeNames(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));
                 } else if program.package_star_dag.as_ref().is_some_and(|g|g.qualified){refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindQualifiedOrigins(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));}else{refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindPackageMixedDag(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportMixedSite(object,string,string,long,string)})));}
             } else if program.package_star_dag.is_some(){
@@ -246,6 +248,17 @@ pub(crate) fn bind_ordered_stars(
             })
             .collect::<Vec<_>>()
             .join(";");
+        let rows = if d.structural_ancestors.is_empty() {
+            rows
+        } else {
+            let chain = d
+                .structural_ancestors
+                .iter()
+                .map(|id| program.modules[*id].name.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("{chain}/{rows}")
+        };
         ins.push(Instruction::load_string(&program.modules[d.root].name));
         ins.push(Instruction::load_string(&rows));
         ins.push(Instruction::call(bind));
