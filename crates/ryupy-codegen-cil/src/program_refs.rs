@@ -8,6 +8,10 @@ pub(crate) fn initialize(
     runtime: AssemblyRefIndex,
     refs: &mut crate::stackify_refs::RuntimeRefs,
 ) {
+    #[cfg(feature = "native-script-builtins")]
+    {
+        refs.native_file_builtins = crate::entry_builtin_ref::for_program(res, program, runtime);
+    }
     refs.trace_product =
         crate::trace_product_refs::TraceProductRefs::for_program(res, program, runtime);
     refs.stock_thin = crate::stock_thin::Refs::for_program(res, program, runtime);

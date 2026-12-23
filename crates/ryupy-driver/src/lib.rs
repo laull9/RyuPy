@@ -152,7 +152,7 @@ fn compile_module(
     ),
     trace: &stage_trace::StageTrace,
     trace_request: trace_product::Request,
-    (generic_defaults, fromlist): (bool, &ryupy_hir::NativeFromListTargets),
+    (generic_defaults, fromlist, builtin_site): (bool, &ryupy_hir::NativeFromListTargets, bool),
 ) -> Result<CompiledModule> {
     let info = ryupy_hir::ModuleInfo {
         stock_thin_functions: sess.experimental_stock_thin_functions,
@@ -191,7 +191,10 @@ fn compile_module(
         native_exceptions,
         leaves,
         package_key_guards,
-        native_script,
+        ryupy_hir::NativeFileRole {
+            package: native_script,
+            builtin: native_script && builtin_site,
+        },
     );
     hir.native_fromlist_targets = fromlist.clone();
     sess.diagnostics.extend(diags);

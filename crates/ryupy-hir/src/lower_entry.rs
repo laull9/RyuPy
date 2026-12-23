@@ -123,3 +123,102 @@ pub(super) fn reject_instance_profile(
     }
     None
 }
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn lower_with_factory(
+    direct: Option<crate::instance_factory::Site<'_>>,
+    #[cfg(feature = "native-forward")] forward_sites: Option<ForwardSites>,
+    parsed: &ParsedModule,
+    info: &ModuleInfo,
+    source: &str,
+    native_exceptions: &[&str],
+    leaves: &crate::legacy_star::Leaves,
+    package_key_guards: bool,
+) -> (Module, Vec<Diagnostic>) {
+    super::lower_with_file_role(
+        direct,
+        #[cfg(feature = "native-forward")]
+        forward_sites,
+        parsed,
+        info,
+        source,
+        native_exceptions,
+        leaves,
+        package_key_guards,
+        false,
+    )
+}
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn lower_with_file_role(
+    direct: Option<crate::instance_factory::Site<'_>>,
+    #[cfg(feature = "native-forward")] forward_sites: Option<ForwardSites>,
+    parsed: &ParsedModule,
+    info: &ModuleInfo,
+    source: &str,
+    native_exceptions: &[&str],
+    leaves: &crate::legacy_star::Leaves,
+    package_key_guards: bool,
+    native_script: impl Into<crate::NativeFileRole>,
+) -> (Module, Vec<Diagnostic>) {
+    let role = native_script.into();
+    let script_builtin = role.builtin
+        && !info.instance_globals
+        && !info.foreign_class_construction
+        && info.name == "__main__"
+        && info.package.is_empty();
+    let script_package = role.package
+        && !info.instance_globals
+        && !info.foreign_class_construction
+        && info.name == "__main__"
+        && info.package.is_empty()
+        && super::script_package::demanded(parsed);
+    super::lower_profile(
+        direct,
+        #[cfg(feature = "native-forward")]
+        forward_sites,
+        parsed,
+        info,
+        source,
+        native_exceptions,
+        leaves,
+        package_key_guards,
+        (script_package, script_builtin),
+    )
+}
+
+pub(super) fn validate_await_sites(
+    module: &Module,
+    info: &ModuleInfo,
+    file: ryupy_base::FileId,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    use ryupy_base::Span;
+    // await 的合法位置由 HIR 函数身份决定，不能让普通函数留下暂停边。
+    for (_, function) in module.functions.iter() {
+        if function.is_async_generator && info.introspection_profile {
+            diagnostics.push(
+                Diagnostic::error(
+                    Span::new(file, function.range),
+                    "异步生成器不支持 inspect profile",
+                )
+                .with_code("E0100"),
+            );
+        }
+        if !function.is_coroutine {
+            for (_, expression) in function.body.exprs.iter() {
+                if matches!(expression.kind, crate::ExprKind::Await { .. }) {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            Span::new(file, expression.range),
+                            "await 只能出现在 async 函数体内",
+                        )
+                        .with_code("E0100"),
+                    );
+                }
+            }
+        }
+    }
+}

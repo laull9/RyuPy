@@ -190,6 +190,7 @@ pub struct RuntimeRefs {
     pub import_star: MethodRefIndex,
     pub module_register: MethodRefIndex,
     pub module_metadata: MethodRefIndex,
+    pub native_file_builtins: Option<MethodRefIndex>,
     pub module_register_source_located: MethodRefIndex,
     pub module_file: MethodRefIndex,
     pub module_run_main: MethodRefIndex,

@@ -64,6 +64,13 @@ pub(crate) fn build() {
             "-p:NativeModuleSubclass=false"
         })
         .arg(
+            if std::env::var_os("CARGO_FEATURE_NATIVE_SCRIPT_BUILTINS").is_some() {
+                "-p:NativeScriptBuiltins=true"
+            } else {
+                "-p:NativeScriptBuiltins=false"
+            },
+        )
+        .arg(
             if std::env::var_os("CARGO_FEATURE_NATIVE_FORWARD").is_some() {
                 "-p:NativeFrozenForward=true"
             } else {

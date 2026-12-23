@@ -72,6 +72,9 @@ public sealed partial class PyDict
             if (owner._index.GetAlternateLookup<PyDictStringPair>()
                 .TryGetValue(new(first, second), out int slot))
             {
+#if NATIVE_SCRIPT_BUILTINS
+                PyModules.RequireWritableBuiltinMap(owner);
+#endif
                 owner._values[slot] = value;
                 return true;
             }
@@ -93,6 +96,9 @@ public sealed partial class PyDict
                 .TryGetValue(new(first, second), out int slot))
             {
                 if (owner._values[slot] is not long current || current == long.MaxValue) return false;
+#if NATIVE_SCRIPT_BUILTINS
+                PyModules.RequireWritableBuiltinMap(owner);
+#endif
                 owner._values[slot] = current + 1L;
                 return true;
             }
@@ -115,6 +121,9 @@ public sealed partial class PyDict
             {
                 if (owner._values[slot] is not long current || current == long.MaxValue) return false;
                 // 产品算术使用小整数缓存，不能复制旧host实验的CLR直接装箱假设。
+#if NATIVE_SCRIPT_BUILTINS
+                PyModules.RequireWritableBuiltinMap(owner);
+#endif
                 owner._values[slot] = PyInt.Box(current + 1L);
                 return true;
             }

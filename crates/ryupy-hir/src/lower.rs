@@ -34,7 +34,7 @@ pub(crate) use context::{StmtLowerCtx, lower_default_expr};
 mod entry;
 pub use entry::{
     lower_legacy_source, lower_module, lower_module_with_native_exceptions,
-    lower_module_with_stars, lower_with_sites,
+    lower_module_with_stars, lower_with_factory, lower_with_file_role, lower_with_sites,
 };
 
 #[cfg(feature = "native-forward")]
@@ -42,7 +42,7 @@ pub use entry::ForwardSites;
 
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
-pub fn lower_with_factory(
+fn lower_profile(
     direct: Option<crate::instance_factory::Site<'_>>,
     #[cfg(feature = "native-forward")] forward_sites: Option<ForwardSites>,
     parsed: &ParsedModule,
@@ -51,40 +51,8 @@ pub fn lower_with_factory(
     native_exceptions: &[&str],
     leaves: &crate::legacy_star::Leaves,
     package_key_guards: bool,
+    (script_package, script_builtin): (bool, bool),
 ) -> (Module, Vec<Diagnostic>) {
-    lower_with_file_role(
-        direct,
-        #[cfg(feature = "native-forward")]
-        forward_sites,
-        parsed,
-        info,
-        source,
-        native_exceptions,
-        leaves,
-        package_key_guards,
-        false,
-    )
-}
-
-#[doc(hidden)]
-#[allow(clippy::too_many_arguments)]
-pub fn lower_with_file_role(
-    direct: Option<crate::instance_factory::Site<'_>>,
-    #[cfg(feature = "native-forward")] forward_sites: Option<ForwardSites>,
-    parsed: &ParsedModule,
-    info: &ModuleInfo,
-    source: &str,
-    native_exceptions: &[&str],
-    leaves: &crate::legacy_star::Leaves,
-    package_key_guards: bool,
-    native_script: bool,
-) -> (Module, Vec<Diagnostic>) {
-    let script_package = native_script
-        && !info.instance_globals
-        && !info.foreign_class_construction
-        && info.name == "__main__"
-        && info.package.is_empty()
-        && script_package::demanded(parsed);
     #[cfg(feature = "native-forward")]
     let needs_forward_sites = forward_sites.is_some();
     if let Some(rejected) =
@@ -174,10 +142,14 @@ pub fn lower_with_file_role(
     crate::module_deletions::validate_default_builtins(
         &vars,
         info.instance_globals,
+        script_builtin,
         parsed.file,
         &mut diagnostics,
     );
 
+    if script_builtin {
+        crate::script_builtins::add_slot(&mut vars, &mut module_var_ids, parsed.module.range);
+    }
     crate::typed_dict::register(parsed, info, native_exceptions, &mut global_scope);
 
     // 第一遍：收集所有顶层 class 与 def，支持前向引用。
@@ -500,7 +472,12 @@ pub fn lower_with_file_role(
         line_starts: &line_starts,
     };
     // `__name__` / `__package__` / `__file__` 在模块代码执行前写入。
-    main_lower_ctx.emit_special_module_vars(info, parsed.module.range, script_package);
+    main_lower_ctx.emit_special_module_vars(
+        info,
+        parsed.module.range,
+        script_package,
+        script_builtin,
+    );
     if (global_scope.postponed_annotations || global_scope.provider_namespace)
         && crate::annotation_stmts::has_module_annotations(&parsed.module.body)
     {
@@ -584,31 +561,7 @@ pub fn lower_with_file_role(
         default_exprs: all_default_exprs,
     };
 
-    // await 的合法位置由 HIR 函数身份决定，不能让普通函数留下暂停边。
-    for (_, function) in module.functions.iter() {
-        if function.is_async_generator && info.introspection_profile {
-            diagnostics.push(
-                Diagnostic::error(
-                    Span::new(parsed.file, function.range),
-                    "异步生成器不支持 inspect profile",
-                )
-                .with_code("E0100"),
-            );
-        }
-        if !function.is_coroutine {
-            for (_, expression) in function.body.exprs.iter() {
-                if matches!(expression.kind, crate::ExprKind::Await { .. }) {
-                    diagnostics.push(
-                        Diagnostic::error(
-                            Span::new(parsed.file, expression.range),
-                            "await 只能出现在 async 函数体内",
-                        )
-                        .with_code("E0100"),
-                    );
-                }
-            }
-        }
-    }
+    entry::validate_await_sites(&module, info, parsed.file, &mut diagnostics);
     #[cfg(feature = "native-forward")]
     if needs_forward_sites {
         let mut counts = [0_u32; 3];

@@ -142,6 +142,9 @@ public sealed partial class PyDict
     /// <param name="value">值。</param>
     public void Set(object? key, object? value)
     {
+#if NATIVE_SCRIPT_BUILTINS
+        PyModules.RequireWritableBuiltinMap(this);
+#endif
         RequireHashable(key);
         object actualKey = key ?? PyNone.Instance;
         // 一次查找同时完成「查找或登记」：先 TryGetValue 再写索引器会对新键
@@ -185,6 +188,9 @@ public sealed partial class PyDict
     /// <summary>单次查找删除；缺键不分配异常，仍传播用户hash/eq异常。</summary>
     internal bool DeleteIfPresent(object? key)
     {
+#if NATIVE_SCRIPT_BUILTINS
+        PyModules.RequireWritableBuiltinMap(this);
+#endif
         if (key is PyInstance instance && Count == 0) PyHash.RequireOrdinaryHashable(instance);
         if (key is null || !_index.Remove(key, out int slot))
         {
@@ -213,6 +219,9 @@ public sealed partial class PyDict
     /// <param name="fallback">默认值。</param>
     public object? Pop(object? key, bool hasDefault, object? fallback)
     {
+#if NATIVE_SCRIPT_BUILTINS
+        PyModules.RequireWritableBuiltinMap(this);
+#endif
         // CP空pop先按元素数返回，不hash；clear/删空后仍有bucket时也不能交CLR探测。
         if (Count == 0)
         {
@@ -252,6 +261,9 @@ public sealed partial class PyDict
     /// <summary><c>clear()</c>。</summary>
     public void Clear()
     {
+#if NATIVE_SCRIPT_BUILTINS
+        PyModules.RequireWritableBuiltinMap(this);
+#endif
         _keys.Clear();
         _values.Clear();
         _index.Clear();
@@ -275,6 +287,9 @@ public sealed partial class PyDict
     // 不改旧 Pop、存储字段或自定义键支持；调用者已验证键域，不执行用户 hash/eq。
     internal PyTuple PopLastScalar()
     {
+#if NATIVE_SCRIPT_BUILTINS
+        PyModules.RequireWritableBuiltinMap(this);
+#endif
         int slot = _keys.Count - 1;
         while (slot >= 0 && _keys[slot] is null) slot--;
         object key = _keys[slot]!;

@@ -95,6 +95,7 @@ fn supported_builtin(name: &str) -> bool {
 pub(crate) fn validate_default_builtins(
     vars: &la_arena::Arena<ModuleVar>,
     instance_globals: bool,
+    script_frame: bool,
     file: FileId,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -125,6 +126,7 @@ pub(crate) fn validate_default_builtins(
         .iter()
         .find(|(_, var)| var.name.as_str() == "__builtins__");
     if let Some((_, environment)) = environment
+        && !script_frame
         // 用户builtins可以包含任意普通名字，不能仅按编译器已知builtin筛选。
         && vars.iter().any(|(_, var)| var.may_delete || uses_deleted_builtin_fallback(var))
     {

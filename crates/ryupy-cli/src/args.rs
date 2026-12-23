@@ -58,6 +58,10 @@ pub(super) struct Cli {
     /// 显式普通Instance的直接globals冷路；不支持推导式或间接builtin调用
     #[arg(long, global = true, hide = true)]
     pub(super) instance_direct_globals: bool,
+    /// 显式请求当前文件入口的规范只读内建环境；无需求时维持原生 typed 路径。
+    #[cfg(feature = "native-script-builtins")]
+    #[arg(long, global=true, requires="native", conflicts_with_all=["instance_modules","experimental_stock_module_namespaces","experimental_stock_thin_functions","trace_product_v1"])]
+    pub(super) native_script_builtins: bool,
     /// 仅选择实际源码图中的原生JIT包，启用权威字典和急切推导式环境。
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_package_globals: bool,

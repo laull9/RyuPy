@@ -79,6 +79,8 @@ fn main() -> ExitCode {
         trace_product_v1: cli.trace_product_v1,
         instance_modules: cli.instance_modules,
         instance_direct_globals: cli.instance_direct_globals,
+        #[cfg(feature = "native-script-builtins")]
+        native_script_builtins: cli.native_script_builtins,
         experimental_package_globals: cli.experimental_package_globals,
         experimental_instance_star_source: cli.experimental_instance_star_source,
         experimental_instance_star_overlap: cli.experimental_instance_star_overlap,

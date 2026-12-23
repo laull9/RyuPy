@@ -420,6 +420,11 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         RuntimeFn::CheckGlobalBound => {
             ins.push(Instruction::call(ctx.runtime_refs.bindings.check_name))
         }
+        RuntimeFn::NativeFileBuiltins => ins.push(Instruction::call(
+            ctx.runtime_refs
+                .native_file_builtins
+                .expect("native file builtin reference"),
+        )),
         RuntimeFn::ModuleMetadata => ins.push(Instruction::call(ctx.runtime_refs.module_metadata)),
         RuntimeFn::ModuleFile => ins.push(Instruction::call(ctx.runtime_refs.module_file)),
         RuntimeFn::ImportModule => ins.push(Instruction::call(ctx.runtime_refs.import_module)),

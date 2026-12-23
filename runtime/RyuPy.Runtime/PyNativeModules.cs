@@ -43,8 +43,16 @@ public static class PyNativeModules
             PyUuid.Register();
 #endif
         // 直接复用同一受限内建字典；其它静态内建尚未支持动态重绑，不能假装写入生效。
+#if NATIVE_SCRIPT_BUILTINS
+        PyModules.RegisterNativeBuiltin(
+#else
         PyModules.RegisterNativeLazy("builtins", "", "", static () => { },
-            static key => PyModuleBuiltins.Default.TryGet(key, out var value) ? value
+#endif
+            static key =>
+#if NATIVE_SCRIPT_BUILTINS
+                key == "__dict__" && PyModules.NativeScriptBuiltinsActive ? PyModuleBuiltins.Default :
+#endif
+                PyModuleBuiltins.Default.TryGet(key, out var value) ? value
                 : PyModuleBuiltins.IsUnsupported(key)
                     ? throw new PyNotImplementedError($"builtin '{key}' is not implemented")
                     : throw new PyAttributeError($"module 'builtins' has no attribute '{key}'"),

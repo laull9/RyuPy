@@ -24,6 +24,7 @@
     <DefineConstants Condition="'$(ExperimentalTextCoordinates)' == 'true'">$(DefineConstants);EXPERIMENTAL_TEXT_COORDINATES</DefineConstants>
     <DefineConstants Condition="'$(RecordsGuardDiagnostics)' == 'true'">$(DefineConstants);RECORDS_GUARD_DIAGNOSTICS</DefineConstants>
     <DefineConstants Condition="'$(RyuPyNativeAsyncGenerators)' == 'true'">$(DefineConstants);NATIVE_ASYNC_GENERATORS</DefineConstants>
+    <DefineConstants Condition="'$(NativeScriptBuiltins)' == 'true'">$(DefineConstants);NATIVE_SCRIPT_BUILTINS</DefineConstants>
     <DefineConstants Condition="'$(NativeFrozenForward)' == 'true'">$(DefineConstants);NATIVE_FROZEN_FORWARD</DefineConstants>
     <DefineConstants Condition="'$(CilEntryProbe)' == 'true'">$(DefineConstants);CIL_ENTRY_PROBE</DefineConstants>
     <DefineConstants Condition="'$(RyuPyNativeCodecFile)' == 'true'">$(DefineConstants);RYUPY_NATIVE_CODEC_FILE</DefineConstants>

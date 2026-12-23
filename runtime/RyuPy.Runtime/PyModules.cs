@@ -82,6 +82,10 @@ public sealed class PyModule
         !instanceGlobals && ForeignObject is null && get == unit.LegacyGetter && Name == unit.InitialName;
 #endif
 
+#if NATIVE_SCRIPT_BUILTINS
+    internal bool MatchesNativeGetter(PyModuleGet expected, bool native) => IsNativeRegistration == native && !instanceGlobals && ReferenceEquals(get, expected);
+#endif
+
     internal void RunInit() => init();
 
     // PyProvider.Module 也允许无 ForeignObject 的自定义访问器；不能用缺失外来指针冒领描述符。
@@ -130,6 +134,10 @@ public sealed class PyModule
     /// <summary>写模块属性：编译期槽位优先，未声明的名字进动态字典。</summary>
     public void SetAttr(string name, object? value)
     {
+#if NATIVE_SCRIPT_BUILTINS
+        if (name == "__builtins__" && PyModules.ProtectsScriptBuiltins(this))
+            throw new PyNotImplementedError("external script builtins replacement requires a proven frame profile");
+#endif
         if (name == "__class__" && NativeClassDescriptor)
         {
 #if NATIVE_MODULE_SUBCLASS
@@ -432,7 +440,11 @@ public static partial class PyModules
     public static void RunMain()
     {
         PyStats.MarkMainStart();
+#if NATIVE_SCRIPT_BUILTINS
+        RunScopedFileMain();
+#else
         Import("__main__");
+#endif
     }
 
     /// <summary>编译期字符串比较助手（生成的模块 getter / setter 用）。</summary>

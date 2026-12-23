@@ -162,7 +162,9 @@ pub mod instance_factory;
 mod instance_globals;
 mod provider_namespace;
 pub use provider_namespace::{provider_namespace_capabilities, validate_provider_namespace_aot};
+mod script_builtins;
 mod stock_entry;
+pub use script_builtins::{NativeFileRole, inspect as script_builtin_demand};
 mod stock_thin;
 pub use instance_aot::{
     validate_instance_aot, validate_instance_aot_direct_globals,

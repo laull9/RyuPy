@@ -28,6 +28,13 @@ impl ExprBuilder<'_> {
         module: &ryupy_hir::Name,
         name: &ryupy_hir::Name,
     ) -> Operand {
+        if name.as_str() == "__builtins__" {
+            return self.runtime_call(
+                RuntimeFn::NativeFileBuiltins,
+                vec![Operand::Const(Constant::Str(module.as_str().into()))],
+                MirType::Dynamic,
+            );
+        }
         let dest = self.alloc_temp(MirType::Dynamic);
         self.push_stmt(Statement::Assign {
             dest,

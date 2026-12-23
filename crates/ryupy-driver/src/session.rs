@@ -64,6 +64,8 @@ pub struct Session {
     pub instance_modules: Vec<String>,
     /// 仅与显式instance_modules共同启用；不改变自动选择。
     pub instance_direct_globals: bool,
+    /// 仅显式原生文件入口使用规范内建模块；不授予 provider 和普通模块新的写能力。
+    pub native_script_builtins: bool,
     /// 只在显式原生JIT包中复用实例直接globals与急切推导式环境。
     pub experimental_package_globals: bool,
     /// 仅给显式包的首条相对星号边选定一个实例源码文件；不自动扩展到其它模块。

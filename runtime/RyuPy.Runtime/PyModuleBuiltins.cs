@@ -3,6 +3,20 @@ namespace RyuPy.Runtime;
 internal static class PyModuleBuiltins
 {
     internal static readonly PyDict Default = Create();
+#if NATIVE_SCRIPT_BUILTINS
+    private static readonly (object? Key, object? Value)[] Original = System.Linq.Enumerable.ToArray(Default.Entries());
+    internal static bool HasOriginalBindings()
+    {
+        if (Default.Count != Original.Length) return false;
+        int i = 0;
+        foreach (var (key, value) in Default.Entries())
+        {
+            if (!ReferenceEquals(Original[i].Key, key) || !ReferenceEquals(Original[i].Value, value)) return false;
+            ++i;
+        }
+        return true;
+    }
+#endif
     // 默认有限域中已知但未实现的builtin必须明确拒绝；不影响用户字典缺键的NameError。
     internal static bool IsUnsupported(string name) => name is
         "aiter" or "anext" or "breakpoint" or "compile" or

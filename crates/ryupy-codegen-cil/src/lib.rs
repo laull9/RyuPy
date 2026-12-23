@@ -156,6 +156,8 @@ mod builtin_lookup_tests;
 
 mod class_refs;
 
+#[cfg(feature = "native-script-builtins")]
+mod entry_builtin_ref;
 mod exception_refs;
 mod module_binding_refs;
 mod module_deletion_refs;

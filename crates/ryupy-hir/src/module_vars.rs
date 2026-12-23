@@ -191,6 +191,7 @@ impl StmtLowerCtx<'_> {
         info: &ModuleInfo,
         range: ryupy_base::TextRange,
         script_package: bool,
+        script_builtin: bool,
     ) {
         if info.instance_globals {
             return;
@@ -227,7 +228,10 @@ impl StmtLowerCtx<'_> {
         }
         if info.resolve_file_at_runtime {
             // 初值从已发布的本次模块读取；后续裸名字与外部属性共享真实槽。
-            for name in ["__spec__", "__loader__", "__cached__", "__path__"] {
+            for name in ["__spec__", "__loader__", "__cached__", "__path__"]
+                .into_iter()
+                .chain(script_builtin.then_some("__builtins__"))
+            {
                 let name = Name::from(name);
                 let var = self.module_vars[&name];
                 let value = self.body.exprs.alloc(Expr {

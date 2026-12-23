@@ -59,7 +59,37 @@ pub(super) fn compile_linked_traced(
                 .then_some(i)
         })
         .collect();
-    let needs_glob_locations = aot_locations && !direct_globals.is_empty();
+    let entry_source = &sources[entry_index];
+    let builtin_site = if cfg!(all(feature = "native-script-builtins", target_os = "linux"))
+        && sess.native_script_builtins
+        && module_environments::default_direct_allowed(sess)
+        && entry_source.kind == modules::SourceKind::Entry
+        && entry_source.hard
+        && !entry_source.candidate
+        && entry_source.resource_discovery.is_none()
+        && entry_source.logical_source == format!("entry/{}", entry_source.file)
+    {
+        let (read, unsupported) = ryupy_hir::script_builtin_demand(&entry_source.parsed);
+        if read
+            && (unsupported
+                || sources
+                    .iter()
+                    .any(|s| matches!(s.name.as_str(), "sys" | "builtins")))
+        {
+            sess.diagnostics.push(
+                ryupy_base::Diagnostic::error(
+                    ryupy_base::Span::new(entry_source.parsed.file, Default::default()),
+                    "原生文件入口不支持覆盖sys/builtins源码或版本敏感的builtins重新捕获",
+                )
+                .with_code("E0100"),
+            );
+            return Err(HasErrors.into());
+        }
+        read
+    } else {
+        false
+    };
+    let needs_glob_locations = aot_locations && (!direct_globals.is_empty() || builtin_site);
     let automatic = default_aot::needed(sess, &sources);
     anyhow::ensure!(
         !sess.native_aot_package || !automatic,
@@ -231,7 +261,11 @@ pub(super) fn compile_linked_traced(
                 (&plan, &Default::default(), false, None),
                 trace,
                 trace_request,
-                (sources.len() > 1, &fromlist),
+                (
+                    sources.len() > 1,
+                    &fromlist,
+                    builtin_site && index == entry_index,
+                ),
             )?)
         } else {
             let compile = |sess: &mut Session| {
@@ -247,7 +281,11 @@ pub(super) fn compile_linked_traced(
                     ),
                     trace,
                     trace_request,
-                    (sources.len() > 1, &fromlist),
+                    (
+                        sources.len() > 1,
+                        &fromlist,
+                        builtin_site && index == entry_index,
+                    ),
                 )
             };
             if direct.is_some()
@@ -372,6 +410,12 @@ pub(super) fn compile_linked_traced(
         } else {
             ryupy_mir::ModuleLocation::LegacyDiagnostic
         };
+        if builtin_site && index == entry_index && aot_locations {
+            anyhow::ensure!(
+                matches!(&location,ryupy_mir::ModuleLocation::ExecutableRelative(a) if a==&format!("{}{}",resources::PREFIX,module.logical_source)),
+                "文件入口builtins缺少已冻结的部署相对来源"
+            );
+        }
         if let Some(validated) = &validated_aot {
             validated.validate_location(sess, index, module, &location)?;
         }

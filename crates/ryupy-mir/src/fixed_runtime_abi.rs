@@ -1,6 +1,9 @@
 //! 中性固定ABI的统一入口；分域签名留在专属模块，避免验证器继续堆叠并复制匹配表。
 use crate::{Constant, MirType, Operand, RuntimeFn};
 pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirType)> {
+    if runtime == RuntimeFn::NativeFileBuiltins {
+        return Some((&[MirType::Str], MirType::Dynamic));
+    }
     if runtime == RuntimeFn::PrepareNativeFromList {
         return Some((
             &[MirType::Str, MirType::Dynamic, MirType::Dynamic],
@@ -70,6 +73,9 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
 }
 
 pub(crate) fn valid_values(runtime: RuntimeFn, args: &[Operand]) -> bool {
+    if runtime == RuntimeFn::NativeFileBuiltins {
+        return matches!(args,[Operand::Const(Constant::Str(n))] if n=="__main__");
+    }
     #[cfg(feature = "native-type-factory")]
     if runtime == RuntimeFn::PrepareOwnedType {
         return matches!(args,[Operand::Const(Constant::Str(name)),Operand::Array(bases),Operand::Array(explicit),Operand::Const(Constant::I64(0..))]

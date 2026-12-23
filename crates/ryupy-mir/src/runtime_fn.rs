@@ -466,6 +466,8 @@ pub enum RuntimeFn {
     ModuleFile,
     /// 本次导入元数据快照：(str, str) -> Dynamic。
     ModuleMetadata,
+    /// 真实文件入口从原生注册取得规范builtins模块；不是从搜索路径导入。
+    NativeFileBuiltins,
     /// `PyModules.ImportAttr(string, string) -> object`：`from m import name` 的取值。
     ImportAttr,
     /// 名称表在捕获的源包上全部预处理后方可写入调用者。
