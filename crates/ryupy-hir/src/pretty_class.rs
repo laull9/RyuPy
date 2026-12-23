@@ -24,6 +24,18 @@ pub(crate) fn dump_items(
                 writeln!(out, "{pad}    else:").unwrap();
                 dump_items(out, module, body, orelse, &format!("{pad}    "));
             }
+            crate::hir::ClassItemKind::NamespaceImport {
+                module: imported,
+                name,
+                bind_root,
+                ..
+            } => {
+                writeln!(
+                    out,
+                    "{pad}    namespace import {imported} -> {name} (bind_root={bind_root})"
+                )
+                .unwrap();
+            }
             crate::hir::ClassItemKind::Annotation { name, value } => {
                 writeln!(out, "{pad}    {name}: {}", dump_expr(module, body, *value)).unwrap();
             }
@@ -40,6 +52,14 @@ pub(crate) fn dump_items(
                     out,
                     "{pad}    {}.__doc__ = {}",
                     dump_expr(module, body, *target),
+                    dump_expr(module, body, *value)
+                )
+                .unwrap();
+            }
+            crate::hir::ClassItemKind::GeneratorAttr { name, value } => {
+                writeln!(
+                    out,
+                    "{pad}    generator namespace {name} = {}",
                     dump_expr(module, body, *value)
                 )
                 .unwrap();

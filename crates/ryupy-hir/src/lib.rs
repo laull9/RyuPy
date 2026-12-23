@@ -132,6 +132,7 @@ mod integer_literal;
 mod typed_dict_tests;
 
 mod class_body;
+mod class_generator;
 #[cfg(test)]
 mod class_if_tests;
 mod class_scope;

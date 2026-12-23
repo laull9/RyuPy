@@ -28,6 +28,60 @@ pub(crate) fn register(
             ensure_slot(name, class.range, vars, slots);
         }
     }
+    // 普通根类局部import/已认证RHS生成器会抛错；只为这些新的真实冷定义位置预留公开动态槽。
+    if !globals.instance_globals
+        && !globals.provider_namespace
+        && !globals.foreign_class_construction
+    {
+        let mut counts = FxHashMap::<Name, usize>::default();
+        for name in crate::closures_find::collect_def_names(&parsed.module.body) {
+            *counts.entry(name).or_default() += 1;
+        }
+        let direct_classes: FxHashSet<_> = parsed
+            .module
+            .body
+            .iter()
+            .filter_map(|stmt| match stmt {
+                ast::Stmt::ClassDef(class) => Some(class.range),
+                _ => None,
+            })
+            .collect();
+        for stmt in &definitions {
+            let ast::Stmt::ClassDef(class) = stmt else {
+                continue;
+            };
+            let name = Name::from(class.name.as_str());
+            if counts.get(&name) == Some(&1)
+                && !globals.deleted_names.contains(&name)
+                && !name.as_str().starts_with("__")
+                && crate::scope::resolve_builtin(name.as_str()).is_none()
+                && !crate::unresolved_globals::unsupported_builtin(name.as_str())
+                && class.decorator_list.is_empty()
+                && class.type_params.is_none()
+                && class
+                    .arguments
+                    .as_ref()
+                    .is_none_or(|args| args.args.is_empty() && args.keywords.is_empty())
+            {
+                let imports = crate::class_body::has_namespace_import(&class.body);
+                let generator_plan = direct_classes
+                    .contains(&class.range)
+                    .then(|| crate::class_generator::plan(&class.body))
+                    .filter(|plan| !plan.is_empty());
+                if imports {
+                    globals.class_import_roots.insert(class.range);
+                }
+                let has_generator = generator_plan.is_some();
+                if let Some(plan) = generator_plan {
+                    globals.class_generator_roots.insert(class.range, plan);
+                }
+                if imports || has_generator {
+                    globals.dynamic_names.insert(name.clone());
+                    ensure_slot(name, class.range, vars, slots);
+                }
+            }
+        }
+    }
     for stmt in &definitions {
         if globals.instance_globals {
             let name = match stmt {

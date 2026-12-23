@@ -25,16 +25,21 @@ impl FunctionBuilder<'_> {
         Operand::Local(temp)
     }
 
-    /// `import x` / `import a.b` / `import x as y`。
-    fn build_import(&mut self, module: &str, bind: Binding, bind_root: bool) {
-        let value = if bind_root {
+    /// 获取真正的导入绑定值；模块、函数及类namespace共用，成功后再写相应位置。
+    pub(crate) fn import_binding_value(&mut self, module: &str, bind_root: bool) -> Operand {
+        if bind_root {
             // `import a.b`：先把 a.b 初始化，再把顶层包 a 绑定到命名空间。
             let _ = self.import_value(module);
             let root = module.split('.').next().unwrap_or(module);
             self.import_value(root)
         } else {
             self.import_value(module)
-        };
+        }
+    }
+
+    /// `import x` / `import a.b` / `import x as y`。
+    fn build_import(&mut self, module: &str, bind: Binding, bind_root: bool) {
+        let value = self.import_binding_value(module, bind_root);
         self.store_import_binding(bind, value);
     }
 

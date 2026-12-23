@@ -71,6 +71,48 @@ public sealed class PyNativeCodecRegistryTests
     }
 
     [Fact]
+    public void MemoryCodecLifecycleUsesRealBorrowedStreamAndBinding()
+    {
+        foreach (string label in new[] { "utf8", "ascii", "latin1" })
+        {
+            var codec = Lookup(label);
+            foreach (string member in new[] { "streamreader", "streamwriter" })
+            {
+                var backing = new PyIOBinary(new System.IO.MemoryStream());
+                var wrapper = Assert.IsType<PyCodecDevice>(PyOps.CallValue(codec.Attribute(member), [backing], [], []));
+                var captured = Assert.IsType<PyBuiltinMethod>(wrapper.GetAttr("close"));
+                var actual = Assert.IsType<PyBuiltinMethod>(backing.GetAttr("close"));
+                Assert.NotSame(captured, actual); Assert.True(captured.SameMethod(actual));
+                Assert.Equal(captured.IdentityHash(), actual.IdentityHash());
+                Assert.Same(backing, captured.GetMetadata("__self__"));
+                Assert.Same(PyType.Get("builtin_function_or_method"), captured.GetMetadata("__class__"));
+                Assert.Same(backing, wrapper.GetAttr("stream"));
+                Assert.Equal(false, wrapper.GetAttr("closed"));
+                Assert.Throws<PyTypeError>(() => captured.Invoke([1L], [], []));
+                Assert.False(backing.Closed);
+                Assert.Same(wrapper, PyOps.CallValue(wrapper.GetAttr("__enter__"), [], [], []));
+                Assert.Same(PyNone.Instance, PyOps.CallValue(wrapper.GetAttr("__exit__"), [PyNone.Instance, PyNone.Instance, PyNone.Instance], [], []));
+                Assert.True(backing.Closed); Assert.Equal(true, wrapper.GetAttr("closed"));
+                Assert.Same(PyNone.Instance, captured.Invoke([], [], []));
+                Assert.Same(wrapper, PyOps.CallValue(wrapper.GetAttr("__enter__"), [], [], []));
+            }
+        }
+    }
+
+    [Fact]
+    public void CodecLifecycleDoesNotGiveArbitraryBinaryStreamOrUserObjectAuthority()
+    {
+        var codec = Lookup("utf8");
+        var nonMemory = new PyIOBinary(System.IO.Stream.Null, name: "not-memory");
+        var reader = Assert.IsType<PyCodecDevice>(PyOps.CallValue(codec.Attribute("streamreader"), [nonMemory], [], []));
+        foreach (var name in new[] { "close", "closed", "__enter__", "__exit__" })
+            Assert.Throws<PyNotImplementedError>(() => reader.GetAttr(name));
+        Assert.False(nonMemory.Closed);
+        Assert.Throws<PyNotImplementedError>(() => PyOps.CallValue(codec.Attribute("streamreader"), [new PyInstance(new PyClass("Pretender"))], [], []));
+        Assert.False(nonMemory.Closed);
+    }
+
+    [Fact]
     public void UnknownAndKnownUnimplementedAreDifferentAndBOMUnchanged()
     {
         Assert.Throws<PyLookupError>(() => Lookup("nonexistent-ryupy-codec"));

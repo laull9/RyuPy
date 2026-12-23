@@ -35,6 +35,17 @@ pub(crate) fn permits_subclass_cell(caps: ryupy_base::InstanceCapabilities) -> b
         && !caps.entry_namespace
 }
 
+// 只有含真实受证冷namespace项的普通根类才延后内部和对外的发布。
+fn needs_deferred_namespace(items: &[ryupy_hir::ClassItem]) -> bool {
+    items.iter().any(|item| match &item.kind {
+        ClassItemKind::NamespaceImport { .. } | ClassItemKind::GeneratorAttr { .. } => true,
+        ClassItemKind::If { body, orelse, .. } => {
+            needs_deferred_namespace(body) || needs_deferred_namespace(orelse)
+        }
+        _ => false,
+    })
+}
+
 impl FunctionBuilder<'_> {
     /// 构建一条 `class` 语句。
     pub(crate) fn build_class_def(&mut self, cls_id: ryupy_hir::ClassId) {
@@ -65,7 +76,10 @@ impl FunctionBuilder<'_> {
             ));
         // 冷发布合同不代表实际布局：动态单基由独立运行时入口保留旧单继承能力。
         let template = cls.dataclass_template.clone();
-        let deferred_publication = ordinary_mi || deferred_runtime_base || template.is_some();
+        let deferred_publication = ordinary_mi
+            || deferred_runtime_base
+            || template.is_some()
+            || needs_deferred_namespace(&cls.body);
         // 已请求的真实实例字典布局必须在类可被用户构造前冻结。
         let publish_after_finalize = deferred_publication || materialize_dictionary;
         let is_exception = cls.is_exception;
@@ -400,6 +414,16 @@ impl FunctionBuilder<'_> {
                     self.terminate_current(crate::mir::Terminator::Goto(join));
                     self.current_bb = join;
                 }
+                ClassItemKind::NamespaceImport {
+                    module,
+                    name,
+                    bind_root,
+                    line,
+                } => {
+                    self.emit_line(line);
+                    let value = self.import_binding_value(&module, bind_root);
+                    self.emit_set_attr(class_object.clone(), name.as_str(), value);
+                }
                 ClassItemKind::Annotation { name, value } => {
                     let value = self.freeze_expression(value);
                     let getter = if self.lexical_namespace {
@@ -446,6 +470,14 @@ impl FunctionBuilder<'_> {
                             doc,
                         ],
                     }));
+                }
+                ClassItemKind::GeneratorAttr { name, value } => {
+                    // 真实当前class对象只接收外层表达式完整结果；genexpr内部已编译独立函数。
+                    // 此新语句绝不走静态链接的namespace值/函数来源快速通道。
+                    let raw = self.expr_builder().build_expr(value);
+                    let ty = self.expr_builder().ty_of(value);
+                    let result = self.expr_builder().coerce(raw, &ty, &MirType::Dynamic);
+                    self.emit_set_attr(class_object.clone(), name.as_str(), result);
                 }
                 ClassItemKind::Attr { name, value } => {
                     let v = if let Some(key) = self.hir.linked_class_sites.values.get(&item.range) {

@@ -374,6 +374,17 @@ pub fn parse_class_def(
     };
 
     class_names.legacy_class_body = !globals.instance_globals;
+    let ordinary_generator = base.is_none()
+        && ordinary_mi_bases.is_none()
+        && !is_dataclass
+        && decorated_binding.is_some()
+        && !globals.instance_globals
+        && !globals.provider_namespace
+        && !globals.foreign_class_construction
+        && !owned_type;
+    if ordinary_generator {
+        class_names.generator_plan = globals.class_generator_roots.get(&class_def.range).cloned();
+    }
     if globals.instance_globals {
         class_names.lexical_class = classes
             .iter()
@@ -433,6 +444,10 @@ pub fn parse_class_def(
         base,
         is_dataclass,
         is_dataclass || enum_members.is_some() || matches!(base, Some(ClassBase::TypedDict { .. })),
+        globals.class_import_roots.contains(&class_def.range)
+            && base.is_none()
+            && decorated_binding.is_some(),
+        line_starts,
         &method_map,
         module_vars,
         nested_funcs,

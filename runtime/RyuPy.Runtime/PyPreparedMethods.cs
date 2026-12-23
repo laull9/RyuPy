@@ -32,6 +32,7 @@ public sealed class PyBuiltinMethod
         "__class__" when _name == "from_bytes" && PyOps.IsByteIntegerOwner(_receiver) => PyType.Get("builtin_function_or_method"),
         "__qualname__" when IsExactMro => PyObject.GetAttr(_receiver, "__qualname__") + ".mro",
         "__class__" when IsExactMro => PyType.Get("builtin_function_or_method"),
+        "__class__" when _name == "close" && _receiver is PyIOBinary { HasMemoryCloseBinding: true } => PyType.Get("builtin_function_or_method"),
         "__qualname__" => (_receiver is PyNamedTupleInstance ? "tuple" : PyRepr.TypeName(_receiver)) + "." + _name,
         "__module__" when !IsMethodWrapper => PyNone.Instance,
         "__objclass__" when IsMethodWrapper => _receiver is PyNamedTupleInstance ? PyType.Get("tuple") : PyObject.TypeOf(_receiver),
@@ -89,8 +90,8 @@ public sealed class PyBuiltinMethod
             return PyOps.CallSetClear(set, args, names);
         if (_receiver is PyDict dict && _name == "update")
             return PyOps.CallDictUpdate(dict, args, names, values);
-        // 二进制 read1 先拒绝关键字，参数协议由真实流类型决定。
-        if (_receiver is PyIOBinary && _name == "read1") return _call(_receiver, _name, args, names, values);
+        // 二进制 read1/精确BytesIO close 由实际流绑定器先拒绝关键字，保持真实参数协议。
+        if (_receiver is PyIOBinary && (_name is "read1" or "close")) return _call(_receiver, _name, args, names, values);
         PyOps.ValidatePreparedArity(_receiver, _name, args.Length);
         return _call(_receiver, _name, args, names, values);
     }

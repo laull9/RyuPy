@@ -201,3 +201,182 @@ fn doc_copy_rejects_unknown_receivers_other_stores_and_special_classes() {
         );
     }
 }
+
+#[test]
+fn ordinary_namespace_imports_bind_only_class_names_and_defer_publication() {
+    let source = "fallback=7\nclass C:\n    import math as direct\n    if True:\n        import pkg.child, math as fallback\n    value=fallback\n    def method(self):\n        return fallback\nclass D:\n    x=1\n";
+    let (module, diagnostics) = lower(source);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let cls = module
+        .classes
+        .iter()
+        .find(|(_, c)| c.name.as_str() == "C")
+        .unwrap()
+        .1;
+    assert!(cls.decorated_binding.is_some());
+    assert!(
+        matches!(&cls.body[0].kind, ClassItemKind::NamespaceImport { module, name, bind_root:false, line:3 } if module=="math" && name.as_str()=="direct")
+    );
+    let ClassItemKind::If { body, .. } = &cls.body[1].kind else {
+        panic!("expected if")
+    };
+    assert!(
+        matches!(&body[0].kind, ClassItemKind::NamespaceImport { module,name,bind_root:true,.. } if module=="pkg.child" && name.as_str()=="pkg")
+    );
+    assert!(
+        matches!(&body[1].kind, ClassItemKind::NamespaceImport { module,name,bind_root:false,.. } if module=="math" && name.as_str()=="fallback")
+    );
+    let ClassItemKind::Attr { value, .. } = &cls.body[2].kind else {
+        panic!("expected read")
+    };
+    assert!(
+        matches!(&module.functions[module.main].body.exprs[*value].kind, ExprKind::ClassLookup {name,..} if name.as_str()=="fallback")
+    );
+    assert!(
+        module
+            .vars
+            .iter()
+            .all(|(_, var)| !matches!(var.name.as_str(), "direct" | "pkg"))
+    );
+    assert!(
+        module
+            .classes
+            .iter()
+            .find(|(_, c)| c.name.as_str() == "D")
+            .unwrap()
+            .1
+            .decorated_binding
+            .is_none()
+    );
+}
+
+#[test]
+fn class_local_import_rejects_other_scope_or_layout_contracts() {
+    for source in [
+        "class C:\n    from math import sqrt\n",
+        "class B: pass\nclass C(B):\n    import math\n",
+        "def decorate(cls): return cls\n@decorate\nclass C:\n    import math\n",
+        "def make():\n    class C:\n        import math\n    return C\n",
+        "class C:\n    import math as __private\n",
+    ] {
+        let (_, diagnostics) = lower(source);
+        assert!(!diagnostics.is_empty(), "{source}");
+    }
+    let source = "class C:\n    import math\n";
+    let mut db = ryupy_base::SourceDb::default();
+    let file = db.add("guard.py", source);
+    let (parsed, _) = ryupy_syntax::parse(file, source);
+    for info in [
+        ModuleInfo {
+            instance_globals: true,
+            ..Default::default()
+        },
+        ModuleInfo {
+            foreign_class_construction: true,
+            ..Default::default()
+        },
+    ] {
+        let (_, diagnostics) = lower_module(&parsed, &info, source);
+        assert!(!diagnostics.is_empty(), "{info:?}");
+    }
+}
+
+#[test]
+fn ordinary_class_generator_keeps_outer_iter_and_inner_module_scope() {
+    let source = "factor=7\nclass Owner:\n    factor=999\n    source=(1,2)\n    result=(*tuple(x+factor for x in source if x>0),source)\nclass Plain:\n    x=1\n";
+    let (module, diagnostics) = lower(source);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let cls = module
+        .classes
+        .iter()
+        .find(|(_, c)| c.name.as_str() == "Owner")
+        .unwrap()
+        .1;
+    assert!(cls.decorated_binding.is_some());
+    assert!(
+        matches!(&cls.body[2].kind,ClassItemKind::GeneratorAttr{name,..} if name.as_str()=="result")
+    );
+    assert!(
+        module
+            .classes
+            .iter()
+            .find(|(_, c)| c.name.as_str() == "Plain")
+            .unwrap()
+            .1
+            .decorated_binding
+            .is_none()
+    );
+    let generated: Vec<_> = module
+        .functions
+        .iter()
+        .filter(|(_, f)| f.is_comprehension && f.is_generator)
+        .collect();
+    assert_eq!(generated.len(), 1);
+    let (id, func) = generated[0];
+    assert_eq!(func.params.len(), 1);
+    assert!(
+        func.closure.free.is_empty()
+            && func.closure.cells.is_empty()
+            && func.closure.class_cell.is_none()
+    );
+    assert!(func.body.exprs.iter().any(|(_,expr)|matches!(expr.kind, ExprKind::ModuleVar(var) if module.vars[var].name.as_str()=="factor")));
+    assert!(func.body.exprs.iter().all(|(_, expr)| !matches!(
+        expr.kind,
+        ExprKind::ClassLocal(_) | ExprKind::ClassLookup { .. }
+    )));
+    let outer = &module.functions[module.main].body.exprs;
+    assert!(outer.iter().any(
+        |(_, expr)| matches!(&expr.kind,ExprKind::ClassLocal(name) if name.as_str()=="source")
+    ));
+    assert!(
+        outer
+            .iter()
+            .any(|(_, expr)| matches!(expr.kind,ExprKind::Lambda(func) if func==id))
+    );
+    assert!(
+        module
+            .vars
+            .iter()
+            .all(|(_, var)| var.name.as_str() != "source")
+    );
+}
+
+#[test]
+fn class_generator_site_never_grants_other_comprehensions_or_scope() {
+    for source in [
+        "class C:\n    data=[x for x in (1,2)]\n",
+        "class C:\n    data=tuple(x+y for x in (1,2) for y in (3,4))\n",
+        "class C:\n    data=tuple((lambda: x) for x in (1,2))\n",
+        "class C:\n    data=tuple(__class__ for x in (1,2))\n",
+        "class C:\n    data=tuple(super for x in (1,2))\n",
+        "class C:\n    if True:\n        data=tuple(x for x in (1,2))\n",
+        "class C:\n    data: tuple=tuple(x for x in (1,2))\n",
+        "class B: pass\nclass C(B):\n    data=tuple(x for x in (1,2))\n",
+        "def keep(cls): return cls\n@keep\nclass C:\n    data=tuple(x for x in (1,2))\n",
+        "def make():\n    class C:\n        data=tuple(x for x in (1,2))\n    return C\n",
+        "try:\n    class C:\n        data=tuple(x for x in (1,2))\nexcept Exception: pass\n",
+    ] {
+        let (_, diagnostics) = lower(source);
+        assert!(
+            diagnostics.iter().any(|d| d.code == Some("E0100")),
+            "{source}: {diagnostics:?}"
+        );
+    }
+    let source = "class C:\n    data=tuple(x for x in (1,2))\n";
+    let mut db = ryupy_base::SourceDb::default();
+    let file = db.add("guard_gen.py", source);
+    let (parsed, _) = ryupy_syntax::parse(file, source);
+    for info in [
+        ModuleInfo {
+            instance_globals: true,
+            ..Default::default()
+        },
+        ModuleInfo {
+            foreign_class_construction: true,
+            ..Default::default()
+        },
+    ] {
+        let (_, diagnostics) = lower_module(&parsed, &info, source);
+        assert!(!diagnostics.is_empty(), "{info:?}");
+    }
+}

@@ -25,6 +25,21 @@ pub(crate) fn has_doc_store(statements: &[ast::Stmt]) -> bool {
     })
 }
 
+/// 只扫描本类普通语句和条件分支，不穿越方法或嵌套类作用域。
+pub(crate) fn has_namespace_import(statements: &[ast::Stmt]) -> bool {
+    statements.iter().any(|stmt| match stmt {
+        ast::Stmt::Import(_) => true,
+        ast::Stmt::If(branch) => {
+            has_namespace_import(&branch.body)
+                || branch
+                    .elif_else_clauses
+                    .iter()
+                    .any(|clause| has_namespace_import(&clause.body))
+        }
+        _ => false,
+    })
+}
+
 /// 只接受当前命名空间已明确写入的名字，不猜测继承、全局回退或名称改写。
 fn doc_owner<'a>(expr: &'a ast::Expr, names: &ClassScope) -> Option<&'a ast::Expr> {
     if let ast::Expr::Attribute(attr) = expr
@@ -80,6 +95,8 @@ pub(crate) fn lower_items(
     base: Option<ClassBase>,
     is_dataclass: bool,
     special: bool,
+    allow_namespace_import: bool,
+    line_starts: &[usize],
     method_map: &FxHashMap<ryupy_base::TextRange, &MethodSlot>,
     module_vars: &FxHashMap<Name, crate::hir::ModuleVarId>,
     nested_funcs: &FxHashMap<ryupy_base::TextRange, FuncId>,
@@ -115,6 +132,34 @@ pub(crate) fn lower_items(
             }
         }
         match stmt {
+            ast::Stmt::Import(_) if allow_namespace_import && !special => {
+                // 共用模块导入解析；仅改变写入目标，不增加来源授权。
+                let imports = crate::imports::collect_imports(std::slice::from_ref(stmt), "");
+                if imports.iter().any(|request| request.bind.starts_with("__")) {
+                    diags.push(unsupported_class_statement(
+                        file,
+                        stmt.range(),
+                        "类体局部导入暂不支持特殊或私有名字",
+                    ));
+                    continue;
+                }
+                let line = line_starts
+                    .partition_point(|&pos| pos <= stmt.range().start().to_usize())
+                    as u32;
+                for request in imports {
+                    let name = Name::from(request.bind.as_str());
+                    class_names.insert(name.clone());
+                    body.push(ClassItem {
+                        kind: ClassItemKind::NamespaceImport {
+                            module: request.module,
+                            name,
+                            bind_root: request.bind_root,
+                            line,
+                        },
+                        range: stmt.range(),
+                    });
+                }
+            }
             ast::Stmt::If(branch) => {
                 if special {
                     diags.push(unsupported_class_statement(
@@ -166,6 +211,8 @@ pub(crate) fn lower_items(
                         base,
                         is_dataclass,
                         special,
+                        allow_namespace_import,
+                        line_starts,
                         method_map,
                         module_vars,
                         nested_funcs,
@@ -311,6 +358,12 @@ pub(crate) fn lower_items(
                             callee: value,
                             line,
                         }
+                    } else if class_names
+                        .generator_plan
+                        .as_ref()
+                        .is_some_and(|plan| plan.assignment(assign.range()))
+                    {
+                        ClassItemKind::GeneratorAttr { name, value }
                     } else {
                         ClassItemKind::Attr { name, value }
                     },
