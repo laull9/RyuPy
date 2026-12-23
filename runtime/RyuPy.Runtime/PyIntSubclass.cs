@@ -90,12 +90,9 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
         if (!methods.TryAdd(key, fn)) throw Reject();
     }
 
-    // 绑定真实编译函数，保留定义时求值的默认参数和调用时覆盖；不合成返回值。
-    private sealed class Bound(PyFunction method, Value self) : IPyNativeCallable
-    {
-        public object? Invoke(object?[] args, string[] names, object?[] values) =>
-            method.Invoke([self, ..args], names, values);
-    }
+    // 整数布局不是普通 PyClass；在已验无 super 的函数上复用真实 method 绑定，
+    // 绝不伪造定义类或另造一层只可调用却没有 Python 方法身份的代理。
+    private static PyExplicitMethod Bind(PyFunction method, Value self) => new(method, self);
 
     public override string TypeName => "type";
     public override string PythonRepr() => module is string mod
@@ -153,7 +150,7 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
             if (key == "__class__") return Layout;
             if (key == "__dict__") return fields ??= new PyDict();
             if (fields is not null && fields.TryGet(key, out var cached)) return cached;
-            if (Layout.methods.TryGetValue(key, out var method)) return new Bound(method, this);
+            if (Layout.methods.TryGetValue(key, out var method)) return Bind(method, this);
             if (key == "from_bytes") return PyOps.BindIntFromBytes(Layout);
             if (key is "__hash__" or "__int__" or "__index__") return new Slot(key, this);
             if (key is "__module__" or "__doc__") return Layout.GetAttr(key);
@@ -184,7 +181,7 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
         internal bool TrySpecial(string key, out object? result)
         {
             result = key is "__hash__" or "__int__" or "__index__" ? new Slot(key, this)
-                : Layout.methods.TryGetValue(key, out var method) ? new Bound(method, this) : null;
+                : Layout.methods.TryGetValue(key, out var method) ? Bind(method, this) : null;
             return result is not null;
         }
     }
