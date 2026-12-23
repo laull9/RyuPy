@@ -487,6 +487,9 @@ pub enum RuntimeFn {
     ReadFrozenRelative,
     /// 在已运行的目标模块上，校验导出形状后逐项活读写回。
     ImportStar,
+    ImportFlowStar,
+    OpenFlowStar,
+    RecordFlowStar,
     OpenFacade,
     PackageKeyGuard,
     /// 调用者显式context与实际零参callee；只在direct_globals能力下使用。

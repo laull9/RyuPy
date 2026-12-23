@@ -152,6 +152,7 @@ mod eager_delete;
 mod module_bindings;
 mod module_delete;
 mod module_names;
+mod module_star_flow;
 
 #[cfg(test)]
 mod binding_validation_tests;

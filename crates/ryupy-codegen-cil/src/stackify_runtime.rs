@@ -435,6 +435,15 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         )),
         RuntimeFn::OpenFacade => ins.push(Instruction::call(ctx.runtime_refs.bindings.open_facade)),
         RuntimeFn::ImportStar => ins.push(Instruction::call(ctx.runtime_refs.import_star)),
+        RuntimeFn::OpenFlowStar => {
+            ins.push(Instruction::call(ctx.runtime_refs.bindings.open_flow_star))
+        }
+        RuntimeFn::RecordFlowStar => ins.push(Instruction::call(
+            ctx.runtime_refs.bindings.record_flow_star,
+        )),
+        RuntimeFn::ImportFlowStar => ins.push(Instruction::call(
+            ctx.runtime_refs.bindings.import_flow_star,
+        )),
         RuntimeFn::ReadLinkedPackageMember => {
             ins.push(Instruction::call(ctx.runtime_refs.fromlist.linked))
         }

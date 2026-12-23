@@ -97,6 +97,7 @@ fn check(
         instance: Some((owner.to_owned(), from.range, role)),
         direct: Default::default(),
         facade: false,
+        flow: false,
         explicit: false,
         names: Vec::new(),
     })

@@ -3,13 +3,41 @@ use crate::modules::SourceModule;
 use ryupy_hir::legacy_star::{Leaves, edges, plan, plan_composed};
 use std::collections::{BTreeMap, BTreeSet};
 
+// 新控制流来源必须是实际硬源码解析出的唯一物理普通文件；不借候选或别名签发。
+fn flow_source(src: &SourceModule) -> bool {
+    use std::path::Path;
+    let tail = format!("{}.py", src.name.replace('.', "/"));
+    if !cfg!(target_os = "linux")
+        || !src.hard
+        || src.candidate
+        || src.catalog.is_some()
+        || src.resource_discovery.is_some()
+        || !src.parse_diagnostics.is_empty()
+        || src.logical_source != format!("modules/{tail}")
+        || !src.resolved_source_path.ends_with(Path::new(&tail))
+        || src.resolved_source_path.canonicalize().ok().as_ref() != Some(&src.resolved_source_path)
+    {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(&src.resolved_source_path)
+            .is_ok_and(|m| m.is_file() && m.nlink() == 1)
+    }
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
 pub(super) fn leaves<'a>(sources: impl Iterator<Item = &'a SourceModule>) -> Leaves {
     let mut leaves = Leaves::new();
     let mut ready = Vec::new();
     let mut waiting = BTreeMap::new();
     let mut users: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for src in sources {
-        if let Some(proof) = plan(&src.parsed) {
+        if let Some(proof) = plan(&src.parsed)
+            && (!proof.requires_flow() || flow_source(src))
+        {
             leaves.insert(src.name.clone(), proof);
             ready.push(src.name.as_str());
             continue;
@@ -31,6 +59,7 @@ pub(super) fn leaves<'a>(sources: impl Iterator<Item = &'a SourceModule>) -> Lea
             *remaining -= 1;
             if *remaining == 0
                 && let Some(proof) = plan_composed(&src.parsed, &src.package, &leaves)
+                && (!proof.requires_flow() || flow_source(src))
             {
                 leaves.insert(user.to_owned(), proof);
                 ready.push(user);

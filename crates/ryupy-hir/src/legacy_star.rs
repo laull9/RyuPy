@@ -1,4 +1,5 @@
 //! 只为原生 Legacy 普通源码叶子规划星号导入；真实值与模块初始化一律留到语句执行时。
+mod flow;
 mod instance;
 mod leaf;
 pub use leaf::{plan, plan_composed};
@@ -23,11 +24,19 @@ pub struct StarExports {
     instance: Option<(String, TextRange, ryupy_base::StableStarRole)>,
     direct: overlap::Imports,
     pub(crate) facade: bool,
+    // 新的确定性分支必须由真实逐次发布收据复核，不借用旧静态叶子的路径。
+    pub(crate) flow: bool,
     pub(crate) explicit: bool,
     pub(crate) names: Vec<String>,
 }
 
 pub type Leaves = BTreeMap<String, StarExports>;
+
+impl StarExports {
+    pub fn requires_flow(&self) -> bool {
+        self.flow
+    }
+}
 
 /// 只考虑模块体直属语句，绝不把非法局部导入变成合法导入。
 pub fn edges<'a>(
@@ -128,7 +137,8 @@ pub fn facade(
             if a.name.as_str() == "*" {
                 let dependency = leaves.get(&source)?;
                 // 显式包只组合显式来源；显式子包也不能绕过直系约束。
-                if (dependency.facade && !direct)
+                if dependency.flow
+                    || (dependency.facade && !direct)
                     || (!dependency.explicit && (!dependency.facade || exports.is_some()))
                 {
                     return None;
@@ -162,6 +172,7 @@ pub fn facade(
                 instance: None,
                 direct: Default::default(),
                 facade: true,
+                flow: false,
                 explicit: true,
                 names: exports,
             });
@@ -181,6 +192,7 @@ pub fn facade(
             instance: None,
             direct: Default::default(),
             facade: true,
+            flow: false,
             explicit: false,
             names: names.into_iter().collect(),
         })
@@ -254,7 +266,8 @@ pub(crate) fn register(
             .map(String::as_str)
             .collect();
         if !conflicts.is_empty() {
-            if !globals.dataclass_markers.is_empty()
+            if plan.flow
+                || !globals.dataclass_markers.is_empty()
                 || !overlap::accepted(parsed, info, range, leaves, &plan.direct, &conflicts)
             {
                 continue;

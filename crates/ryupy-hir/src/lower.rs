@@ -571,6 +571,12 @@ pub fn lower_with_file_role(
         native_fromlist_targets: Default::default(),
         linked_class_sites: Default::default(),
         legacy_facade: leaves.get(&info.name).is_some_and(|p| p.facade),
+        legacy_star_flow: leaves.get(&info.name).is_some_and(|p| p.flow),
+        star_flow_sources: leaves
+            .iter()
+            .filter(|(_, p)| p.flow)
+            .map(|(n, _)| n.clone())
+            .collect(),
         protected_exports: crate::exception_imports::protected_names(
             &global_scope.exception_imports,
         ),

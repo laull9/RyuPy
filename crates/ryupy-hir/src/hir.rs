@@ -115,6 +115,9 @@ pub struct Module {
     pub linked_class_sites: LinkedClassSites,
     /// 经认证的纯导入包：显式导入与子模块挂接共用模块 setter，保留首次发布顺序。
     pub legacy_facade: bool,
+    /// 只有通过同次编译图核定的来源开启真实公开键写入收据。
+    pub legacy_star_flow: bool,
+    pub star_flow_sources: std::collections::BTreeSet<String>,
     /// 被静态模块异常 handler 使用的稳定导入别名；外部重绑定明确拒绝。
     pub protected_exports: Vec<String>,
     pub file: FileId,

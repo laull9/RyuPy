@@ -531,6 +531,17 @@ pub(crate) fn build_program_cores(
     };
 
     crate::module_bindings::instrument(&mut program, &module_bound_flags);
+    if hir.legacy_star_flow {
+        let flow_exports = crate::module_bindings::exports(
+            hir,
+            &program,
+            &module_var_ids,
+            &module_bound_flags,
+            &fn_map,
+            &hir_class_globals,
+        );
+        crate::module_star_flow::instrument(&mut program, &hir.info.name, &flow_exports);
+    }
     let generator_layouts = crate::generator_product::finish_build(
         &mut program,
         hir,
