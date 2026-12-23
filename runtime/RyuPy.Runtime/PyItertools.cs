@@ -88,7 +88,7 @@ public abstract class PyToolIterator : PyNativeObject, IPyIterator
             case PySliceIterator slice: return slice.TryReadValue(out value);
             case PyZipIter zip: value = zip.Next(); return true;
             case PyInstanceIterator user:
-                if (PyObject.TryMethod(user.Instance, "__next__", [], out value)) return true;
+                if (PyIteratorNext.TryCall(user.Instance, out value)) return true;
                 throw new PyTypeError("object is not an iterator");
             default:
                 if (iterator.MoveNext())

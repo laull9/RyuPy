@@ -38,6 +38,7 @@ mod native_locales;
 mod native_module_requirements;
 #[cfg(test)]
 mod native_module_requirements_tests;
+mod reflection_namespaces;
 use linked_compile::compile_linked_traced;
 mod distribution_metadata;
 mod instance_modules;

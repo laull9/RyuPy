@@ -161,9 +161,15 @@ public static partial class PyOps
         if (source is PyInstance instance && instance.Class.TryLookup(name, out PyClass owner, out object? raw))
         {
             // 常见 next 函数直接绑定调用，不为每个元素分配 PyBoundMethod 包装。
-            result = raw is PyFunction or PyStaticMethod or PyClassMethod
-                ? PyObject.InvokeBound(raw, owner, instance, args, [], [])
-                : CallValue(ListExtendBind(instance, owner, name, raw), args, [], []);
+            if (raw is PyFunction or PyStaticMethod or PyClassMethod)
+            {
+                result = PyObject.InvokeBound(raw, owner, instance, args, [], []);
+                return true;
+            }
+            // 仅此次推进的已存在 next 槽共享冷描述符绑定。旧 iter/hint/索引私有守卫不变。
+            if (name == "__next__" && args.Length == 0 && PyIteratorNext.TryDescriptor(instance, raw, out result))
+                return true;
+            result = CallValue(ListExtendBind(instance, owner, name, raw), args, [], []);
             return true;
         }
         if (ListExtendLookup(source, name, out object? callable))

@@ -38,6 +38,10 @@ public sealed class PyPath : PyNativeObject
     /// <summary>按 pathlib 规则压缩冗余分隔符与点分量，但不消除父目录分量。</summary>
     public string Value { get; }
 
+    // 不改变显示/IO 的原拼写；不可变Path的词法比较键只在Windows比较或哈希首次需要时生成。
+    private string? windowsComparisonKey;
+    private string WindowsComparisonKey => windowsComparisonKey ??= PyWindowsPathLower.Key(Value);
+
     /// <summary>构造路径，不要求它存在。</summary>
     public PyPath(string value) => Value = Clean(value);
 
@@ -64,10 +68,11 @@ public sealed class PyPath : PyNativeObject
         "__fspath__" => Method(name, [], [], 0, _ => Value),
         "__str__" => Method(name, [], [], 0, _ => Value),
         "__eq__" => Method(name, ["other"], [null], 1, a => a[0] is PyPath other
-            ? string.Equals(Value, other.Value, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            ? OperatingSystem.IsWindows() ? PyUnicodePoints.Equal(WindowsComparisonKey, other.WindowsComparisonKey)
+                : string.Equals(Value, other.Value, StringComparison.Ordinal)
             : PyNotImplemented.Instance),
-        "__hash__" => Method(name, [], [], 0, _ => (long)(OperatingSystem.IsWindows()
-            ? StringComparer.OrdinalIgnoreCase.GetHashCode(Value) : StringComparer.Ordinal.GetHashCode(Value))),
+        "__hash__" => Method(name, [], [], 0, _ => (long)StringComparer.Ordinal.GetHashCode(
+            OperatingSystem.IsWindows() ? WindowsComparisonKey : Value)),
         "__truediv__" => Method(name, ["other"], [null], 1, a => new PyPath(PyOsPath.Join([Value, a[0]]))),
         "__rtruediv__" => Method(name, ["other"], [null], 1, a => new PyPath(PyOsPath.Join([a[0], Value]))),
         "joinpath" => PyNativeFunctions.CreateVariadic(name, args => new PyPath(PyOsPath.Join([Value, .. args]))),
