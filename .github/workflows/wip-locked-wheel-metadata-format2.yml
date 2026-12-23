@@ -1,0 +1,21 @@
+name: Exact wheel metadata hardened candidate format
+on:
+  push:
+    branches: [wip/main-perf-20261223-locked-wheel-metadata-format2]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1922790d1e137f61488406e8e01cb4144735a5f9
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt
+      - run: |
+          test "$(git rev-parse HEAD)" = "1922790d1e137f61488406e8e01cb4144735a5f9"
+          cargo fmt --all
+          git diff --exit-code
