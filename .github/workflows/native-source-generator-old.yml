@@ -1,0 +1,98 @@
+name: Exact old finite source generator frontier
+on:
+  push:
+    branches: [wip/main-source-generator-proof-20261223-old-check-v3]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '58900145ad158ff27e3420e2379734231b7877ec', persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Exact old tree plus source-only preregistration
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 58900145ad158ff27e3420e2379734231b7877ec
+          test "$(git rev-parse HEAD^{tree})" = ab21fcd8bde3cffc135f0188396ea384f7301c3e
+          test "$(git cat-file -p HEAD | sed -n 's/^parent //p')" = 70f85f82983361fe2e254ae47ab7ae09de313f58
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          work="$RUNNER_TEMP/sourcegen-old";mkdir -p "$work/master" "$work/relocated/empty" "$work/relocated/home" "$work/relocated/tmp"
+          cp tests/validation/native_source_generator/{billing,telemetry}.py "$work/master/"
+          cp tests/validation/native_compile_object/tariff.py "$work/master/old_tariff.py"
+          cp tests/validation/native_compile_object/telemetry.py "$work/master/old_telemetry.py"
+          echo "5d4bfcdea6cf64d950fddca4acd9aafe7abe9e5c01ab2bbd419f881515d5563d  $work/master/billing.py"|sha256sum -c
+          echo "b46dcef143df4e7c03f7bef2a9327f5f318920c664e9cd165e9215867d76d9af  $work/master/telemetry.py"|sha256sum -c
+          cd "$work/master";sha256sum *.py >"$work/sources.sha"
+          for v in 3.9.25 3.12.13;do
+            py="$(uv python find --managed-python "$v")";"$py" --version
+            for label in billing telemetry old_tariff old_telemetry;do
+              LC_ALL=C.UTF-8 "$py" -EBS "$label.py" >"$work/$label.cp.$v" 2>"$work/$label.cp.$v.err";test ! -s "$work/$label.cp.$v.err"
+            done
+          done
+          for label in billing telemetry old_tariff old_telemetry;do cmp "$work/$label.cp.3.9.25" "$work/$label.cp.3.12.13";cat "$work/$label.cp.3.12.13";done
+      - name: Real explicit native compiled-code CLI and baseline controls
+        run: |
+          set -euo pipefail
+          cargo fmt --all --check;cargo build --locked -p ryupy-cli --features native-compile-units
+          work="$RUNNER_TEMP/sourcegen-old";cli="$PWD/target/debug/ryupy";cp -a "$work/master" "$work/jit";cd "$work/jit"
+          for label in billing telemetry old_tariff old_telemetry;do
+            if LC_ALL=C.UTF-8 "$cli" --native run "$label.py" >"$work/$label.jit.out" 2>"$work/$label.jit.err";then status=0;else status=$?;fi
+            echo "$status" >"$work/$label.jit.exit";printf 'EXACT_OLD_JIT %s %s\n' "$label" "$status";cat "$work/$label.jit.out" "$work/$label.jit.err"
+          done
+          for label in old_tariff old_telemetry;do test "$(cat "$work/$label.jit.exit")" = 0;test ! -s "$work/$label.jit.err";cmp "$work/$label.jit.out" "$work/$label.cp.3.12.13";done
+          for label in billing telemetry;do test "$(cat "$work/$label.jit.exit")" = 1;grep -Ei 'compile|source' "$work/$label.jit.err";done
+          "$(uv python find --managed-python 3.12.13)" - "$work" <<'PY'
+          from pathlib import Path
+          import sys
+          work=Path(sys.argv[1])
+          for label in ("billing","telemetry"):
+              old=(work/f"{label}.jit.out").read_bytes();cp=(work/f"{label}.cp.3.12.13").read_bytes()
+              assert cp.startswith(old),(label,old,cp)
+              print("EXACT_OLD_PREFIX",label,len(old),len(cp))
+          PY
+      - name: Real old compiled-code OneFile red if already buildable
+        run: |
+          set -euo pipefail
+          cli="$PWD/target/debug/ryupy";work="$RUNNER_TEMP/sourcegen-old"
+          for label in billing telemetry;do
+            dir="$work/build-$label";mkdir "$dir";cp -a "$work/master" "$dir/src";cd "$dir/src";sha256sum -c "$work/sources.sha"
+            if LC_ALL=C.UTF-8 "$cli" --native build "$label.py" --onefile -o "$dir/out" >"$work/$label.build.out" 2>"$work/$label.build.err";then
+              test "$(find "$dir/out/$label.build" -name '*.ilc.rsp'|wc -l)" = 1
+              test "$(ls -A "$dir/out/$label.onefile"|wc -l)" = 1
+              mkdir "$work/relocated/$label";cp "$dir/out/$label.onefile/$label" "$work/relocated/$label/app"
+              echo "EXACT_OLD_AOT_BUILT $label"
+            else
+              cat "$work/$label.build.err";grep -Ei 'compile|source' "$work/$label.build.err"
+              echo "EXACT_OLD_AOT_COMPILE_RED $label"
+            fi
+            cd "$work/relocated/empty";rm -r "$dir"
+          done
+          cd "$work/relocated/empty";rm -r "$work/master" "$work/jit"
+          for label in billing telemetry;do
+            app="$work/relocated/$label/app";if test ! -f "$app";then continue;fi
+            file "$app"|grep 'ELF 64-bit';sha256sum "$app"
+            if env -i PATH= PYTHONHOME=/absent DOTNET_ROOT=/absent HOME="$work/relocated/home" TMPDIR="$work/relocated/tmp" LC_ALL=C.UTF-8 LD_DEBUG=libs LD_DEBUG_OUTPUT="$work/ld-$label" "$app" >"$work/$label.aot.out" 2>"$work/$label.aot.err";then status=0;else status=$?;fi
+            echo "$status" >"$work/$label.aot.exit";printf 'EXACT_OLD_MOVED %s %s\n' "$label" "$status";cat "$work/$label.aot.out" "$work/$label.aot.err"
+            test "$(find "$work" -maxdepth 1 -name "ld-$label.*" -size +0c|wc -l)" -ge 2
+            if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$work/ld-$label".*;then exit 1;fi
+            cmp "$work/$label.aot.exit" "$work/$label.jit.exit"
+            cmp "$work/$label.aot.out" "$work/$label.jit.out";cmp "$work/$label.aot.err" "$work/$label.jit.err"
+          done
