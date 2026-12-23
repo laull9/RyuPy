@@ -75,12 +75,18 @@ pub struct ModuleVar {
     pub star_builtin_fallback: bool,
 }
 
+/// 默认闭合类体的源位置证据；空集合不影响其他模块或 JIT。
+#[derive(Debug, Default)]
+pub struct LinkedClassSites {
+    /// 在真正的 def 位置读取的单个描述符装饰器。
+    pub descriptors: rustc_hash::FxHashMap<FuncId, (Name, bool)>,
+    /// 外层值按本模块的实际赋值语句区间读取。
+    pub values: rustc_hash::FxHashMap<TextRange, Name>,
+}
+
 #[derive(Debug)]
 pub struct Module {
-    /// 严格 AOT 已选跨源码类中，需在 def 位置读取真实名字的单个描述符装饰器。
-    pub linked_descriptor_names: rustc_hash::FxHashMap<FuncId, (Name, bool)>,
-    /// 仅严格 AOT 普通类中，按同一模块源码实际赋值语句区间读取外层名字。
-    pub linked_namespace_reads: rustc_hash::FxHashMap<TextRange, Name>,
+    pub linked_class_sites: LinkedClassSites,
     /// 经认证的纯导入包：显式导入与子模块挂接共用模块 setter，保留首次发布顺序。
     pub legacy_facade: bool,
     /// 被静态模块异常 handler 使用的稳定导入别名；外部重绑定明确拒绝。

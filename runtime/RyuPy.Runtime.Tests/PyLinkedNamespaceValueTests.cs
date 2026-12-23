@@ -9,6 +9,9 @@ public sealed class PyLinkedNamespaceValueTests
 {
     [Theory]
     [InlineData("builtin")]
+    [InlineData("builtin-type")]
+    [InlineData("wrong-kind")]
+    [InlineData("unknown-type")]
     [InlineData("function")]
     [InlineData("scalar")]
     [InlineData("wide")]
@@ -21,7 +24,10 @@ public sealed class PyLinkedNamespaceValueTests
         string module = "read_value_" + Guid.NewGuid().ToString("N");
         object stored = mode switch
         {
-            "builtin" => PyOps.BuiltinFunction("dict"),
+            "builtin" => PyOps.BuiltinFunction("len"),
+            "builtin-type" => PyOps.TypeObject("dict"),
+            "wrong-kind" => PyOps.BuiltinFunction("dict"),
+            "unknown-type" => PyType.Get("uncertified_native_shape"),
             "function" => PyNativeFunctions.Create("map", [], [], 0, _ => PyNone.Instance),
             "scalar" => "token",
             "wide" => new BigInteger(long.MaxValue) + 2,
@@ -41,7 +47,7 @@ public sealed class PyLinkedNamespaceValueTests
             try
             {
                 var cls = (PyClass)PyOps.PrepareSiblingClass("Root", [], "@linked:@live:" + module + "#Root");
-                if (mode is "function" or "decoy" or "class" or "cached")
+                if (mode is "function" or "decoy" or "class" or "cached" or "wrong-kind" or "unknown-type")
                     Assert.Throws<PyNotImplementedError>(() => PyOps.CaptureLinkedNamespaceValue(cls, "read"));
                 else Assert.Same(stored, PyOps.CaptureLinkedNamespaceValue(cls, "read"));
                 Assert.Throws<PyNameError>(() => PyOps.CaptureLinkedNamespaceValue(cls, "absent_name"));

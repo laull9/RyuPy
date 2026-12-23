@@ -69,7 +69,8 @@ pub(crate) fn mark_descriptors(
                 "ordinary class value has no unique source store"
             );
             anyhow::ensure!(
-                hir.linked_namespace_reads
+                hir.linked_class_sites
+                    .values
                     .insert(span, ryupy_hir::Name::from(key))
                     .is_none(),
                 "duplicate class source read"
@@ -98,7 +99,8 @@ pub(crate) fn mark_descriptors(
                 "descriptor method identity mismatch"
             );
             anyhow::ensure!(
-                hir.linked_descriptor_names
+                hir.linked_class_sites
+                    .descriptors
                     .insert(
                         *func,
                         (

@@ -29,8 +29,16 @@ public static partial class PyOps
             throw InvalidLinkedNamespaceValue();
         object? value = PyModules.ReadLinkedSourceName(cls, owner, name);
         if (value is null or PyNone or string or bool or long or double or System.Numerics.BigInteger) return value;
-        if (value is PyBuiltinFunction builtin && ReferenceEquals(value, BuiltinFunction(builtin.Name))) return value;
+        string? original = value switch { PyType type => type.Name, PyBuiltinFunction fn => fn.Name, _ => null };
+        if (original is not null && LinkedPlainBuiltins.Canonical.TryGet(original, out var root)
+            && ReferenceEquals(value, root)) return value;
         throw InvalidLinkedNamespaceValue();
+    }
+
+    // 仅首次查内建实物时建私有规范表；用户可以改当前 builtins，但不能往这张表里签发任意同名对象。
+    private static class LinkedPlainBuiltins
+    {
+        internal static readonly PyDict Canonical = PyModuleBuiltins.Create();
     }
 
     private static PyNotImplementedError InvalidLinkedNamespaceValue() =>
