@@ -235,6 +235,11 @@ pub(crate) fn register_control_publication(
     {
         return;
     }
+    // 其它显式来源收据不因普通类公开槽而获得新的执行路径。
+    #[cfg(feature = "native-forward")]
+    if globals.forward_sites.is_some() {
+        return;
+    }
     let body = &parsed.module.body;
     let direct: FxHashSet<_> = body
         .iter()
@@ -244,9 +249,10 @@ pub(crate) fn register_control_publication(
         })
         .collect();
     let definitions = crate::module_definitions::definitions(body);
-    if !definitions.iter().any(|stmt| {
-        matches!(stmt, ast::Stmt::ClassDef(class) if !direct.contains(&class.range))
-    }) {
+    if !definitions
+        .iter()
+        .any(|stmt| matches!(stmt, ast::Stmt::ClassDef(class) if !direct.contains(&class.range)))
+    {
         return;
     }
     let mut risk = ControlPublicationRisk::default();
@@ -409,7 +415,9 @@ impl<'a> Visitor<'a> for ControlPublicationRisk {
                 self.opaque = true;
             }
             // 隐式作用域与定义位置的其它新协议不随本次公开语义一起扩大。
-            ast::Expr::Generator(_) | ast::Expr::Lambda(_) => self.opaque = true,
+            ast::Expr::Generator(_) | ast::Expr::Lambda(_) | ast::Expr::Named(_) => {
+                self.opaque = true;
+            }
             _ if crate::comprehension_ast::Comprehension::from_expr(expr).is_some() => {
                 self.opaque = true;
             }

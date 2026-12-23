@@ -243,7 +243,10 @@ fn control_class_publication_preserves_old_static_and_opaque_domains() {
     ] {
         let (module, _) = lower(source);
         assert!(
-            module.classes.iter().all(|(_, class)| !class.ordinary_control_publication),
+            module
+                .classes
+                .iter()
+                .all(|(_, class)| !class.ordinary_control_publication),
             "{source}"
         );
     }
@@ -251,10 +254,15 @@ fn control_class_publication_preserves_old_static_and_opaque_domains() {
         "if True:\n    class Candidate:\n        pass\nif False:\n    class Candidate:\n        pass\n",
     );
     assert!(
-        diagnostics.iter().any(|diagnostic| diagnostic.code == Some("E0102")),
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == Some("E0102")),
         "{diagnostics:?}"
     );
     assert!(
-        module.classes.iter().all(|(_, class)| !class.ordinary_control_publication)
+        module
+            .classes
+            .iter()
+            .all(|(_, class)| !class.ordinary_control_publication)
     );
 }
