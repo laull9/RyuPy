@@ -1,0 +1,107 @@
+name: 普通模块星号重导出 · JIT 与搬迁 OneFile
+on:
+  push:
+    branches: [wip/main-star-20261223-ci1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      BASE: f6a7c36ac3e10e6d30ab3719e22656e4348bea1a
+      PRODUCT: 98e51f6a1af8faf59912a6f8e875259ae2ea5e5b
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/star-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定基线、新产品和 CPython 对照
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse HEAD^^)" = "$BASE"
+          test "$(git rev-parse HEAD^^^{tree})" = c9e4bdb6bd2fb0f04aa9e407e62b4d7cee2788f2
+          test "$(git rev-parse HEAD^1^{tree})" = b41d6098c2bde8449dab92b79db32ef417ee24e1
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/main-star-wip.yml"
+          echo "DOTNET_ROOT=$DOTNET_INSTALL_DIR" >> "$GITHUB_ENV"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          git worktree add --detach "$RUNNER_TEMP/old" "$BASE"
+          git worktree add --detach "$RUNNER_TEMP/fixed" "$PRODUCT"
+          t=$RUNNER_TEMP
+          mkdir -p "$t/src/fixtures"
+          f="$t/fixed/tests/e2e/phase2"
+          cp "$f/m2_7_star_chain.py" "$t/src/entry.py"
+          cp "$f/fixtures/__init__.py" "$t/src/fixtures/"
+          cp -R "$f/fixtures/star_chain" "$t/src/fixtures/"
+          for v in 3.12.13 3.9.25; do
+            uv venv --managed-python --python "$v" "$t/cp-$v"
+            "$t/cp-$v/bin/python" -BS "$t/src/entry.py" > "$t/out-$v" 2> "$t/err-$v"
+            test ! -s "$t/err-$v"
+          done
+          cmp "$t/out-3.12.13" "$t/out-3.9.25"
+          cat "$t/out-3.12.13"
+      - name: 独立编译两个 CLI 并验证旧拒绝、新行为
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          for arm in old fixed; do
+            cd "$t/$arm"
+            test "$(dotnet --version)" = 10.0.403
+            export CARGO_TARGET_DIR="$t/build-$arm"
+            cargo build --locked --release -p ryupy-cli
+            exe="$CARGO_TARGET_DIR/release/ryupy"
+            sha256sum "$exe"
+            if [ "$arm" = old ]; then
+              if "$exe" --native run "$t/src/entry.py" > "$t/old.out" 2> "$t/old.err"; then exit 2; fi
+              test ! -s "$t/old.out"
+              grep -F 'from ... import *' "$t/old.err"
+            else
+              "$exe" --native run "$t/src/entry.py" > "$t/jit.out" 2> "$t/jit.err"
+              cmp "$t/out-3.12.13" "$t/jit.out"
+              test ! -s "$t/jit.err"
+              "$exe" --native build "$t/src/entry.py" --onefile -o "$t/src/dist"
+              test -n "$(find "$t/src/dist" -name '*.ilc.rsp' -print -quit)"
+              test -z "$(find "$t/src/dist/entry.dist" -type f \( -name '*.py' -o -name '*.pyc' -o -iname '*libpython*' \) -print -quit)"
+              mkdir "$t/已搬迁" "$t/no-source" "$t/extract" "$t/ld"
+              mv "$t/src/dist/entry.onefile/entry" "$t/已搬迁/entry"
+              rm -rf "$t/src"
+              cd "$t/no-source"
+              env -i PATH= HOME="$PWD" TMPDIR="$t/extract" DOTNET_ROOT=/invalid PYTHONHOME=/invalid PYTHONPATH=/invalid LC_ALL=C.UTF-8 LD_DEBUG=files LD_DEBUG_OUTPUT="$t/ld/receipt" "$t/已搬迁/entry" > "$t/aot.out" 2> "$t/aot.err"
+              cmp "$t/out-3.12.13" "$t/aot.out"
+              test ! -s "$t/aot.err"
+              grep -l 'transferring control:' "$t"/ld/receipt.*
+              if grep -iE 'libpython|ryupy\.cpython|libcoreclr|libhostfxr' "$t"/ld/receipt.*; then exit 3; fi
+              test -z "$(ls -A "$t/extract")"
+              sha256sum "$t/已搬迁/entry" "$t/aot.out"
+              echo STAR_CHAIN_NATIVE_ACCEPTED
+            fi
+          done
+      - name: 检查编译图负例和 HIR 邻接合同
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/fixed"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/build-fixed"
+          cargo test --locked -p ryupy-driver --lib legacy_star:: -- --nocapture
+          cargo test --locked -p ryupy-hir --lib legacy_star:: -- --nocapture
+          cargo fmt --all --check
