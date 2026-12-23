@@ -1,5 +1,20 @@
 # 兼容性清单与偏差
 
+## 2026-12-23 纯原生固定 20 项现状
+
+在产品提交 `441c5de1` 的 [联合验收](https://github.com/laull9/RyuPy/actions/runs/51235610389) 中，Linux x64、固定 CPython 3.12.13 对照 20/20；默认原生 JIT 与删除输入后搬迁 NativeAOT OneFile 各 **14/20**（5 不支持、1 失败/运行错误）。通过项：`sortedcontainers`、`toml`、`tomli`、`docopt`、`pyfiglet`、`tabulate`、`texttable`、`markdown`、`chardet`、`wcwidth`、`colorama`、`termcolor`、`binaryornot`、`progress`。
+
+| 剩余项目 | 当次共性阻塞 |
+| --- | --- |
+| six | 内建 `exec` |
+| pyparsing | `from ... import *` |
+| attrs | 内建基类 `int` |
+| networkx | 特殊类基类；OneFile 另阻于普通多继承 C3 |
+| python-dateutil | 默认路径 `globals` |
+| click | 运行期特殊类基类与元类协议 |
+
+PR #4 于当日合入 `main` (`f6a7c36a`)，[常驻 Linux CI](https://github.com/laull9/RyuPy/actions/runs/51327606767) 已通过。合入树另有门禁与推导式迭代身份修正，故固定 20 项重验单列 [main 基线](https://github.com/laull9/RyuPy/actions/runs/51333633333)，不把此前 14/20 冒充新树本次结果。CPython provider 成绩、其他平台、完整上游测试、CIL 业务闭包和性能均不计入上述分子。历史 11 月 13/20 记录保留。
+
 ## 全 CIL 执行计量（2026-11-16，分切实施中）
 
 长期目标见[全 CIL 路线](cil-execution-roadmap.md)。现有产品功能兼容率、纯 RyuPy

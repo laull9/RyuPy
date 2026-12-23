@@ -7,7 +7,7 @@
 ### 主线位置
 
 - 产品开发提交：`441c5de14a6863ff667e00ff5a3efd93956c1ecd`（`Preserve islice errors and close only the slice`）。
-- 对照：`main` 仍停在 `b34a88a9`（2026-11-03）；`dev` 停在 `5d36db1e`（2026-11-16）。当前产品线相对 `main` 超前，需以指向 `main` 的收束 PR 审查，不强制推送 `main`，不删除远端历史 `wip/*`。
+- 收束前对照：`main` 为 `b34a88a9`（2026-11-03），`dev` 为 `5d36db1e`（2026-11-16）。[PR #4](https://github.com/laull9/RyuPy/pull/4) 已于 2026-12-23 合入 `main`，合入提交 `f6a7c36a`；[日常 Linux CI](https://github.com/laull9/RyuPy/actions/runs/51327606767) 通过。[合入树固定 20 项基线](https://github.com/laull9/RyuPy/actions/runs/51333633333) 独立核验。后续从新 `main` 开发，不强推主线，不删除历史 `wip/*`。
 - 本轮在该产品提交上做了门禁最小修复：`rustfmt`、stable `clippy::needless_range_loop`、enumerate 分量测试与 12-21 捕获语义对齐、粗粒度时间戳环境下的冻结拒绝测试，以及推导式外层 GET_ITER 不再走会交还用户迭代器的公开 `iter()`。
 
 ### 本次 `make runtime` / `make check` 实测
@@ -57,10 +57,10 @@ CPython provider / 自动环境成绩属于产品功能兼容率，不得加到�
 
 #### P0 主线收束与分支 / workflow 治理
 
-- [ ] 审查并收束指向 `main` 的当前产品 PR；不合入前不把 `wip/*` 或专项 workflow 冒充 `main` 验收。
+- [x] PR #4 已收束至 `main` (`f6a7c36a`)；后续独立 WIP 或专项 workflow 不冒充 `main` 验收。
 - [ ] 由仓库主人决定旧 PR [#1](https://github.com/laull9/RyuPy/pull/1)（`dev` → `main`）与 [#3](https://github.com/laull9/RyuPy/pull/3)（`feat/adr0208-cil-execution` → `main`）的关闭或替代；二者均落后于当前产品提交。
 - [ ] 盘点远端 `wip/*`、`ci/*` 与仍留在 `.github/workflows/` 的专项 workflow。日常 CI 口径仍是单个 Linux `make check`；专项门保持独立，不在未审查时批量删除历史分支。
-- [ ] 将 12 月已合入产品树的语义边界同步到 `docs/semantics.md` / `docs/compatibility.md` 的当前口径，历史日期记录保留。
+- [x] 将 12 月已合入产品树的语义边界同步到 `docs/semantics.md` / `docs/compatibility.md`，历史日期记录保留。
 
 #### P1 `direct-globals` 默认化与剩余共性语义
 
@@ -71,7 +71,7 @@ CPython provider / 自动环境成绩属于产品功能兼容率，不得加到�
 
 #### P2 文档、多平台与后续性能
 
-- [ ] 同步 README / 兼容性清单 / 路线图中的当前 14/20 与 6 项阻塞，避免再引用 11 月 13/20 作为现状。
+- [x] 同步 README / 兼容性清单 / 路线图中的 14/20 与 6 项阻塞；新合入树复测和历史记录分别登记。
 - [ ] 在 macOS / Windows 复验本轮 Linux 已记录的纯原生边界；未跑平台保持“未测”。
 - [ ] C4 业务闭包、C5 默认晋升仍按原阶段门独立验收；本轮 14/20 不代表 C4/C5 完成。
 - [ ] NativeAOT 峰值内存与 OneFile 启动成本继续单列，不与兼容分子混计。
