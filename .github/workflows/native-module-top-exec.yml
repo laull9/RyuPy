@@ -1,0 +1,101 @@
+# 隔离验收，源代码与测试 workflow 分属不同树；禁止发布、推送或写权限。
+name: 原生冻结代码对象 eval 的真实产品验证
+on:
+  push:
+    branches: [wip/main-exec-20261223-eval-expression-v2-check]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: 'e875cfce80b7d923efd2e33ae489cfa0cac8485c', path: product, persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: 'e875cfce80b7d923efd2e33ae489cfa0cac8485c', path: assays, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 锁定产品、源文件和双 CP 的真行为
+        run: |
+          set -euo pipefail
+          test "$(git -C product rev-parse HEAD)" = e875cfce80b7d923efd2e33ae489cfa0cac8485c; test "$(git -C product rev-parse HEAD^{tree})" = a79ed7b08044afd25ed5ddb4ad282be6160c3a69
+          test "$(git -C assays rev-parse HEAD)" = e875cfce80b7d923efd2e33ae489cfa0cac8485c
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do (cd "$root"; dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable); done
+          sudo apt-get update -qq; sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13; py="$(uv python find --managed-python 3.12.13)"; echo "PYTHON=$py" >> "$GITHUB_ENV"; echo "RYUPY_FOREACH_PYTHON=$py" >> "$GITHUB_ENV"
+          top="$RUNNER_TEMP/eval"; mkdir -p "$top"/{inputs,relocated/only,relocated/empty,relocated/temp,relocated/home}
+          cp assays/tests/validation/native_eval_expression/*.py "$top/inputs/"
+          cd "$top/inputs"; sha256sum *.py |tee "$top/input.sha"
+          for v in 3.9.25 3.12.13; do py="$(uv python find --managed-python "$v")"; for app in entry physical_old; do "$py" -EBS "$app.py" >"$top/$app.$v" 2>"$top/$app.$v.err"; test ! -s "$top/$app.$v.err"; done; done
+          cmp "$top/entry.3.9.25" "$top/entry.3.12.13"; cat "$top/entry.3.12.13"
+          cmp "$top/physical_old.3.9.25" "$top/physical_old.3.12.13"; grep -F 'formula 58' "$top/physical_old.3.12.13"
+          sha256sum -c "$top/input.sha"
+      - name: 固定原生 CLI
+        working-directory: product
+        run: |
+          set -euo pipefail
+          cargo fmt --all --check; cargo build --locked -p ryupy-cli --features native-compile-units
+          echo "CLI=$PWD/target/debug/ryupy" >> "$GITHUB_ENV"
+      - name: 表达式与旧代码对象真实 JIT、独立拒绝
+        working-directory: product
+        run: |
+          set -euo pipefail
+          top="$RUNNER_TEMP/eval"
+          cd "$top/inputs"
+          for label in entry physical_old refusals; do "$CLI" --native run "$label.py" >"$top/$label.jit" 2>"$top/$label.err" || { cat "$top/$label.jit" "$top/$label.err"; exit 1; }; test ! -s "$top/$label.err"; cat "$top/$label.jit"; done
+          cmp "$top/entry.3.12.13" "$top/entry.jit"; cmp "$top/physical_old.3.12.13" "$top/physical_old.jit"
+          printf "unproven\ntext ['__builtins__', 'adjustment', 'multiplier', 'quote']\nrefused\nrefused\nrefused\nrefused\nreal 58\n" | cmp - "$top/refusals.jit"
+          prev="$top/prev"; mkdir -p "$prev"/{explicit,module}
+          src="$GITHUB_WORKSPACE/product/tests/validation"
+          cp "$src"/native_eval_code/{builder,consumer,entry,refusals,boundary}.py "$prev/explicit/"
+          cp "$src"/native_module_exec/{subject,ledger,app}.py "$src"/native_module_exec/resources.json "$prev/module/"
+          for v in 3.9.25 3.12.13; do py="$(uv python find --managed-python "$v")"; "$py" -EBS "$prev/explicit/entry.py" >"$prev/explicit.$v"; "$py" -EBS "$prev/module/app.py" >"$prev/module.$v"; done
+          cmp "$prev/explicit.3.9.25" "$prev/explicit.3.12.13"; cmp "$prev/module.3.9.25" "$prev/module.3.12.13"
+          cd "$prev/explicit"; "$CLI" --native run entry.py >"$prev/explicit.jit" 2>"$top/err"; test ! -s "$top/err"; cmp "$prev/explicit.jit" "$prev/explicit.3.12.13"
+          cd "$prev/module"; "$CLI" --native --instance-module subject --instance-direct-globals run app.py >"$prev/module.jit" 2>"$top/err"; test ! -s "$top/err"; cmp "$prev/module.jit" "$prev/module.3.12.13"
+      - name: 实际 ILC 中表达式私有结果、不同 mode 的登记与四个清除源的 ELF
+        working-directory: product
+        run: |
+          set -euo pipefail
+          top="$RUNNER_TEMP/eval"; prev="$top/prev"; src="$PWD/tests/validation/native_eval_expression"
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -v q
+          reader="$PWD/tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll"
+          cd "$top/inputs"; sha256sum -c "$top/input.sha"
+          for label in entry physical_old; do
+            "$CLI" --native build "$label.py" --onefile -o "$PWD/out-$label"
+            mapfile -t rsp < <(find "out-$label/$label.build" -name '*.ilc.rsp'); test "${#rsp[@]}" = 1
+            asm="$(awk -v target="$label.dll" 'index($0,"/"target)>0 && $0~/[.]dll"?$/ {sub(/^-r:/,"");gsub(/^"|"$/,""); print}' "${rsp[0]}")"; test -f "$asm"; dotnet "$reader" "$asm" >"$top/$label.pe"
+            frozen=formula.py; if [ "$label" = physical_old ]; then frozen=physical_old.py; fi; "$PYTHON" "$src/audit.py" "$top/$label.pe" "out-$label" "$frozen"
+            test "$(ls -A "out-$label/$label.onefile"|wc -l)" = 1; mkdir "$top/relocated/$label"; cp "out-$label/$label.onefile/$label" "$top/relocated/$label/app"
+          done
+          sha256sum -c "$top/input.sha"
+          cd "$prev/explicit"; "$CLI" --native build entry.py --onefile -o "$PWD/out"; test "$(ls -A out/entry.onefile|wc -l)" = 1; mkdir "$top/relocated/explicit"; cp out/entry.onefile/entry "$top/relocated/explicit/app"; cp "$prev/explicit.jit" "$top/explicit.jit"
+          cd "$prev/module"; "$CLI" --native --instance-module subject --instance-direct-globals build app.py --onefile --resources resources.json -o "$PWD/out"; test "$(ls -A out/app.onefile|wc -l)" = 1; mkdir "$top/relocated/module"; cp out/app.onefile/app "$top/relocated/module/app"; cp "$prev/module.jit" "$top/module.jit"
+          cd "$top/relocated/empty"; rm -r "$top/inputs" "$prev"
+          for label in entry physical_old explicit module; do
+            file "$top/relocated/$label/app"|grep 'ELF 64-bit'; sha256sum "$top/relocated/$label/app"
+            env -i PATH= PYTHONHOME=/absent DOTNET_ROOT=/absent HOME="$top/relocated/home" TMPDIR="$top/relocated/temp" LC_ALL=C.UTF-8 LD_DEBUG=libs LD_DEBUG_OUTPUT="$top/ld-$label" "$top/relocated/$label/app" >"$top/$label.aot" 2>"$top/err"; test ! -s "$top/err"; cmp "$top/$label.jit" "$top/$label.aot"; test "$(find "$top" -maxdepth 1 -name "ld-$label.*" -size +0c|wc -l)" -ge 2; if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$top/ld-$label".*; then exit 1;fi; echo MOVED_EXPRESSION_OR_REGRESSION "$label"
+          done
+      - name: 全量标准门与代码特性门
+        working-directory: product
+        run: |
+          set -euo pipefail
+          cargo test --locked -p ryupy-driver -p ryupy-hir -p ryupy-codegen-cil -p ryupy-mir --features ryupy-driver/native-compile-units --lib
+          cargo clippy --locked -p ryupy-cli --features native-compile-units -- -D warnings
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release -p:NativeExecUnits=true -p:NativeCompileUnits=true
+          make check
