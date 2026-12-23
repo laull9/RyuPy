@@ -1,5 +1,7 @@
 //! 只为原生 Legacy 普通源码叶子规划星号导入；真实值与模块初始化一律留到语句执行时。
 mod instance;
+mod leaf;
+pub use leaf::{plan, plan_composed};
 mod ordered;
 pub use instance::{instance_edge, stable_instance_edge};
 pub use ordered::{ordered_instance_edges, ordered_with_publication, prove_ordered_sites};
@@ -14,10 +16,7 @@ use la_arena::Arena;
 use rustc_hash::FxHashMap;
 use ryupy_base::TextRange;
 use ryupy_syntax::ParsedModule;
-use ryupy_syntax::ast::{
-    self,
-    visitor::{Visitor, walk_expr, walk_stmt},
-};
+use ryupy_syntax::ast;
 
 #[derive(Debug, Clone)]
 pub struct StarExports {
@@ -85,110 +84,6 @@ fn literal(value: &ast::Expr) -> Option<Vec<String>> {
             _ => None,
         })
         .collect()
-}
-
-// 隐式导出只接受直线式、每个名字都真正赋值的模块。嵌套 global / 海象表达式也会
-// 在看似简单的语法中改变模块键集合；保守拒绝，而不提升“可能绑定”为已绑定。
-#[derive(Default)]
-struct Indirect(bool);
-impl<'a> Visitor<'a> for Indirect {
-    fn visit_stmt(&mut self, stmt: &'a ast::Stmt) {
-        if matches!(stmt, ast::Stmt::Global(_)) {
-            self.0 = true;
-        }
-        walk_stmt(self, stmt);
-    }
-    fn visit_expr(&mut self, expr: &'a ast::Expr) {
-        if matches!(expr, ast::Expr::Named(_)) {
-            self.0 = true;
-        }
-        walk_expr(self, expr);
-    }
-}
-
-/// driver 保证来源为同次编译的非包 Legacy 文件。__all__ 在运行时再按实际序列复核。
-pub fn plan(parsed: &ParsedModule) -> Option<StarExports> {
-    let mut exports = None;
-    for stmt in &parsed.module.body {
-        if let ast::Stmt::Assign(assign) = stmt
-            && matches!(&assign.targets[..], [ast::Expr::Name(n)] if n.id.as_str() == "__all__")
-        {
-            if exports.is_some() {
-                return None;
-            }
-            exports = Some(literal(&assign.value)?);
-        }
-    }
-    let explicit = exports.is_some();
-    let names = if let Some(names) = exports {
-        names
-    } else {
-        let mut indirect = Indirect::default();
-        indirect.visit_body(&parsed.module.body);
-        if indirect.0 {
-            return None;
-        }
-        let mut names = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut add = |name: &str| {
-            if !name.starts_with('_') && seen.insert(name.to_owned()) {
-                names.push(name.to_owned());
-            }
-        };
-        for stmt in &parsed.module.body {
-            match stmt {
-                ast::Stmt::Pass(_) | ast::Stmt::Expr(_) => {}
-                ast::Stmt::FunctionDef(def) => add(def.name.as_str()),
-                ast::Stmt::ClassDef(def) => add(def.name.as_str()),
-                ast::Stmt::Assign(assign) => {
-                    for target in &assign.targets {
-                        match target {
-                            ast::Expr::Name(n) => add(n.id.as_str()),
-                            // 属性/下标赋值本身不引入名字。若它们改变本模块形状，运行时拒绝。
-                            ast::Expr::Attribute(_) | ast::Expr::Subscript(_) => {}
-                            _ => return None,
-                        }
-                    }
-                }
-                ast::Stmt::AnnAssign(assign) if assign.value.is_some() => {
-                    let ast::Expr::Name(n) = &*assign.target else {
-                        return None;
-                    };
-                    add(n.id.as_str());
-                }
-                ast::Stmt::Import(i) => {
-                    for a in &i.names {
-                        add(a.asname.as_ref().map(|n| n.as_str()).unwrap_or_else(|| {
-                            a.name.as_str().split('.').next().unwrap_or_default()
-                        }));
-                    }
-                }
-                ast::Stmt::ImportFrom(i)
-                    if i.module.as_ref().is_none_or(|n| n.as_str() != "__future__") =>
-                {
-                    for a in &i.names {
-                        if a.name.as_str() == "*" {
-                            return None;
-                        }
-                        add(a.asname.as_ref().unwrap_or(&a.name).as_str());
-                    }
-                }
-                _ => return None,
-            }
-        }
-        names
-    };
-    names.iter().all(|n| allowed(n)).then_some(StarExports {
-        instance: None,
-        direct: if explicit {
-            Default::default()
-        } else {
-            overlap::direct(&parsed.module.body, None)
-        },
-        facade: false,
-        explicit,
-        names,
-    })
 }
 
 /// 纯导入包：只给目标预留候选槽，不用图顺序或语法顺序猜测子模块何时挂接。
