@@ -1,0 +1,10 @@
+[package]
+name="mac-wheel-handle-preflight"
+version="0.0.0"
+edition="2024"
+[workspace]
+[dependencies]
+anyhow="=1.0.104"
+rustix={version="=1.1.6",features=["fs"]}
+[lints.rust]
+unsafe_code="forbid"

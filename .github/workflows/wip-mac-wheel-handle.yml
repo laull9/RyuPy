@@ -1,0 +1,23 @@
+name: Mac arm64 POSIX wheel source handle preflight only
+on:
+  push:
+    branches: [wip/main-perf-20261223-mac-wheel-handle-preflight]
+permissions:
+  contents: read
+jobs:
+  handle:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+      - name: Real harmless private-directory identity controls
+        working-directory: tests/validation/mac_wheel_handle_preflight
+        run: |
+          uname -m
+          rustc --version
+          cargo run --release
