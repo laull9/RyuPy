@@ -480,9 +480,21 @@ impl<'a> ExprBuilder<'a> {
         else_: ExprId,
         expr_id: ExprId,
     ) -> Operand {
-        let expr_ty = self.ty_of(expr_id);
-        let dest = self.alloc_temp(ty_to_mir(&expr_ty));
+        let dest_ty = ty_to_mir(&self.ty_of(expr_id));
+        self.select_if(cond, (then_, else_), dest_ty, |b, id| {
+            (b.build_expr(id), b.ty_of(id))
+        })
+    }
 
+    /// 条件的求值、真值转换、短路和汇合共用普通表达式 CFG。调用者只决定叶的产物。
+    pub(crate) fn select_if<T>(
+        &mut self,
+        cond: ExprId,
+        arms: (T, T),
+        dest_ty: MirType,
+        mut emit: impl FnMut(&mut Self, T) -> (Operand, Ty),
+    ) -> Operand {
+        let dest = self.alloc_temp(dest_ty);
         let cond_raw = self.build_expr(cond);
         let cond_ty = self.ty_of(cond);
         let cond_bool = self.to_bool_operand(cond_raw, &cond_ty);
@@ -498,14 +510,12 @@ impl<'a> ExprBuilder<'a> {
         };
 
         *self.current_bb = then_bb;
-        let then_op = self.build_expr(then_);
-        let then_ty = self.ty_of(then_);
+        let (then_op, then_ty) = emit(self, arms.0);
         self.assign_value(dest, then_op, &then_ty);
         self.blocks[*self.current_bb].terminator = crate::mir::Terminator::Goto(join_bb);
 
         *self.current_bb = else_bb;
-        let else_op = self.build_expr(else_);
-        let else_ty = self.ty_of(else_);
+        let (else_op, else_ty) = emit(self, arms.1);
         self.assign_value(dest, else_op, &else_ty);
         self.blocks[*self.current_bb].terminator = crate::mir::Terminator::Goto(join_bb);
 

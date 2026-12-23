@@ -18,10 +18,20 @@ def expected(source):
     for node in ast.walk(ast.parse(source)):
         if not isinstance(node,ast.Call) or len(node.args)!=3:continue
         a,b,c=node.args
-        if isinstance(a,ast.Constant) and isinstance(a.value,str) and isinstance(b,ast.Constant) and isinstance(b.value,str) and isinstance(c,ast.Constant) and c.value=="exec":
-            try: ast.parse(a.value)
-            except SyntaxError:continue
-            result.add((hashlib.sha256(a.value.encode()).hexdigest(),b.value))
+        if not (isinstance(b,ast.Constant) and isinstance(b.value,str) and isinstance(c,ast.Constant) and c.value=="exec"):
+            continue
+        # 由原始夹具独立枚举条件的全部叶，不执行条件、不从编译器报告补预期。
+        pending=[a]; texts=[]
+        while pending:
+            arg=pending.pop()
+            if isinstance(arg,ast.IfExp): pending.extend([arg.body,arg.orelse])
+            elif isinstance(arg,ast.Constant) and isinstance(arg.value,str):texts.append(arg.value)
+            else:break
+        else:
+            for text in texts:
+                try: ast.parse(text)
+                except SyntaxError:continue
+                result.add((hashlib.sha256(text.encode()).hexdigest(),b.value))
     return result
 
 

@@ -218,7 +218,7 @@ impl ExprLowerCtx<'_> {
         Some(self.body.exprs[result].kind.clone())
     }
 
-    /// 只冻结内建 compile 的三份实际字面量；其它 callable 仍原样收到三个原值。
+    /// 固定文件名、模式与所有可能的源叶；原调用目标及普通条件保持运行期求值。
     #[cfg(feature = "native-compile-units")]
     pub(crate) fn named_compile_site(&mut self, call: &ast::ExprCall) -> Option<ExprKind> {
         #[cfg(feature = "native-forward")]
@@ -238,19 +238,17 @@ impl ExprLowerCtx<'_> {
             return None;
         };
         let [
-            ast::Expr::StringLiteral(body),
+            body,
             ast::Expr::StringLiteral(file),
             ast::Expr::StringLiteral(mode),
         ] = &*call.arguments.args
         else {
             return None;
         };
-        let text = body.value.to_str();
+        let mut budget = (7u8, 32768usize);
         let filename = file.value.to_str();
         if mode.value.to_str() != "exec"
-            || !text.is_ascii()
-            || text.len() > 16384
-            || text.contains(['\r', '\0'])
+            || !frozen_source(body, &mut budget)
             || filename.is_empty()
             || filename.len() > 1024
             || !filename.bytes().all(|b| (32..127).contains(&b))
@@ -284,7 +282,7 @@ impl ExprLowerCtx<'_> {
             kind: target,
             range: call.func.range(),
         });
-        let source = self.static_exec_literal(Literal::Str(text.into()), range);
+        let source = self.lower_expr(body);
         let path = self.static_exec_literal(Literal::Str(filename.into()), range);
         let mode = self.static_exec_literal(Literal::Str("exec".into()), range);
         let site = self.static_exec_call("@compile-unit", vec![target, source, path, mode], range);
@@ -316,9 +314,70 @@ impl ExprLowerCtx<'_> {
     }
 }
 
+/// 只访问可产生原文的叶；条件本身可以运行任意普通 Python 表达式，不在构建时求值。
+/// 逐节点支付预算，深度/节点数亦有界，不把长的左倾条件树递归到栈溢出。
+#[cfg(feature = "native-compile-units")]
+fn frozen_source(expr: &ast::Expr, budget: &mut (u8, usize)) -> bool {
+    match expr {
+        ast::Expr::StringLiteral(lit) => {
+            let text = lit.value.to_str();
+            if !text.is_ascii()
+                || text.len() > 16384
+                || text.len() > budget.1
+                || text.contains(['\r', '\0'])
+            {
+                return false;
+            }
+            budget.1 -= text.len();
+            true
+        }
+        ast::Expr::If(choose) if budget.0 > 0 => {
+            budget.0 -= 1;
+            frozen_source(&choose.body, budget) && frozen_source(&choose.orelse, budget)
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{Builtin, ExprKind, ModuleInfo};
+
+    #[cfg(feature = "native-compile-units")]
+    #[test]
+    fn finite_source_requires_every_leaf_with_branch_and_byte_limits() {
+        let eligible = |expr: &str| {
+            let code = format!("x=({expr})");
+            let mut db = ryupy_base::SourceDb::default();
+            let (parsed, errors) = ryupy_syntax::parse(db.add("budget.py", code.as_str()), &code);
+            assert!(errors.is_empty(), "{errors:?}");
+            let [ryupy_syntax::ast::Stmt::Assign(a)] = parsed.module.body.as_slice() else {
+                return false;
+            };
+            super::frozen_source(&a.value, &mut (7, 32768))
+        };
+        let mut expr = "'ok'".to_owned();
+        for _ in 0..7 {
+            expr = format!("({expr}) if condition() else 'other'");
+        }
+        assert!(eligible(&expr));
+        assert!(!eligible(&format!("({expr}) if condition() else 'extra'")));
+        let large = format!("'{}'", "a".repeat(16384));
+        assert!(eligible(&format!("{large} if flag else {large}")));
+        assert!(!eligible(&format!(
+            "{large} if first else ({large} if other else 'x')"
+        )));
+        assert!(!eligible(&format!("'{}'", "a".repeat(16385))));
+        for unknown in [
+            "runtime",
+            "'pre' + suffix",
+            "f'{value}'",
+            "str('text')",
+            "b'x'",
+        ] {
+            assert!(!eligible(&format!("'known' if True else {unknown}")));
+        }
+    }
 
     fn inspect(source: &str) -> (Vec<&'static str>, bool) {
         let mut db = ryupy_base::SourceDb::default();

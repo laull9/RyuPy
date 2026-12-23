@@ -49,6 +49,8 @@ mod exact_types;
 pub mod expr_builder;
 mod expr_ops;
 mod expr_values;
+#[cfg(feature = "native-compile-units")]
+mod finite_compile;
 #[cfg(test)]
 mod function_defaults_tests;
 mod function_locals;
