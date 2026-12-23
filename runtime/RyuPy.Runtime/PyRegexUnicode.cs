@@ -39,12 +39,15 @@ internal sealed class PyRegexSet
     }
     internal PyRegexSet IgnoreCase(bool ascii)
     {
+        long metric = GC.GetAllocatedBytesForCurrentThread();
         var extra = new List<int>();
         foreach (int[] group in CaseGroups)
             if (group.Any(value => (!ascii || value < 128) && Contains(value)))
                 extra.AddRange(group.Where(value => !ascii || value < 128));
         foreach (int value in extra) Add(value, value);
-        return Normalize();
+        var result = Normalize();
+        RegexAllocationEvidence.CountIgnore(GC.GetAllocatedBytesForCurrentThread() - metric);
+        return result;
     }
     internal string Emit()
     {
@@ -71,6 +74,7 @@ internal sealed class PyRegexSet
     private static string UnitRange(int low, int high) => low == high ? $"\\u{low:X4}" : $"[\\u{low:X4}-\\u{high:X4}]";
     private static int[][] BuildCases()
     {
+        long metric = GC.GetAllocatedBytesForCurrentThread();
         var parents = new Dictionary<int, int>();
         int Root(int value)
         {
@@ -86,7 +90,9 @@ internal sealed class PyRegexSet
             if (!groups.TryGetValue(root, out var group)) groups[root] = group = [];
             group.Add(value);
         }
-        return groups.Values.Select(group => group.ToArray()).ToArray();
+        var built = groups.Values.Select(group => group.ToArray()).ToArray();
+        RegexAllocationEvidence.CountGraph(GC.GetAllocatedBytesForCurrentThread() - metric);
+        return built;
     }
 }
 
@@ -115,6 +121,7 @@ internal sealed class PyRegexText
 #if EXPERIMENTAL_TEXT_COORDINATES
         if (PyText.IsUnitIndexed(text)) return;
 #endif
+        long metric = GC.GetAllocatedBytesForCurrentThread();
         var offsets = new List<int>();
         for (int index = 0; index < text.Length;)
         {
@@ -127,6 +134,8 @@ internal sealed class PyRegexText
 #else
         Offsets = offsets.ToArray();
 #endif
+        long delta = GC.GetAllocatedBytesForCurrentThread() - metric;
+        RegexAllocationEvidence.CountMap(delta, text.Length, PyText.IsUnitIndexed(text));
     }
     internal int Point(int offset)
     {
