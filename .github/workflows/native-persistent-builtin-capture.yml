@@ -1,0 +1,106 @@
+# 仅本次验收分支触发，产品与测试载体分离。
+name: 真实普通模块持久 builtin 捕获代际
+on:
+  push:
+    branches: [wip/main-exec-20261223-persistent-alias-v2-check]
+permissions: {contents: read}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '70f85f82983361fe2e254ae47ab7ae09de313f58', path: product, persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '70f85f82983361fe2e254ae47ab7ae09de313f58', path: assays, persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '741b5865de4c43b493f5212781e62967144c15ea', path: baseline, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 锁定实际产品及双 CPython 语义
+        run: |
+          set -euo pipefail
+          test "$(git -C product rev-parse HEAD)" = 70f85f82983361fe2e254ae47ab7ae09de313f58; test "$(git -C product rev-parse HEAD^{tree})" = ebeac1b7badddbfba181bf37959fc12fcd73043f; test "$(git -C assays rev-parse HEAD)" = 70f85f82983361fe2e254ae47ab7ae09de313f58
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do (cd "$root"; dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable); done
+          sudo apt-get update -qq; sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13; py="$(uv python find --managed-python 3.12.13)"
+          echo "PYTHON=$py" >> "$GITHUB_ENV"; echo "RYUPY_FOREACH_PYTHON=$py" >> "$GITHUB_ENV"
+          top="$RUNNER_TEMP/persistent"; mkdir -p "$top"/{inputs,relocated/empty,relocated/home,relocated/tmp}
+          cp assays/tests/validation/native_persistent_alias/* "$top/inputs/"
+          cd "$top/inputs"; sha256sum *.py *.json >"$top/input.sha"
+          for v in 3.9.25 3.12.13; do py="$(uv python find --managed-python "$v")"; for label in entry physical_old; do "$py" -EBS "$label.py" >"$top/$label.$v" 2>"$top/$label.$v.err"; test ! -s "$top/$label.$v.err"; done; done
+          cmp "$top/entry.3.9.25" "$top/entry.3.12.13"; cmp "$top/physical_old.3.9.25" "$top/physical_old.3.12.13"; cat "$top/entry.3.12.13" "$top/physical_old.3.12.13"
+          grep -Fx 'persistent 12 True' "$top/physical_old.3.12.13"; sha256sum -c "$top/input.sha"
+      - name: 真正可选 CLI
+        working-directory: product
+        run: |
+          set -euo pipefail
+          cargo fmt --all --check; cargo build --locked -p ryupy-cli --features native-compile-units
+          echo "CLI=$PWD/target/debug/ryupy" >> "$GITHUB_ENV"
+      - name: 真实模块实例、失败后旧函、同值覆盖、手动重执行与动态拒绝
+        working-directory: product
+        run: |
+          set -euo pipefail
+          top="$RUNNER_TEMP/persistent"; cd "$top/inputs"
+          for label in entry physical_old; do flags=(--native --instance-direct-globals); if [ "$label" = entry ];then flags+=(--instance-module issuer);else flags+=(--instance-module old_subject);fi
+            "$CLI" "${flags[@]}" run "$label.py" >"$top/$label.jit" 2>"$top/$label.err" || { cat "$top/$label.jit" "$top/$label.err"; exit 1; }; test ! -s "$top/$label.err"; cat "$top/$label.jit"
+          done
+          cmp "$top/physical_old.jit" "$top/physical_old.3.12.13"
+          sed -e 's/same object called None True/same object revoked False/' -e 's/function write called None True/function write revoked False/' -e 's/failed execution called None True/failed execution revoked False/' -e 's/pop and write called None True/pop and write revoked False/' -e 's/non-string key called None True/non-string key revoked False/' -e 's/fake capture ran True/fake capture refused True/' -e 's/fake receiver called None True/fake receiver revoked False/' -e 's/dynamic executed/dynamic refused/' "$top/entry.3.12.13" |cmp - "$top/entry.jit"
+          mkdir "$top/collision"; cp physical_old.py old_subject.py old_resources.json "$top/collision/"; cd "$top/collision"; printf 'def exec(*args):\n    print("impostor ran")\n' >builtins.py
+          for v in 3.9.25 3.12.13;do py="$(uv python find --managed-python "$v")"; "$py" -EBS physical_old.py >"$top/collision.$v";grep -Fx 'persistent 12 True' "$top/collision.$v";done
+          for kind in run build;do args=();if [ "$kind" = build ];then args=(--onefile --resources old_resources.json -o "$PWD/out");fi;if "$CLI" --native --instance-module old_subject --instance-direct-globals "$kind" physical_old.py "${args[@]}" >"$top/collision-$kind.out" 2>"$top/collision-$kind.err";then exit 1;fi;grep -E '持久内建捕获缺少|反射内建冻结调用缺少' "$top/collision-$kind.err";done
+          test ! -e out/physical_old.onefile/physical_old
+      - name: 真正 ILC PE owner/源码/委托证明与两个去源搬移 ELF
+        working-directory: product
+        run: |
+          set -euo pipefail
+          top="$RUNNER_TEMP/persistent"; src="$PWD/tests/validation/native_persistent_alias"
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -v q
+          reader="$PWD/tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll"
+          cd "$top/inputs"; sha256sum -c "$top/input.sha"
+          for label in entry physical_old;do flags=(--native --instance-direct-globals); kind=full; resources=resources.json; if [ "$label" = entry ];then flags+=(--instance-module issuer);else flags+=(--instance-module old_subject);kind=small;resources=old_resources.json;fi
+            "$CLI" "${flags[@]}" build "$label.py" --onefile --resources "$resources" -o "$PWD/out-$label"
+            mapfile -t rsp < <(find "out-$label/$label.build" -name '*.ilc.rsp'); test "${#rsp[@]}" = 1
+            asm="$(awk -v target="$label.dll" 'index($0,"/"target)>0 && $0~/[.]dll"?$/ {sub(/^-r:/,"");gsub(/^"|"$/,""); print}' "${rsp[0]}")"; test -f "$asm"; dotnet "$reader" "$asm" >"$top/$label.pe"; "$PYTHON" "$src/audit.py" "$top/$label.pe" "out-$label" "$kind"
+            test "$(ls -A "out-$label/$label.onefile"|wc -l)" = 1;mkdir "$top/relocated/$label";cp "out-$label/$label.onefile/$label" "$top/relocated/$label/app"
+          done
+          sha256sum -c "$top/input.sha"; cd "$top/relocated/empty";rm -r "$top/inputs"
+          for label in entry physical_old;do
+            file "$top/relocated/$label/app"|grep 'ELF 64-bit';sha256sum "$top/relocated/$label/app"
+            env -i PATH= PYTHONHOME=/absent DOTNET_ROOT=/absent HOME="$top/relocated/home" TMPDIR="$top/relocated/tmp" LC_ALL=C.UTF-8 LD_DEBUG=libs LD_DEBUG_OUTPUT="$top/ld-$label" "$top/relocated/$label/app" >"$top/$label.aot" 2>"$top/err";test ! -s "$top/err";cmp "$top/$label.jit" "$top/$label.aot";test "$(find "$top" -maxdepth 1 -name "ld-$label.*" -size +0c|wc -l)" -ge 2;if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$top/ld-$label".*;then exit 1;fi;echo "MOVED_PERSISTENT_ALIAS $label"
+          done
+      - name: 确认默认实际字典热路径与原产品 IL 完全一致
+        run: |
+          set -euo pipefail
+          top="$RUNNER_TEMP/persistent"; test "$(git -C baseline rev-parse HEAD)" = 741b5865de4c43b493f5212781e62967144c15ea
+          for arm in baseline product;do
+            dotnet build "$arm/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj" -c Release -p:NativeExecUnits=false -p:NativeCompileUnits=false --artifacts-path "$top/default-$arm" -v q
+            asm="$top/default-$arm/bin/RyuPy.Runtime/release/RyuPy.Runtime.dll";test -f "$asm"
+            dotnet "$PWD/product/tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll" "$asm" >"$top/default-$arm.pe"
+          done
+          "$PYTHON" product/tests/validation/native_persistent_alias/default_il.py "$top/default-baseline.pe" "$top/default-product.pe"
+      - name: 全量默认及可选 ABI 与实际默认拒绝
+        working-directory: product
+        run: |
+          set -euo pipefail
+          cargo test --locked -p ryupy-driver -p ryupy-hir -p ryupy-codegen-cil -p ryupy-mir --features ryupy-driver/native-compile-units --lib
+          cargo clippy --locked -p ryupy-cli --features native-compile-units -- -D warnings
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release -p:NativeExecUnits=true -p:NativeCompileUnits=true
+          make check
+          cargo build --locked -p ryupy-cli
+          "$PWD/target/debug/ryupy" --native --instance-module old_subject --instance-direct-globals run tests/validation/native_persistent_alias/physical_old.py >"$RUNNER_TEMP/default.out" 2>"$RUNNER_TEMP/default.err";test ! -s "$RUNNER_TEMP/default.err";grep -Fx 'old persistent refused False' "$RUNNER_TEMP/default.out"
