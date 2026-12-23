@@ -28,6 +28,7 @@ fn candidates(
         return vec![];
     }
     let excluded = unstable_bindings(package, body);
+    let stable_builtins = !excluded.contains(&Name::from("__builtins__"));
     let mut aliases = FxHashMap::default();
     let mut result = Vec::new();
     for stmt in body {
@@ -47,10 +48,11 @@ fn candidates(
         if excluded.contains(&Name::from(c.name.as_str()))
             || (plain
                 && !crate::aot_view_layout::plain_dictionary_class(c, |key| {
-                    is_descriptor(key)
-                        || aliases
-                            .get(key)
-                            .is_some_and(|(m, n)| m == "builtins" && is_descriptor(n))
+                    stable_builtins
+                        && (is_descriptor(key)
+                            || aliases
+                                .get(key)
+                                .is_some_and(|(m, n)| m == "builtins" && is_descriptor(n)))
                 }))
             || !c.decorator_list.is_empty()
             || c.type_params.is_some()
@@ -178,4 +180,37 @@ pub fn declared_slot_candidates(
         result.push((c.name.to_string(), parent));
     }
     result
+}
+
+#[cfg(test)]
+mod descriptor_tests {
+    use super::*;
+    #[test]
+    fn name_only_descriptor_sites_remain_distinct_from_arbitrary_and_private_expressions() {
+        for (preamble, decorator, yes) in [
+            ("", "@property", true),
+            ("from builtins import staticmethod as wrap\n", "@wrap", true),
+            ("from helpers import staticmethod as wrap\n", "@wrap", false),
+            (
+                "from builtins import staticmethod as __wrap\n",
+                "@__wrap",
+                false,
+            ),
+            ("__builtins__={}\n", "@classmethod", false),
+            ("", "@classmethod()", false),
+            ("", "@staticmethod\n    @property", false),
+        ] {
+            let source =
+                format!("{preamble}class Owner:\n    {decorator}\n    def value(self): return 2\n");
+            let mut files = ryupy_base::SourceDb::default();
+            let file = files.add("m.py", source.as_str());
+            let (parsed, diags) = ryupy_syntax::parse(file, &source);
+            assert!(diags.is_empty(), "{diags:?}");
+            assert_eq!(
+                !static_linked_candidates("", &parsed.module.body).is_empty(),
+                yes,
+                "{source}"
+            );
+        }
+    }
 }

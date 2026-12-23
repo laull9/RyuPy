@@ -37,9 +37,12 @@ EXPECTED = {
     "module_shadow": b"module entered\nuser module decorator\nshadow ok 6\n",
     "class_shadow": b"module entered\nuser class decorator\nshadow ok 6\n",
     "dynamic_expression": b"factory evaluated\nfactory called\nresult 8\n",
+    "private_alias": b"mangled decorator ran\nresult 8\n",
+    "custom_builtins": b"custom fallback ran\nresult 8\n",
     "stacked": b"stack evaluated\nresult 8\n",
 }
-NEGATIVE={"module_shadow":"identity","class_shadow":"identity","dynamic_expression":"static","stacked":"static"}
+CP39_OVERRIDES = {"custom_builtins": b"result 8\n"}
+NEGATIVE={"module_shadow":"identity","class_shadow":"identity","dynamic_expression":"static","stacked":"static","private_alias":"static","custom_builtins":"static"}
 def graph(case):
     if case not in EXPECTED: raise ValueError(case)
     out=dict(seed=ROOT,row_impl=ARM.format(name="Row",mult=1,extra=1),
@@ -62,6 +65,17 @@ class Origin:
         else: root+="".join("    "+s+"\n" for s in d.splitlines())
         out["seed"]="print('module entered')\n"+root+"    @staticmethod\n    def value(self): return 6\n"
         out["entry"]="from result import Panel\nprint('shadow ok', Panel().value())\n"
+    elif case in ("private_alias","custom_builtins"):
+        if case=="private_alias":
+            prefix=("from builtins import staticmethod as __wrap\ndef _Origin__wrap(f):\n"
+                    "    print('mangled decorator ran')\n    return f\n")
+            marker="__wrap"
+        else:
+            prefix=("def override(f):\n    print('custom fallback ran')\n    return f\n"
+                    "__builtins__={'staticmethod': override}\n")
+            marker="staticmethod"
+        out["seed"]=prefix+"class Origin:\n    @"+marker+"\n    def value(self=None): return 8\n"
+        out["entry"]="from result import Panel\nprint('result', Panel().value())\n"
     elif case in ("dynamic_expression","stacked"):
         if case=="dynamic_expression":
             pattern="def effect():\n    print('factory evaluated')\n    def apply(f):\n        print('factory called')\n        return f\n    return apply\n"

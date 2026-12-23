@@ -41,7 +41,16 @@ public static partial class PyModules
             var module = Cache[source.InitialName];
             try { value = module.GetAttr(name); }
             catch (PyBaseException error) when (error is PyAttributeError or PyNameError)
-            { value = PyOps.LoadDefaultBuiltin(name); }
+            {
+                // 若编译模块的类体会捕获另一 builtins 字典，不得借用默认注册对象补空。
+                try
+                {
+                    var mapping = module.GetAttr("__builtins__");
+                    if (!ReferenceEquals(mapping, PyModuleBuiltins.Default)) throw InvalidDescriptor();
+                }
+                catch (PyBaseException missing) when (missing is PyAttributeError or PyNameError) { }
+                value = PyOps.LoadDefaultBuiltin(name);
+            }
         }
         if (ReferenceEquals(value, PyOps.BuiltinFunction("property"))
             || ReferenceEquals(value, PyOps.BuiltinFunction("classmethod"))

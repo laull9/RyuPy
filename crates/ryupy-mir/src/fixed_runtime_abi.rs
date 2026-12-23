@@ -42,6 +42,10 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
 }
 
 pub(crate) fn valid_values(runtime: RuntimeFn, args: &[Operand]) -> bool {
+    if runtime == RuntimeFn::CaptureLinkedDescriptor {
+        return matches!(args, [_, Operand::Const(Constant::Str(name))]
+            if !name.is_empty() && !name.starts_with("__") && !name.contains('\0'));
+    }
     #[cfg(feature = "native-type-factory")]
     if runtime == RuntimeFn::PrepareOwnedType {
         return matches!(args,[Operand::Const(Constant::Str(name)),Operand::Array(bases),Operand::Array(explicit),Operand::Const(Constant::I64(0..))]

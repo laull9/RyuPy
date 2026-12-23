@@ -21,7 +21,7 @@ pub(crate) fn eligible_with(c: &ast::StmtClassDef, descriptor_name: impl Fn(&str
                 if super::safe_method_signature(f)
                     && (f.decorator_list.is_empty()
                         || matches!(f.decorator_list.as_slice(),
-                        [d] if matches!(&d.expression, ast::Expr::Name(n) if descriptor_name(n.id.as_str())))) =>
+                        [d] if !f.name.as_str().starts_with("__") && matches!(&d.expression, ast::Expr::Name(n) if !n.id.as_str().starts_with("__") && descriptor_name(n.id.as_str())))) =>
             {
                 if locals.insert(f.name.as_str(), Value::Function).is_some() {
                     return false;

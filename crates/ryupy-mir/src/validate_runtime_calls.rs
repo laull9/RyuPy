@@ -158,7 +158,6 @@ pub(super) fn validate_call(
             RuntimeFn::InstanceDirectGlobals => Some(&[MirType::Dynamic, MirType::Dynamic]),
             RuntimeFn::InstanceLoadName => Some(&[MirType::Dynamic, MirType::Str]),
             RuntimeFn::LoadDefaultBuiltin => Some(&[MirType::Str]),
-            RuntimeFn::CaptureLinkedDescriptor => Some(&[MirType::Dynamic, MirType::Str]),
             RuntimeFn::InstanceDeleteName
             | RuntimeFn::CheckModuleDeleteValue
             | RuntimeFn::LoadDeletedModuleName => Some(&[MirType::Dynamic, MirType::Str]),

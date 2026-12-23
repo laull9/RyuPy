@@ -11,6 +11,8 @@ public sealed class PyLinkedDescriptorTests
     [InlineData("class-first")]
     [InlineData("decoy")]
     [InlineData("dynamic-shadow")]
+    [InlineData("other-builtins")]
+    [InlineData("default-dict")]
     public void CapturesTheObjectAtTheDefinitionNotAnOperationByItsSpelling(string mode)
     {
         string module = "desc_" + Guid.NewGuid().ToString("N");
@@ -19,6 +21,8 @@ public sealed class PyLinkedDescriptorTests
         object? exported = mode is "module-first" or "class-first" ? realClass
             : mode == "decoy" ? decoy : null;
         object? Get(string key) => key == "__name__" ? module
+            : key == "__builtins__" && mode == "other-builtins" ? new PyDict()
+            : key == "__builtins__" && mode == "default-dict" ? PyModuleBuiltins.Default
             : key == "property" && exported is not null ? exported : throw new PyAttributeError(key);
         PyModuleGet get = Get;
         var code = PyTraceback.CreateCodeSource(module, module + ".py", get);
@@ -31,7 +35,7 @@ public sealed class PyLinkedDescriptorTests
                 var cls = (PyClass)PyOps.PrepareSiblingClass("Root", [], "@linked:@live:" + module + "#Root");
                 if (mode == "class-first") cls.SetAttr("property", realProperty);
                 if (mode == "dynamic-shadow") PyModules.Import(module).DynamicAttributes["property"] = decoy;
-                if (mode is "decoy" or "dynamic-shadow")
+                if (mode is "decoy" or "dynamic-shadow" or "other-builtins")
                     Assert.Throws<PyNotImplementedError>(() => PyOps.CaptureLinkedDescriptor(cls, "property"));
                 else Assert.Same(mode == "module-first" ? realClass : realProperty, PyOps.CaptureLinkedDescriptor(cls, "property"));
                 PyOps.FinalizeOrdinaryClass(cls);
