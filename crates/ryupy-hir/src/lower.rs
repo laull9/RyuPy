@@ -63,6 +63,7 @@ pub fn lower_with_factory(
         leaves,
         package_key_guards,
         false,
+        false,
     )
 }
 
@@ -78,6 +79,7 @@ pub fn lower_with_file_role(
     leaves: &crate::legacy_star::Leaves,
     package_key_guards: bool,
     native_script: bool,
+    ordinary_module_annotations: bool,
 ) -> (Module, Vec<Diagnostic>) {
     let script_package = native_script
         && !info.instance_globals
@@ -120,6 +122,17 @@ pub fn lower_with_file_role(
             && !info.instance_capabilities.provider_namespace
             && !info.package.is_empty()
             && info.name == info.package,
+        ordinary_module_annotations: ordinary_module_annotations
+            && info.resolve_file_at_runtime
+            && !info.instance_globals
+            && !info.foreign_class_construction
+            && !info.stock_thin_functions
+            && !info.instance_capabilities.provider_namespace
+            && crate::annotation_stmts::has_eager_module_annotations(parsed)
+            && !leaves.contains_key(&info.name)
+            && crate::legacy_star::edges(parsed, &info.package)
+                .next()
+                .is_none(),
         instance_globals: info.instance_globals,
         provider_namespace: info.instance_capabilities.provider_namespace,
         foreign_class_construction: info.foreign_class_construction,
@@ -149,8 +162,12 @@ pub fn lower_with_file_role(
     );
 
     // 模块级变量与导入绑定（M2.7）：见 module_vars.rs。
-    let (mut vars, mut module_var_ids) =
-        crate::module_vars::collect_module_vars(parsed, info, &global_scope.deleted_names);
+    let (mut vars, mut module_var_ids) = crate::module_vars::collect_module_vars(
+        parsed,
+        info,
+        &global_scope.deleted_names,
+        global_scope.ordinary_module_annotations,
+    );
     if script_package {
         let var = module_var_ids[&Name::from("__package__")];
         // 外部属性赋值也可替换该键，不能把空值/字符串固化成静态类型。
@@ -502,7 +519,9 @@ pub fn lower_with_file_role(
     };
     // `__name__` / `__package__` / `__file__` 在模块代码执行前写入。
     main_lower_ctx.emit_special_module_vars(info, parsed.module.range, script_package);
-    if (global_scope.postponed_annotations || global_scope.provider_namespace)
+    if (global_scope.postponed_annotations
+        || global_scope.provider_namespace
+        || global_scope.ordinary_module_annotations)
         && crate::annotation_stmts::has_module_annotations(&parsed.module.body)
     {
         main_lower_ctx.setup_annotations(parsed.module.range);

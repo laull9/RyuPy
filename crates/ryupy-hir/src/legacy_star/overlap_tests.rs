@@ -244,7 +244,7 @@ fn registration(core: &str, first: &str, last: &str, counts: [usize; 2]) {
     let key = crate::Name::from("re");
     assert!(globals.exception_imports.contains_key(&key));
     let (mut vars, mut slots) =
-        crate::module_vars::collect_module_vars(&parsed, &info, &globals.deleted_names);
+        crate::module_vars::collect_module_vars(&parsed, &info, &globals.deleted_names, false);
     let before = slots.clone();
     crate::legacy_star::register(&parsed, &info, &leaves, &mut globals, &mut vars, &mut slots);
     assert_eq!(globals.star_imports.len(), 2);

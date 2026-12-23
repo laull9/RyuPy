@@ -11,6 +11,7 @@
 
 mod annotation_format;
 mod annotation_stmts;
+pub use annotation_stmts::has_eager_module_annotations;
 mod assign_target;
 mod async_for;
 #[cfg(test)]
@@ -19,6 +20,8 @@ mod aug_assign;
 mod await_context;
 mod expr_types;
 mod fstring;
+#[cfg(test)]
+mod ordinary_annotation_tests;
 pub use await_context::AwaitContext;
 mod chain_assign;
 pub mod class;

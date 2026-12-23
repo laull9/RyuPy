@@ -31,6 +31,8 @@ pub struct GlobalScope {
     #[cfg(feature = "native-forward")]
     pub(crate) forward_sites: Option<crate::lower::ForwardSites>,
     pub(crate) package_key_guards: bool,
+    /// 真实普通源码模块的急切变量注解；不授予其它命名空间权限。
+    pub(crate) ordinary_module_annotations: bool,
     /// 仅模块语句及其直接急切推导；整个模块降级共用，按赋值节点而非名字分派。
     pub(crate) named_module: FxHashMap<TextRange, crate::ModuleVarId>,
     /// 叶子星号导入只承认预检过的模块直属语句，不按模块名传播到内层。
