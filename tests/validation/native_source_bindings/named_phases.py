@@ -18,13 +18,16 @@ def main():
         if case in expected:
             count=0 if args.old else expected[case]
             assert ops[b'PREP']==count and ops[b'READ']==count*2 and bool(ops[b'SEAL'])==bool(count),(case,ops,inspected)
+        elif case in ('colorama','wcwidth'):
+            p,r,s = (0,0,0) if args.old else {'colorama':(1,3,1),'wcwidth':(1,2,2)}[case]
+            assert (ops[b'PREP'],ops[b'READ'],ops[b'SEAL'])==(p,r,s),(case,ops,inspected)
         elif args.old:assert not ops,(case,ops)
         return dict(ops)
-    for case in ('phases','order','shadow','search_path','missing_name','competition','relative_guard','sortedcontainers','tomli'):
+    for case in ('phases','order','shadow','search_path','missing_name','competition','relative_guard','sortedcontainers','tomli','colorama','wcwidth'):
         if args.only and case not in args.only:continue
         with tempfile.TemporaryDirectory(prefix='ryu-named-phase-') as tmp:
             work=Path(tmp);src=work/'source'
-            if case in ('sortedcontainers','tomli'):src.mkdir();pinned(root,case,src)
+            if case in ('sortedcontainers','tomli','colorama','wcwidth'):src.mkdir();pinned(root,case,src)
             else:
                 fixture='phases' if case=='competition' else case
                 shutil.copytree(root/'tests/fixtures'/('native_default_fromlist_'+fixture),src,ignore=shutil.ignore_patterns('__pycache__'))
