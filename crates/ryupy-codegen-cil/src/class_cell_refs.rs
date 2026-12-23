@@ -2,32 +2,38 @@
 use dotnetdll::prelude::*;
 use ryupy_mir::{Callee, LinkedProgram, RuntimeFn, Rvalue, Statement};
 
+/// 按需构造的独立冷引用；没有相关 MIR 时对应项保持空。
+#[derive(Default)]
+pub(crate) struct ClassCells {
+    pub guard: Option<MethodRefIndex>,
+    pub finish: Option<MethodRefIndex>,
+    pub descriptor: Option<MethodRefIndex>,
+    pub value: Option<MethodRefIndex>,
+}
+
 pub(crate) fn for_program(
     res: &mut Resolution<'static>,
     program: &LinkedProgram,
     runtime: AssemblyRefIndex,
-) -> (
-    Option<MethodRefIndex>,
-    Option<MethodRefIndex>,
-    Option<MethodRefIndex>,
-) {
+) -> ClassCells {
     let mut descriptor = false;
+    let mut read_value = false;
     let mut guard = false;
     let mut finish = false;
     for (_, function) in program.functions.iter() {
         for (_, block) in function.body.blocks.iter() {
             for statement in &block.stmts {
-                if matches!(
-                    statement,
-                    Statement::Assign {
-                        value: Rvalue::Call {
-                            callee: Callee::Runtime(RuntimeFn::CaptureLinkedDescriptor),
+                if let Statement::Assign {
+                    value:
+                        Rvalue::Call {
+                            callee: Callee::Runtime(op),
                             ..
                         },
-                        ..
-                    }
-                ) {
-                    descriptor = true;
+                    ..
+                } = statement
+                {
+                    descriptor |= *op == RuntimeFn::CaptureLinkedDescriptor;
+                    read_value |= *op == RuntimeFn::CaptureLinkedNamespaceValue;
                 }
                 if let Statement::Eval(Rvalue::Call {
                     callee: Callee::Runtime(op),
@@ -47,8 +53,20 @@ pub(crate) fn for_program(
             method_ref! { static object @ops::CaptureLinkedDescriptor(object, string, bool) },
         )
     });
+    let read = read_value.then(|| {
+        let ops = res.push_type_reference(type_ref! { RyuPy.Runtime.PyOps in #runtime });
+        let ops: MethodType = BaseType::class(ops).into();
+        res.push_method_reference(
+            method_ref! { static object @ops::CaptureLinkedNamespaceValue(object,string) },
+        )
+    });
     if !guard && !finish {
-        return (None, None, capture);
+        return ClassCells {
+            guard: None,
+            finish: None,
+            descriptor: capture,
+            value: read,
+        };
     }
     let owner = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleInstances in #runtime });
     let owner: MethodType = BaseType::class(owner).into();
@@ -60,5 +78,10 @@ pub(crate) fn for_program(
             method_ref! { static void @owner::FinishSubclassCell(object, object) },
         )
     });
-    (check, complete, capture)
+    ClassCells {
+        guard: check,
+        finish: complete,
+        descriptor: capture,
+        value: read,
+    }
 }

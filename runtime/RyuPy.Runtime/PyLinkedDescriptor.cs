@@ -15,8 +15,34 @@ public static partial class PyOps
     {
         if (item is not PyClass cls || PyTraceback.CallerSource(1).Origin is not ModuleExecutionSource owner)
             throw PyModules.InvalidDescriptor();
-        return PyModules.ReadLinkedDescriptor(cls, owner, name, allowCached);
+        object? value = PyModules.ReadLinkedSourceName(cls, owner, name);
+        if (ReferenceEquals(value, BuiltinFunction("property")) || ReferenceEquals(value, BuiltinFunction("classmethod"))
+            || ReferenceEquals(value, BuiltinFunction("staticmethod"))
+            || allowCached && ReferenceEquals(value, PyCachedProperty.Type)) return value!;
+        throw PyModules.InvalidDescriptor();
     }
+
+    /// <summary>普通类体外部名字的一次值捕获，不提前执行构造器，也不放行用户描述符。</summary>
+    public static object? CaptureLinkedNamespaceValue(object? item, string name)
+    {
+        if (item is not PyClass cls || PyTraceback.CallerSource(1).Origin is not ModuleExecutionSource owner)
+            throw InvalidLinkedNamespaceValue();
+        object? value = PyModules.ReadLinkedSourceName(cls, owner, name);
+        if (value is null or PyNone or string or bool or long or double or System.Numerics.BigInteger) return value;
+        string? original = value switch { PyType type => type.Name, PyBuiltinFunction fn => fn.Name, _ => null };
+        if (original is not null && LinkedPlainBuiltins.Canonical.TryGet(original, out var root)
+            && ReferenceEquals(value, root)) return value;
+        throw InvalidLinkedNamespaceValue();
+    }
+
+    // 仅首次查内建实物时建私有规范表；用户可以改当前 builtins，但不能往这张表里签发任意同名对象。
+    private static class LinkedPlainBuiltins
+    {
+        internal static readonly PyDict Canonical = PyModuleBuiltins.Create();
+    }
+
+    private static PyNotImplementedError InvalidLinkedNamespaceValue() =>
+        new("linked class source binding requires a plain native value in the current class body");
 }
 
 public sealed partial class PyClass
@@ -32,7 +58,7 @@ public static partial class PyModules
     internal static PyNotImplementedError InvalidDescriptor() =>
         new("linked method decorator requires a canonical native descriptor in the current class body");
 
-    internal static object ReadLinkedDescriptor(PyClass cls, ModuleExecutionSource owner, string name, bool allowCached)
+    internal static object? ReadLinkedSourceName(PyClass cls, ModuleExecutionSource owner, string name)
     {
         if (name.Length == 0 || owner.Source is not { IsInstance: false } source
             || !cls.OwnsPendingDescriptor(owner)
@@ -56,10 +82,6 @@ public static partial class PyModules
                 value = PyOps.LoadDefaultBuiltin(name);
             }
         }
-        if (ReferenceEquals(value, PyOps.BuiltinFunction("property"))
-            || ReferenceEquals(value, PyOps.BuiltinFunction("classmethod"))
-            || ReferenceEquals(value, PyOps.BuiltinFunction("staticmethod"))
-            || allowCached && ReferenceEquals(value, PyCachedProperty.Type)) return value!;
-        throw InvalidDescriptor();
+        return value;
     }
 }

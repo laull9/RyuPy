@@ -54,7 +54,11 @@ pub(crate) fn plan(session: &Session, source: &SourceModule, aot: bool) -> Modul
         aot,
         usize::MAX,
         None,
-        direct_globals_candidate(session, source),
+        if direct_globals_candidate(session, source) {
+            AutomaticOwner::DirectGlobals
+        } else {
+            AutomaticOwner::None
+        },
     )
 }
 
@@ -96,13 +100,20 @@ pub(crate) fn direct_globals_candidate(session: &Session, source: &SourceModule)
         && ryupy_hir::ordinary_direct_globals_required(&source.parsed)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutomaticOwner {
+    None,
+    DirectGlobals,
+    EscapedExecution,
+    CyclicExecution,
+}
 pub(crate) fn plan_validated(
     session: &Session,
     source: &SourceModule,
     aot: bool,
     index: usize,
     validated: Option<&crate::instance_modules::ValidatedAot>,
-    direct_candidate: bool,
+    automatic_owner: AutomaticOwner,
 ) -> ModuleEnvironmentPlan {
     if session.experimental_stock_module_namespaces {
         return ModuleEnvironmentPlan {
@@ -133,11 +144,11 @@ pub(crate) fn plan_validated(
         };
     }
     let admitted = !aot || validated.is_some_and(|v| v.selects(index));
-    if admitted && direct_candidate {
+    if admitted && automatic_owner != AutomaticOwner::None {
         let package = source.kind == SourceKind::Package;
         return ModuleEnvironmentPlan {
             capabilities: ryupy_base::InstanceCapabilities {
-                direct_globals: true,
+                direct_globals: automatic_owner == AutomaticOwner::DirectGlobals,
                 ordinary_name_handlers: true,
                 relative_from_import: true,
                 package_globals: package,
@@ -146,7 +157,11 @@ pub(crate) fn plan_validated(
             },
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: true,
-            reason: if package {
+            reason: if automatic_owner == AutomaticOwner::CyclicExecution {
+                "ordinary-retained-during-failing-cycle"
+            } else if automatic_owner == AutomaticOwner::EscapedExecution {
+                "ordinary-published-before-failure"
+            } else if package {
                 "owned-package-direct-globals"
             } else {
                 "ordinary-direct-globals"

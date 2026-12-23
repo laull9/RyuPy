@@ -206,3 +206,9 @@ pub use direct_globals::{ordinary_direct_globals_required, package_direct_global
 
 #[cfg(test)]
 mod coroutine_tests;
+
+mod escaping_initialization;
+pub use escaping_initialization::published_before_raise;
+
+mod cycle_escape;
+pub use cycle_escape::{imports_before_raise, retains_active_origin};

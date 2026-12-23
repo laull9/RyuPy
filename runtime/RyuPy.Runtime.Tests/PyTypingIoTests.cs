@@ -183,7 +183,9 @@ public class PyTypingIoTests
         Assert.False(Builtin("callable", second));
         var ordinary = (PyClass)PyOps.MakeClass("OrdinaryCallability", [], null);
         PyOps.FinalizeOrdinaryClass(ordinary);
-        // 仅锁定非族已有行为未被本切改动；此 True 不是 CP 兼容承诺。
+        // 普通本地类也依真正的类型槽判定，不再沿用先前非 CP 的一律 True。
+        Assert.False(Builtin("callable", Instance(ordinary)));
+        ordinary.SetAttr("__call__", function);
         Assert.True(Builtin("callable", Instance(ordinary)));
     }
 

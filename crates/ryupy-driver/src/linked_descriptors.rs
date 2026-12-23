@@ -2,7 +2,7 @@
 use crate::modules::SourceModule;
 use ryupy_base::Ranged;
 use ryupy_syntax::ast;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn mark_descriptors(
     source: &SourceModule,
@@ -28,7 +28,28 @@ pub(crate) fn mark_descriptors(
                 _ => None,
             })
             .peekable();
-        if descriptors.peek().is_none() {
+        // 只为确有读取点的类建立映射；已写入本类的名字保持原来的有序命名空间读取。
+        let mut known = BTreeSet::new();
+        let mut reads = Vec::new();
+        for statement in &c.body {
+            match statement {
+                ast::Stmt::FunctionDef(f) => {
+                    known.insert(f.name.as_str());
+                }
+                ast::Stmt::Assign(a) => {
+                    if let [ast::Expr::Name(target)] = a.targets.as_slice() {
+                        if let ast::Expr::Name(rhs) = a.value.as_ref()
+                            && !known.contains(rhs.id.as_str())
+                        {
+                            reads.push((a.range(), target.id.as_str(), rhs.id.as_str()));
+                        }
+                        known.insert(target.id.as_str());
+                    }
+                }
+                _ => {}
+            }
+        }
+        if descriptors.peek().is_none() && reads.is_empty() {
             continue;
         }
         let (_, class) = hir
@@ -38,6 +59,23 @@ pub(crate) fn mark_descriptors(
             .ok_or_else(|| {
                 anyhow::anyhow!("runtime descriptor class does not map to its source")
             })?;
+        for (span, target, key) in reads {
+            let mut items=class.body.iter().filter(|item| {
+                if item.range!=span {return false;}
+                matches!(&item.kind,ryupy_hir::ClassItemKind::Attr{name,..} if name.as_str()==target)
+            });
+            anyhow::ensure!(
+                items.next().is_some() && items.next().is_none(),
+                "ordinary class value has no unique source store"
+            );
+            anyhow::ensure!(
+                hir.linked_class_sites
+                    .values
+                    .insert(span, ryupy_hir::Name::from(key))
+                    .is_none(),
+                "duplicate class source read"
+            );
+        }
         for f in descriptors {
             let [d] = f.decorator_list.as_slice() else {
                 anyhow::bail!("multiple decorator captures outside strict class contract");
@@ -61,7 +99,8 @@ pub(crate) fn mark_descriptors(
                 "descriptor method identity mismatch"
             );
             anyhow::ensure!(
-                hir.linked_descriptor_names
+                hir.linked_class_sites
+                    .descriptors
                     .insert(
                         *func,
                         (

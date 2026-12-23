@@ -51,6 +51,8 @@ pub(super) fn compile_linked_traced(
     trace.mark("end", "graph-load", "-");
     // 一次闭图只扫描一次。JIT/AOT 共用完整语法资格，AOT 另须确认部署位置。
     let packages = default_package_globals::select(sess, &sources, &roots);
+    let escaped = escaping_initialization::select(sess, &sources, &roots);
+    let cycles = escaping_initialization::select_cycles(sess, &sources, &roots);
     let direct_globals: Vec<_> = sources
         .iter()
         .enumerate()
@@ -59,7 +61,8 @@ pub(super) fn compile_linked_traced(
                 .then_some(i)
         })
         .collect();
-    let needs_glob_locations = aot_locations && !direct_globals.is_empty();
+    let needs_glob_locations =
+        aot_locations && (!direct_globals.is_empty() || !escaped.is_empty() || !cycles.is_empty());
     let automatic = default_aot::needed(sess, &sources);
     anyhow::ensure!(
         !sess.native_aot_package || !automatic,
@@ -99,6 +102,12 @@ pub(super) fn compile_linked_traced(
     };
     if needs_glob_locations {
         selected.extend_from_slice(&direct_globals);
+        selected.extend(
+            escaped
+                .union(&cycles)
+                .filter(|i| !direct_globals.contains(i))
+                .copied(),
+        );
     }
     if automatic || needs_glob_locations {
         if let Some(plan) = resource_plan.as_mut() {
@@ -144,7 +153,15 @@ pub(super) fn compile_linked_traced(
                 aot_locations,
                 index,
                 validated_aot.as_ref(),
-                direct_globals.contains(&index),
+                if direct_globals.contains(&index) {
+                    module_environments::AutomaticOwner::DirectGlobals
+                } else if escaped.contains(&index) {
+                    module_environments::AutomaticOwner::EscapedExecution
+                } else if cycles.contains(&index) {
+                    module_environments::AutomaticOwner::CyclicExecution
+                } else {
+                    module_environments::AutomaticOwner::None
+                },
             )
         })
         .collect();
@@ -426,7 +443,7 @@ pub(super) fn compile_linked_traced(
             },
         ));
     }
-    anyhow::ensure!(linked_classes.is_empty(), "普通类图中存在未发射的源码");
+    ordinary_mi::linked_diamond::finish_plan(&linked_classes)?;
     trace.mark("begin", "link", "-");
     let emitted_entry = if automatic {
         mapping[entry_index].context("入口不能延期")? as usize

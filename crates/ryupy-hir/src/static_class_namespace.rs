@@ -7,11 +7,13 @@ enum Value {
     Data,
     Function,
     Cached,
+    Captured,
 }
 
 pub(crate) fn eligible_with(
     c: &ast::StmtClassDef,
     descriptor_name: impl Fn(&str) -> Option<bool>,
+    external_name: impl Fn(&str) -> bool,
 ) -> bool {
     if c.type_params.is_some() {
         return false;
@@ -58,8 +60,11 @@ pub(crate) fn eligible_with(
                     | ast::Expr::NoneLiteral(_) => Value::Data,
                     // 这里只认类体中已经发布的对象，不能把未写入的类域或模块全局名当成本地。
                     ast::Expr::Name(rhs) => {
-                        let Some(&v) = locals.get(rhs.id.as_str()) else {
-                            return false;
+                        let key = rhs.id.as_str();
+                        let v = match locals.get(key) {
+                            Some(&v) => v,
+                            None if external_name(key) => Value::Captured,
+                            None => return false,
                         };
                         // 同一缓存描述符在类体中有第二个名字会在 __set_name__ 失败，异常包装随 CPython 版本而异。
                         if v == Value::Cached {
@@ -114,7 +119,7 @@ mod tests {
             let ast::Stmt::ClassDef(class) = &module.module.body[0] else {
                 panic!("class")
             };
-            assert_eq!(eligible_with(class, |_| None), yes, "{src}");
+            assert_eq!(eligible_with(class, |_| None, |_| false), yes, "{src}");
         }
     }
 }

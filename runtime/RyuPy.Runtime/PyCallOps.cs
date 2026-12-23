@@ -261,6 +261,9 @@ public static partial class PyOps
         instance.Class.GuardInheritedGenericProtocol("__call__");
         if (instance.Class.TryLookup("__call__", out PyClass owner, out object? call))
         {
+            // 普通函数/静态与类方法继续按原规则调用；只为特殊槽的非普通值查冷合同。
+            if (call is not (PyFunction or PyStaticMethod or PyClassMethod) && PyLocalCallSlot.Owns(instance))
+                return PyLocalCallSlot.Invoke(call, owner, instance, args, names, values);
             return PyObject.InvokeBound(call, owner, instance, args, names, values);
         }
         throw new PyTypeError($"'{instance.Class.Name}' object is not callable");

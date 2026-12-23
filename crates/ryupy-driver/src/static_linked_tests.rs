@@ -124,3 +124,19 @@ fn static_linked_diamond_rejects_unproved_layouts_and_unstable_imports() {
         assert!(!s.diagnostics.is_empty(), "{source}");
     }
 }
+
+#[test]
+fn leftover_module_plan_is_an_error_even_with_no_experimental_features() {
+    let mut pending = super::Plans::new();
+    assert!(super::finish_plan(&pending).is_ok());
+    pending.insert(
+        "unemitted".to_owned(),
+        [("Member".to_owned(), "unemitted#Member".to_owned())].into(),
+    );
+    assert_eq!(
+        super::finish_plan(&pending).unwrap_err().to_string(),
+        "普通类图中存在未发射的源码"
+    );
+    pending.remove("unemitted");
+    assert!(super::finish_plan(&pending).is_ok());
+}
