@@ -1,0 +1,70 @@
+name: 双普通实例星号 · JIT / 搬迁 NativeAOT
+on:
+  push:
+    branches: [wip/main-ordinary-star-pair-20261223-ci1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      PRODUCT: df5993b04e9e1dec9a86c194b5c8a2c73587a27d
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/pair-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定两项独立产品依赖，仅运行精确试点源树
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse $PRODUCT^1)" = 25a2590d070f238f0fc4d43f9651eb8eff0b8417
+          test "$(git rev-parse $PRODUCT^2)" = 0a3d6b6c68621e327d4a1b00f649a8921d53a4b1
+          test "$(git rev-parse $PRODUCT^{tree})" = aebeeffc1a1ffb035b3873cf55c061f5d09c8711
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/main-ordinary-star-pair.yml"
+          git worktree add --detach "$t/fixed" "$PRODUCT"
+          echo "DOTNET_ROOT=$DOTNET_INSTALL_DIR" >> "$GITHUB_ENV"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          uv venv --managed-python --python 3.12.13 "$t/cp312"
+          uv venv --managed-python --python 3.9.25 "$t/cp39"
+      - name: 两套真实模块、双 CPython、原生 CLI 与删源后搬迁目录 AOT
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          cd "$t/fixed"
+          test "$(dotnet --version)" = 10.0.403
+          cargo build --locked -p ryupy-cli --features native-ordinary-star
+          "$t/cp312/bin/python" -IBS tests/validation/instance_star/ordinary_pair_gate.py target/debug/ryupy "$t/cp39/bin/python" "$t/cp312/bin/python" --aot
+          echo ORDINARY_PAIR_RELOCATED_AOT_ACCEPTED
+      - name: 负例、登记拒绝、副作用、Legacy 邻居与格式
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/fixed"
+          cargo fmt --all --check
+          cargo test --locked -p ryupy-driver --features native-ordinary-star --lib ordinary_star_pair
+          cargo test --locked -p ryupy-hir --lib legacy_star::
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release --filter 'FullyQualifiedName~OrdinaryStarLinkTests|FullyQualifiedName~DynamicStarTransferTests|FullyQualifiedName~InstanceStarTests'
+          cargo clippy --locked -p ryupy-cli --features native-ordinary-star --all-targets -- -D warnings
