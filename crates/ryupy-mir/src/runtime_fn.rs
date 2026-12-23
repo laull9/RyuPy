@@ -468,6 +468,8 @@ pub enum RuntimeFn {
     ModuleMetadata,
     /// `PyModules.ImportAttr(string, string) -> object`：`from m import name` 的取值。
     ImportAttr,
+    PrepareHardNamedFromList,
+    ReadHardNamedFromList,
     /// 在已运行的目标模块上，校验导出形状后逐项活读写回。
     ImportStar,
     OpenFacade,

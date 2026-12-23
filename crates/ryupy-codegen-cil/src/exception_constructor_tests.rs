@@ -72,6 +72,7 @@ fn serialized_warning_constructor_defers_message_policy_to_runtime() {
     let program = LinkedProgram {
         native_modules: Default::default(),
         external_provider: None,
+        hard_named_sources: Default::default(),
         candidate_modules: Vec::new(),
         metadata_unavailable: None,
         native_locales: None,

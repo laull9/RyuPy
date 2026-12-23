@@ -217,6 +217,20 @@ impl FunctionBuilder<'_> {
                         return;
                     }
                 }
+                if relative.is_none()
+                    && facade.is_none()
+                    && self.module_state.is_none()
+                    && let Some(site) = self
+                        .hir
+                        .hard_named_sites
+                        .get(&(stmt.range.start().to_usize(), stmt.range.end().to_usize()))
+                        .cloned()
+                    && site.module == *module
+                    && site.members.iter().eq(names.iter().map(|(key, _)| key))
+                {
+                    self.build_hard_named_fromlist(&module.clone(), &names.clone(), &site.absent);
+                    return;
+                }
                 let module = module.clone();
                 let names = names.clone();
                 if self.hir.info.instance_capabilities.provider_namespace {

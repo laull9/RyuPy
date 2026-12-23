@@ -11,8 +11,23 @@ pub(super) fn plan(
     roots: &[PathBuf],
     input: usize,
 ) -> Option<resources::ResourcePlan> {
-    if !sess.default_source_state.aot_request
-        || !crate::default_aot::eligible(sess, true, false)
+    if !sess.default_source_state.aot_request {
+        return None;
+    }
+    let selected = candidates(sess, sources, roots, input)?;
+    let mut plan = resources::ResourcePlan::automatic(sources).ok()?;
+    plan.locations
+        .retain(|l| selected.contains(&(l.module_id as usize)));
+    plan.selected = selected;
+    Some(plan)
+}
+pub(super) fn candidates(
+    sess: &Session,
+    sources: &[SourceModule],
+    roots: &[PathBuf],
+    input: usize,
+) -> Option<BTreeSet<usize>> {
+    if !crate::default_aot::eligible(sess, true, false)
         || sess.module_environment_policy != ModuleEnvironmentPolicy::CatalogOnly
         || sess.cpython_provider_state.plan.is_some()
         || sess.native_aot_package
@@ -122,24 +137,22 @@ pub(super) fn plan(
         }
     }
 
-    // 使用现成、受预算限制的安全可部署逻辑路径；实际 stage 会重新打开并逐字节核对编译时来源。
-    let mut plan = resources::ResourcePlan::automatic(sources).ok()?;
-    plan.locations.retain(|item| {
-        item.module_name != "__main__"
-            && families.contains(item.module_name.split('.').next().unwrap())
-    });
-    plan.selected = plan
-        .locations
-        .iter()
-        .map(|l| l.module_id as usize)
-        .collect();
-    Some(plan)
+    Some(
+        sources
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                (s.name != "__main__" && families.contains(s.name.split('.').next().unwrap()))
+                    .then_some(i)
+            })
+            .collect(),
+    )
 }
 // 每个实际目录只扫描一次，避免深图每条边重复枚举目录。不可读/不可表示的目录不签发。
 #[derive(Default)]
-struct DirectoryIndex(BTreeMap<PathBuf, Option<BTreeMap<String, Vec<String>>>>);
+pub(super) struct DirectoryIndex(BTreeMap<PathBuf, Option<BTreeMap<String, Vec<String>>>>);
 impl DirectoryIndex {
-    fn entries(&mut self, dir: &Path) -> Option<&BTreeMap<String, Vec<String>>> {
+    pub(super) fn entries(&mut self, dir: &Path) -> Option<&BTreeMap<String, Vec<String>>> {
         self.0
             .entry(dir.to_path_buf())
             .or_insert_with(|| {

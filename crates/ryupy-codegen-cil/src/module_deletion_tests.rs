@@ -40,6 +40,7 @@ fn plain_program() -> LinkedProgram {
     LinkedProgram {
         native_modules: Default::default(),
         external_provider: None,
+        hard_named_sources: Default::default(),
         candidate_modules: Vec::new(),
         metadata_unavailable: None,
         native_locales: None,

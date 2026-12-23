@@ -343,6 +343,7 @@ pub(crate) fn link_with_origins(
     });
 
     LinkedProgram {
+        hard_named_sources: Default::default(),
         native_modules: Default::default(),
         external_provider: None,
         candidate_modules: Vec::new(),

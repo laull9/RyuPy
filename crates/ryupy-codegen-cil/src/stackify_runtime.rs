@@ -422,6 +422,18 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         )),
         RuntimeFn::OpenFacade => ins.push(Instruction::call(ctx.runtime_refs.bindings.open_facade)),
         RuntimeFn::ImportStar => ins.push(Instruction::call(ctx.runtime_refs.import_star)),
+        RuntimeFn::PrepareHardNamedFromList => ins.push(Instruction::call(
+            ctx.runtime_refs
+                .hard_named
+                .expect("validated hard named prepare")
+                .0,
+        )),
+        RuntimeFn::ReadHardNamedFromList => ins.push(Instruction::call(
+            ctx.runtime_refs
+                .hard_named
+                .expect("validated hard named read")
+                .1,
+        )),
         RuntimeFn::ImportAttr => ins.push(Instruction::call(ctx.runtime_refs.import_attr)),
         RuntimeFn::CallMethod => ins.push(Instruction::call(ctx.runtime_refs.call_method)),
         // 容器相关的调用与 CallWithArgs 走同一张表

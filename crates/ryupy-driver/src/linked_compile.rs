@@ -62,6 +62,28 @@ pub(super) fn compile_linked_traced(
     };
     #[cfg(not(target_os = "linux"))]
     let hard_locations: Option<resources::ResourcePlan> = None;
+    #[cfg(target_os = "linux")]
+    let raw_named = hard_named_sites::collect(&sources);
+    #[cfg(target_os = "linux")]
+    let named_plan = if !raw_named.is_empty() {
+        let jit_locations = if !aot_locations {
+            hard_package_locations::candidates(sess, &sources, &roots, entry_index)
+        } else {
+            None
+        };
+        hard_named_sites::analyze(
+            &sources,
+            raw_named,
+            hard_locations
+                .as_ref()
+                .map(|p| &p.selected)
+                .or(jit_locations.as_ref()),
+        )
+    } else {
+        hard_named_sites::Plan::default()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let named_plan = hard_named_sites::Plan::default();
     let hard_active = hard_locations.is_some();
     let automatic = prior_automatic || hard_active;
     anyhow::ensure!(
@@ -237,7 +259,7 @@ pub(super) fn compile_linked_traced(
                 sess,
                 &stub,
                 &native_exceptions,
-                (&plan, &Default::default(), false, None),
+                (&plan, &Default::default(), false, None, None),
                 trace,
                 trace_request,
                 sources.len() > 1,
@@ -253,6 +275,7 @@ pub(super) fn compile_linked_traced(
                         stars.for_module(&module.name),
                         stars.package_key_guards(module),
                         direct,
+                        named_plan.callers.get(&module.name),
                     ),
                     trace,
                     trace_request,
@@ -451,6 +474,7 @@ pub(super) fn compile_linked_traced(
     )?;
     linked.distribution_metadata = sess.default_source_state.plan.payload.clone();
     linked.candidate_modules = candidate_names;
+    linked.hard_named_sources = named_plan.participants;
     linked.optional_sources = if automatic {
         let plan = resource_plan.as_mut().context("自动位置计划丢失")?;
         let (payload, audit) =

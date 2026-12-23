@@ -80,6 +80,10 @@ fn build_resolution_core(
     res.assembly = Some(Assembly::new(opts.assembly_name.clone()));
 
     let (mut runtime_refs, extras) = build_runtime_refs(&mut res);
+    if !program.hard_named_sources.is_empty() {
+        runtime_refs.hard_named =
+            Some(crate::refs::hard_named_refs(&mut res, extras.ryupy_runtime));
+    }
     crate::program_refs::initialize(&mut res, program, extras.ryupy_runtime, &mut runtime_refs);
     let RefExtras {
         object_ref,

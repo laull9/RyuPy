@@ -30,6 +30,7 @@ pub fn runtime_licenses() -> &'static str {
 mod dump;
 pub use dump::dump;
 mod default_aot;
+mod hard_named_sites;
 #[cfg(target_os = "linux")]
 mod hard_package_locations;
 mod legacy_star;
@@ -145,11 +146,12 @@ fn compile_module(
     sess: &mut Session,
     module: &modules::SourceModule,
     native_exceptions: &[&str],
-    (plan, leaves, package_key_guards, direct): (
+    (plan, leaves, package_key_guards, direct, named_sites): (
         &module_environments::ModuleEnvironmentPlan,
         &ryupy_hir::legacy_star::Leaves,
         bool,
         Option<ryupy_hir::instance_factory::Site<'_>>,
+        Option<&hard_named_sites::Sites>,
     ),
     trace: &stage_trace::StageTrace,
     trace_request: trace_product::Request,
@@ -174,7 +176,7 @@ fn compile_module(
         .map(|bank| bank.sites(module, &info))
         .transpose()?
         .flatten();
-    let (hir, diags) = ryupy_hir::lower::lower_with_factory(
+    let (mut hir, diags) = ryupy_hir::lower::lower_with_factory(
         direct,
         #[cfg(feature = "native-forward")]
         sites,
@@ -185,6 +187,12 @@ fn compile_module(
         leaves,
         package_key_guards,
     );
+    if !hir.legacy_facade
+        && !plan.instance_globals()
+        && let Some(sites) = named_sites
+    {
+        hir.hard_named_sites = sites.clone();
+    }
     sess.diagnostics.extend(diags);
     stop_if_errors(sess)?;
     if (plan.automatic || plan.capabilities.provider_namespace) && !hir.protected_exports.is_empty()
