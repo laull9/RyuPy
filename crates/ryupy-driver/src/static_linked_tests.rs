@@ -226,6 +226,29 @@ fn automatic_instance_provider_issues_only_the_function_actually_stored_at_its_m
     );
     std::fs::write(root.join("state.py"), "first=True\nold=None\n").unwrap();
     std::fs::write(root.join("provider.py"),"import state\ndef choose(self): return self\ndef other(self):return self\nif state.first:\n    state.old=choose\n    state.first=False\n    raise ValueError('retry')\n").unwrap();
+    assert_instance_issuer(root.as_path());
+}
+
+#[test]
+fn recovered_native_source_issues_current_object_without_needing_prior_function_escape() {
+    let root = files(
+        "linked-recovered-definition",
+        &[(
+            "first",
+            "from provider import choose as use_value\nclass Basis:\n    field = use_value\n",
+        )],
+    );
+    std::fs::write(root.join("state.py"), "phase=0\n").unwrap();
+    std::fs::write(root.join("provider.py"), "import state\nphase=state.phase\ndef choose(self): return phase\ndef other(self):return phase\nif not phase:\n    state.phase=1\n    raise ValueError('first')\n").unwrap();
+    std::fs::write(
+        root.join("entry.py"),
+        "try: import provider\nexcept ValueError: pass\nimport provider\nfrom join import Both\n",
+    )
+    .unwrap();
+    assert_instance_issuer(root.as_path());
+}
+
+fn assert_instance_issuer(root: &std::path::Path) {
     for aot in [false, true] {
         let mut sess = crate::Session::default();
         let (linked, _, _) =
