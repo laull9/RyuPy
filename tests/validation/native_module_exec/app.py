@@ -4,6 +4,14 @@ try:
     import subject
 except ValueError as e:
     print("failed",str(e),"subject" in sys.modules,len(ledger.held))
+    frames=[]
+    trace=e.__traceback__
+    while trace is not None:
+        code=trace.tb_frame.f_code
+        if code.co_filename=="<string>":
+            frames.append((code.co_name,trace.tb_lineno))
+        trace=trace.tb_next
+    print("failure frames",frames,"verified" in ledger.held[0][0])
 ledger.fail=False
 import subject
 old,old_fn,old_stamp=ledger.held[0]

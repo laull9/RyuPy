@@ -5,7 +5,7 @@ m=json.loads(next(pathlib.Path(sys.argv[2]).rglob("ryupy-artifact.json")).read_b
 methods={x["Name"]:x["IL"] for x in pe["Methods"]}
 dependent={name:[i for i,x in enumerate(ops) if x["Op"]=="call" and "PyExecUnits::ModuleTop[" in str(x["Arg"])] for name,ops in methods.items()}
 [(issuer,where)]=[(n,indexes) for n,indexes in dependent.items() if indexes]
-assert len(where)==4,(issuer,where)
+assert len(where)==5,(issuer,where)
 origins=[]
 for name,ops in methods.items():
     for i,x in enumerate(ops):
@@ -20,6 +20,6 @@ for i in where:
     assert leading[3]["Op"]=="newobj" and "PyModuleExecute::.ctor" in leading[3]["Arg"] and leading[4]["Arg"]=="@exec-module-unit",leading
 units=m["compiled_exec_units"]["units"]
 import hashlib
-frozen=[("initial=key\ndef capture():\n    return key\ndef record():\n    return 'module stamp!'"),"should_not_run = 99","after = key + 3","last = after + 1"]
+frozen=[("initial=key\ndef capture():\n    return key\ndef record():\n    return 'module stamp!'"),"def check():\n    if ledger.fail:\n        raise ValueError('one failed import')\nverified = check()","should_not_run = 99","after = key + 3","last = after + 1"]
 assert {v["source_sha256"] for v in units}=={hashlib.sha256(t.encode()).hexdigest() for t in frozen}
 print("ACTUAL_MODULE_TOP_PE",len(where),len(units),issuer)
