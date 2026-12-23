@@ -20,9 +20,13 @@ public static class PyNativeModules
             return;
         }
         _registered = true;
+        long prefix = GC.GetAllocatedBytesForCurrentThread();
         RegisterPrefix();
+        AllocationAttribution.Add(ref AllocationAttribution.PrefixBytes, GC.GetAllocatedBytesForCurrentThread() - prefix);
         PyNativeInspectRegistration.Ensure();
+        long suffix = GC.GetAllocatedBytesForCurrentThread();
         RegisterSuffix();
+        AllocationAttribution.Add(ref AllocationAttribution.SuffixBytes, GC.GetAllocatedBytesForCurrentThread() - suffix);
         baseComplete = true;
     }
 
@@ -31,8 +35,12 @@ public static class PyNativeModules
     {
         if (_registered) return;
         _registered = true;
+        long prefix = GC.GetAllocatedBytesForCurrentThread();
         RegisterPrefix();
+        AllocationAttribution.Add(ref AllocationAttribution.PrefixBytes, GC.GetAllocatedBytesForCurrentThread() - prefix);
+        long suffix = GC.GetAllocatedBytesForCurrentThread();
         RegisterSuffix();
+        AllocationAttribution.Add(ref AllocationAttribution.SuffixBytes, GC.GetAllocatedBytesForCurrentThread() - suffix);
         baseComplete = true;
     }
 

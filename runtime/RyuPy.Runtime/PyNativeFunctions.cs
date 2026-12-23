@@ -47,9 +47,12 @@ public static class PyNativeFunctions
     public static PyFunction Create(string name, string[] names, object?[] defaults, int required,
         Func<object?[], object?> body, string[]? kinds = null)
     {
+        long start = GC.GetAllocatedBytesForCurrentThread();
         var flags = new string[names.Length];
         for (int index = 0; index < flags.Length; index++) flags[index] = index < required ? "0" : "1";
         if (kinds is null) { kinds = new string[names.Length]; Array.Fill(kinds, "pos"); }
+        AllocationAttribution.Add(ref AllocationAttribution.NativeInputArrayBytes, GC.GetAllocatedBytesForCurrentThread() - start);
+        AllocationAttribution.Add(ref AllocationAttribution.NativeCreators, 1);
         PySignature signature = PySignature.Create(name, names, kinds, flags);
         return new PyFunction(name, signature,
             (self, args, keywords, values) => body(PyBinder.Bind(signature, args, keywords, values, self.Defaults)) ?? PyNone.Instance,

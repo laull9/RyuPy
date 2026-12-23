@@ -90,6 +90,7 @@ public sealed class PySignature
         {
             throw new ArgumentException("参数元数据长度不一致");
         }
+        long start = GC.GetAllocatedBytesForCurrentThread();
         var converted = new PyParamKind[kinds.Length];
         var defaults = new bool[names.Length];
         for (int i = 0; i < kinds.Length; i++)
@@ -105,7 +106,11 @@ public sealed class PySignature
             };
             defaults[i] = hasDefault[i] == "1";
         }
-        return new PySignature(name, names, converted, defaults);
+        var result = new PySignature(name, names, converted, defaults);
+        AllocationAttribution.Add(ref AllocationAttribution.SignatureOutputs, GC.GetAllocatedBytesForCurrentThread() - start);
+        AllocationAttribution.Add(ref AllocationAttribution.Signatures, 1);
+        if (names.Length == 0) AllocationAttribution.Add(ref AllocationAttribution.ZeroSignatures, 1);
+        return result;
     }
 }
 

@@ -81,6 +81,7 @@ public static class PyStats
         try
         {
             File.WriteAllText(path, json.ToString());
+            AllocationAttribution.Write();
         }
         catch (IOException)
         {
