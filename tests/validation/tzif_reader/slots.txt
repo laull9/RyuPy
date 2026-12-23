@@ -1,0 +1,208 @@
+diff --git a/crates/ryupy-cli/Cargo.toml b/crates/ryupy-cli/Cargo.toml
+index 4527580..cfdabf4 100644
+--- a/crates/ryupy-cli/Cargo.toml
++++ b/crates/ryupy-cli/Cargo.toml
+@@ -7,6 +7,7 @@ rust-version.workspace = true
+ publish.workspace = true
+
+ [features]
++native-leaf-list-slots = ["ryupy-driver/native-leaf-list-slots"]
+ native-struct-integers = ["ryupy-driver/native-struct-integers"]
+ native-leaf-index = ["ryupy-driver/native-leaf-index"]
+ # 只签发真实 module 直接派生布局，与编译期私名机制独立。
+diff --git a/crates/ryupy-driver/Cargo.toml b/crates/ryupy-driver/Cargo.toml
+index 78bfaea..a49db49 100644
+--- a/crates/ryupy-driver/Cargo.toml
++++ b/crates/ryupy-driver/Cargo.toml
+@@ -7,6 +7,7 @@ rust-version.workspace = true
+ publish.workspace = true
+
+ [features]
++native-leaf-list-slots = ["native-leaf-index"]
+ native-struct-integers = []
+ native-leaf-index = ["native-leaf-tuple", "ryupy-base/native-leaf-index", "ryupy-mir/native-leaf-index", "ryupy-hir/native-leaf-index"]
+ # 只签发真实 module 直接派生布局，与编译期私名机制独立。
+diff --git a/crates/ryupy-driver/runtime_bundle_build.rs b/crates/ryupy-driver/runtime_bundle_build.rs
+index 8f7bf59..cfcb164 100644
+--- a/crates/ryupy-driver/runtime_bundle_build.rs
++++ b/crates/ryupy-driver/runtime_bundle_build.rs
+@@ -83,6 +83,11 @@ pub(crate) fn build() {
+         ])
+         .arg(&artifacts)
+         .arg(records_diagnostics)
++        .arg(if cfg!(feature = "native-leaf-list-slots") {
++            "-p:NativeLeafListSlots=true"
++        } else {
++            "-p:NativeLeafListSlots=false"
++        })
+         .arg(if cfg!(feature = "native-struct-integers") {
+             "-p:NativeStructIntegers=true"
+         } else {
+diff --git a/crates/ryupy-driver/src/linked_compile.rs b/crates/ryupy-driver/src/linked_compile.rs
+index 867e69c..ec3ce5b 100644
+--- a/crates/ryupy-driver/src/linked_compile.rs
++++ b/crates/ryupy-driver/src/linked_compile.rs
+@@ -282,6 +282,10 @@ pub(super) fn compile_linked_traced(
+         else {
+             continue;
+         };
++        #[cfg(feature = "native-leaf-list-slots")]
++        if leaf.is_some() && plan.capabilities.inherits_leaf_index() {
++            select_declared_lists(module, &mut program)?;
++        }
+         if aot_locations && plan.instance_globals() && instance_modules::inspect_profile(sess) {
+             if let Err(errors) = ryupy_mir::inspect_instance_contract::validate(&program) {
+                 sess.diagnostics.push(
+@@ -584,3 +588,47 @@ fn signed_leaf_source(m: &modules::SourceModule, sources: &[modules::SourceModul
+             && s.hard && !s.candidate && s.catalog.is_none()
+             && s.resolved_source_path == path.with_file_name("__init__.py")).count() == 1
+ }
++
++// No synthetic class or hidden module. Authorize only direct declarations in
++// the signed source; the constructor receives the actual class context.
++#[cfg(feature = "native-leaf-list-slots")]
++fn select_declared_lists(source: &modules::SourceModule, p: &mut ryupy_mir::Program) -> Result<()> {
++    use ryupy_syntax::ast;
++    use ryupy_mir::{Statement,Rvalue,Operand,Constant,Callee,RuntimeFn};
++    for node in &source.parsed.module.body {
++        let ast::Stmt::ClassDef(c)=node else {continue};
++        if !c.decorator_list.is_empty() || c.type_params.is_some() || c.arguments.as_ref().is_some_and(|a|
++            !a.keywords.is_empty() || !a.args.is_empty() &&
++            !matches!(a.args.as_slice(),[ast::Expr::Name(n)] if n.id.as_str()=="object")) {continue;}
++        let mut slots=None;
++        if !c.body.iter().all(|s| match s {
++            ast::Stmt::Expr(e)=>matches!(&*e.value,ast::Expr::StringLiteral(_)),
++            ast::Stmt::FunctionDef(f)=>!f.is_async && f.decorator_list.is_empty() && f.type_params.is_none()
++                && !matches!(f.name.as_str(),"__new__"|"__class__"|"__slots__"|"__setattr__"|"__getattribute__"|"__delattr__"|"__init_subclass__"|"__set_name__"),
++            ast::Stmt::Assign(a) if matches!(a.targets.as_slice(),[ast::Expr::Name(n)] if n.id.as_str()=="__hash__")=>matches!(&*a.value,ast::Expr::NoneLiteral(_)),
++            ast::Stmt::Assign(a) if slots.is_none() && matches!(a.targets.as_slice(),[ast::Expr::Name(n)] if n.id.as_str()=="__slots__")=>{
++                let ast::Expr::List(list)=&*a.value else {return false;};
++                let fields: Option<Vec<_>>=list.elts.iter().map(|item| match item {
++                    ast::Expr::StringLiteral(v)=>Some(Operand::Const(Constant::Str(v.value.to_str().to_owned()))),
++                    _=>None,
++                }).collect();
++                slots=fields;
++                slots.as_ref().is_some_and(|v| !v.is_empty())
++            }
++            _=>false,
++        }) {continue}
++        let Some(fields)=slots else {continue};
++        let mut found=0;
++        for s in p.functions[p.entry].body.blocks.iter_mut().flat_map(|(_, b)| &mut b.stmts) {
++            let Statement::Assign {value:Rvalue::Call {callee:Callee::Runtime(RuntimeFn::InstanceMakeClass),args},..}=s else {continue};
++            let [Operand::Local(_),Operand::Const(Constant::Str(name)),Operand::Array(bases)]=args.as_mut_slice() else {continue};
++            if name.as_str()!=c.name.as_str() {continue}
++            anyhow::ensure!(bases.len()<=1,"unexpected slot base count");
++            let actual=std::mem::take(bases);
++            *bases=vec![Operand::Array(actual), Operand::Array(fields.clone())];
++            found+=1;
++        }
++        anyhow::ensure!(found==1,"missing or duplicate signed instance class construction");
++    }
++    Ok(())
++}
+diff --git a/runtime/RyuPy.Runtime/PyInstanceClass.cs b/runtime/RyuPy.Runtime/PyInstanceClass.cs
+index 9c89f3b..5168e48 100644
+--- a/runtime/RyuPy.Runtime/PyInstanceClass.cs
++++ b/runtime/RyuPy.Runtime/PyInstanceClass.cs
+@@ -35,6 +35,20 @@ public static partial class PyModuleInstances
+     public static object CreateClass(object capturedContext, string name, object?[] bases)
+     {
+         var context = Context(capturedContext);
++#if NATIVE_LEAF_LIST_SLOTS
++        object?[]? fields = null;
++        if (bases is [object?[] actual, object?[] plan])
++        {
++            if (PyTraceback.CallerSource(1).Origin is not ModuleExecutionSource { Source.IsInstance: true } owner
++                || !ReferenceEquals(owner.Module, context.State) || !ReferenceEquals(owner.Globals, context.State.Globals)
++                || context.State.Code is not { IsPackage: false, StockModule: false, StockEntry: false }
++                || context.State.NativeGlobals is null || PyProvider.Current is not null || PyForeignClassBridge.Current is not null
++                || actual.Length > 1 || actual.Length == 1 && !ReferenceEquals(actual[0], PyBaseObject.Type))
++                throw UnsupportedBase();
++            fields=plan;
++            bases=actual;
++        }
++#endif
+         if (bases.Length > 1) throw UnsupportedBase();
+         if (bases.Length == 1) ValidateOrdinaryBase(bases[0]);
+         // stock入口的普通类直接构造真实CP类型；object不是业务委派，类体仍由CIL顺序执行。
+@@ -44,6 +58,9 @@ public static partial class PyModuleInstances
+                 ? provider.GetDefaultClassBase()
+                 : throw new PyNotImplementedError("compiled class provider cannot supply the default object base")];
+         var cls = (PyClass)PyOps.MakeClassCore(name, bases, null, captureAmbientMetadata: false);
++#if NATIVE_LEAF_LIST_SLOTS
++        if (fields is not null) cls.SignedLeafFields = fields;
++#endif
+         // 类体的LOAD_NAME与函数__module__捕获不同：缺global可回退本class frame的builtins。
+         try
+         {
+diff --git a/runtime/RyuPy.Runtime/PyOrdinarySlots.cs b/runtime/RyuPy.Runtime/PyOrdinarySlots.cs
+index d669a9f..a64ed89 100644
+--- a/runtime/RyuPy.Runtime/PyOrdinarySlots.cs
++++ b/runtime/RyuPy.Runtime/PyOrdinarySlots.cs
+@@ -6,6 +6,31 @@ namespace RyuPy.Runtime;
+
+ public sealed partial class PyClass
+ {
++#if NATIVE_LEAF_LIST_SLOTS
++    internal object?[]? SignedLeafFields;
++    private void InstallLeafList(object? declaration, object?[] plan)
++    {
++        if (declaration is not PyList list || list.GetType() != typeof(PyList)
++            || plan.Length==0 || list.Items.Count!=plan.Length || !HasOrdinaryLexicalLayout
++            || HasForeignHierarchy || BaseClass is not null || HasMultipleInheritance || Template is not null)
++            throw new PyNotImplementedError("unsupported signed slot layout");
++        var names=new string[plan.Length];
++        var seen=new HashSet<string>(StringComparer.Ordinal);
++        for (int i=0;i<names.Length;i++)
++        {
++            if (plan[i] is not string name || list.Items[i] is not string declared || declared!=name
++                || name.Length==0 || name.StartsWith("__",StringComparison.Ordinal) || char.IsAsciiDigit(name[0])
++                || !seen.Add(name) || Attributes.ContainsKey(name))
++                throw new PyNotImplementedError("invalid signed slot declaration");
++            foreach (char c in name)
++                if (c!='_' && !char.IsAsciiLetterOrDigit(c))
++                    throw new PyNotImplementedError("unsupported slot identifier");
++            names[i]=name;
++        }
++        ConfigureNativeSlots(names);
++        SignedLeafFields=null;
++    }
++#endif
+     private bool _slotLayoutReady;
+     private string[]? _nativeSlots;
+     private readonly Dictionary<string, PyInstanceSlotDescriptor> _nativeSlotDescriptors = new(StringComparer.Ordinal);
+@@ -29,6 +54,10 @@ public sealed partial class PyClass
+             _nativeSlotDescriptors[name] = descriptor;
+             Attributes[name] = descriptor;
+         }
++#if NATIVE_LEAF_LIST_SLOTS
++        // Layout freezes independently of the original mutable declaration.
++        if (SignedLeafFields is not null) return;
++#endif
+         Attributes["__slots__"] = new PyTuple(Array.ConvertAll(names, name => (object?)name));
+     }
+
+@@ -51,6 +80,10 @@ public sealed partial class PyClass
+     {
+         if (_slotLayoutReady || !HasOrdinaryLexicalLayout) return false;
+         bool own = Attributes.TryGetValue("__slots__", out object? declaration);
++#if NATIVE_LEAF_LIST_SLOTS
++        if (SignedLeafFields is { } plan) InstallLeafList(declaration,plan);
++        else
++#endif
+         if (own && !AllowsSlotsNamespace(declaration)) throw new PyNotImplementedError("nonempty user __slots__ is not supported");
+         bool inherited = false, dictionary = false;
+         var parents = new List<PyClass>();
+diff --git a/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj b/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
+index e9f54ef..5387c42 100644
+--- a/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
++++ b/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
+@@ -4,6 +4,7 @@
+     <!-- 与 crates/ryupy-codegen-cil/src/runtimeconfig.rs 的 TARGET_FRAMEWORK_MAJOR 保持一致 -->
+     <TargetFramework>net10.0</TargetFramework>
+     <DefineConstants Condition="'$(RyuPyNativeTextAbi)' == 'true'">$(DefineConstants);RYUPY_NATIVE_TEXT_ABI</DefineConstants>
++    <DefineConstants Condition="'$(NativeLeafListSlots)' == 'true'">$(DefineConstants);NATIVE_LEAF_LIST_SLOTS</DefineConstants>
+     <DefineConstants Condition="'$(NativeStructIntegers)' == 'true'">$(DefineConstants);NATIVE_STRUCT_INTEGERS</DefineConstants>
+     <DefineConstants Condition="'$(NativeInstanceClassRead)' == 'true'">$(DefineConstants);NATIVE_INSTANCE_CLASS_READ</DefineConstants>
+     <DefineConstants Condition="'$(NativeTypeFactory)' == 'true'">$(DefineConstants);NATIVE_TYPE_FACTORY</DefineConstants>

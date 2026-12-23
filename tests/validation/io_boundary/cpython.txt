@@ -1,0 +1,80 @@
+_io ok abc.ABCMeta ok
+TextIOWrapper meta type ok
+TextIOWrapper __mro__ TypeError TypeError
+TextIOWrapper __bases__ TypeError TypeError
+TextIOWrapper __base__ TypeError TypeError
+TextIOWrapper __class__ TypeError TypeError
+TextIOWrapper custom_xyz TypeError TypeError
+TextIOWrapper item TypeError TypeError
+TextIOWrapper mro TypeError TypeError TypeError ok False AttributeError AttributeError
+_TextIOBase meta type ok
+_TextIOBase __mro__ TypeError TypeError
+_TextIOBase __bases__ TypeError TypeError
+_TextIOBase __base__ TypeError TypeError
+_TextIOBase __class__ TypeError TypeError
+_TextIOBase custom_xyz TypeError TypeError
+_TextIOBase item TypeError TypeError
+_TextIOBase mro TypeError TypeError TypeError ok False AttributeError AttributeError
+_IOBase meta type ok
+_IOBase __mro__ TypeError TypeError
+_IOBase __bases__ TypeError TypeError
+_IOBase __base__ TypeError TypeError
+_IOBase __class__ TypeError TypeError
+_IOBase custom_xyz TypeError TypeError
+_IOBase item TypeError TypeError
+_IOBase mro TypeError TypeError TypeError ok False AttributeError AttributeError
+StringIO meta type ok
+StringIO __mro__ TypeError TypeError
+StringIO __bases__ TypeError TypeError
+StringIO __base__ TypeError TypeError
+StringIO __class__ TypeError TypeError
+StringIO custom_xyz TypeError TypeError
+StringIO item TypeError TypeError
+StringIO mro TypeError TypeError TypeError ok False AttributeError AttributeError
+BytesIO meta type ok
+BytesIO __mro__ TypeError TypeError
+BytesIO __bases__ TypeError TypeError
+BytesIO __base__ TypeError TypeError
+BytesIO __class__ TypeError TypeError
+BytesIO custom_xyz TypeError TypeError
+BytesIO item TypeError TypeError
+BytesIO mro TypeError TypeError TypeError ok False AttributeError AttributeError
+_BufferedIOBase meta type ok
+_BufferedIOBase __mro__ TypeError TypeError
+_BufferedIOBase __bases__ TypeError TypeError
+_BufferedIOBase __base__ TypeError TypeError
+_BufferedIOBase __class__ TypeError TypeError
+_BufferedIOBase custom_xyz TypeError TypeError
+_BufferedIOBase item TypeError TypeError
+_BufferedIOBase mro TypeError TypeError TypeError ok False AttributeError AttributeError
+IOBase meta ABCMeta ok
+IOBase __mro__ AttributeError AttributeError
+IOBase __bases__ ok TypeError
+IOBase __base__ AttributeError AttributeError
+IOBase __class__ ok TypeError
+IOBase custom_xyz ok ok
+IOBase item TypeError TypeError
+IOBase mro TypeError TypeError TypeError ok False AttributeError AttributeError
+TextIOBase meta ABCMeta ok
+TextIOBase __mro__ AttributeError AttributeError
+TextIOBase __bases__ ok TypeError
+TextIOBase __base__ AttributeError AttributeError
+TextIOBase __class__ ok TypeError
+TextIOBase custom_xyz ok ok
+TextIOBase item TypeError TypeError
+TextIOBase mro TypeError TypeError TypeError ok False AttributeError AttributeError
+BufferedIOBase meta ABCMeta ok
+BufferedIOBase __mro__ AttributeError AttributeError
+BufferedIOBase __bases__ ok TypeError
+BufferedIOBase __base__ AttributeError AttributeError
+BufferedIOBase __class__ ok TypeError
+BufferedIOBase custom_xyz ok ok
+BufferedIOBase item TypeError TypeError
+BufferedIOBase mro TypeError TypeError TypeError ok False AttributeError AttributeError
+gzip-read 尾
+gzip TextIOWrapper ok True True False
+file FileIO ok False True False
+reader BufferedReader ok False True True
+writer BufferedWriter ok False True True
+random BufferedRandom ok False True True
+text TextIOWrapper ok True True False

@@ -1,0 +1,103 @@
+name: Stock CIL 单文件启动分项（独立、非默认）
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/stock-startup.yml
+      - tests/profile_stock_startup.py
+      - tests/stock_startup_inventory.py
+      - tests/test_stock_startup.py
+      - tests/stock_alias_identity.*
+      - tests/test_stock_alias_identity.py
+  workflow_dispatch:
+    inputs:
+      scope:
+        type: choice
+        options: [original, all, alias]
+        default: original
+        required: true
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    if: >-
+      github.ref == 'refs/heads/wip/real-project-aot-20261212' &&
+      (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, '[profile:startup] ') ||
+       startsWith(github.event.head_commit.message, '[profile:alias] '))
+    timeout-minutes: ${{ inputs.scope == 'all' && 95 || 40 }}
+    env:
+      SCOPE: ${{ inputs.scope || (startsWith(github.event.head_commit.message, '[profile:alias] ') && 'alias') || 'original' }}
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/cil-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定环境与 luhn 0.2.0 源码
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            msg="$(git log -1 --format=%s)"
+            [[ ( "$msg" == "[profile:startup] "* && "$SCOPE" == original ) ||
+               ( "$msg" == "[profile:alias] "* && "$SCOPE" == alias ) ]]
+          fi
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/env"
+          echo 'packaging==25.0 --hash=sha256:29572ef2b1f17581046b3a2227d5c611fb25ec70ca1ba8554b24b0e69331a484' > "$RUNNER_TEMP/pin.txt"
+          uv pip install --require-hashes --only-binary=:all: --python "$RUNNER_TEMP/env/bin/python" \
+            --target "${XDG_CACHE_HOME:-$HOME/.cache}/ryupy/build-tools/packaging-25.0" -r "$RUNNER_TEMP/pin.txt"
+          dist="$RUNNER_TEMP/luhn-0.2.0.tar.gz"
+          curl -fsSL --retry 3 --retry-all-errors https://files.pythonhosted.org/packages/b2/de/2e989e69fdc81222fd0015f0e9e6899d32e7feea3e5f43267d60a3431163/luhn-0.2.0.tar.gz -o "$dist"
+          echo "917174cecce8bcbbe56ac0d904dbedd06594b21b6f31d5a3ec161d455b0e59f7  $dist" | sha256sum -c -
+      - name: 准备官方 PBS 缓存
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          "$RUNNER_TEMP/env/bin/python" -IBS -X utf8 tests/cpython/ci_prepare_portable.py
+          --version 3.12.13 --build 20260807
+      - name: 普通 CLI、真实目录与单文件、独立计时壳
+        run: |
+          set -euo pipefail
+          export TMPDIR="$RUNNER_TEMP"
+          ulimit -c 0
+          test ! -e target/release/ryupy
+          test -z "$(git status --porcelain)"
+          py="$RUNNER_TEMP/env/bin/python"
+          "$py" -B tests/test_local_reductions.py
+          "$py" -B tests/general_projects/onnx_cpu/stages/test_stages.py
+          "$py" -B tests/test_stock_startup.py
+          cargo build --locked --release -p ryupy-cli
+          if [[ "$SCOPE" == alias ]]; then
+            "$py" -B tests/test_stock_alias_identity.py
+            "$py" -B tests/stock_alias_identity.py target/release/ryupy \
+              "$RUNNER_TEMP/luhn-0.2.0.tar.gz" "$RUNNER_TEMP/startup"
+            exit 0
+          fi
+          "$py" -B tests/profile_stock_startup.py target/release/ryupy \
+            "$RUNNER_TEMP/luhn-0.2.0.tar.gz" "$RUNNER_TEMP/startup" "$SCOPE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stock-startup-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/startup/
+          retention-days: 14
+          if-no-files-found: warn

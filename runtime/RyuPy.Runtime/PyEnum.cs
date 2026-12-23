@@ -14,8 +14,8 @@ public static partial class PyEnum
         internal readonly PyDict Members = new();
         internal readonly PyDict Values = new();
         internal readonly PyList Unique = new();
-        internal readonly PyEnumMembers Proxy;
-        internal ClassInfo() => Proxy = new PyEnumMembers(Members);
+        internal readonly PyMappingProxy Proxy;
+        internal ClassInfo() => Proxy = (PyMappingProxy)PyMappingProxy.Create([Members], [], []);
     }
     private sealed record MemberInfo(string? Name, object? Value);
     private static readonly ConditionalWeakTable<PyClass, ClassInfo> Classes = new();
@@ -32,7 +32,10 @@ public static partial class PyEnum
         var root = new PyClass("Enum"); Classes.Add(root, new ClassInfo()); root.HasEnumMetadata = true;
         PyClass flag = BuildFlagRoot(root);
         var meta = new PyNativeType("EnumType", "enum", null, IsEnumClass, "type");
-        return new(StringComparer.Ordinal) { ["Enum"] = root, ["Flag"] = flag, ["EnumType"] = meta, ["EnumMeta"] = meta };
+        // 这是类型身份而非普通构造入口。未通过 HIR 认证的调用不能生成占位值。
+        var auto = new PyNativeType("auto", "enum", (_, _, _) =>
+            throw new PyNotImplementedError("enum.auto() requires a direct plain Enum member assignment"), _ => false);
+        return new(StringComparer.Ordinal) { ["Enum"] = root, ["Flag"] = flag, ["EnumType"] = meta, ["EnumMeta"] = meta, ["auto"] = auto };
     }
     /// <summary>仅已验证原生 Enum 基类的 HIR 路径可调用；不借普通 MakeClass 绕过身份门禁。</summary>
     public static object Create(string name, object?[] bases, object? factory)
@@ -41,6 +44,26 @@ public static partial class PyEnum
             || (!ReferenceEquals(bases[0], CreateAttributes()["Enum"]) && !ReferenceEquals(bases[0], CreateAttributes()["Flag"])))
             throw new PyNotImplementedError("Enum construction requires the stable native Enum or Flag base");
         return new PyClass(name) { BaseClass = (PyClass)bases[0]! };
+    }
+
+    /// <summary>直接 Enum 的无参 auto：按源码位置读取已执行的整数成员，保留任意精度。</summary>
+    public static object Auto(object cls, object callee)
+    {
+        if (cls is not PyClass type || !ReferenceEquals(type.BaseClass, CreateAttributes()["Enum"])
+            || type.HasEnumMetadata || !ReferenceEquals(callee, CreateAttributes()["auto"]))
+            throw new PyNotImplementedError("enum.auto() requires stable native Enum and auto identities");
+        // HIR 已排除装饰器、非整数成员、特殊字段与自定义生成器；普通方法不计入历史。
+        System.Numerics.BigInteger? highest = null, last = null;
+        foreach (object? item in type.Attributes.Values)
+        {
+            if (item is PyFunction) continue;
+            if (!PyInt.IsInt(item)) throw new PyNotImplementedError("enum.auto() requires integer members");
+            var value = PyInt.ToBigInteger(item!);
+            last = value;
+            if (highest is null || value > highest.Value) highest = value;
+        }
+        if (last != highest) PyWarnings.EnumAutoOutOfOrder();
+        return PyInt.Normalize(highest.GetValueOrDefault() + 1);
     }
 
     /// <summary>编译器在类体完成、装饰器应用前调用；memberNames含源码顺序中的别名。</summary>

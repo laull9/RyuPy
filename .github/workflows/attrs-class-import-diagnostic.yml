@@ -1,0 +1,114 @@
+# 在已核验的整数诊断树上单独开关类导入，不注册 abc，不修改产品源码或验收分母。
+name: attrs 类体导入独立诊断
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/attrs-class-import-diagnostic.yml
+      - tests/projects/probes/attrs_class_import/**
+permissions:
+  contents: read
+jobs:
+  body:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      BASE: 18290fd7d30780aa84a8c2e8e5dde16bcee63767
+      INTEGER: 34df9ecf713cef921276b9d0cfc49cf687297a61
+      TRIAL: c0afaa32762e35264c015d5670d9498f23ea825a
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      NO_COLOR: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: frozen
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/attrs-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 冻结整数树、独立类体叠加和双 CP 语义
+        id: prepare
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          t=$RUNNER_TEMP
+          mkdir "$t/logs"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C frozen rev-parse HEAD)" = "$BASE"
+          test "$(git -C frozen rev-parse HEAD^{tree})" = 8c0cf371d1d78a5b5f0124dfe231499d4e73df80
+          git -C frozen worktree add --detach "$t/B" "$BASE"
+          cp -r tests/projects/probes/attrs_class_import "$t/probe"
+          cd "$t"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          test "$(dotnet --version)" = 10.0.403
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          cd "$t/B"
+          py="$t/3.12.13/bin/python"
+          "$py" -IBS "$GITHUB_WORKSPACE/tests/projects/probes/strict_int/overlay.py"
+          test "$(git write-tree)" = "$INTEGER"
+          "$py" -IBS "$t/probe/overlay.py"
+          test "$(git write-tree)" = "$TRIAL"
+          git diff --exit-code "$INTEGER" "$TRIAL" -- runtime tests
+          test "$(git diff --cached --full-index "$INTEGER" | sha256sum | cut -d' ' -f1)" = fcaf5fa1df64243fc28de2bf0eef3e824d6aae04b9ae99986d55453fc9a240c8
+          git diff --stat "$INTEGER" "$TRIAL" | tee "$t/logs/overlay.txt"
+          "$py" -IBS "$t/probe/run.py" prepare | tee "$t/logs/prepare.txt"
+      - name: 关臂，必须复现原四处拒绝
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          cd "$t/B"
+          cargo build --locked --release -p ryupy-cli --features strict-int-trial --target-dir "$t/off"
+          sha256sum "$t/off/release/ryupy" | tee "$t/logs/off-id.txt"
+          "$t/3.12.13/bin/python" -IBS "$t/probe/run.py" off 2>&1 | tee "$t/logs/off.txt"
+      - name: AST 位置与发现，类绑定、导入、发布顺序
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/B"
+          check() {
+            cargo test --locked --release -p "$1" --lib --features strict-int-trial,class-import-trial class_import_trial | tee "$RUNNER_TEMP/logs/$1.txt"
+            grep -F "test result: ok. $2 passed;" "$RUNNER_TEMP/logs/$1.txt"
+          }
+          check ryupy-hir 2
+          check ryupy-mir 1
+      - name: 开臂，核对真实模块失败与搬迁后行为
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          cd "$t/B"
+          cargo build --locked --release -p ryupy-cli --features strict-int-trial,class-import-trial
+          sha256sum target/release/ryupy | tee "$t/logs/on-id.txt"
+          "$t/3.12.13/bin/python" -IBS "$t/probe/run.py" on 2>&1 | tee "$t/logs/on.txt"
+          git diff --exit-code
+          test "$(git write-tree)" = "$TRIAL"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: attrs-class-import-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/logs/*.txt
+            ${{ runner.temp }}/logs/**/*.stdout
+            ${{ runner.temp }}/logs/**/*.stderr
+            ${{ runner.temp }}/logs/**/*.json
+          retention-days: 5

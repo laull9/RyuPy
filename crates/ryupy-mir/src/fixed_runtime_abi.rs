@@ -1,0 +1,120 @@
+//! 中性固定ABI的统一入口；分域签名留在专属模块，避免验证器继续堆叠并复制匹配表。
+use crate::{Constant, MirType, Operand, RuntimeFn};
+pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirType)> {
+    if runtime == RuntimeFn::WithCause {
+        return Some((&[MirType::Dynamic, MirType::Dynamic], MirType::Dynamic));
+    }
+    if runtime == RuntimeFn::PackageKeyGuard {
+        return Some((&[MirType::Str, MirType::Str, MirType::Bool], MirType::Bool));
+    }
+    if matches!(
+        runtime,
+        RuntimeFn::InstanceImportStar
+            | RuntimeFn::InstanceImportStableStar
+            | RuntimeFn::InstanceImportOrderedStar
+            | RuntimeFn::InstancePublishOrderedName
+            | RuntimeFn::InstanceReadOrderedParent
+    ) {
+        return Some((
+            &[MirType::Dynamic, MirType::Str, MirType::Str],
+            MirType::Unit,
+        ));
+    }
+    if runtime == RuntimeFn::InstanceFinishSubclassCell {
+        return Some((&[MirType::Dynamic, MirType::Dynamic], MirType::Unit));
+    }
+    if runtime == RuntimeFn::BeginTypeKeywords {
+        return Some((&[MirType::Bool, MirType::Dynamic], MirType::Dynamic));
+    }
+    if runtime == RuntimeFn::CaptureTypeKeyword {
+        return Some((
+            &[MirType::Dynamic, MirType::Str, MirType::Dynamic],
+            MirType::Dynamic,
+        ));
+    }
+    if runtime == RuntimeFn::FunctionIntrospectionKind {
+        return Some((&[MirType::Dynamic, MirType::I64], MirType::Unit));
+    }
+    crate::trace_product_abi::signature(runtime)
+        .or_else(|| crate::lexical_class_abi::signature(runtime))
+        .or_else(|| crate::async_iteration_abi::signature(runtime))
+        .or_else(|| crate::provider_import::signature(runtime))
+}
+
+pub(crate) fn valid_values(runtime: RuntimeFn, args: &[Operand]) -> bool {
+    #[cfg(feature = "native-type-factory")]
+    if runtime == RuntimeFn::PrepareOwnedType {
+        return matches!(args,[Operand::Const(Constant::Str(name)),Operand::Array(bases),Operand::Array(explicit),Operand::Const(Constant::I64(0..))]
+        if !name.is_empty() && matches!(bases.as_slice(),[]|[Operand::Local(_)])
+        && explicit.len() <= 3 && explicit.iter().all(|op| matches!(op,Operand::Local(_))));
+    }
+    #[cfg(feature = "native-type-factory")]
+    if runtime == RuntimeFn::CaptureOwnedTypeCall {
+        return matches!(
+            args,
+            [Operand::Local(_), Operand::Const(Constant::I64(0..))]
+        );
+    }
+    #[cfg(feature = "native-int-subclass")]
+    if runtime == RuntimeFn::PrepareIntSubclass {
+        return matches!(args, [Operand::Const(Constant::Str(name)), Operand::Array(bases)]
+            if !name.is_empty() && matches!(bases.as_slice(), [Operand::Local(_)]));
+    }
+    if runtime == RuntimeFn::PackageKeyGuard {
+        return matches!(args, [Operand::Const(Constant::Str(owner)), Operand::Const(Constant::Str(key)), Operand::Const(Constant::Bool(_))]
+            if !owner.is_empty() && key.starts_with(|c: char| c.is_ascii_alphabetic())
+            && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+    }
+    runtime != RuntimeFn::FunctionIntrospectionKind
+        || matches!(args.get(1), Some(Operand::Const(Constant::I64(0..=4))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn package_guard_uses_only_frozen_owner_key_and_polarity() {
+        let guard = RuntimeFn::PackageKeyGuard;
+        let string = |s: &str| Operand::Const(Constant::Str(s.to_owned()));
+        let check = |owner: &str, key: &str, last| {
+            valid_values(guard, &[string(owner), string(key), Operand::Const(last)])
+        };
+        assert_eq!(
+            signature(guard).unwrap(),
+            (
+                &[MirType::Str, MirType::Str, MirType::Bool][..],
+                MirType::Bool
+            )
+        );
+        assert!(check("p.api", "key_2", Constant::Bool(false)));
+        assert!(check("p.api", "key_2", Constant::Bool(true)));
+        assert!(!check("p", "x", Constant::I64(0)));
+        assert!(!check("", "x", Constant::Bool(true)));
+        assert!(!valid_values(guard, &[string("p"), string("x")]));
+        for key in ["", "0", "__doc__", "__spec__", "x.y", "x\0"] {
+            assert!(!check("p", key, Constant::Bool(true)));
+        }
+    }
+
+    #[test]
+    fn function_kind_requires_a_frozen_known_encoding() {
+        for kind in 0..=4 {
+            assert!(valid_values(
+                RuntimeFn::FunctionIntrospectionKind,
+                &[
+                    Operand::Const(Constant::None),
+                    Operand::Const(Constant::I64(kind))
+                ]
+            ));
+        }
+        for kind in [-1, 5, i64::MAX] {
+            assert!(!valid_values(
+                RuntimeFn::FunctionIntrospectionKind,
+                &[
+                    Operand::Const(Constant::None),
+                    Operand::Const(Constant::I64(kind))
+                ]
+            ));
+        }
+    }
+}

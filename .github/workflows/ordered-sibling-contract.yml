@@ -1,0 +1,117 @@
+# 仅在 WIP 上启动；产品树固定在独立、分离的 18290fd7 工作树中。
+name: Ordered sibling graph and MIR contract
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/ordered-sibling-contract.yml
+      - tests/validation/ordered_sibling/**
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      UseSharedCompilation: 'false'
+      BASE: 18290fd7d30780aa84a8c2e8e5dde16bcee63767
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 只准备固定分离树，核查 16 个替换及 3 个新增文件
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          git merge-base --is-ancestor "$BASE" HEAD
+          E="$RUNNER_TEMP/ordered-evidence"
+          W="$RUNNER_TEMP/ordered-contract"
+          V="$GITHUB_WORKSPACE/tests/validation/ordered_sibling"
+          mkdir "$E"
+          printf 'E=%s\nW=%s\nV=%s\n' "$E" "$W" "$V" >> "$GITHUB_ENV"
+          echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/ordered-sdk" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/ordered-target" >> "$GITHUB_ENV"
+          printf '%s\n' '{"sdk":{"version":"10.0.404","rollForward":"disable"}}' > "$RUNNER_TEMP/global.json"
+          git worktree add --detach "$W" "$BASE"
+          {
+            git rev-parse HEAD
+            git -C "$W" rev-parse HEAD 'HEAD^{tree}'
+            sha256sum "$V"/*.py "$V"/*.rs "$W/Cargo.lock"
+          } | tee "$E/input.txt"
+          cd "$W"
+          python3 -IBS "$V/overlay.py" prepare | tee "$E/prepared.txt"
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - name: 逐文件格式诊断，不改写受测字节
+        run: |
+          set -euo pipefail
+          cd "$W"
+          test "$(dotnet --version)" = 10.0.404
+          rustc --version | grep -E '^rustc 1\.99\.1 '
+          { rustc -Vv; cargo -V; rustfmt -V; cargo clippy -V; dotnet --version; } | tee "$E/tools.txt"
+          python3 -IBS "$V/check.py" fmt "$E/formatted" | tee "$E/format.txt"
+      - name: 核默认 CLI 的实际 Cargo 特性及未启用的测试入口
+        run: |
+          set -euo pipefail
+          cd "$W"
+          cargo check --locked -p ryupy-cli --bin ryupy --message-format=json-render-diagnostics > "$E/default.jsonl"
+          python3 -IBS "$V/check.py" cli "$E/default.jsonl"
+          cargo test --locked -p ryupy-driver --lib ordered_sibling_tests -- --list | tee "$E/disabled.log"
+          python3 -IBS "$V/check.py" disabled "$E/disabled.log"
+      - name: 限定编译合同七项逐名、无失败无跳过
+        run: |
+          set -euo pipefail
+          cd "$W"
+          cargo test --locked -p ryupy-driver --lib --features ordered-sibling-contract ordered_sibling_tests -- --test-threads=1 --format pretty 2>&1 | tee "$E/seven.log"
+          python3 -IBS "$V/check.py" seven "$E/seven.log"
+      - name: 回归已有星号准入和实例相对导入
+        run: |
+          set -euo pipefail
+          cd "$W"
+          regress() {
+            cargo test --locked -p "$1" --lib "$2" -- --test-threads=1 --format pretty 2>&1 | tee "$E/$1.log"
+            grep -Eq "^test result: ok\\. $3 passed; 0 failed; 0 ignored;" "$E/$1.log"
+          }
+          regress ryupy-driver legacy_star::tests:: 1
+          regress ryupy-hir legacy_star::tests:: 5
+          regress ryupy-mir relative_import_tests:: 4
+      - name: 试验源码严格 Clippy
+        run: |
+          set -euo pipefail
+          cd "$W"
+          cargo clippy --locked -p ryupy-driver -p ryupy-hir -p ryupy-mir -p ryupy-codegen-cil --lib --tests --features ryupy-driver/ordered-sibling-contract -- -D warnings 2>&1 | tee "$E/clippy.log"
+      - name: 复核候选内容和主工作区
+        if: always()
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          cd "$W"
+          python3 -IBS "$V/overlay.py" audit | tee "$E/audited.txt"
+          cmp "$E/prepared.txt" "$E/audited.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ordered-sibling-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ordered-evidence
+          if-no-files-found: error
+          retention-days: 5

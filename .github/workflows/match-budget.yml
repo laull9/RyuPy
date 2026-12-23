@@ -1,0 +1,106 @@
+name: 长尾预算 A/B（含同机立即锚定冷对照）
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/match-budget.yml
+      - tools/match_budget/**
+permissions:
+  contents: read
+jobs:
+  effect:
+    if: github.repository == 'laull9/RyuPy' && github.run_attempt == '1' && startsWith(github.event.head_commit.message, '[profile:match-budget] ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      S3: 12a17f894d5b582d1f89dcb16bc2b49a3b005da7
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: driver
+          fetch-depth: 2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: s3
+          ref: ${{ env.S3 }}
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/batch-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 独立检出 S3，不使用触发提交中的产品
+        id: qualified
+        run: |
+          set -euo pipefail
+          test "$(git -C driver rev-parse HEAD)" = "$GITHUB_SHA"
+          git -C driver diff --exit-code HEAD^ HEAD -- . ':(exclude)tools/match_budget' ':(exclude).github/workflows/match-budget.yml'
+          test "$(git -C driver rev-parse HEAD:tools/recipe_confirm/builds.py)" = 0aaffc2b122849c862c78a66031b5ee1775cf1da
+          test "$(git -C driver rev-parse HEAD:tools/recipe_confirm/confirm.py)" = 8b7e7b78eb3806cabb112e7dcb39d8659dcc8d19
+          cd s3
+          test "$(git rev-parse HEAD)" = "$S3"
+          test "$(git rev-parse HEAD^{tree})" = ddb72f3009c072cca8b33eaa9d4c8302ac427ea4
+          t="$RUNNER_TEMP"; e="$t/results"; d="$t/body-work"
+          mkdir "$e" "$e/semantic" "$d" "$d/stock"
+          for exe in clang gcc readelf nm addr2line; do command -v "$exe"; done
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.404
+          uv venv --managed-python --python 3.12.13 "$t/oracle"
+          uv venv --managed-python --python 3.9.25 "$t/limit39"
+          py="$t/oracle/bin/python"
+          { dotnet --version; rustc -Vv; "$py" -VV; git rev-parse HEAD HEAD^{tree}; echo "$GITHUB_SHA"; } >"$e/versions.txt"
+          git archive HEAD runtime/RyuPy.Runtime runtime/RyuPy.Runtime.Tests runtime/Directory.Build.props | tar -xf - -C "$d/stock"
+          "$py" -IBS ../driver/tools/match_budget/prepare.py
+          cargo build --locked -p ryupy-cli
+          for arm in A B M; do
+            enabled=true
+            src="$d/unanchored"
+            suffix=''
+            if [[ $arm == B ]]; then src="$d/deferred"; suffix=-B; fi
+            if [[ $arm == M ]]; then src="$d/immediate"; suffix=-M; fi
+            for profile in out codec; do
+              path="$d/$profile$suffix"
+              mkdir "$path"
+              ln -s "$PWD/tests" "$path/tests"
+              codec=false
+              if [[ $profile == codec ]]; then codec=true; fi
+              START_MATCH_ARM="$arm" RYUPY_COORDINATES_EXPECTED="$enabled" PYTHON="$py" PYTHONDONTWRITEBYTECODE=1 \
+                dotnet test "$src/runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj" -c Release -m:1 \
+                --artifacts-path "$path" -p:ExperimentalTextCoordinates="$enabled" -p:RyuPyNativeCodecFile="$codec" \
+                --filter 'FullyQualifiedName~PyRegex|FullyQualifiedName~PyTextCoordinatesTests|FullyQualifiedName~PyBoolProtocolTests|FullyQualifiedName~PyLenProtocolTests|FullyQualifiedName~PyOptionalLookupTests|FullyQualifiedName~BinderScratchTests|FullyQualifiedName~PyFunctionDefaultsTests' \
+                --logger "trx;LogFileName=$arm-$profile.trx" --results-directory "$e/semantic"
+            done
+          done
+          "$py" -IBS ../driver/tools/match_budget/prepare.py verify
+          mv "$d/stock/runtime/RyuPy.Runtime.Tests" "$d/tests-complete"
+          "$py" -IBS "$RUNNER_TEMP/body-work/decision/run.py" qualify
+          git diff --exit-code HEAD
+      - name: 全部 10 份独立发布均验收后再确认
+        run: |
+          cd s3
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          "$RUNNER_TEMP/oracle/bin/python" -IBS "$RUNNER_TEMP/body-work/decision/run.py" confirm
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: match-budget-${{ github.sha }}
+          path: ${{ runner.temp }}/results
+          if-no-files-found: error
+          retention-days: 7

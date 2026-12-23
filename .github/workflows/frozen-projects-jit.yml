@@ -1,0 +1,404 @@
+# 固定 20 个入口的默认原生 JIT 复测，与桥接、NativeAOT、全上游测试和性能分开。
+name: Frozen Python projects JIT
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - crates/ryupy-codegen-cil/src/assembly.rs
+      - .github/workflows/frozen-projects-jit.yml
+      - runtime/RyuPy.Runtime/PyObjectInstanceWrites.cs
+      - runtime/RyuPy.Runtime/PyPicAttrs.cs
+      - runtime/RyuPy.Runtime/PySystem.cs
+      - runtime/RyuPy.Runtime/PyTraceback.cs
+      - runtime/RyuPy.Runtime.Tests/PyTracebackDepthTests.cs
+      - tests/validation/recursion_limit/**
+      - runtime/RyuPy.Runtime/PyTee.cs
+      - runtime/RyuPy.Runtime/PyItertools.cs
+      - runtime/RyuPy.Runtime/PyCopy.cs
+      - runtime/RyuPy.Runtime/PyListInsertIndex.cs
+      - runtime/RyuPy.Runtime/PyOps.cs
+      - runtime/RyuPy.Runtime/PyInspectCleanDoc.cs
+      - runtime/RyuPy.Runtime/PyIdentifierData.cs
+      - runtime/RyuPy.Runtime/PyTextPredicates.cs
+      - runtime/RyuPy.Runtime/PyTextExpandTabs.cs
+      - tests/e2e/phase3/m3_7_integer_roots.py
+      - runtime/RyuPy.Runtime/PyBuiltinTypes.cs
+      - runtime/RyuPy.Runtime/PyObjectExceptions.cs
+      - crates/ryupy-e2e/src/bin/projects.rs
+      - tests/project_gate_contract.py
+      - tests/test_project_gate.py
+      - crates/ryupy-driver/src/catalog_hints.rs
+      - crates/ryupy-driver/src/optional_sources.rs
+      - crates/ryupy-driver/src/distribution_metadata*.rs
+      - crates/ryupy-hir/src/enum_class.rs
+      - crates/ryupy-hir/src/debug_constant.rs
+      - crates/ryupy-hir/src/scope.rs
+      - crates/ryupy-hir/src/module_definition_bindings.rs
+      - tests/e2e/phase3/m3_12_class_rebinding.py
+      - tests/e2e/phase3/fixtures/rebound_class_slot.py
+      - tests/e2e/phase3/m3_12_class_global.py
+      - tests/e2e/phase3/fixtures/global_class_slot.py
+      - tests/e2e/stdlib/dataclasses_slots*.py
+      - crates/ryupy-hir/src/decorators.rs
+      - runtime/RyuPy.Runtime/PyDataclassSlots.cs
+      - runtime/RyuPy.Runtime/PySlotDataclassChild.cs
+      - tests/e2e/phase3/io_text_identity.py
+      - tests/e2e/phase3/m3_1_named_module.py
+      - tests/e2e/phase3/aot_hex_integer_protocol.py
+      - runtime/RyuPy.Runtime/PyOctBuiltin.cs
+      - runtime/RyuPy.Runtime/PyTextStreamIdentity.cs
+      - crates/ryupy-hir/src/legacy_star.rs
+      - runtime/RyuPy.Runtime/PyLegacyImportStar.cs
+      - crates/ryupy-hir/src/lower_stmts.rs
+      - crates/ryupy-mir/src/call_builtins.rs
+      - runtime/RyuPy.Runtime/PyNativeModules.cs
+      - runtime/RyuPy.Runtime/PyDivmodBuiltin.cs
+      - runtime/RyuPy.Runtime/PyEnum.cs
+      - runtime/RyuPy.Runtime/PyExitStack.cs
+      - runtime/RyuPy.Runtime/PyOptparse*.cs
+      - runtime/RyuPy.Runtime.Tests/PyOptparse*Tests.cs
+      - crates/ryupy-driver/tests/optparse_core.rs
+      - tests/fixtures/optparse_core/**
+      - runtime/RyuPy.Runtime/PyRegex*.cs
+      - runtime/RyuPy.Runtime.Tests/PyRegexTextSubjectTests.cs
+      - crates/ryupy-driver/tests/str_subclass.rs
+      - tests/fixtures/str_subclass/regex_subject.py
+      - runtime/RyuPy.Runtime/PyCodecFile.cs
+      - runtime/RyuPy.Runtime/PyCodecs.cs
+      - runtime/RyuPy.Runtime.Tests/PyCodecFileTests.cs
+      - tests/fixtures/codecs_bom/utf8_file.py
+      - tests/validation/native_codec_file/**
+      - runtime/RyuPy.Runtime/PyTextEncoder.cs
+      - runtime/RyuPy.Runtime.Tests/PyTextEncodeTests.cs
+      - tests/fixtures/str_encode/protocol.py
+permissions:
+  contents: read
+
+jobs:
+  project-gate:
+    name: Ubuntu x64 固定项目保留与晋升门
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定工具链与原始源码
+        run: |
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python "$(cat tests/pinned-python.txt)" "$RUNNER_TEMP/cp"
+          "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py
+          git diff --exit-code -- tests/projects
+      - name: 默认 JIT 完整 20 项，保留每项结果
+        run: |
+          p="$RUNNER_TEMP/cp/bin/python"
+          "$p" -B tests/test_project_gate.py
+          make projects-preserve PYTHON="$p" PROJECTS_OUTPUT="$RUNNER_TEMP/projects-evidence"
+      - name: 显式包级 globals 对照（不计默认兼容率）
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          fixture=tests/cases/package_globals/main.py
+          root=$(mktemp -d "$RUNNER_TEMP/package-globals.XXXXXX")
+          mkdir "$root/product"
+          cargo build --locked -p ryupy-cli
+          "$p" -BS "$fixture" > "$root/cp.out" 2> "$root/cp.err"
+          target/debug/ryupy --native --instance-module orbit --instance-module outer.inner \
+            --experimental-package-globals build "$fixture" -o "$root/product"
+          "$root/product/main" > "$root/native.out" 2> "$root/native.err"
+          cmp "$root/cp.out" "$root/native.out"
+          cmp "$root/cp.err" "$root/native.err"
+      - name: optparse 的原生选项动作及命令行差分
+        run: |
+          set -euo pipefail
+          export PYTHON="$RUNNER_TEMP/cp/bin/python"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyOptparse'
+          cargo test --locked -p ryupy-driver --test optparse_core
+      - name: 原生字符串子类正则输入与回调身份
+        run: |
+          set -euo pipefail
+          export PYTHON="$RUNNER_TEMP/cp/bin/python"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyRegex|FullyQualifiedName~PyStringLayout'
+          cargo test --locked -p ryupy-driver --test str_subclass
+      - name: ContextManager 捕获原始类与定义命名空间
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          fixture=tests/e2e/phase3/typing_context_manager_rebind.py
+          root=$(mktemp -d "$RUNNER_TEMP/context-manager.XXXXXX")
+          "$p" -IBS "$fixture" > "$root/cp.out" 2> "$root/cp.err"
+          test "$(wc -l < "$root/cp.out")" -eq 6
+          test ! -s "$root/cp.err"
+          target/debug/ryupy --native run "$fixture" > "$root/native.out" 2> "$root/native.err"
+          cmp "$root/cp.out" "$root/native.out"
+          cmp "$root/cp.err" "$root/native.err"
+      - name: inspect 真实整数枚举回归
+        run: |
+          set -euo pipefail
+          export PYTHON="$RUNNER_TEMP/cp/bin/python"
+          cargo test --locked -p ryupy-e2e --test native_startup \
+            existing_native_inspect_five_groups_keep_their_actual_behavior -- --exact --nocapture \
+            | tee "$RUNNER_TEMP/inspect-int.log"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/inspect-int.log"
+      - name: 整数根祖先与同名类身份
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          fixture=tests/e2e/phase3/m3_7_integer_roots.py
+          root=$(mktemp -d "$RUNNER_TEMP/integer-roots.XXXXXX")
+          "$p" -IBS "$fixture" > "$root/cp.out" 2> "$root/cp.err"
+          test "$(wc -l < "$root/cp.out")" -eq 13
+          test ! -s "$root/cp.err"
+          target/debug/ryupy --native run "$fixture" > "$root/native.out" 2> "$root/native.err"
+          cmp "$root/cp.out" "$root/native.out"
+          cmp "$root/cp.err" "$root/native.err"
+      - name: NoneType 构造、参数拒绝与异常上下文
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          fixture=tests/e2e/phase3/m3_7_none_constructor.py
+          root=$(mktemp -d "$RUNNER_TEMP/none-constructor.XXXXXX")
+          "$p" -IBS "$fixture" > "$root/cp.out" 2> "$root/cp.err"
+          test "$(wc -l < "$root/cp.out")" -eq 9
+          test ! -s "$root/cp.err"
+          target/debug/ryupy --native run "$fixture" > "$root/native.out" 2> "$root/native.err"
+          cmp "$root/cp.out" "$root/native.out"
+          cmp "$root/cp.err" "$root/native.err"
+      - name: 两层包再导出顺序与对象同一性
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          fixture=tests/e2e/phase2/m2_7_star_nested.py
+          root=$(mktemp -d "$RUNNER_TEMP/nested-star.XXXXXX")
+          mkdir "$root/product"
+          "$p" -BS "$fixture" > "$root/cp.out" 2> "$root/cp.err"
+          target/debug/ryupy --native build "$fixture" -o "$root/product"
+          "$root/product/m2_7_star_nested" > "$root/native.out" 2> "$root/native.err"
+          cmp "$root/cp.out" "$root/native.out"
+          cmp "$root/cp.err" "$root/native.err"
+      - name: 星号导入前后的内建名与初始化失败对照
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          fixture=tests/e2e/phase2/m2_7_star_builtin.py
+          root=$(mktemp -d "$RUNNER_TEMP/star-builtin.XXXXXX")
+          mkdir "$root/product"
+          cargo test --locked -p ryupy-hir --lib legacy_star
+          "$p" -BS "$fixture" > "$root/cp.out" 2> "$root/cp.err"
+          target/debug/ryupy --native build "$fixture" -o "$root/product"
+          "$root/product/m2_7_star_builtin" > "$root/native.out" 2> "$root/native.err"
+          cmp "$root/cp.out" "$root/native.out"
+          cmp "$root/cp.err" "$root/native.err"
+      - name: 显式包导出名单、活动绑定和独立负例
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          fixture=tests/e2e/phase2/m2_7_star_named.py
+          root=$(mktemp -d "$RUNNER_TEMP/named-star.XXXXXX")
+          mkdir "$root/product"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter FullyQualifiedName~PyLegacyFacadeTests
+          "$p" -BS "$fixture" > "$root/cp.out" 2> "$root/cp.err"
+          target/debug/ryupy --native build "$fixture" -o "$root/product"
+          "$root/product/m2_7_star_named" > "$root/native.out" 2> "$root/native.err"
+          cmp "$root/cp.out" "$root/native.out"
+          cmp "$root/cp.err" "$root/native.err"
+      - name: 同名子包自读、成功挂接、失败和缓存对照
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          fixture=tests/e2e/phase2/m2_7_star_self.py
+          root=$(mktemp -d "$RUNNER_TEMP/self-star.XXXXXX")
+          mkdir "$root/product"
+          "$p" -BS "$fixture" > "$root/cp.out" 2> "$root/cp.err"
+          target/debug/ryupy --native build "$fixture" -o "$root/product"
+          "$root/product/m2_7_star_self" > "$root/native.out" 2> "$root/native.err"
+          cmp "$root/cp.out" "$root/native.out"
+          cmp "$root/cp.err" "$root/native.err"
+      - name: 同步 ExitStack 作用域、退出次序和异常链差分
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          root=$(mktemp -d "$RUNNER_TEMP/exit-stack.XXXXXX")
+          for name in m3_7_exit_stack m3_7_exit_stack_errors m3_7_exit_stack_reenter m3_7_exit_stack_repair; do
+            fixture="$root/$name.py"
+            cp "tests/e2e/phase3/$name.py" "$fixture"
+            "$p" -BS "$fixture" > "$root/$name.cp.out" 2> "$root/$name.cp.err"
+            target/debug/ryupy --native run "$fixture" > "$root/$name.native.out" 2> "$root/$name.native.err"
+            cmp "$root/$name.cp.out" "$root/$name.native.out"
+            cmp "$root/$name.cp.err" "$root/$name.native.err"
+          done
+      - name: 共享局部删除的作用域、偏序与闭包差分
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          root=$(mktemp -d "$RUNNER_TEMP/owner-delete.XXXXXX")
+          cargo test --locked -p ryupy-hir -p ryupy-mir --lib owner_delete
+          for name in m3_owner_cell_delete m3_closure_local_delete m3_0_closures; do
+            fixture="$root/$name.py"
+            cp "tests/e2e/phase3/$name.py" "$fixture"
+            "$p" -BS "$fixture" > "$root/$name.cp.out" 2> "$root/$name.cp.err"
+            target/debug/ryupy --native run "$fixture" > "$root/$name.native.out" 2> "$root/$name.native.err"
+            cmp "$root/$name.cp.out" "$root/$name.native.out"
+            cmp "$root/$name.cp.err" "$root/$name.native.err"
+          done
+      - name: 同名类重绑的公开槽、继承顺序和导入差分
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          root=$(mktemp -d "$RUNNER_TEMP/class-rebind.XXXXXX")
+          mkdir "$root/fixtures"
+          cp tests/e2e/phase3/fixtures/{__init__,rebound_class_slot,global_class_slot}.py "$root/fixtures/"
+          for row in m3_12_class_rebinding:13 m3_12_class_global:11; do
+            name="${row%:*}"
+            fixture="$root/$name.py"
+            cp "tests/e2e/phase3/$name.py" "$fixture"
+            PYTHONPATH="$root" "$p" -BPS "$fixture" > "$root/$name.cp.out" 2> "$root/$name.cp.err"
+            target/debug/ryupy --native run "$fixture" > "$root/$name.native.out" 2> "$root/$name.native.err"
+            cmp "$root/$name.cp.out" "$root/$name.native.out"
+            cmp "$root/$name.cp.err" "$root/$name.native.err"
+            test "$(wc -l < "$root/$name.cp.out")" -eq "${row##*:}"
+          done
+      - name: 真实数据类槽、类重绑和静态导入的原生差分
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          root=$(mktemp -d "$RUNNER_TEMP/dataclass-slots.XXXXXX")
+          for name in dataclasses_slots dataclasses_slots_import dataclasses_slots_child; do
+            fixture="$root/$name.py"
+            cp "tests/e2e/stdlib/$name.py" "$fixture"
+            "$p" -IBS "$fixture" > "$root/$name.cp.out" 2> "$root/$name.cp.err"
+            target/debug/ryupy --native run "$fixture" > "$root/$name.native.out" 2> "$root/$name.native.err"
+            cmp "$root/$name.cp.out" "$root/$name.native.out"
+            cmp "$root/$name.cp.err" "$root/$name.native.err"
+          done
+      - name: 既有 UTF-8 文本流的类型身份、关闭与反证
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          cli="$PWD/target/debug/ryupy"
+          fixture="$PWD/tests/e2e/phase3/io_text_identity.py"
+          root=$(mktemp -d "$RUNNER_TEMP/io-text-kind.XXXXXX")
+          mkdir "$root/cp" "$root/native"
+          export LC_ALL=C.UTF-8
+          (cd "$root/cp"; "$p" -IBS "$fixture" </dev/null) > "$root/cp.out" 2> "$root/cp.err"
+          (cd "$root/native"; "$cli" --native run "$fixture" </dev/null) > "$root/native.out" 2> "$root/native.err"
+          cmp "$root/cp.out" "$root/native.out"
+          cmp "$root/cp.err" "$root/native.err"
+          test "$(wc -l < "$root/cp.out")" -eq 21
+          test -z "$(ls -A "$root/cp")"
+          test -z "$(ls -A "$root/native")"
+      - name: 模块级三种急切推导式写入与删除差分
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          fixture=tests/e2e/phase3/m3_1_named_module.py
+          root=$(mktemp -d "$RUNNER_TEMP/eager-module.XXXXXX")
+          "$p" -IBS "$fixture" > "$root/cp.out" 2> "$root/cp.err"
+          target/debug/ryupy --native run "$fixture" > "$root/native.out" 2> "$root/native.err"
+          cmp "$root/cp.out" "$root/native.out"
+          cmp "$root/cp.err" "$root/native.err"
+          test "$(wc -l < "$root/cp.out")" -eq 6
+      - name: oct 与 hex 的索引协议、异常和警告差分
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          root=$(mktemp -d "$RUNNER_TEMP/prefixed-integer.XXXXXX")
+          for name in aot_oct_integer_protocol aot_oct_rebinding aot_hex_integer_protocol; do
+            fixture="tests/e2e/phase3/$name.py"
+            "$p" -IBS "$fixture" > "$root/$name.cp.out" 2> "$root/$name.cp.err"
+            target/debug/ryupy --native run "$fixture" > "$root/$name.native.out" 2> "$root/$name.native.err"
+            cmp "$root/$name.cp.out" "$root/$name.native.out"
+            cmp "$root/$name.cp.err" "$root/$name.native.err"
+          done
+      - name: 矩阵乘法原生类型槽与增量目标差分
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          root=$(mktemp -d "$RUNNER_TEMP/matrix-slot.XXXXXX")
+          for name in m2_5_matmul m2_5_imatmul; do
+            fixture="$root/$name.py"
+            cp "tests/e2e/phase2/$name.py" "$fixture"
+            "$p" -BS "$fixture" > "$root/$name.cp.out" 2> "$root/$name.cp.err"
+            target/debug/ryupy --native run "$fixture" > "$root/$name.native.out" 2> "$root/$name.native.err"
+            cmp "$root/$name.cp.out" "$root/$name.native.out"
+            cmp "$root/$name.cp.err" "$root/$name.native.err"
+          done
+      - name: 惰性 filter 的构造、消费、异常和名称回退
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          root=$(mktemp -d "$RUNNER_TEMP/filter-slot.XXXXXX")
+          for name in m2_5_filter m2_5_filter_bind m3_8_set_contains; do
+            fixture="$root/$name.py"
+            path="tests/e2e/phase2/$name.py"
+            if [ ! -f "$path" ]; then path="tests/e2e/phase3/$name.py"; fi
+            cp "$path" "$fixture"
+            "$p" -BS "$fixture" > "$root/$name.cp.out" 2> "$root/$name.cp.err"
+            target/debug/ryupy --native run "$fixture" > "$root/$name.native.out" 2> "$root/$name.native.err"
+            cmp "$root/$name.cp.out" "$root/$name.native.out"
+            cmp "$root/$name.cp.err" "$root/$name.native.err"
+          done
+      - name: 原生 sys 递归上限与 Markdown 原版 CLI 诊断（不计默认矩阵）
+        run: |
+          set -euo pipefail
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/limit39"
+          export PYTHON="$RUNNER_TEMP/cp/bin/python"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyTracebackDepthTests|FullyQualifiedName~PySystemTests|FullyQualifiedName~PyFunctionOriginTests|FullyQualifiedName~PyNativeTracebackTests|FullyQualifiedName~PyCompiledStartupAbiTests'
+          "$PYTHON" -IBS tests/validation/recursion_limit/gate.py target/debug/ryupy "$RUNNER_TEMP/limit39/bin/python"
+      - name: 原生 str.encode 两种 CPython 对照与清源搬迁
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          # 与文件门独立，使用既有两版 CP 和同一默认 CLI，不扩充固定 20 项分母。
+          export PYTHON="$RUNNER_TEMP/cp/bin/python"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyTextEncodeTests'
+          test -x target/debug/ryupy
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          root=$(mktemp -d "$RUNNER_TEMP/str-encode.XXXXXXXX")
+          trap 'rm -rf -- "$root"' EXIT
+          mkdir "$root/cp" "$root/limit39" "$root/source" "$root/运行 空目录"
+          cp tests/fixtures/str_encode/protocol.py "$root/source/protocol.py"
+          sha256sum "$root/source/protocol.py" target/debug/ryupy
+          for p in cp limit39; do
+            bin="$RUNNER_TEMP/$p/bin/python"
+            expect=3.12.13
+            if [ "$p" = limit39 ]; then expect=3.9.25; fi
+            "$bin" -IBS -c 'import sys; assert sys.implementation.name == "cpython" and sys.version.split()[0] == sys.argv[1]' "$expect"
+            (cd "$root/$p"; "$bin" -IBS "$root/source/protocol.py") >"$root/$p.out" 2>"$root/$p.err"
+            test ! -s "$root/$p.err"
+            test "$(wc -l <"$root/$p.out")" -eq 143
+            grep -Fx 'encoding.protocol.complete' "$root/$p.out"
+          done
+          cmp "$root/cp.out" "$root/limit39.out"
+          cmp "$root/cp.err" "$root/limit39.err"
+          unset RYUPY_RUNTIME_DIR
+          target/debug/ryupy --native build "$root/source/protocol.py" -o "$root/product"
+          test -z "$(find "$root/product" \( -name cpython-provider.json -o -name 'libpython*' -o -name RyuPy.CPython.dll \) -print -quit)"
+          sha256sum "$root/product/internal/"{protocol,RyuPy.Runtime}.dll
+          rm "$root/source/protocol.py"
+          mv "$root/product" "$root/移动 产物"
+          (cd "$root/运行 空目录"; PATH= PYTHONHOME=/missing PYTHONPATH=/absent "$root/移动 产物/protocol") >"$root/native.out" 2>"$root/native.err" || { tail -n 14 "$root/native.out" "$root/native.err"; exit 1; }
+          test ! -s "$root/native.err"
+          sha256sum "$root/"*.out
+          diff -u "$root/cp.out" "$root/native.out"
+      - name: 显式 UTF-8 文件编解码与原版 Markdown 文件输出
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/cp/bin/python" -BS tests/validation/native_codec_file/probe.py

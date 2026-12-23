@@ -16,6 +16,32 @@ fn root() -> PathBuf {
     std::fs::create_dir(&p).unwrap();
     p.canonicalize().unwrap()
 }
+/// 部分环境的 inode 时间戳粒度较粗；同长度重写后等到元数据真正变化。
+fn rewrite_until_metadata_changes(path: &std::path::Path, bytes: &[u8]) {
+    let before = std::fs::metadata(path).unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        std::fs::write(path, bytes).unwrap();
+        let after = std::fs::metadata(path).unwrap();
+        let mut changed =
+            after.len() != before.len() || after.modified().unwrap() != before.modified().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            changed = changed
+                || after.ctime() != before.ctime()
+                || after.ctime_nsec() != before.ctime_nsec();
+        }
+        if changed {
+            return;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "重写后文件系统时间戳仍未变化"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
 fn elf() -> Vec<u8> {
     let mut b = vec![0; 64];
     b[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
@@ -52,6 +78,56 @@ fn strict_declaration_selected_only() {
     std::fs::remove_dir_all(r).unwrap();
 }
 #[test]
+fn multi_export_declaration_accepts_one_library_and_distinct_functions() {
+    let r = root();
+    std::fs::write(r.join("库 & file.so"), elf()).unwrap();
+    let mut d = declaration();
+    let obj = d.as_object_mut().unwrap();
+    obj.remove("export");
+    obj.remove("symbol");
+    obj.remove("signature");
+    obj.insert("schema_version".into(), serde_json::json!(2));
+    obj.insert(
+        "exports".into(),
+        serde_json::json!([
+            {"name":"add", "symbol":"add_i32", "signature":SIGNATURE},
+            {"name":"subtract", "symbol":"subtract_i32", "signature":SIGNATURE},
+            {"name":"add_alias", "symbol":"add_i32", "signature":SIGNATURE}
+        ]),
+    );
+    let p = r.join("b.json");
+    std::fs::write(&p, d.to_string()).unwrap();
+    assert!(BindingPlan::read(&p, Platform::Linux, false).is_ok());
+    let exports = d["exports"].clone();
+    // 配置错误必须在读取native输入之前拒绝，不能静默漏掉后续导出。
+    for bad_exports in [
+        serde_json::json!([]),
+        serde_json::json!([exports[0].clone(), exports[0].clone()]),
+        serde_json::json!([{"name":"__file__", "symbol":"x", "signature":SIGNATURE}]),
+        serde_json::json!([{"name":"bad.name", "symbol":"x", "signature":SIGNATURE}]),
+        serde_json::json!([{"name":"good", "symbol":"x", "signature":"other"}]),
+        serde_json::json!([{"name":"good", "symbol":"x", "signature":SIGNATURE,"typo":0}]),
+        serde_json::json!([{"name":"good", "symbol":"x"}]),
+        serde_json::json!((0..65).map(|i| serde_json::json!({"name":format!("f{i}"),"symbol":"x","signature":SIGNATURE})).collect::<Vec<_>>()),
+    ] {
+        d["exports"] = bad_exports;
+        std::fs::write(&p, d.to_string()).unwrap();
+        assert!(BindingPlan::read(&p, Platform::Linux, false).is_err());
+    }
+    d["exports"] = exports;
+    for (key, value) in [
+        ("export", "legacy"),
+        ("symbol", "legacy"),
+        ("signature", SIGNATURE),
+    ] {
+        d[key] = serde_json::json!(value);
+        std::fs::write(&p, d.to_string()).unwrap();
+        assert!(BindingPlan::read(&p, Platform::Linux, false).is_err());
+        d.as_object_mut().unwrap().remove(key);
+    }
+    std::fs::remove_dir_all(r).unwrap();
+}
+#[test]
 fn snapshot_survives_source_removal_and_rejects_change() {
     let r = root();
     let p = r.join("i.so");
@@ -75,7 +151,7 @@ fn source_change_and_escape_rejected() {
     let input = files::NativeInput::open(&p, Platform::Linux, false).unwrap();
     let mut changed = elf();
     changed[63] = 1;
-    std::fs::write(&p, changed).unwrap();
+    rewrite_until_metadata_changes(&p, &changed);
     assert!(input.freeze(&r.join("s.so")).is_err());
     for p in ["../x", "/x", "a/../x", "a\\x", "C:x", ""] {
         assert!(files::checked_relative(&r, p).is_err());
@@ -167,5 +243,46 @@ fn symlink_rejected() {
     std::fs::write(r.join("plain"), elf()).unwrap();
     std::os::unix::fs::symlink(r.join("plain"), r.join("link")).unwrap();
     assert!(files::NativeInput::open(&r.join("link"), Platform::Linux, false).is_err());
+    std::fs::remove_dir_all(r).unwrap();
+}
+
+#[test]
+fn dynamic_aot_selects_shared_and_stages_declared_dependency() {
+    let r = root();
+    std::fs::write(r.join("库 & file.so"), elf()).unwrap();
+    std::fs::write(r.join("helper.so"), elf()).unwrap();
+    let mut d = declaration();
+    let object = d.as_object_mut().unwrap();
+    object.remove("export");
+    object.remove("signature");
+    object.remove("symbol");
+    object.insert("schema_version".into(), serde_json::json!(3));
+    object.insert(
+        "exports".into(),
+        serde_json::json!([{"name":"read","symbol":"read", "signature":{
+        "calling_convention":"cdecl","parameters":[],"returns":"i32"}}]),
+    );
+    d["target"]["linkage"] = serde_json::json!("dynamic");
+    d["target"]["dependencies"] = serde_json::json!(["helper.so"]);
+    let p = r.join("binding.json");
+    std::fs::write(&p, d.to_string()).unwrap();
+    let plan = BindingPlan::read(&p, Platform::Linux, true).unwrap();
+    assert!(plan.aot && plan.dynamic);
+    let staged = plan.stage_shared(&r.join("bundle")).unwrap();
+    assert_eq!(staged.len(), 2);
+    assert!(r.join("bundle/_internal/native/v1/b0/helper.so").is_file());
+    // 大小写冲突、入口覆盖与静态依赖都必须拒绝。
+    for dependencies in [
+        serde_json::json!(["helper.so", "helper.so"]),
+        serde_json::json!(["library.so"]),
+    ] {
+        d["target"]["dependencies"] = dependencies;
+        std::fs::write(&p, d.to_string()).unwrap();
+        assert!(BindingPlan::read(&p, Platform::Linux, true).is_err());
+    }
+    d["target"]["dependencies"] = serde_json::json!(["helper.so"]);
+    d["target"]["linkage"] = serde_json::json!("static");
+    std::fs::write(&p, d.to_string()).unwrap();
+    assert!(BindingPlan::read(&p, Platform::Linux, true).is_err());
     std::fs::remove_dir_all(r).unwrap();
 }

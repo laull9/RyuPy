@@ -1,0 +1,89 @@
+# 冻结单次发布；普通权限、用户态、只采样本次生成的独立程序。
+name: NativeAOT 本机符号与调用归因
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-samples.yml
+      - tests/perf/native_samples/**
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      BASE: a0ab06b05841118dc5d09f8ffb854aeb19b40201
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: trial
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: frozen
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/samples-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: cp
+        with:
+          python-version-file: frozen/tests/pinned-python.txt
+      - name: 冻结 CLI 与默认 OneFile
+        env:
+          CP: ${{ steps.cp.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          d=$GITHUB_WORKSPACE/trial/tests/perf/native_samples
+          test "$(git -C trial rev-parse HEAD)" = "$GITHUB_SHA"
+          cd frozen
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = f30d8c119cbe8b0855dad77b4f5cad0341f7d5ab
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          test "$(dotnet --version)" = 10.0.403
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          "$CP" -IB -c 'import sys; assert sys.version_info[:3] == (3,12,13)'
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils valgrind
+          unset RYUPY_RUNTIME_DIR
+          "$CP" -IB "$d/check.py"
+          "$CP" -IB "$d/profile_native.py" setup
+          mkdir "$t/pack"
+          cp runtime/RyuPy.OneFile/Pack.{cs,csproj} "$t/pack/"
+          (cd "$t/tool"; dotnet build Inspect.csproj -c Release --nologo -o "$t/inspector")
+          (cd "$t/pack"; dotnet build Pack.csproj -c Release --nologo -o "$t/packer")
+          cargo build --locked --release -p ryupy-cli --target-dir "$t/target"
+          cp "$t/target/release/ryupy" "$t/cli-A"
+      - name: 普通用户能力核验与独立采样
+        env:
+          CP: ${{ steps.cp.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          test "$(id -u)" != 0
+          t=$RUNNER_TEMP
+          d=$GITHUB_WORKSPACE/trial/tests/perf/native_samples
+          gcc -fno-omit-frame-pointer -O1 -g "$d/control.c" -o "$t/control"
+          (cd "$t"; objcopy --only-keep-debug control control.dbg
+            strip --strip-all control
+            objcopy --add-gnu-debuglink=control.dbg control)
+          unset RYUPY_RUNTIME_DIR
+          cd frozen
+          "$CP" -IB "$d/profile_native.py"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-samples-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-samples.json
+          retention-days: 7
+          if-no-files-found: error

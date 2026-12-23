@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <DefineConstants Condition="'$(RyuPyNativeTextAbi)' == 'true'">$(DefineConstants);RYUPY_NATIVE_TEXT_ABI</DefineConstants>
+    <!-- 符号随同一DLL字节交付，NativeAOT无需回读共享obj目录的外部PDB。 -->
+    <DebugType>embedded</DebugType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <DefineConstants Condition="'$(RyuPyLocalReductionProbe)' == 'true'">$(DefineConstants);RYUPY_TEST_LOCAL_REDUCTIONS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="../RyuPy.Runtime/RyuPy.Runtime.csproj" /></ItemGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>RyuPy.CPython.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+</Project>

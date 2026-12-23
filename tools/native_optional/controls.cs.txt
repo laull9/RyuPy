@@ -1,0 +1,69 @@
+using RyuPy.Runtime;
+namespace RyuPy.Runtime.Tests;
+
+[Collection("生成器帧栈")]
+public class PyOptionalLookupTests
+{
+    sealed class Probe : PyNativeObject, IPyNativeAttributeTable
+    {
+        public override string TypeName => "probe";
+        public readonly PyAttributeError Error = new("raised");
+        public int Calls;
+        public override object? GetAttr(string name) => RequireAttribute(name);
+        object? IPyNativeAttributeTable.LookupOptional(string name)
+        {
+            Calls++;
+            return name switch
+            {
+                "__eq__" => null,
+                "__bool__" => throw Error,
+                "__len__" => PyNativeFunctions.Create(name, [], [], 0, _ => throw Error),
+                _ => AbsentAttribute,
+            };
+        }
+    }
+    [Fact]
+    public void MissingNoneAndThrowingLookupOrInvocationRemainDistinct()
+    {
+        var probe = new Probe();
+        Assert.False(PyObject.TryGetNativeSpecial(probe, "__unknown__", out object? absent));
+        Assert.Null(absent);
+        Assert.True(PyObject.TryGetNativeSpecial(probe, "__eq__", out object? present));
+        Assert.Null(present);
+        Assert.Same(probe.Error, Assert.Throws<PyAttributeError>(() => PyOps.Truthy(probe)));
+        Assert.Same(probe.Error, Assert.Throws<PyAttributeError>(() => PyObject.TryMethod(probe, "__len__", [], out _)));
+        Assert.Throws<PyAttributeError>(() => probe.GetAttr("__unknown__"));
+        Assert.Equal(5, probe.Calls);
+    }
+    [Fact]
+    public void ClosedTypesKeepImplicitAndExplicitLookupSeparate()
+    {
+        var pattern = PyRegex.Compile("");
+        var match = Assert.IsType<PyRegexMatch>(PyOps.CallValue(pattern.GetAttr("match"), [""], [], []));
+        var zone = new PyDateTimeZone(0, null);
+        foreach (var value in new PyNativeObject[] { pattern, match, zone })
+        {
+            Assert.True(PyOps.Truthy(value));
+            Assert.False(PyObject.TryGetNativeSpecial(value, "__bool__", out _));
+            Assert.Throws<PyAttributeError>(() => value.GetAttr("__bool__"));
+        }
+        Assert.True(PyObject.TryMethod(zone, "__eq__", [new PyDateTimeZone(0, null)], out var equal));
+        Assert.Equal(true, equal);
+        Assert.Throws<PyNotImplementedError>(() => PyObject.TryGetNativeSpecial(pattern, "groupindex", out _));
+    }
+    [Fact]
+    public void UserInheritedMethodKeepsExceptionIdentity()
+    {
+        var error = new PyAttributeError("raised");
+        var parent = new PyClass("Parent");
+        parent.SetAttr("__bool__", PyNativeFunctions.Create("__bool__", ["self"], [null], 1, _ => throw error));
+        var child = new PyInstance(new PyClass("Child") { BaseClass = parent });
+        PyObject.SetAttr(child, "__bool__", PyNativeFunctions.Create("shadow", [], [], 0, _ => true));
+        Assert.Same(error, Assert.Throws<PyAttributeError>(() => PyOps.Truthy(child)));
+        parent.SetAttr("__bool__", PyNativeFunctions.Create("__bool__", ["self"], [null], 1, _ => false));
+        Assert.False(PyOps.Truthy(child));
+        Assert.Equal(true, PyOps.CallValue(PyObject.GetAttr(child, "__bool__"), [], [], []));
+        parent.SetAttr("__bool__", PyNone.Instance);
+        Assert.Throws<PyTypeError>(() => PyOps.Truthy(child));
+    }
+}

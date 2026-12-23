@@ -1,0 +1,194 @@
+# 隔离宿主和独立 CLI 实验；只读，不发布应用，不打开默认能力。
+name: 原生文本布局与冻结 UTF-8 接口
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/typed-io-layout.yml
+      - tests/validation/typed_io_layout/**
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      LAB: tests/validation/typed_io_layout
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: 隔离工具与产物
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          mkdir "$RUNNER_TEMP/io-evidence"
+          {
+            echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/io-sdk"
+            echo "NUGET_PACKAGES=$RUNNER_TEMP/io-packages"
+            echo "IO_FEED=$RUNNER_TEMP/io-feed"
+            echo "IO_E=$RUNNER_TEMP/io-evidence"
+            echo "IO_OUT=$RUNNER_TEMP/io-run"
+            echo "SDIST=$RUNNER_TEMP/click-8.1.7.tar.gz"
+          } >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 核验工具链、原始源码发行与实验宿主的 ILC 10.0.15
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+          test "$(gcc -dumpfullversion)" = 13.3.0
+          test "$(readlink -f "$(command -v cc)")" = "$(readlink -f "$(command -v gcc)")"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          for root in "$RUNNER_TEMP" "$(dirname "$GITHUB_WORKSPACE")"; do
+            dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$root"
+          done
+          test "$(dotnet --version)" = 10.0.404
+          echo "DOTNET_ROOT=$DOTNET_INSTALL_DIR" >> "$GITHUB_ENV"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/bootstrap"
+          curl --proto '=https' --retry 3 --retry-all-errors -fsSL \
+            https://files.pythonhosted.org/packages/96/d3/f04c7bfcf5c1862a2a5b845c6b2b360488cf47af55dfa79c98f6a6bf98b5/click-8.1.7.tar.gz -o "$SDIST"
+          echo "ca9853ad459e787e2192211578cc907e7594e294c7ccc834310722b41b9ca6de  $SDIST" | sha256sum -c -
+          {
+            git rev-parse HEAD HEAD^{tree}
+            echo "$ImageOS $ImageVersion"
+            rustc -Vv
+            dotnet --info
+            gcc --version
+            sha256sum Cargo.lock "$SDIST" "$LAB"/* tests/validation/bytesio_foreign/isolated.patch \
+              tests/projects/entries/click_sample.py "$(command -v gcc)" "$(command -v ld)"
+            DOTNET_ROOT="$DOTNET_INSTALL_DIR" "$RUNNER_TEMP/bootstrap/bin/python" -IBS "$LAB/locked.py" feed
+          } | tee "$IO_E/inputs.log"
+      - name: 原项目 PBS 初始化，核验两个归档后返回真实根目录
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XDG_CACHE_HOME: ${{ runner.temp }}/io-cold
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/bootstrap/bin/python" -IBS "$LAB/locked.py" pbs | tee "$IO_E/pbs.log"
+      - name: 构建本次 CLI、同版即时 CP 对照与真实 JIT 调用凭据
+        run: |
+          set -euo pipefail
+          export TMPDIR="$RUNNER_TEMP"
+          export PATH="$IO_PBS/bin:$PATH"
+          cargo build --locked -p ryupy-cli
+          cli="$GITHUB_WORKSPACE/target/debug/ryupy"
+          sha256sum "$cli" | tee "$IO_E/cli.sha256"
+          bash "$LAB/build.sh" "$cli" "$IO_PBS" "$SDIST" "$IO_OUT" 2>&1 | tee "$IO_E/jit.log"
+      - name: 真实静态 PE、ILC 输入、中文空格搬迁及负例
+        run: |
+          set -euo pipefail
+          export TMPDIR="$RUNNER_TEMP"
+          export PATH="$IO_PBS/bin:$PATH"
+          unset PYTHONPATH PYTHONHOME
+          sha256sum -c "$IO_E/cli.sha256"
+          cd "$IO_OUT"
+          "$IO_PBS/bin/python3.12" -BS "$GITHUB_WORKSPACE/$LAB/native.py" \
+            "$GITHUB_WORKSPACE/target/debug/ryupy" "$IO_PBS" "$SDIST" 2>&1 | tee "$IO_E/elf.log"
+      - name: 原版入口 30 B（无 bytes 补丁）
+        run: |
+          set -euo pipefail
+          cd "$IO_OUT"
+          test "$(wc -c < click_sample.expected)" -eq 30
+          cmp click_sample.expected click_sample-utf8.aot.out
+          echo '原版 30 B：基线 Runtime，编译后的样例与同次 CP 输出一致。' >> "$GITHUB_STEP_SUMMARY"
+      - name: 独立包装器 104 B（仅隔离副本应用 bytes 候选）
+        run: |
+          set -euo pipefail
+          cd "$IO_OUT"
+          test "$(wc -c < wrapped.expected)" -eq 104
+          cmp wrapped.expected wrapped-utf8.aot.out
+          echo '实例 104 B：候选 Runtime，仍有十次冻结编解码器调用。非默认产品与 OneFile 验收。' >> "$GITHUB_STEP_SUMMARY"
+      - name: 标准 SDK + 特性编译的真实 CLI，独立标准流身份负例
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/io-cold
+        run: |
+          set -euo pipefail
+          export PATH="$IO_PBS/bin:$PATH" TMPDIR="$RUNNER_TEMP"
+          unset PYTHONPATH PYTHONHOME VIRTUAL_ENV RYUPY_RUNTIME_DIR RYUPY_CPYTHON_NATIVE_METHODS
+          unset CustomBeforeMicrosoftCommonTargets RestoreFallbackFolders
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/io-cli-target"
+          cargo build --locked -p ryupy-cli --features native-text-abi
+          cli="$CARGO_TARGET_DIR/debug/ryupy"
+          sha256sum "$cli" | tee "$IO_E/cli-candidate.sha256"
+          mkdir "$IO_OUT/cli"
+          cc -O2 -Wall -Wextra -Werror -UNDEBUG -I"$IO_PBS/include/python3.12" -I"$IO_PBS/include" \
+            -Iruntime/RyuPy.CPython/native "$LAB/check_typed.c" -L"$IO_PBS/lib" \
+            -Wl,-rpath,"$IO_PBS/lib" -lpython3.12 -o "$IO_OUT/cli/check_typed"
+          "$IO_OUT/cli/check_typed" "$IO_PBS"
+          "$IO_PBS/bin/python3.12" -BS "$LAB/product.py" "$cli" "$SDIST" "$IO_OUT/cli/jit" \
+            2>&1 | tee "$IO_E/product-jit.log"
+          "$IO_PBS/bin/python3.12" -BS "$LAB/limitations.py" "$cli" "$IO_OUT/cli/known" \
+            2>&1 | tee "$IO_E/known.log"
+          echo '已知不兼容：托管标准流的 Python 可见类型与 C 布局不同，非 UTF-8 冷查找被拒。' >> "$GITHUB_STEP_SUMMARY"
+      - name: 同一 CLI 正式目录和单文件，分别重发射、搬迁和验收
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/io-cold
+        run: |
+          set -euo pipefail
+          export PATH="$IO_PBS/bin:$PATH" TMPDIR="$RUNNER_TEMP"
+          unset PYTHONPATH PYTHONHOME VIRTUAL_ENV RYUPY_RUNTIME_DIR RYUPY_CPYTHON_NATIVE_METHODS
+          unset CustomBeforeMicrosoftCommonTargets RestoreFallbackFolders
+          # 复用同树 CLI 内嵌 Runtime 已还原的 SQLite 包，ILC 来自核验过的官方六包。
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          for mode in standalone onefile;do
+            sha256sum -c "$IO_E/cli-candidate.sha256"
+            "$IO_PBS/bin/python3.12" -BS "$LAB/product_aot.py" "$RUNNER_TEMP/io-cli-target/debug/ryupy" \
+              "$SDIST" "$IO_OUT/cli/$mode" "$mode" 2>&1 | tee "$IO_E/product-$mode.log"
+          done
+          "$IO_PBS/bin/python3.12" -BS - "$LAB" <<'PY'
+          from pathlib import Path
+          import os, sys
+          sys.path.insert(0, sys.argv[1])
+          from locked import PACKS, ILC, verify
+          root = Path(os.environ["NUGET_PACKAGES"])
+          for pack, expected in PACKS.items():
+              verify(root / pack / ILC / f"{pack}.{ILC}.nupkg", expected)
+          PY
+          echo '显式特性 + 显式参数，30 B 原入口；非默认，不计标准流身份和额外字节桥。' >> "$GITHUB_STEP_SUMMARY"
+      - name: 归档 CLI 验收摘要，排除源码和可执行文件
+        if: always()
+        run: |
+          set -euo pipefail
+          test -d "$IO_OUT/cli" || exit 0
+          cd "$IO_OUT"
+          shopt -s nullglob
+          for file in cli/*/*.log cli/known/*.{json,out,err} cli/*/proof/*.{json,out,err,rsp,log}; do
+            if test -f "$file"; then cp --parents "$file" "$IO_E/"; fi
+          done
+      - name: 只收集审计、输入摘要和输出，不保存二进制或源码
+        if: always()
+        run: |
+          set -euo pipefail
+          test -d "$IO_OUT" || exit 0
+          cd "$IO_OUT"
+          shopt -s nullglob
+          for file in *.methods *.json *.phases *.out *.err *.expected observer/carrier.tsv \
+                      build-*/obj/Release/net10.0/linux-x64/native/*.ilc.rsp; do
+            if test -f "$file"; then cp --parents "$file" "$IO_E/"; fi
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: typed-io-linux-x64-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: ${{ runner.temp }}/io-evidence

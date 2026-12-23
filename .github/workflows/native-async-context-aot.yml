@@ -1,0 +1,113 @@
+# Scope native async-generator context only; no app or default promotion.
+name: Native async contextmanager · JIT control and isolated NativeAOT transfer
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-async-context-aot.yml
+      - tests/validation/native_async_context_aot/**
+permissions:
+  contents: read
+jobs:
+  linux:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      BASE: 0d4f1318def0d1957ccb9b645fe4b13328dd5eef
+      JIT_BASE: c17de3213e30e25df022a5d2b461130d7cf5a832
+      TREE: eec9f23d367ab68b1355e0d4db9b25b6d7ce6aa3
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      RyuPyNativeAsyncGenerators: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Check exact Python references and prepare independently built arms
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/acm-evidence" "$RUNNER_TEMP/acm"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "$JIT_BASE^{tree}")" = "$TREE"
+          git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
+          git merge-base --is-ancestor "$JIT_BASE" "$BASE"
+          git diff --exit-code "$JIT_BASE" "$BASE" -- runtime crates ':!crates/ryupy-driver/tests/class_if.rs'
+          gate="$GITHUB_WORKSPACE/tests/validation/native_async_context_aot/run.py"
+          echo "628fb4230dcb703f944bcaaf527cf4ca4954fc6b8292cdcdfc3880f8089da1fb  $gate" | sha256sum -c -
+          d="$GITHUB_WORKSPACE/tests/validation/native_async_context"
+          (cd "$d"; sha256sum -c <<'EOF'
+          08b78f1ef17093acf714e402f377f70de3377e2599fc2ab87d8bd6487aa5431a  adapter.txt
+          d5cc9a31e279ef5366c0a7d9479a072d3d9c78faa4de25e843cf77284dc27b76  reference.py
+          cd7ea2fa649c1a8d842eddc7783619b93e24a96ff75d6dfa27b83db3a4b409b0  run.py
+          EOF
+          )
+          sudo apt-get update
+          sudo apt-get install -y strace clang zlib1g-dev binutils
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP/acm"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/acm/cp12"
+          uv venv --managed-python --python 3.13.3 "$RUNNER_TEMP/acm/cp13"
+          cp12="$RUNNER_TEMP/acm/cp12/bin/python"
+          "$cp12" -IBS "$d/reference.py" "$cp12" "$RUNNER_TEMP/acm/cp13/bin/python" \
+            | tee "$RUNNER_TEMP/acm-evidence/reference.txt"
+          "$cp12" -IBS "$gate" --selftest
+          for arm in control trial;do
+            git worktree add --detach "$RUNNER_TEMP/acm/$arm" "$BASE"
+            (
+              cd "$RUNNER_TEMP/acm/$arm"
+              test "$(dotnet --version)" = 10.0.404
+              test -z "$(git status --porcelain)"
+              test "$(git hash-object runtime/RyuPy.Runtime/RyuPy.Runtime.csproj)" = 8c67df2531d7d64e5b67bc595889e35834059463
+              x=false
+              if [[ "$arm" == trial ]];then
+                git apply --check --whitespace=error-all "$d/adapter.txt"
+                git apply --whitespace=error-all "$d/adapter.txt"
+                "$cp12" -IBS - <<'PY'
+          from pathlib import Path
+          p=Path('runtime/RyuPy.Runtime/RyuPy.Runtime.csproj')
+          s=p.read_bytes()
+          marker=next(l for l in s.splitlines(keepends=True) if b'$(RyuPyNativeAsyncGenerators)' in l)
+          assert s.count(marker)==1 and b'EXPERIMENTAL_ASYNC_CONTEXT' not in s
+          row=marker.replace(b'$(RyuPyNativeAsyncGenerators)',b'$(RyuPyExperimentalAsyncContext)').replace(b';NATIVE_ASYNC_GENERATORS',b';EXPERIMENTAL_ASYNC_CONTEXT')
+          p.write_bytes(s.replace(marker,marker+row,1))
+          PY
+                test "$(git diff --name-only)" = $'runtime/RyuPy.Runtime/PyContextManager.cs\nruntime/RyuPy.Runtime/RyuPy.Runtime.csproj'
+                test "$(git ls-files --others --exclude-standard)" = runtime/RyuPy.Runtime/PyAsyncGeneratorContext.cs
+                x=true
+              fi
+              unset RYUPY_RUNTIME_DIR
+              export RyuPyExperimentalAsyncContext="$x"
+              export CARGO_TARGET_DIR="$RUNNER_TEMP/acm/target-$arm"
+              cargo build --locked -p ryupy-cli --features native-async-generators
+              "$cp12" -IBS "$d/run.py" "$d/reference.py" "$arm" "$CARGO_TARGET_DIR" "$RUNNER_TEMP/acm-evidence/$arm"
+            )
+          done
+          cd "$RUNNER_TEMP/acm/trial"
+          unset RYUPY_RUNTIME_DIR
+          export RyuPyExperimentalAsyncContext=true
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/acm/target-trial"
+          failed=0
+          for mode in standalone onefile diagnostics;do
+            "$cp12" -IBS "$gate" "$d/reference.py" "$CARGO_TARGET_DIR" "$RUNNER_TEMP/acm-evidence" "$mode" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-async-context-aot
+          path: ${{ runner.temp }}/acm-evidence
+          if-no-files-found: error
+          retention-days: 5

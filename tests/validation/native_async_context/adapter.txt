@@ -1,0 +1,176 @@
+diff --git a/runtime/RyuPy.Runtime/PyContextManager.cs b/runtime/RyuPy.Runtime/PyContextManager.cs
+--- a/runtime/RyuPy.Runtime/PyContextManager.cs
++++ b/runtime/RyuPy.Runtime/PyContextManager.cs
+@@ -13,6 +13,10 @@
+         ["AbstractContextManager"] = PyAbc.ContextRoot,
+         ["ExitStack"] = PyExitStack.Type,
+         ["contextmanager"] = PyNativeFunctions.Create("contextmanager", ["func"], [null], 1, a => Decorate(a[0])),
++#if NATIVE_ASYNC_GENERATORS && EXPERIMENTAL_ASYNC_CONTEXT
++        ["asynccontextmanager"] = PyNativeFunctions.Create("asynccontextmanager", ["func"], [null], 1,
++            a => PyAsyncGeneratorContext.Decorate(a[0])),
++#endif
+     };
+     // The native root and its hook are singletons. Keep the actual definition
+     // namespace alive even if the import registry/cache is later shadowed.
+diff --git a/runtime/RyuPy.Runtime/PyAsyncGeneratorContext.cs b/runtime/RyuPy.Runtime/PyAsyncGeneratorContext.cs
+new file mode 100644
+--- /dev/null
++++ b/runtime/RyuPy.Runtime/PyAsyncGeneratorContext.cs
+@@ -0,0 +1,157 @@
++#if NATIVE_ASYNC_GENERATORS && EXPERIMENTAL_ASYNC_CONTEXT
++namespace RyuPy.Runtime;
++
++// A deliberately bounded native generator context. Factory metadata, dynamic
++// attributes, AsyncContextDecorator and AsyncExitStack are distinct protocols.
++internal sealed class PyAsyncGeneratorContext : PyNativeObject
++{
++    private readonly PyAsyncGenerator _generator;
++    private PyFunction? _function;
++    private PyTuple? _args;
++    private PyDict? _kwds;
++
++    internal static object? Decorate(object? function)
++    {
++        if (PyTraceProduct.Enabled)
++            throw new PyNotImplementedError("asynccontextmanager requires legacy traceback ownership");
++        if (function is not PyFunction factory)
++            throw new PyNotImplementedError("asynccontextmanager requires a native function");
++        var helper = PyContextLib.Forward("helper",
++            (args, names, values) => new PyAsyncGeneratorContext(factory, args, names, values));
++        return PyFunctools.UpdateWrapper(helper, factory);
++    }
++
++    private PyAsyncGeneratorContext(PyFunction factory, object?[] args, string[] names, object?[] values)
++    {
++        _generator = PyOps.CallValue(factory, args, names, values) as PyAsyncGenerator
++            ?? throw new PyNotImplementedError("asynccontextmanager requires a native async generator");
++        _function = factory;
++        _args = new PyTuple((object?[])args.Clone());
++        _kwds = new PyDict();
++        for (int i = 0; i < names.Length; ++i) _kwds.Set(names[i], values[i]);
++    }
++
++    public override string TypeName => "_AsyncGeneratorContextManager";
++
++    public override object? GetAttr(string name) => name switch
++    {
++        "gen" => _generator,
++        "func" => _function ?? throw Missing(name),
++        "args" => _args ?? throw Missing(name),
++        "kwds" => _kwds ?? throw Missing(name),
++        "__aenter__" => PyNativeFunctions.Create(name, [], [], 0,
++            _ => new Transition(this, true, null, null, null).Start()),
++        "__aexit__" => PyNativeFunctions.Create(name, ["typ", "value", "traceback"], [null, null, null], 3,
++            a => new Transition(this, false, a[0], a[1], a[2]).Start()),
++        _ => throw Missing(name),
++    };
++
++    // Use a real coroutine frame for deferred start, single-use, throw/close,
++    // and handler ownership across a suspended aclose. Only delegate transport:
++    // StopIteration(value) means a yielded item, not generator exhaustion.
++    private sealed class Transition(PyAsyncGeneratorContext owner, bool enter,
++        object? type, object? value, object? traceback)
++    {
++        private PyGeneratorDelegation? _await;
++        private PyBaseException? _original;
++        private PyStackFrame[]? _frames;
++        private PyRuntimeError? _pending;
++        private object? _previous;
++
++        internal PyCoroutine Start() => new(new PyGenerator(Resume, [0L, null, null, null],
++            "<contextlib>", enter ? "__aenter__" : "__aexit__"));
++
++        private static PyGeneratorDelegation Wait(PyAsyncGenerator.Operation operation) =>
++            new(operation, operation);
++
++        private void Begin()
++        {
++            if (enter)
++            {
++                if (owner._args is null) throw owner.Missing("args");
++                owner._args = null;
++                owner._kwds = null;
++                owner._function = null;
++            }
++            else if (type is not (null or PyNone))
++            {
++                if (traceback is not (null or PyNone or PyNativeTraceback))
++                    throw new PyNotImplementedError("native traceback required");
++                _original = value switch
++                {
++                    PyBaseException e when e.ForeignObject is null => e,
++                    null or PyNone when type is PyType or PyClass =>
++                        PyOps.CallValue(type, [], [], []) as PyBaseException
++                            ?? throw new PyTypeError("exception required"),
++                    _ => throw new PyNotImplementedError("native exception required"),
++                };
++                if (_original.ForeignObject is not null || _original.TraceProductBinding is not null || PyTraceProduct.Enabled)
++                    throw new PyNotImplementedError("native legacy exception required");
++                _frames = _original.Frames;
++                _await = Wait(new(owner._generator, PyAsyncGenerator.Mode.Throw, _original));
++                return;
++            }
++            _await = Wait(owner._generator.Next());
++        }
++
++        private static object? Finish(object?[] slots, object? result)
++        {
++            slots[0] = -1L;
++            return result;
++        }
++
++        private object? Resume(object frame)
++        {
++            var slots = (object?[])frame;
++            if (_await is null) Begin();
++            if (_pending is not null) return Close(frame);
++            try
++            {
++                if (_await!.Step(frame)) return _await.Current;
++            }
++            catch (PyStopAsyncIteration stopped)
++            {
++                if (!enter) return Finish(slots, _original is not null && !ReferenceEquals(stopped, _original));
++                object? previous = PyErrors.EnterHandler(stopped);
++                try { throw (PyBaseException)PyErrors.PrepareRaise(
++                    new PyRuntimeError("generator didn't yield").WithCause(null)); }
++                finally { PyErrors.LeaveHandler(previous); }
++            }
++            catch (PyBaseException error) when (_original is not null)
++            {
++                if (!ReferenceEquals(error, _original) &&
++                    !(error is PyRuntimeError && _original is PyStopIteration or PyStopAsyncIteration
++                        && ReferenceEquals(error.Cause, _original))) throw;
++                _original.Frames = _frames!;
++                var state = _original.NativeTraceback ??= new NativeTracebackState();
++                state.Head = traceback as PyNativeTraceback;
++                state.EnterHandler();
++                return Finish(slots, false);
++            }
++            if (enter) return Finish(slots, _await.Result);
++            _pending = new PyRuntimeError(_original is null
++                ? "generator didn't stop" : "generator didn't stop after athrow()");
++            PyErrors.PrepareRaise(_pending);
++            _previous = PyErrors.EnterHandler(_pending);
++            _await = Wait(new(owner._generator, PyAsyncGenerator.Mode.Close, null));
++            return Close(frame);
++        }
++
++        private object? Close(object frame)
++        {
++            try
++            {
++                if (_await!.Step(frame)) return _await.Current;
++            }
++            catch (PyBaseException replacement)
++            {
++                PyErrors.PrepareRaise(replacement);
++                PyErrors.LeaveHandler(_previous);
++                throw;
++            }
++            PyErrors.LeaveHandler(_previous);
++            throw _pending!;
++        }
++    }
++}
++#endif

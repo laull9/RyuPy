@@ -1,0 +1,106 @@
+# 冻结独立归档，B 私有层不会写入 runtime 检出树。
+name: 终端尺寸：冻结 A 缺失与私有 B 的 PTY 对照
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/terminal-size-private.yml
+      - tests/validation/terminal_size/**
+      - tests/validation/terminal_record/**
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      BASE: f4cfa74a56d13235218f134091c6dc87b3ce25fd
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: frozen
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/term-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定归档与临时树
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          t=$RUNNER_TEMP
+          mkdir "$t"/{A,B,evidence}
+          test "$(git -C frozen rev-parse HEAD)" = "$BASE"
+          test "$(git -C frozen rev-parse HEAD:runtime/RyuPy.Runtime)" = 4ddb800f40b45788759347ceb34c6bea77c53564
+          for arm in A B; do
+            git -C frozen archive HEAD | tar x -C "$t/$arm"
+          done
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          uv venv --managed-python --python 3.12.13 "$t/python"
+          "$t/python/bin/python" -V
+          q=$GITHUB_WORKSPACE/tests/validation/terminal_record
+          sha256sum "$q"/*.{py,cs,csproj} "$q"/../terminal_size/TerminalProbe.cs > "$t/evidence/inputs.sha256"
+          cd "$t/B"
+          test "$(dotnet --version)" = 10.0.403
+          "$t/python/bin/python" -EBS "$q/install.py" | tee "$t/evidence/tree.txt"
+      - name: 私有对象层控制和 CLI 编译
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          q=$GITHUB_WORKSPACE/tests/validation/terminal_record
+          cd "$t/B"
+          mkdir probe
+          cp "$q"/{Probe.csproj,Program.cs} probe/
+          dotnet build probe/Probe.csproj -c Release
+          "$t/python/bin/python" -EBS "$q/term_matrix.py" "$(command -v dotnet)" "$PWD/probe/bin/Release/net10.0/Probe.dll" | tee "$t/evidence/managed.txt"
+          cargo build --locked --release -p ryupy-cli
+      - name: A 未注入原版的精确缺失，独立 JIT 与搬迁单文件
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          q=$GITHUB_WORKSPACE/tests/validation/terminal_record
+          cd "$t/A"
+          sha256sum -c "$t/evidence/inputs.sha256"
+          "$t/python/bin/python" -EBS - "$q" <<'PYBASE'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, sys.argv[1])
+          import install
+          if install.tree(Path("runtime/RyuPy.Runtime")) != install.BASE:
+              raise ValueError("A runtime changed")
+          PYBASE
+          cargo build --locked --release -p ryupy-cli
+          "$t/python/bin/python" -EBS "$q/baseline.py" | tee "$t/evidence/A.log"
+      - name: B 真实 PTY 和管道，独立 JIT 与搬迁后单文件
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/B"
+          sha256sum -c "$RUNNER_TEMP/evidence/inputs.sha256"
+          "$RUNNER_TEMP/python/bin/python" -EBS "$GITHUB_WORKSPACE/tests/validation/terminal_record/hosted.py"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: terminal-private-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/evidence/*.*
+            ${{ runner.temp }}/evidence/A/evidence/*.*
+          retention-days: 5

@@ -1,0 +1,109 @@
+using System;
+using System.Linq;
+using System.Threading;
+using RyuPy.Runtime;
+using Xunit;
+
+namespace RyuPy.Runtime.Tests;
+
+[Collection("生成器帧栈")]
+public sealed class BinderScratchTests
+{
+    private static PySignature Var() => PySignature.Create("f", ["root","tails","k","other"],
+        ["posonly","varpos","kwonly","varkw"], ["0","0","1","0"]);
+    [Theory]
+    [InlineData(1)]
+    [InlineData(31)]
+    [InlineData(32)]
+    [InlineData(33)]
+    [InlineData(128)]
+    public void RepeatedAndThrowingBindsKeepFreshScratch(int n)
+    {
+        var names = Enumerable.Range(0,n).Select(i=>"k"+i).ToArray();
+        var kinds = Enumerable.Repeat("kwonly",n).ToArray();
+        var sig = PySignature.Create("g", names, kinds, Enumerable.Repeat("0",n).ToArray());
+        var values = names.Select(_=>(object?)new object()).ToArray();
+        object?[] held = PyBinder.Bind(sig, [], names, values, []);
+        for(int i=0;i<20;i++) {
+            Assert.Throws<PyTypeError>(()=>PyBinder.Bind(sig, [], names[..^1], values[..^1], []));
+            var next=PyBinder.Bind(sig, [], names.Reverse().ToArray(), values.Reverse().ToArray(), []);
+            Assert.NotSame(held,next);
+            for(int j=0;j<n;j++) {Assert.Same(values[j], held[j]);Assert.Same(values[j],next[j]);}
+        }
+    }
+    [Fact]
+    public void AliasedInputsAndEscapedVariadicsAreIndependent()
+    {
+        var sig=Var();
+        object marker=new object();
+        object?[] shared=[marker,null];
+        var first=PyBinder.Bind(sig, shared, ["root","k"], shared, []);
+        var tail=Assert.IsType<PyTuple>(first[1]);
+        var kw=Assert.IsType<PyDict>(first[3]);
+        Assert.Same(marker,first[0]); Assert.Null(first[2]);
+        Assert.Same(marker,kw.Get("root")); Assert.Single(tail.Items); Assert.Null(tail.Items[0]);
+        shared[0]=new object(); shared[1]=new object();
+        var other=PyBinder.Bind(sig, shared, ["root","k"], shared, []);
+        Assert.NotSame(first,other); Assert.NotSame(tail,other[1]); Assert.NotSame(kw,other[3]);
+        Assert.Same(shared[1],Assert.IsType<PyTuple>(other[1]).Items[0]);
+        kw.Set("root",null);
+        Assert.Same(shared[0],Assert.IsType<PyDict>(other[3]).Get("root"));
+        Assert.Same(marker,first[0]); Assert.Null(tail.Items[0]);
+        var x=PyBinder.Bind(sig,[marker],["k"],[marker],[]);
+        var y=PyBinder.Bind(sig,[marker],["k"],[marker],[]);
+        Assert.NotSame(x[3],y[3]); Assert.NotSame(x[1],y[1]);
+    }
+    [Fact]
+    public void ReenterDuringDefaultLookupAndPreserveExceptionIdentity()
+    {
+        var sig=Var();
+        var f=new PyFunction("f",sig,(self,a,k,v)=>PyBinder.Bind(sig,a,k,v,self.Defaults),[null,null,1L,null]);
+        object root=new object(), inner=new object(), outer=new object();
+        var defaults=new PyDict();
+        var cls=(PyClass)PyOps.MakeClass("Probe", [], null);
+        var marker=new PyValueError("failed lookup");
+        int count=0;
+        cls.SetAttr("__hash__",PyNativeFunctions.CreateVariadic("hash",_=>PyHash.Of("k")));
+        cls.SetAttr("__eq__",PyNativeFunctions.CreateVariadic("eq",_=>{
+            var result=Assert.IsType<object?[]>(f.Invoke([inner,outer],["k","inner"],[inner,outer]));
+            Assert.Same(inner,result[0]); Assert.Same(inner,result[2]);
+            Assert.Same(outer,Assert.IsType<PyDict>(result[3]).Get("inner"));
+            if(++count==1)throw marker;
+            return true;
+        }));
+        PyOps.FinalizeOrdinaryClass(cls);
+        defaults.Set(cls.Invoke([],[],[]),outer);
+        PyObject.SetAttr(f,"__kwdefaults__",defaults);
+        Assert.Same(marker,Assert.Throws<PyValueError>(()=>f.Invoke([root,inner],["tag"],[root])));
+        var value=Assert.IsType<object?[]>(f.Invoke([root,inner],["tag"],[root]));
+        Assert.Same(root,value[0]); Assert.Same(outer,value[2]);
+        Assert.Same(inner,Assert.IsType<PyTuple>(value[1]).Items[0]);
+        Assert.Same(root,Assert.IsType<PyDict>(value[3]).Get("tag"));
+        defaults.Set("k",inner);
+        Assert.Same(inner, Assert.IsType<object?[]>(f.Invoke([root],[],[]))[2]);
+    }
+    [Fact]
+    public void ConcurrentScratchDoesNotCrossCalls()
+    {
+        var sig=PySignature.Create("x",["a","kw"],["posonly","kwonly"],["0","0"]);
+        var errors=new Exception?[4]; var threads=new Thread[4];
+        using var gate=new Barrier(4);
+        for(int i=0;i<threads.Length;i++) {
+            int index=i;
+            threads[index]=new Thread(()=>{
+                try {
+                    object own=new object();
+                    Assert.True(gate.SignalAndWait(TimeSpan.FromSeconds(10)));
+                    for(int j=0;j<2000;j++) {
+                        if(j%101==0)Assert.Throws<PyTypeError>(()=>PyBinder.Bind(sig,[own],[],[],[]));
+                        var bound=PyBinder.Bind(sig,[own],["kw"],[j],[]);
+                        Assert.Same(own,bound[0]); Assert.Equal(j,bound[1]);
+                    }
+                } catch(Exception e) { errors[index]=e; }
+            });
+            threads[index].Start();
+        }
+        foreach(var thread in threads)Assert.True(thread.Join(30000));
+        Assert.All(errors,e=>Assert.Null(e));
+    }
+}

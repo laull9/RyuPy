@@ -18,13 +18,17 @@ impl StmtLowerCtx<'_> {
     ///
     /// 多个 `elif` 会被递归折叠为 `else` 分支中的嵌套 `If` 语句块。
     pub(crate) fn lower_if(&mut self, if_stmt: &ast::StmtIf) -> StmtId {
-        let cond = self.lower_expr(&if_stmt.test);
+        let cond = self
+            .package_key_guard(&if_stmt.test)
+            .unwrap_or_else(|| self.lower_expr(&if_stmt.test));
+        let line = self.line_of(if_stmt.range.start().to_usize());
+        self.record_condition_lines(cond, line);
         let then_ = self.lower_suite(&if_stmt.body);
         let else_ = self.lower_elif_else(&if_stmt.elif_else_clauses);
         self.body.stmts.alloc(Stmt {
             kind: StmtKind::If { cond, then_, else_ },
             range: if_stmt.range,
-            line: self.line_of(if_stmt.range.start().to_usize()),
+            line,
         })
     }
 
@@ -38,12 +42,14 @@ impl StmtLowerCtx<'_> {
         match &first.test {
             Some(test_expr) => {
                 let cond = self.lower_expr(test_expr);
+                let line = self.line_of(first.range.start().to_usize());
+                self.record_condition_lines(cond, line);
                 let then_ = self.lower_suite(&first.body);
                 let else_ = self.lower_elif_else(rest);
                 let nested_if = self.body.stmts.alloc(Stmt {
                     kind: StmtKind::If { cond, then_, else_ },
                     range: first.range,
-                    line: self.line_of(first.range.start().to_usize()),
+                    line,
                 });
                 vec![nested_if]
             }
@@ -59,6 +65,20 @@ impl StmtLowerCtx<'_> {
     /// 3. 迭代对象必须是 `range(...)` 调用，参数数量在 1 到 3 之间；
     /// 4. 循环体在 `loop_depth + 1` 上下文中降级，以支持内部 `break` / `continue` 校验。
     pub(crate) fn lower_for(&mut self, for_stmt: &ast::StmtFor) -> Option<StmtKind> {
+        if for_stmt.is_async {
+            if cfg!(feature = "native-coroutines") {
+                return self.lower_async_for(for_stmt);
+            }
+            self.diagnostics.push(
+                Diagnostic::error(
+                    Span::new(self.file, for_stmt.range),
+                    "async for 尚未接入原生协程状态机",
+                )
+                .with_code("E0100")
+                .with_deferred_failure(ryupy_base::diagnostic::DeferredFailure::SupportBoundary),
+            );
+            return None;
+        }
         // `else` 不属于循环体：`break` 在其中非法，因此按当前 loop_depth 降级
         let orelse = self.lower_suite(&for_stmt.orelse);
         // 循环目标：单个名字直接使用；`a, b` / `a, *rest` 这样的序列目标
@@ -97,13 +117,17 @@ impl StmtLowerCtx<'_> {
 
         let (start, stop, step) = match &*for_stmt.iter {
             ast::Expr::Call(call_expr) => {
-                let is_range = if let ast::Expr::Name(callee_name) = &*call_expr.func {
-                    callee_name.id.as_str() == "range"
-                } else {
-                    false
-                };
-                if !is_range {
-                    // 非 range 的可迭代对象：走通用迭代协议（M2.3 容器图）
+                // 计数循环会跳过被调对象的求值。只有普通 LEGB 查找确认为内建
+                // range 且绑定不可删除时才能省略真实调用；其余路径保留求值顺序。
+                let builtin_range = matches!(&*call_expr.func, ast::Expr::Name(name)
+                if name.id.as_str() == "range"
+                    && !self.global_scope.instance_globals
+                    && !self.global_scope.deleted_names.contains(&Name::from("range"))
+                    && matches!(
+                        self.expr_ctx().lower_name(name),
+                        ExprKind::Builtin(crate::Builtin::Dynamic("range"))
+                    ));
+                if !builtin_range {
                     let iter = self.lower_expr(&for_stmt.iter);
                     self.loop_depth += 1;
                     let mut body = self.lower_suite(&for_stmt.body);

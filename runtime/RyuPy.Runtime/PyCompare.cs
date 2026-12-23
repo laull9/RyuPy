@@ -18,6 +18,9 @@ public static partial class PyOps
     /// <summary>排序比较；返回 <c>null</c> 表示不可比较（NaN）或类型不支持（抛 TypeError）。</summary>
     private static int? Order(object a, object b, int op)
     {
+#if NATIVE_INT_SUBCLASS
+        PyIntSubclass.NormalizePair(ref a, ref b);
+#endif
         string symbol = op switch
         {
             Lt => "<",
@@ -51,8 +54,11 @@ public static partial class PyOps
         }
         if (a is string sa && b is string sb)
         {
-            return Math.Sign(string.CompareOrdinal(sa, sb));
+            return Math.Sign(PyUnicodePoints.Compare(sa, sb));
         }
+        if ((a is PyStringInstance || b is PyStringInstance)
+            && PyStringLayout.TryGet(a, out string subleft) && PyStringLayout.TryGet(b, out string subright))
+            return Math.Sign(PyUnicodePoints.Compare(subleft, subright));
         SequenceKind? kindA = SequenceKindOf(a);
         SequenceKind? kindB = SequenceKindOf(b);
         if (kindA is { } ka && kindB is { } kb)
@@ -82,7 +88,7 @@ public static partial class PyOps
     private static SequenceKind? SequenceKindOf(object value) => value switch
     {
         PyTuple => SequenceKind.Tuple,
-        PyList => SequenceKind.List,
+        PyList or PyListInstance => SequenceKind.List,
         PyBytes or PyByteArray => SequenceKind.Buffer,
         _ => null,
     };
@@ -91,6 +97,7 @@ public static partial class PyOps
     {
         PyTuple tuple => tuple.Items,
         PyList list => list.Items.ToArray(),
+        PyListInstance list => list.Payload.Items.ToArray(),
         PyBytes bytes => BytesToObjects(bytes.Bytes),
         PyByteArray buffer => BytesToObjects(buffer.Bytes),
         _ => [],

@@ -1,0 +1,100 @@
+# 实验分支上的冻结旧新对照；不在共享 runner 强制速度提升。
+name: NativeAOT OneFile exact text candidate trial
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-onefile-text.yml
+      - tests/perf/text_trial/**
+permissions:
+  contents: read
+jobs:
+  records:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: 隔离固定 SDK
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/records-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: cp
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: Freeze both CLIs; patch only the disposable B worktree
+        env:
+          CP: ${{ steps.cp.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(dotnet --version)" = 10.0.403
+          "$CP" -IB -c 'import sys; assert sys.version_info[:3] == (3, 12, 13)'
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils
+          out="$RUNNER_TEMP/text-trial"
+          mkdir "$out"
+          a="$RUNNER_TEMP/arm-a"
+          b="$RUNNER_TEMP/arm-b"
+          git worktree add --detach "$a" "$GITHUB_SHA"
+          git worktree add --detach "$b" "$GITHUB_SHA"
+          f=runtime/RyuPy.Runtime
+          lane=tests/perf/text_trial
+          echo "d844e7e36d16ea46fd8e1b842edc0566e9c26268a40751d632423dd129d13578  tests/perf/split_trial/pair.py" | sha256sum -c -
+          echo "b152ac61be021f954f18619d8342dcbfc8e0116cbc9c7225434b1bc1f9a92aab  $b/$f/PyOps.cs" | sha256sum -c -
+          echo "c19f26991f873d9e5b7b59a11f2a9699205d5cf40ad06490442674f6114e8189  $b/$f/PyForeignComparison.cs" | sha256sum -c -
+          "$CP" -IB "$lane/candidate.py" "$b/$f"
+          echo "50e47f61f4ae25b68b013e6225359961781b13308a534855b7c10c78c2cc7eb7  $b/$f/PyOps.cs" | sha256sum -c -
+          echo "88d8bda7ba61f938192296db8d574c4258da522e82560f436d25c03285150f8e  $b/$f/PyForeignComparison.cs" | sha256sum -c -
+          test "$(git -C "$b" diff --name-only)" = "$(printf '%s\n' "$f/PyForeignComparison.cs" "$f/PyOps.cs")"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP"; test "$(dotnet --version)" = 10.0.403)
+          git -C "$b" diff --check
+          git -C "$b" diff > "$out/private.patch"
+          git -C "$a" apply --check "$out/private.patch"
+          unset RYUPY_RUNTIME_DIR
+          for arm in a b; do
+            target="$RUNNER_TEMP/target-$arm"
+            CARGO_TARGET_DIR="$target" cargo build --manifest-path "$RUNNER_TEMP/arm-$arm/Cargo.toml" --locked --release -p ryupy-cli
+            cp "$target/release/ryupy" "$RUNNER_TEMP/text-trial-$arm"
+          done
+          if cmp -s "$RUNNER_TEMP/text-trial-a" "$RUNNER_TEMP/text-trial-b"; then exit 1; fi
+          echo "$GITHUB_SHA" > "$out/revision"
+          echo "4827c7745ff004a2d21d55c44db13a792d6ecfb986857acf4efc2873ae2b75bd  tests/benchmarks/records.py" | sha256sum -c -
+          echo "6eb4ae05081bef0506ade9ffe79751598013998f0744bbe16a60d39d6a057c01  tests/benchmarks/strings.py" | sha256sum -c -
+          sha256sum "$a/$f"/{PyOps,PyForeignComparison}.cs "$b/$f"/{PyOps,PyForeignComparison}.cs "$RUNNER_TEMP/text-trial-a" "$RUNNER_TEMP/text-trial-b" "$CP" tests/benchmarks/{records,strings}.py > "$out/sha256"
+          for arm in a b; do
+            folder="$RUNNER_TEMP/arm-$arm/$lane"
+            dotnet build "$folder/Check.csproj" -c Release
+            dotnet "$folder/bin/Release/net10.0/RyuPy.Runtime.Tests.dll" > "$out/semantics-$arm"
+            test "$(wc -l < "$out/semantics-$arm")" = 2800
+          done
+          cmp "$out/semantics-a" "$out/semantics-b"
+          lscpu > "$out/cpu"
+          df -h "$RUNNER_TEMP" > "$out/storage"
+          "$CP" -IB "$lane/pair.py" "$RUNNER_TEMP/text-trial-a" "$RUNNER_TEMP/text-trial-b" "$out"
+          sha256sum -c "$out/sha256"
+          echo "60e4cff2d7dbcbf30355ddac331fa0e98c021047bbcc2d23135bad7af5512fde  $out/records.stdout" | sha256sum -c -
+          echo "e17b61893a996b4ad27224fa02531edc5e4987c96b032f76efff1c8a0269c328  $out/strings.stdout" | sha256sum -c -
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: text-trial-pair-${{ github.sha }}
+          path: ${{ runner.temp }}/text-trial/
+          if-no-files-found: error
+          retention-days: 14

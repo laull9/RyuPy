@@ -1,0 +1,227 @@
+diff --git a/crates/ryupy-cli/Cargo.toml b/crates/ryupy-cli/Cargo.toml
+index ece0e35..4527580 100644
+--- a/crates/ryupy-cli/Cargo.toml
++++ b/crates/ryupy-cli/Cargo.toml
+@@ -7,6 +7,7 @@ rust-version.workspace = true
+ publish.workspace = true
+
+ [features]
++native-struct-integers = ["ryupy-driver/native-struct-integers"]
+ native-leaf-index = ["ryupy-driver/native-leaf-index"]
+ # 只签发真实 module 直接派生布局，与编译期私名机制独立。
+ native-module-subclass = ["ryupy-driver/native-module-subclass"]
+diff --git a/crates/ryupy-driver/Cargo.toml b/crates/ryupy-driver/Cargo.toml
+index d24ae52..78bfaea 100644
+--- a/crates/ryupy-driver/Cargo.toml
++++ b/crates/ryupy-driver/Cargo.toml
+@@ -7,6 +7,7 @@ rust-version.workspace = true
+ publish.workspace = true
+
+ [features]
++native-struct-integers = []
+ native-leaf-index = ["native-leaf-tuple", "ryupy-base/native-leaf-index", "ryupy-mir/native-leaf-index", "ryupy-hir/native-leaf-index"]
+ # 只签发真实 module 直接派生布局，与编译期私名机制独立。
+ native-module-subclass = []
+diff --git a/crates/ryupy-driver/runtime_bundle_build.rs b/crates/ryupy-driver/runtime_bundle_build.rs
+index 078b9fd..8f7bf59 100644
+--- a/crates/ryupy-driver/runtime_bundle_build.rs
++++ b/crates/ryupy-driver/runtime_bundle_build.rs
+@@ -83,6 +83,11 @@ pub(crate) fn build() {
+         ])
+         .arg(&artifacts)
+         .arg(records_diagnostics)
++        .arg(if cfg!(feature = "native-struct-integers") {
++            "-p:NativeStructIntegers=true"
++        } else {
++            "-p:NativeStructIntegers=false"
++        })
+         .arg(if cfg!(feature = "native-instance-class-read") {
+             "-p:NativeInstanceClassRead=true"
+         } else {
+diff --git a/runtime/RyuPy.Runtime/PyExceptionFactories.cs b/runtime/RyuPy.Runtime/PyExceptionFactories.cs
+index 6ea4394..7a271f0 100644
+--- a/runtime/RyuPy.Runtime/PyExceptionFactories.cs
++++ b/runtime/RyuPy.Runtime/PyExceptionFactories.cs
+@@ -27,6 +27,9 @@ public static class PyExceptionTypes
+         ["sqlite3.ProgrammingError"] = m => new PySqliteError("ProgrammingError", m),
+         ["sqlite3.NotSupportedError"] = m => new PySqliteError("NotSupportedError", m),
+         ["BadZipFile"] = m => m.Length == 0 ? new PyBadZipFile() : new PyBadZipFile(m),
++#if NATIVE_STRUCT_INTEGERS
++        ["struct.error"] = m => new PyStructError(m),
++#endif
+         ["zlib.error"] = m => new PyZlibError(m),
+         ["BadGzipFile"] = m => new PyBadGzipFile(m),
+         ["MemoryError"] = m => new PyMemoryError(m),
+diff --git a/runtime/RyuPy.Runtime/PyExceptionHierarchy.cs b/runtime/RyuPy.Runtime/PyExceptionHierarchy.cs
+index a025017..77a698b 100644
+--- a/runtime/RyuPy.Runtime/PyExceptionHierarchy.cs
++++ b/runtime/RyuPy.Runtime/PyExceptionHierarchy.cs
+@@ -54,6 +54,9 @@ public static class PyExceptionHierarchy
+         ["JSONDecodeError"] = "ValueError",
+         ["error"] = "Exception",
+         ["BadZipFile"] = "Exception",
++#if NATIVE_STRUCT_INTEGERS
++        ["struct.error"] = "Exception",
++#endif
+         ["zlib.error"] = "Exception",
+         ["BadGzipFile"] = "OSError",
+         ["MemoryError"] = "Exception",
+diff --git a/runtime/RyuPy.Runtime/PyExceptionMatch.Native.cs b/runtime/RyuPy.Runtime/PyExceptionMatch.Native.cs
+index e46880b..abca226 100644
+--- a/runtime/RyuPy.Runtime/PyExceptionMatch.Native.cs
++++ b/runtime/RyuPy.Runtime/PyExceptionMatch.Native.cs
+@@ -49,6 +49,9 @@ internal static partial class PyExceptionMatch
+         [PyType.Get("JSONDecodeError")] = new("JSONDecodeError", static error => error is PyJSONDecodeError),
+         [PyType.Get("error")] = new("error", static error => error is PyRegexError),
+         [PyType.Get("BadZipFile")] = new("BadZipFile", static error => error is PyBadZipFile),
++#if NATIVE_STRUCT_INTEGERS
++        [PyType.Get("struct.error")] = new("struct.error", static error => error is PyStructError),
++#endif
+         [PyType.Get("zlib.error")] = new("zlib.error", static error => error is PyZlibError),
+         [PyType.Get("BadGzipFile")] = new("BadGzipFile", static error => error is PyBadGzipFile),
+         [PyType.Get("MemoryError")] = new("MemoryError", static error => error is PyMemoryError),
+diff --git a/runtime/RyuPy.Runtime/PyNativeModules.cs b/runtime/RyuPy.Runtime/PyNativeModules.cs
+index 6fd881d..fdfd7e6 100644
+--- a/runtime/RyuPy.Runtime/PyNativeModules.cs
++++ b/runtime/RyuPy.Runtime/PyNativeModules.cs
+@@ -38,6 +38,9 @@ public static class PyNativeModules
+
+     private static void RegisterPrefix()
+     {
++#if NATIVE_STRUCT_INTEGERS
++        PyStructIntegers.Register();
++#endif
+ #if NATIVE_UUID_VALUES
+         if (Environment.GetEnvironmentVariable("RYUPY_TEST_UUID_VALUES") == "1")
+             PyUuid.Register();
+diff --git a/runtime/RyuPy.Runtime/PyObjectExceptions.cs b/runtime/RyuPy.Runtime/PyObjectExceptions.cs
+index 1488dfe..deb50c7 100644
+--- a/runtime/RyuPy.Runtime/PyObjectExceptions.cs
++++ b/runtime/RyuPy.Runtime/PyObjectExceptions.cs
+@@ -31,6 +31,10 @@ public static partial class PyObject
+             "from_bytes" when PyOps.IsByteIntegerRoot(type) => PyOps.BindIntFromBytes(type),
+             "__init__" when ReferenceEquals(type, PyType.Get("ValueError")) => ValueErrorInitializer.Instance,
+             "__class__" => PyType.Get("type"), // PyType载体的真实元类固定点，不扩展实例反射。
++#if NATIVE_STRUCT_INTEGERS
++            "__name__" or "__qualname__" when type.Name == "struct.error" => "error",
++            "__module__" when type.Name == "struct.error" => "struct",
++#endif
+             "__name__" or "__qualname__" when type.Name == "zlib.error" => "error",
+             "__name__" or "__qualname__" when type.Name.StartsWith("sqlite3.", System.StringComparison.Ordinal) => type.Name[8..],
+             "__module__" when type.Name.StartsWith("sqlite3.", System.StringComparison.Ordinal) => "sqlite3",
+diff --git a/runtime/RyuPy.Runtime/PyStructIntegers.cs b/runtime/RyuPy.Runtime/PyStructIntegers.cs
+new file mode 100644
+index 0000000..e57a546
+--- /dev/null
++++ b/runtime/RyuPy.Runtime/PyStructIntegers.cs
+@@ -0,0 +1,98 @@
++#if NATIVE_STRUCT_INTEGERS
++using System;
++using System.Collections.Generic;
++using System.Numerics;
++namespace RyuPy.Runtime;
++
++// Cold, explicit standard-size formats only. Never guess native ABI alignment.
++internal sealed class PyStructError(string message) : PyException("struct.error", message) { }
++internal static class PyStructIntegers
++{
++    internal static void Register()
++    {
++        var size = PyNativeFunctions.CreateUnary("calcsize", f => Parse(f).Size);
++        var unpack = PyNativeFunctions.Create("unpack", ["format","buffer"], [null,null], 2,
++            args => Decode(Parse(args[0]),args[1]), ["posonly","posonly"]);
++        // Two distinct namespaces re-export the same operation and error objects.
++        foreach (string module in new[] { "_struct", "struct" })
++            PyModules.RegisterNative(module, new Dictionary<string,object?>(StringComparer.Ordinal)
++                { ["error"]=PyType.Get("struct.error"), ["calcsize"]=size, ["unpack"]=unpack });
++    }
++
++    private readonly record struct Field(int Width, bool Signed, bool Skip, long Count);
++    private sealed record Layout(bool Little, long Size, long Elements, List<Field> Fields);
++    private static Layout Parse(object? input)
++    {
++        string format = input switch
++        {
++            string text => text,
++            PyBytes bytes => System.Text.Encoding.Latin1.GetString(bytes.Bytes),
++            _ => throw new PyTypeError("Struct() argument 1 must be a str or bytes object"),
++        };
++        if (format.Contains('\0')) throw new PyStructError("embedded null character");
++        if (format.Length == 0) return new(false,0,0,[]);
++        if (format[0] is not ('<' or '>' or '=' or '!'))
++            throw new PyNotImplementedError("struct requires explicit standard-size byte order");
++        bool little = format[0]=='<' || (format[0]=='=' && BitConverter.IsLittleEndian);
++        long size=0, elements=0;
++        var fields = new List<Field>();
++        for (int i=1;i<format.Length;i++)
++        {
++            if (format[i] is ' ' or '\t' or '\r' or '\n' or '\f' or '\v') continue;
++            long count=1;
++            if (char.IsAsciiDigit(format[i]))
++            {
++                count=0;
++                do
++                {
++                    int d=format[i]-'0';
++                    if (count>(long.MaxValue-d)/10) throw new PyStructError("total struct size too long");
++                    count=count*10+d;
++                    if (++i==format.Length) throw new PyStructError("repeat count given without format specifier");
++                } while (char.IsAsciiDigit(format[i]));
++            }
++            char code=format[i];
++            int width=code switch
++            {
++                'x' or 'b' or 'B' => 1,
++                'h' or 'H' => 2,
++                'i' or 'I' or 'l' or 'L' => 4,
++                'q' or 'Q' => 8,
++                'e' or 'f' or 'd' or '?' or 'c' or 's' or 'p' or 'F' or 'D'
++                    => throw new PyNotImplementedError("non-integral struct field not supported"),
++                _ => throw new PyStructError("bad char in struct format"),
++            };
++            if (count>(long.MaxValue-size)/width) throw new PyStructError("total struct size too long");
++            size+=width*count;
++            if (code!='x') elements+=count;
++            if (count!=0) fields.Add(new(width,code is 'b' or 'h' or 'i' or 'l' or 'q',code=='x',count));
++        }
++        return new(little,size,elements,fields);
++    }
++
++    private static PyTuple Decode(Layout layout, object? source)
++    {
++        var bytes=PyBinaryBuffer.Read(source);
++        if (layout.Size!=bytes.Length)
++            throw new PyStructError($"unpack requires a buffer of {layout.Size} bytes");
++        if (layout.Elements>Array.MaxLength) throw new PyMemoryError("struct output too large");
++        var values=new object?[(int)layout.Elements];
++        int pos=0, index=0;
++        foreach (Field field in layout.Fields)
++        {
++            if (field.Skip) { pos+=(int)field.Count; continue; }
++            for (long i=0;i<field.Count;i++)
++            {
++                ulong value=0;
++                for (int j=0;j<field.Width;j++)
++                    value=(value<<8)|bytes[pos+(layout.Little ? field.Width-1-j : j)];
++                pos+=field.Width;
++                int shift=64-field.Width*8;
++                values[index++]=field.Signed ? PyInt.Box(unchecked((long)(value<<shift))>>shift)
++                    : value<=long.MaxValue ? PyInt.Box((long)value) : PyInt.Normalize(new BigInteger(value));
++            }
++        }
++        return new PyTuple(values);
++    }
++}
++#endif
+diff --git a/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj b/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
+index 62d8fe3..e9f54ef 100644
+--- a/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
++++ b/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
+@@ -4,6 +4,7 @@
+     <!-- 与 crates/ryupy-codegen-cil/src/runtimeconfig.rs 的 TARGET_FRAMEWORK_MAJOR 保持一致 -->
+     <TargetFramework>net10.0</TargetFramework>
+     <DefineConstants Condition="'$(RyuPyNativeTextAbi)' == 'true'">$(DefineConstants);RYUPY_NATIVE_TEXT_ABI</DefineConstants>
++    <DefineConstants Condition="'$(NativeStructIntegers)' == 'true'">$(DefineConstants);NATIVE_STRUCT_INTEGERS</DefineConstants>
+     <DefineConstants Condition="'$(NativeInstanceClassRead)' == 'true'">$(DefineConstants);NATIVE_INSTANCE_CLASS_READ</DefineConstants>
+     <DefineConstants Condition="'$(NativeTypeFactory)' == 'true'">$(DefineConstants);NATIVE_TYPE_FACTORY</DefineConstants>
+     <DefineConstants Condition="'$(NativeModuleSubclass)' == 'true'">$(DefineConstants);NATIVE_MODULE_SUBCLASS</DefineConstants>

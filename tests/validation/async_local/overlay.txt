@@ -1,0 +1,86 @@
+diff --git a/crates/ryupy-hir/src/lower_fn.rs b/crates/ryupy-hir/src/lower_fn.rs
+--- a/crates/ryupy-hir/src/lower_fn.rs
++++ b/crates/ryupy-hir/src/lower_fn.rs
+@@ -383,6 +383,49 @@
+         for name in crate::closures_find::collect_def_names(body_stmts) {
+             bound.push((name.clone(), ryupy_base::TextRange::default()));
+         }
++        // 原生协程的普通快槽：只接受顶层 while [not] (x := parameter())。
++        // 不跨过 await、推导或闭包扫描 RHS，也不引入合成局部或模块写入。
++        #[cfg(feature = "native-async-local-test")]
++        if is_coroutine
++            && !contains_yield
++            && !is_nested
++            && !global_scope.instance_globals
++            && !global_scope.provider_namespace
++            && !global_scope.foreign_class_construction
++            && info.free.is_empty()
++            && info.cells.is_empty()
++            && func_scope.globals.is_empty()
++            && func_scope.nonlocals.is_empty()
++        {
++            for stmt in body_stmts {
++                let ast::Stmt::While(branch) = stmt else {
++                    continue;
++                };
++                let test = match branch.test.as_ref() {
++                    ast::Expr::UnaryOp(unary) if matches!(unary.op, ast::UnaryOp::Not) => {
++                        unary.operand.as_ref()
++                    }
++                    other => other,
++                };
++                if let ast::Expr::Named(named) = test
++                    && let ast::Expr::Name(name) = named.target.as_ref()
++                    && !name.id.as_str().starts_with("__")
++                    && let ast::Expr::Call(call) = named.value.as_ref()
++                    && call.arguments.args.is_empty()
++                    && call.arguments.keywords.is_empty()
++                    && let ast::Expr::Name(callee) = call.func.as_ref()
++                    && func_scope.locals.contains_key(&Name::from(callee.id.as_str()))
++                {
++                    let target = Name::from(name.id.as_str());
++                    if !func_scope.locals.contains_key(&target)
++                        && !bound.iter().any(|(existing, _)| existing == &target)
++                    {
++                        func_scope.named_candidates.insert(named.range);
++                        bound.push((target, named.range));
++                    }
++                }
++            }
++        }
+         for (name, range) in bound {
+             if func_scope.is_global(&name) || func_scope.nonlocals.contains(&name) {
+                 continue;
+diff --git a/crates/ryupy-cli/Cargo.toml b/crates/ryupy-cli/Cargo.toml
+--- a/crates/ryupy-cli/Cargo.toml
++++ b/crates/ryupy-cli/Cargo.toml
+@@ -28,6 +28,7 @@
+ native-async-generators = ["native-coroutines", "ryupy-driver/native-async-generators"]
+ native-instance-factory = ["native-coroutines", "ryupy-driver/native-instance-factory"]
+ native-coroutines = ["ryupy-driver/native-coroutines"]
++native-async-local-test = ["native-coroutines", "ryupy-driver/native-async-local-test"]
+ # 生成器消费融合候选；真实差分与性能验收前默认关闭。
+ generator-sum-experiment = ["ryupy-driver/generator-sum-experiment"]
+ records-increment-experiment = ["ryupy-driver/records-increment-experiment"]
+diff --git a/crates/ryupy-driver/Cargo.toml b/crates/ryupy-driver/Cargo.toml
+--- a/crates/ryupy-driver/Cargo.toml
++++ b/crates/ryupy-driver/Cargo.toml
+@@ -28,6 +28,7 @@
+ native-async-generators = ["native-coroutines", "ryupy-hir/native-async-generators", "ryupy-mir/native-async-generators"]
+ native-instance-factory = ["native-coroutines", "ryupy-hir/native-instance-factory"]
+ native-coroutines = ["ryupy-hir/native-coroutines", "ryupy-mir/native-coroutines"]
++native-async-local-test = ["native-coroutines", "ryupy-hir/native-async-local-test"]
+ # 生成器消费融合候选；真实差分与性能验收前默认关闭。
+ generator-sum-experiment = ["ryupy-mir/generator-sum-experiment"]
+ records-increment-experiment = ["ryupy-mir/records-increment-experiment"]
+diff --git a/crates/ryupy-hir/Cargo.toml b/crates/ryupy-hir/Cargo.toml
+--- a/crates/ryupy-hir/Cargo.toml
++++ b/crates/ryupy-hir/Cargo.toml
+@@ -12,6 +12,7 @@
+ native-int-subclass = []
+ native-class-private = []
+ native-forward = []
++native-async-local-test = ["native-coroutines"]
+ # 仅实验：保留空字段插槽模板的真实装饰器与子类回调。
+ native-dataclass-templates = []
+ # 编译期显式准入，HIR 不读取进程环境。

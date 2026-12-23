@@ -3,6 +3,11 @@
   <PropertyGroup>
     <!-- 与 crates/ryupy-codegen-cil/src/runtimeconfig.rs 的 TARGET_FRAMEWORK_MAJOR 保持一致 -->
     <TargetFramework>net10.0</TargetFramework>
+    <DefineConstants Condition="'$(RyuPyNativeTextAbi)' == 'true'">$(DefineConstants);RYUPY_NATIVE_TEXT_ABI</DefineConstants>
+    <DefineConstants Condition="'$(NativeTypeFactory)' == 'true'">$(DefineConstants);NATIVE_TYPE_FACTORY</DefineConstants>
+    <DefineConstants Condition="'$(NativeModuleSubclass)' == 'true'">$(DefineConstants);NATIVE_MODULE_SUBCLASS</DefineConstants>
+    <!-- 符号随同一DLL字节交付，NativeAOT无需回读共享obj目录的外部PDB。 -->
+    <DebugType>embedded</DebugType>
     <!-- 与 codegen-cil/assembly_refs.rs 的运行时引用身份同步；独立于 SDK/TFM 版本 -->
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
     <Nullable>enable</Nullable>
@@ -13,6 +18,21 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <RootNamespace>RyuPy.Runtime</RootNamespace>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <!-- 专用测试构建必须显式开启；生产没有此类型、字段和调用。 -->
+    <DefineConstants Condition="'$(NativeUuidValues)' == 'true'">$(DefineConstants);NATIVE_UUID_VALUES</DefineConstants>
+    <DefineConstants Condition="'$(ExperimentalTextCoordinates)' == 'true'">$(DefineConstants);EXPERIMENTAL_TEXT_COORDINATES</DefineConstants>
+    <DefineConstants Condition="'$(RecordsGuardDiagnostics)' == 'true'">$(DefineConstants);RECORDS_GUARD_DIAGNOSTICS</DefineConstants>
+    <DefineConstants Condition="'$(RyuPyNativeAsyncGenerators)' == 'true'">$(DefineConstants);NATIVE_ASYNC_GENERATORS</DefineConstants>
+    <DefineConstants Condition="'$(NativeFrozenForward)' == 'true'">$(DefineConstants);NATIVE_FROZEN_FORWARD</DefineConstants>
+    <DefineConstants Condition="'$(CilEntryProbe)' == 'true'">$(DefineConstants);CIL_ENTRY_PROBE</DefineConstants>
+    <DefineConstants Condition="'$(RyuPyNativeCodecFile)' == 'true'">$(DefineConstants);RYUPY_NATIVE_CODEC_FILE</DefineConstants>
+    <DefineConstants Condition="'$(NativeIntSubclass)' == 'true'">$(DefineConstants);NATIVE_INT_SUBCLASS</DefineConstants>
+    <DefineConstants Condition="'$(TraceAdapterTest)' == 'true'">$(DefineConstants);TRACE_ADAPTER_TEST</DefineConstants>
   </PropertyGroup>
 
+  <Import Project="RuntimeDependencies.props" />
+  <ItemGroup>
+    <None Update="RuntimeDependencies.props" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

@@ -1,0 +1,84 @@
+# 只走公开原生路径，不启用私有 Click 声明探针。
+name: 磁盘和 gzip 严格 UTF-8 写入的字节与五项参数
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/utf8_file.yml
+      - tests/run_utf8_file.py
+      - tests/run_str_encode_aot.py
+      - tests/fixtures/str_encode/protocol.py
+      - runtime/RyuPy.Runtime/PyTextEncoder.cs
+      - tests/validation/utf8_file/strict.py
+      - runtime/RyuPy.Runtime/PyIOTextFile.cs
+      - runtime/RyuPy.Runtime/PyGzipFile.cs
+      - runtime/RyuPy.Runtime/PyIO.cs
+      - runtime/RyuPy.Runtime.Tests/PyUtf8FileWriteTests.cs
+      - runtime/RyuPy.Runtime/PyTextFileWriter.cs
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/utf8_file-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定工具与公开运行时控制
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          for version in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$version" "$RUNNER_TEMP/$version"
+            test "$("$RUNNER_TEMP/$version/bin/python" -EBS -c 'import platform as p; print(p.python_implementation(),p.python_version())')" = "CPython $version"
+          done
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyStandardStream|FullyQualifiedName~PyTextStream|FullyQualifiedName~PyUtf8FileWrite|FullyQualifiedName~PyIOTests|FullyQualifiedName~PyTraceStateArtifactTests'
+          cargo build --locked --release -p ryupy-cli
+      - name: 原生 JIT 与删除输入后搬迁的单文件
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/3.12.13/bin/python" -B tests/run_utf8_file.py \
+            "$RUNNER_TEMP/3.9.25/bin/python" "$RUNNER_TEMP/utf8_file"
+          git diff --exit-code -- tests/validation/utf8_file/strict.py
+      - name: 原始 str.encode 双 CPython 与独立目录、单文件发布
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(dotnet --version)" = 10.0.403
+          for version in 3.9.25 3.12.13; do
+            "$t/$version/bin/python" -IBS -c 'import sys; assert sys.implementation.name == "cpython" and sys.version.split()[0] == sys.argv[1]' "$version"
+          done
+          "$t/3.12.13/bin/python" -IBS tests/run_str_encode_aot.py "$t/3.9.25/bin/python" "$t/utf8_file"
+          git diff --exit-code HEAD -- tests/fixtures/str_encode/protocol.py tests/run_str_encode_aot.py runtime crates
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: utf8_file-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/utf8_file/*/evidence/*.*
+          retention-days: 5

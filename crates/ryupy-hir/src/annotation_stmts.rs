@@ -4,6 +4,23 @@ use ryupy_base::TextRange;
 use ryupy_syntax::ast;
 use ryupy_syntax::ast::visitor::{Visitor, walk_stmt};
 
+/// 在局部注解的完整语法树查找海象，包括生成器元素、过滤条件和 lambda 的独立作用域。
+pub(crate) fn contains_named_expression(annotation: &ast::Expr) -> bool {
+    struct FindNamedExpression(bool);
+    impl<'a> Visitor<'a> for FindNamedExpression {
+        fn visit_expr(&mut self, expr: &'a ast::Expr) {
+            if matches!(expr, ast::Expr::Named(_)) {
+                self.0 = true;
+            } else {
+                ryupy_syntax::ast::visitor::walk_expr(self, expr);
+            }
+        }
+    }
+    let mut scan = FindNamedExpression(false);
+    scan.visit_expr(annotation);
+    scan.0
+}
+
 /// SETUP_ANNOTATIONS 按语法扫描，包含未执行分支，但排除类和函数的独立命名空间。
 pub(crate) fn has_module_annotations(body: &[ast::Stmt]) -> bool {
     #[derive(Default)]
@@ -26,6 +43,11 @@ pub(crate) fn has_module_annotations(body: &[ast::Stmt]) -> bool {
 }
 impl crate::lower::StmtLowerCtx<'_> {
     pub(crate) fn setup_annotations(&mut self, range: TextRange) {
+        if self.global_scope.provider_namespace {
+            let id = self.annotation_stmt(StmtKind::SetupAnnotations, range);
+            self.body.root.push(id);
+            return;
+        }
         let Some(&var) = self.module_vars.get(&Name::from("__annotations__")) else {
             return;
         };
@@ -42,6 +64,20 @@ impl crate::lower::StmtLowerCtx<'_> {
         );
         self.body.root.push(id);
     }
+    /// 新namespace域复用既有赋值时序；局部注解不求值，模块非简单目标只执行annotation。
+    pub(crate) fn lower_provider_annotation(
+        &mut self,
+        annotation: &ast::StmtAnnAssign,
+    ) -> Option<StmtId> {
+        if self.global_scope.postponed_annotations {
+            return self.lower_postponed_assignment(annotation);
+        }
+        if !self.module_scope {
+            return self.lower_local_annotated_target(annotation);
+        }
+        self.lower_annotation_assignment(annotation)
+    }
+
     pub(crate) fn lower_postponed_assignment(
         &mut self,
         annotation: &ast::StmtAnnAssign,
@@ -65,19 +101,7 @@ impl crate::lower::StmtLowerCtx<'_> {
         annotation: &ast::StmtAnnAssign,
     ) -> Option<StmtId> {
         // 注解虽不执行，海象仍会改变CPython局部符号绑定；未实现时不能悄悄忽略。
-        struct FindNamedExpression(bool);
-        impl<'a> Visitor<'a> for FindNamedExpression {
-            fn visit_expr(&mut self, expr: &'a ast::Expr) {
-                if matches!(expr, ast::Expr::Named(_)) {
-                    self.0 = true;
-                } else {
-                    ryupy_syntax::ast::visitor::walk_expr(self, expr);
-                }
-            }
-        }
-        let mut scan = FindNamedExpression(false);
-        scan.visit_expr(&annotation.annotation);
-        if scan.0 {
+        if contains_named_expression(&annotation.annotation) {
             self.diagnostics.push(
                 ryupy_base::Diagnostic::error(
                     ryupy_base::Span::new(self.file, annotation.range),
@@ -159,6 +183,13 @@ impl crate::lower::StmtLowerCtx<'_> {
                 },
                 range,
             ));
+        }
+        if self.module_scope
+            && !self.global_scope.postponed_annotations
+            && !(annotation.simple && matches!(annotation.target.as_ref(), ast::Expr::Name(_)))
+        {
+            let value = self.lower_expr(&annotation.annotation);
+            statements.push(self.annotation_stmt(StmtKind::Expr(value), range));
         }
         if statements.len() == 1 {
             return statements.pop();
@@ -257,7 +288,7 @@ mod named_annotation_tests {
 }
 
 /// future注解禁止当前作用域的yield/await/海象；lambda/推导式内部是独立作用域。
-fn invalid_postponed_annotation(expr: &ast::Expr) -> Option<TextRange> {
+pub(crate) fn invalid_postponed_annotation(expr: &ast::Expr) -> Option<TextRange> {
     use ryupy_base::Ranged;
     struct Check(Option<TextRange>);
     impl<'a> Visitor<'a> for Check {

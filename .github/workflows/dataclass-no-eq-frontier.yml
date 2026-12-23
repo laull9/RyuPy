@@ -1,0 +1,162 @@
+# Scratch-only generic dataclass A/B and a separate strict AnyIO frontier, JIT only.
+name: Dataclass no-eq · strict original AnyIO frontier
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/dataclass-no-eq-frontier.yml
+      - tests/validation/dataclass_no_eq/**
+permissions:
+  contents: read
+jobs:
+  linux:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: 0d4f1318def0d1957ccb9b645fe4b13328dd5eef
+      JIT_BASE: c17de3213e30e25df022a5d2b461130d7cf5a832
+      TREE: eec9f23d367ab68b1355e0d4db9b25b6d7ce6aa3
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      RyuPyNativeAsyncGenerators: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Dual CP reference, pinned trial build, true AnyIO frontier
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/acm-evidence" "$RUNNER_TEMP/acm"
+          receipt="$RUNNER_TEMP/acm-evidence"
+          exec > >(tee "$receipt/driver.log") 2>&1
+          echo "workflow=$GITHUB_SHA base=$BASE"
+          probe="$GITHUB_WORKSPACE/tests/validation/anyio_native_frontier"
+          case_dir="$GITHUB_WORKSPACE/tests/validation/dataclass_no_eq"
+          (cd "$case_dir"; sha256sum -c <<'EOF'
+          bbb907c0db7389c4c1c3d770be03906db6b0902f5022619c27324069d691e706  overlay.txt
+          81e9921ddaf8e4cb4b0cc8ba62fb2b1b5bdc97a824501cce8807d85018c2141e  root.txt
+          d64009c612d5ba603228f62de0efc87c0d8a4e666b69589adee7031523125993  verify.py
+          43244fb54e4dee0ce4fe3274b4206e5917f9877ac2d2dbbeb4c93b0d18e06d1a  frontier.py
+          b8b7bde5432d8ee272daf76f3cad0fc299484f62d6e71d2cede0cbbaa66e1f9c  hot.py
+          EOF
+          )
+          (cd "$probe"; sha256sum -c <<'EOF'
+          5d170d2010ff1616b1f96218ed153ae3cab289d3790197abe48da8ecdd1cf51a  narrow.py
+          a7ed8287a3dfeb7c45f89eba827e1b8bed48418570e402c95bee2daacf1d27dc  check.py
+          1c015fc7c3d7cd381e9edefc99919e858b51a8a7609e1445e3e0cdb0566c0238  probe.py
+          EOF
+          )
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "$JIT_BASE^{tree}")" = "$TREE"
+          git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
+          git merge-base --is-ancestor "$JIT_BASE" "$BASE"
+          git diff --exit-code "$JIT_BASE" "$BASE" -- runtime crates ':!crates/ryupy-driver/tests/class_if.rs'
+          gate="$GITHUB_WORKSPACE/tests/validation/native_async_context_aot/run.py"
+          echo "628fb4230dcb703f944bcaaf527cf4ca4954fc6b8292cdcdfc3880f8089da1fb  $gate" | sha256sum -c -
+          d="$GITHUB_WORKSPACE/tests/validation/native_async_context"
+          (cd "$d"; sha256sum -c <<'EOF'
+          08b78f1ef17093acf714e402f377f70de3377e2599fc2ab87d8bd6487aa5431a  adapter.txt
+          d5cc9a31e279ef5366c0a7d9479a072d3d9c78faa4de25e843cf77284dc27b76  reference.py
+          cd7ea2fa649c1a8d842eddc7783619b93e24a96ff75d6dfa27b83db3a4b409b0  run.py
+          EOF
+          )
+          sudo apt-get update
+          sudo apt-get install -y strace clang zlib1g-dev binutils
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP/acm"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/acm/cp9"
+          cp9="$RUNNER_TEMP/acm/cp9/bin/python"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/acm/cp12"
+          uv venv --managed-python --python 3.13.3 "$RUNNER_TEMP/acm/cp13"
+          cp12="$RUNNER_TEMP/acm/cp12/bin/python"
+          "$cp12" -IBS "$d/reference.py" "$cp12" "$RUNNER_TEMP/acm/cp13/bin/python" \
+            | tee "$RUNNER_TEMP/acm-evidence/reference.txt"
+          "$cp12" -IBS "$gate" --selftest
+          unset RYUPY_RUNTIME_DIR
+          cp13="$RUNNER_TEMP/acm/cp13/bin/python"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/acm/target-trial"
+          args=("$receipt" "$CARGO_TARGET_DIR" "$gate" "$cp12" "$cp13")
+          sha256sum "$cp9" "$cp12" "$cp13" "$gate" "$d/adapter.txt"
+          "$cp12" -IBS "$probe/probe.py" reference "${args[@]}"
+          "$cp12" -IBS "$case_dir/verify.py" "$receipt/cp-only" "$cp9" "$cp12"
+          "$cp12" -IBS "$case_dir/verify.py" "$receipt/cp-root" "$cp9" "$cp12" --roots
+          root_exit=125
+          stock="$RUNNER_TEMP/acm/target-stock"
+          for arm in stock root trial; do
+          cd "$GITHUB_WORKSPACE"
+          git worktree add --detach "$RUNNER_TEMP/acm/$arm" "$BASE"
+          cd "$RUNNER_TEMP/acm/$arm"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/acm/target-$arm"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(dotnet --version)" = 10.0.404
+          test -z "$(git status --porcelain)"
+          test "$(git hash-object runtime/RyuPy.Runtime/RyuPy.Runtime.csproj)" = 8c67df2531d7d64e5b67bc595889e35834059463
+          git apply --check --whitespace=error-all "$d/adapter.txt"
+          git apply --whitespace=error-all "$d/adapter.txt"
+          "$cp12" -IBS - <<'PY'
+          from pathlib import Path
+          p=Path('runtime/RyuPy.Runtime/RyuPy.Runtime.csproj')
+          s=p.read_bytes()
+          marker=next(l for l in s.splitlines(keepends=True) if b'$(RyuPyNativeAsyncGenerators)' in l)
+          assert s.count(marker)==1 and b'EXPERIMENTAL_ASYNC_CONTEXT' not in s
+          row=marker.replace(b'$(RyuPyNativeAsyncGenerators)',b'$(RyuPyExperimentalAsyncContext)').replace(b';NATIVE_ASYNC_GENERATORS',b';EXPERIMENTAL_ASYNC_CONTEXT')
+          p.write_bytes(s.replace(marker,marker+row,1))
+          PY
+          test "$(git diff --name-only)" = $'runtime/RyuPy.Runtime/PyContextManager.cs\nruntime/RyuPy.Runtime/RyuPy.Runtime.csproj'
+          test "$(git ls-files --others --exclude-standard)" = runtime/RyuPy.Runtime/PyAsyncGeneratorContext.cs
+          export RyuPyExperimentalAsyncContext=true
+          rustc --version
+          sha256sum runtime/RyuPy.Runtime/{PyAsyncGeneratorContext.cs,PyContextManager.cs,RyuPy.Runtime.csproj}
+          export NativeDataclassNoEq=false
+          features=native-async-generators
+          if [ "$arm" != stock ]; then
+            git apply --check --whitespace=error-all "$case_dir/root.txt"
+            git apply --whitespace=error-all "$case_dir/root.txt"
+          fi
+          if [ "$arm" = trial ]; then
+            git apply --check --whitespace=error-all "$case_dir/overlay.txt"
+            git apply --whitespace=error-all "$case_dir/overlay.txt"
+            export NativeDataclassNoEq=true
+            features=native-async-generators,native-dataclass-no-eq
+          fi
+          echo "$arm $BASE NativeDataclassNoEq=$NativeDataclassNoEq features=$features"
+          git diff --check
+          git diff --name-only | xargs sha256sum > "$receipt/$arm-files.txt"
+          cargo build --locked -p ryupy-cli --features "$features"
+          "$cp12" -IBS "$d/run.py" "$d/reference.py" trial "$CARGO_TARGET_DIR" "$receipt/$arm"
+          if [ "$arm" = root ]; then
+            root_exit=0
+            "$cp12" -IBS "$case_dir/verify.py" "$receipt/ordinary" "$cp9" "$cp12" --roots \
+              "$stock/debug/ryupy" "$CARGO_TARGET_DIR/debug/ryupy" || root_exit=$?
+            echo "root_only_gate_exit=$root_exit" | tee "$receipt/root-result.txt"
+          fi
+          done
+          a=0; b=0; c=0
+          "$cp12" -IBS "$case_dir/verify.py" "$receipt/combined" "$cp9" "$cp12" --roots \
+            "$stock/debug/ryupy" "$CARGO_TARGET_DIR/debug/ryupy" || c=$?
+          "$cp12" -IBS "$case_dir/verify.py" "$receipt/dataclass" "$cp9" "$cp12" \
+            "$stock/debug/ryupy" "$CARGO_TARGET_DIR/debug/ryupy" || a=$?
+          "$cp12" -IBS "$case_dir/frontier.py" "$probe/probe.py" "$receipt" \
+            "$stock" "$CARGO_TARGET_DIR" "$cp12" "$cp13" || b=$?
+          echo "root_only_gate_exit=$root_exit combined_root_exit=$c dataclass_gate_exit=$a anyio_gate_exit=$b" | tee "$receipt/results.txt"
+          test "$root_exit" = 0 && test "$c" = 0 && test "$a" = 0 && test "$b" = 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: dataclass-no-eq-frontier
+          path: ${{ runner.temp }}/acm-evidence
+          if-no-files-found: error
+          retention-days: 5

@@ -27,7 +27,7 @@ namespace RyuPy.Runtime;
 /// <c>PyObject_RichCompareBool</c>。因此 <see cref="Equal"/> 不含身份兜底，而
 /// <see cref="PyKeyComparer"/> 有，两边不能合并。
 /// </remarks>
-public static class PyHash
+public static partial class PyHash
 {
     /// <summary>字符串哈希缓存的启用阈值（字符数）。</summary>
     private const int StringHashCacheThreshold = 32;
@@ -42,24 +42,52 @@ public static class PyHash
 
     /// <summary>计算 Python 哈希值。</summary>
     /// <param name="value">任意值。</param>
-    public static long Of(object? value) => value switch
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Of(object? value) => HashCore(value, key: false);
+
+    // 精确 long、string 与根 tuple 的证据只取一次，其它键保留原 canonical 逻辑。
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static long HashCore(object? value, bool key)
     {
+        // 精确内建值不可能提供 foreign 协议；把大分派留给冷路。tuple 内每项仍递归求值。
+        if (value is long integer) return IntegerValueHash(integer);
+        if (value is string text) return StringHash(text);
+        if (value?.GetType() == typeof(PyTuple)) return TupleHash((PyTuple)value);
+        if (key && !PyKeyComparer.IsNativeKey(value)) return Of(PyForeignScalarKey.Canonical(value));
+        return GeneralHash(value);
+    }
+
+    private static long GeneralHash(object? value) => value switch
+    {
+#if NATIVE_INT_SUBCLASS
+        PyIntSubclass.Value integer => Of(integer.Exact()),
+#endif
+        IPyForeignObject foreign => foreign.Hash(),
+        PyInstance { ForeignInstance: { } foreignDerived } => foreignDerived.Hash(),
         null or PyNone => 0x1F2A3B4C5D6E7F80L,
         // bool 与 int 的哈希必须一致：hash(True) == hash(1)
         bool b => b ? 1 : 0,
-        long l => l,
-        int i => i,
+        int i => NormalizeHashSentinel(i),
         BigInteger big => BigIntegerHash(big),
+        PyComplex z => NormalizeHashSentinel(unchecked(DoubleHash(z.Real) + 1000003L * DoubleHash(z.Imag))),
         double d => DoubleHash(d),
-        string s => StringHash(s),
+        PyStringInstance s => StringHash(s.Value),
         PyTuple tuple => TupleHash(tuple),
+        PySlice slice => slice.ContentHash(),
         PyFrozenSet frozen => SetHash(frozen),
         PyBytes bytes => BytesHash(bytes),
         PyBuiltinMethod method => method.IdentityHash(),
+        PySliceMembers.Method method => method.IdentityHash(),
         PyInstance member when PyEnum.IsMember(member) => PyEnum.MemberHash(member),
         PyList => throw Unhashable("list"),
+        PyListInstance list => throw PyListLayout.Own(new PyTypeError($"unhashable type: '{list.Class.Name}'")),
         PyDict => throw Unhashable("dict"),
-        IPyNativeMapping or PyDeque => throw Unhashable(PyRepr.TypeName(value)),
+        PyDictView { UseLayoutProtocol: true } view when view.Kind != PyDictViewKind.Values
+            => throw PyDictLayout.Own(new PyTypeError($"unhashable type: '{PyRepr.TypeName(view)}'")),
+        PyDictInstance dict => throw PyDictLayout.Own(new PyTypeError($"unhashable type: '{dict.Class.Name}'")),
+        PyOrderedDict => throw Unhashable("collections.OrderedDict"),
+        PyOrderedDictView odView when odView.Kind != PyDictViewKind.Values => throw Unhashable(odView.TypeName),
+        IPyNativeMapping or PyWeakKeyDictionary or PyDeque => throw Unhashable(PyRepr.TypeName(value)),
         PySet => throw Unhashable("set"),
         PyByteArray => throw Unhashable("bytearray"),
         // 普通对象：有 __hash__ 就用它，否则按身份哈希（与 CPython 默认一致）。
@@ -70,32 +98,64 @@ public static class PyHash
     /// <summary>调用用户 `__hash__`；没有定义时返回 <c>null</c>。</summary>
     private static long? CustomHash(object? value)
     {
+        if (value is PyInstance instance && instance.Class.HasOrdinaryHashSlots)
+            return OrdinaryHash(instance);
         if (!PyObject.TryMethod(value, "__hash__", [], out object? result))
         {
             return null;
         }
-        return PyCast.ToInt64(result);
+        return UserHashResult(result);
     }
 
     /// <summary>该值能否作为字典键 / 集合元素。</summary>
     /// <param name="value">任意值。</param>
     public static bool IsHashable(object? value) =>
-        value is not (PyList or PyDict or PySet or PyByteArray or IPyNativeMapping or PyDeque);
+        // 这里与原判定一样只检查外层；不可哈希的 tuple 成员由实际求哈希时按顺序报错。
+        value is long or string
+        || value?.GetType() == typeof(PyTuple)
+        || (value is not (PyList or PyListInstance or PyDict or PyDictInstance or PySet or PyByteArray
+            or IPyNativeMapping or PyWeakKeyDictionary or PyDeque or PyOrderedDict)
+            && value is not PyOrderedDictView { Kind: not PyDictViewKind.Values }
+            && value is not PyDictView { UseLayoutProtocol: true, Kind: not PyDictViewKind.Values });
 
     /// <summary>Python 的 <c>==</c>。</summary>
     /// <param name="a">左操作数。</param>
     /// <param name="b">右操作数。</param>
-    public static bool Equal(object? a, object? b)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool Equal(object? a, object? b) => EqualCore(a, b, key: false);
+
+    // 字典身份快判仍由外层处理。tuple 成员继续走普通 Equal，不把 foreign 键规则递归传播。
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool EqualCore(object? a, object? b, bool key)
     {
-        // 最常见的键 / 元素类型先比：不可能有用户 __eq__，结果与下面的通用顺序一致
-        if (a is long x && b is long y)
-        {
-            return x == y;
-        }
-        if (a is string sa0 && b is string sb0)
-        {
-            return string.Equals(sa0, sb0, StringComparison.Ordinal);
-        }
+        // 双方都精确匹配才能跳过外部对象、元数据与用户协议；混合比较仍按原序分派。
+        if (a is long x && b is long y) return x == y;
+        if (a is string left && b is string right) return PyUnicodePoints.Equal(left, right);
+        if (a?.GetType() == typeof(PyTuple) && b?.GetType() == typeof(PyTuple))
+            return ReferenceEquals(a, b) || ExactTupleEqual(((PyTuple)a).Items, ((PyTuple)b).Items);
+        if (key && !(PyKeyComparer.IsNativeKey(a) && PyKeyComparer.IsNativeKey(b)))
+            return PyForeignScalarKey.Equal(a, b);
+        return GeneralEqual(a, b);
+    }
+
+    private static bool GeneralEqual(object? a, object? b)
+    {
+#if NATIVE_INT_SUBCLASS
+        if (a is not null && b is not null) PyIntSubclass.NormalizePair(ref a, ref b);
+#endif
+        if (a is IPyForeignObject left) return left.Compare(PyOps.Eq, b, false);
+        if (a is PyInstance { ForeignInstance: { } leftDerived }) return leftDerived.Compare(PyOps.Eq, b, false);
+        if (b is IPyForeignObject right) return right.Compare(PyOps.Eq, a, true);
+        if (b is PyInstance { ForeignInstance: { } rightDerived }) return rightDerived.Compare(PyOps.Eq, a, true);
+        // 有限metadata对象不把尚未实现的值比较冒充CLR身份相等。
+        if (a is PyEntryPoint or PyEntryPoints || b is PyEntryPoint or PyEntryPoints)
+            throw PyDistributionSnapshot.Unsupported("entry point value equality");
+        if ((a is PyStringInstance || b is PyStringInstance)
+            && PyStringLayout.TryGet(a, out string subleft) && PyStringLayout.TryGet(b, out string subright))
+            return PyUnicodePoints.Equal(subleft, subright);
+        // 只接已知精确数值，保留另一侧自定义比较的机会。
+        if (a is PyComplex x && (b is PyComplex or double || PyInt.IsInt(b))) return x.SameNumber(b);
+        if (b is PyComplex y && (a is double || PyInt.IsInt(a))) return y.SameNumber(a);
         // NaN 必须排在身份判断之前：即使是同一个 nan 对象，Python 里 nan == nan 也是 False。
         // 字典/集合查询用的身份兜底单独放在 <see cref="PyKeyComparer"/> 里，与 CPython 一致。
         if (a is double na && double.IsNaN(na))
@@ -108,8 +168,16 @@ public static class PyHash
         }
         if (ReferenceEquals(a, b))
         {
+            if (a is PyInstance sameInstance) sameInstance.Class.GuardInheritedGenericProtocol("__eq__");
             return true;
         }
+        if (a is PyOrderedDict or PyOrderedDictView || b is PyOrderedDict or PyOrderedDictView)
+            return PyOrderedDictComparison.Expression(PyOps.Eq, a, b, expression: false);
+        if (a is PyDictView { UseLayoutProtocol: true } || b is PyDictView { UseLayoutProtocol: true })
+            return PyDictViewComparisonDispatch.Compare(PyOps.Eq, a, b, expression: false);
+        PySlice.GuardMixedComparison(a, b);
+        if (a is PySliceMembers.Method sliceMethod && b is PySliceMembers.Method otherSliceMethod)
+            return sliceMethod.SameMethod(otherSliceMethod);
         // 用户 `__eq__`：先试左侧，再试右侧（与 CPython 的富比较顺序一致）。
         if (PyObject.TryMethod1(a, "__eq__", b, out object? leftResult)
             && leftResult is not PyNotImplemented)
@@ -121,6 +189,12 @@ public static class PyHash
         {
             return PyOps.Truthy(rightResult);
         }
+        if ((a is PyDictInstance || b is PyDictInstance)
+            && PyDictLayout.TryGet(a, out _) && PyDictLayout.TryGet(b, out _))
+            return PyOps.Truthy(PyDictProtocols.Compare("__eq__", a!, b));
+        if ((a is PyListInstance || b is PyListInstance)
+            && PyListLayout.TryGet(a, out _) && PyListLayout.TryGet(b, out _))
+            return PyOps.Truthy(PyListProtocols.Compare("__eq__", a!, b));
         if (a is null or PyNone || b is null or PyNone)
         {
             return (a is null or PyNone) && (b is null or PyNone);
@@ -128,11 +202,11 @@ public static class PyHash
         // bool 先于数值判断：CLR 里 bool 不继承 long，但 Python 里 True == 1
         if (a is bool ba)
         {
-            return b is bool bb ? ba == bb : NumericEqual(ba ? 1 : 0, b);
+            return b is bool bb ? ba == bb : IsNumber(b) && NumericEqual(ba ? 1 : 0, b);
         }
         if (b is bool bb2)
         {
-            return NumericEqual(bb2 ? 1 : 0, a);
+            return IsNumber(a) && NumericEqual(bb2 ? 1 : 0, a);
         }
         if (a is string sa)
         {
@@ -144,6 +218,8 @@ public static class PyHash
         }
         switch (a)
         {
+            case PySlice slice:
+                return b is PySlice otherSlice && slice.CompareFields(PyOps.Eq, otherSlice);
             case PyBuiltinMethod method:
                 return b is PyBuiltinMethod other && method.SameMethod(other);
             case PyList la:
@@ -294,6 +370,16 @@ public static class PyHash
         // CPython 的字符串哈希带随机种子（PYTHONHASHSEED）。这里用确定性实现：
         // 只要「相等字符串哈希相同」且分布合理，语义就成立；具体数值不承诺与 CPython 一致。
         //
+        // 三个 UTF-16 码元即使全为 0xffff，乘加结果也至多为 65_535_458_745_851_955，
+        // 小于 2^61 - 1，可省去取余；四个码元起仍须保留逐步溢出及取余语义。
+        switch (text.Length)
+        {
+            case 0: return FitsSigned(0);
+            case 1: return FitsSigned(text[0]);
+            case 2: return FitsSigned(text[0] * 1000003L + text[1]);
+            case 3: return FitsSigned((text[0] * 1000003L + text[1]) * 1000003L + text[2]);
+        }
+
         // 长字符串作为字典键时会反复哈希；重算一次是 O(n)，在热循环里会退化成
         // 「每次查找都扫一遍键」。为长度达到阈值的字符串缓存结果（字符串不可变，
         // 缓存不需要失效逻辑），短字符串直接重算——填表本身比计算更贵。
@@ -328,12 +414,22 @@ public static class PyHash
         return FitsSigned(hash);
     }
 
+    // 两项探针与一般tuple共享同一乘加内核、调用顺序和收尾；不物化临时tuple。
+    internal static long TwoStringTupleHash(string first, string second)
+    {
+        long hash = TupleHashStep(0x345678, first);
+        return FitsSigned(TupleHashStep(hash, second));
+    }
+
+    private static long TupleHashStep(long hash, object? item) =>
+        unchecked(hash * 1000003 ^ Of(item));
+
     private static long TupleHash(PyTuple tuple)
     {
         long hash = 0x345678;
         foreach (object? item in tuple.Items)
         {
-            hash = unchecked(hash * 1000003 ^ Of(item));
+            hash = TupleHashStep(hash, item);
         }
         return FitsSigned(hash);
     }
@@ -350,15 +446,8 @@ public static class PyHash
 
     private static long BigIntegerHash(BigInteger value)
     {
-        // CPython：hash(n) = n mod (2^61 - 1)，负数再取一次补码风格
-        const long Modulus = (1L << 61) - 1;
-        BigInteger mod = BigInteger.Remainder(value, Modulus);
-        if (mod.Sign < 0)
-        {
-            mod += Modulus;
-        }
-        long result = (long)mod;
-        return value.Sign < 0 ? -result : result;
+        // Remainder 保被除数符号，负数不能补正模；全表示共享同一整数值 hash。
+        return NormalizeHashSentinel((long)BigInteger.Remainder(value, IntegerHashModulus));
     }
 
     private static long DoubleHash(double value)
@@ -375,11 +464,12 @@ public static class PyHash
         if (Math.Floor(value) == value)
         {
             // 上界用精确 2^63 且不包含它；double(long.MaxValue) 已舍入到 2^63。
-            if (value >= long.MinValue && value < 9223372036854775808.0) return (long)value;
+            if (value >= long.MinValue && value < 9223372036854775808.0) return IntegerValueHash((long)value);
             // 超出 i64 的整数浮点仍须与同值 BigInteger 命中同一字典/集合键。
             return BigIntegerHash(new BigInteger(value));
         }
-        return BitConverter.DoubleToInt64Bits(value);
+        // 有限非整数也按精确有理数hash，与Decimal相等时不能分裂字典键。
+        return PyFiniteNumericHash.Float(value);
     }
 
     private static long FitsSigned(long value) => value;
@@ -391,7 +481,7 @@ public static class PyHash
 /// <summary>
 /// 字典 / 集合的键包装：把「Python 相等 + 哈希」映射成 CLR 的 <see cref="IEqualityComparer{T}"/>。
 /// </summary>
-public sealed class PyKeyComparer : IEqualityComparer<object>
+public sealed partial class PyKeyComparer : IEqualityComparer<object>
 {
     /// <summary>共享实例。</summary>
     public static readonly PyKeyComparer Instance = new();
@@ -404,13 +494,20 @@ public sealed class PyKeyComparer : IEqualityComparer<object>
     /// <param name="x">左值。</param>
     /// <param name="y">右值。</param>
     bool IEqualityComparer<object>.Equals(object? x, object? y) =>
-        ReferenceEquals(x, y) || PyHash.Equal(x, y);
+        ReferenceEquals(x, y) || PyHash.EqualCore(x, y, key: true);
+
+    // 精确CLR键直接采用本域hash/eq，避免进入foreign事实识别分派；NativeAOT整体对照验证此快路。
+    // tuple只承认证据明确的原生根布局，用户派生类型仍沿完整协议与foreign事实检查。
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static bool IsNativeKey(object? key) =>
+        key is long or string or int or bool or double or System.Numerics.BigInteger or PyNone
+        || key?.GetType() == typeof(PyTuple);
 
     /// <summary>按 Python 规则计算哈希。</summary>
     /// <param name="obj">键。</param>
     public int GetHashCode(object obj)
     {
-        long hash = PyHash.Of(obj);
+        long hash = PyHash.HashCore(obj, key: true);
         return unchecked((int)(hash ^ (hash >> 32)));
     }
 }

@@ -1,0 +1,78 @@
+name: Explicit distribution snapshot · authentic sdist metadata and ordered lookup, relocated JIT before OneFile
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-explicit-metadata.yml
+      - tests/validation/native_explicit_metadata/run.py
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      BASE: 0d4f1318def0d1957ccb9b645fe4b13328dd5eef
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: Pin isolated SDK location
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/metadata-sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Check pristine native CLI against dual CPython and external source decoys
+        shell: bash
+        run: |
+          set -euo pipefail
+          gate="$GITHUB_WORKSPACE/tests/validation/native_explicit_metadata/run.py"
+          echo "568361a31b0787a3ef5cddc2f641db0297cd6c62ccabc127906cb340fb79dd70  $gate" | sha256sum -c -
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
+          root="$RUNNER_TEMP/metadata-entry"
+          mkdir "$root"
+          git worktree add --detach "$root/base" "$BASE"
+          cd "$root/base"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test -z "$(git status --porcelain)"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils strace
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$root"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$root/cp"
+          uv venv --managed-python --python 3.13.5 "$root/cp13"
+          export CP13="$root/cp13/bin/python"
+          archive="$root/networkx-3.3.tar.gz"
+          curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -o "$archive" \
+            https://files.pythonhosted.org/packages/04/e6/b164f94c869d6b2c605b5128b7b0cfe912795a87fc90e78533920001f3ec/networkx-3.3.tar.gz
+          echo "0c127d8b2f4865f59ae9cb8aafcd60b5c70f3241ebd66f7defad7c4ab90126c9  $archive" | sha256sum -c -
+          unset RYUPY_RUNTIME_DIR
+          export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+          export CARGO_TARGET_DIR="$root/target"
+          test -n "$DOTNET_ROOT"
+          mkdir "$root/work"
+          export TMPDIR="$root/work"
+          "$root/cp/bin/python" -ISB "$gate" "$root/results" "$archive"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-metadata-entry
+          path: ${{ runner.temp }}/metadata-entry/results/
+          if-no-files-found: error
+          retention-days: 5

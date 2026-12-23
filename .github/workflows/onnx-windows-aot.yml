@@ -1,0 +1,86 @@
+# Windows x64：原九个版本加 humanfriendly 的 Windows 条件依赖；不访问外部模型。
+name: ONNX Windows x64 NativeAOT
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/onnx-windows-aot.yml
+      - tests/general_projects/onnx_cpu/**
+      - tests/general_projects/duckdb_report/prepare_msvc.ps1
+      - tests/general_projects/duckdb_report/windows_modules.py
+      - tests/cpython/dependencies/test_site_hook.py
+      - crates/ryupy-driver/src/cpython_dependencies.*
+      - crates/ryupy-driver/src/cpython_provider.rs
+      - crates/ryupy-driver/src/cpython_native.rs
+      - crates/ryupy-driver/src/cpython_platform*.rs
+      - runtime/RyuPy.CPython/CPythonObservability.cs
+permissions:
+  contents: read
+
+jobs:
+  inference:
+    runs-on: windows-2022
+    timeout-minutes: 50
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      CARGO_HOME: D:\c
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 允许 Git 读取 Ruff 的长文件名
+        run: git config --global core.longpaths true
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定原版 wheel 与独立生成器，验证 PE 快照判定
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw '需要 Windows x64 runner' }
+          foreach ($name in 'TMP', 'TEMP', 'TMPDIR') { "$name=$env:RUNNER_TEMP" >> $env:GITHUB_ENV }
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$env:RUNNER_TEMP"
+          uv venv --managed-python --python 3.11.14 "$env:RUNNER_TEMP/ort"
+          uv venv --managed-python --python 3.11.14 "$env:RUNNER_TEMP/gen"
+          $gen = "$env:RUNNER_TEMP/gen/Scripts/python.exe"
+          $lane = 'tests/general_projects/onnx_cpu'
+          uv pip install --link-mode=copy --only-binary=:all: --python "$env:RUNNER_TEMP/ort/Scripts/python.exe" -r "$lane/requirements.txt" -r "$lane/requirements-win.txt"
+          uv pip install --link-mode=copy --only-binary=:all: --python $gen -r "$lane/generator.txt"
+          & $gen -IB -X utf8 tests/cpython/dependencies/test_site_hook.py
+          & $gen -IB -X utf8 tests/general_projects/duckdb_report/test_windows_modules.py
+          & $gen -IB -X utf8 "$lane/test_windows_images.py"
+      - name: CPython 独立推理、实际映射与缺件反证
+        run: >-
+          & "$env:RUNNER_TEMP/gen/Scripts/python.exe" -IB -X utf8 tests/general_projects/onnx_cpu/run.py
+          --python "$env:RUNNER_TEMP/ort/Scripts/python.exe" --generator "$env:RUNNER_TEMP/gen/Scripts/python.exe"
+          --oracle-only
+      - name: 预热官方 PBS 缓存
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          & "$env:RUNNER_TEMP/ort/Scripts/python.exe" -IBS -X utf8 tests/cpython/ci_prepare_portable.py
+          --version 3.11.14 --build 20260211
+      - name: 系统 DLL 精确名称与现代入口
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked --release -p ryupy-driver --lib -- windows_
+          cargo build --locked --release -p ryupy-cli
+      - name: 双签名 CRT、搬迁、只读目录与默认单文件实测
+        run: >-
+          & "$env:RUNNER_TEMP/gen/Scripts/python.exe" -IB -X utf8 tests/general_projects/onnx_cpu/run.py
+          --python "$env:RUNNER_TEMP/ort/Scripts/python.exe" --generator "$env:RUNNER_TEMP/gen/Scripts/python.exe"
+          --ryupy target/release/ryupy.exe --mode standalone --mode onefile

@@ -1,0 +1,123 @@
+# 单基整数布局独立证据。当前只记录原包仍被拒绝的位置，不改变原项目支持率。
+name: Native int subclass
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-int-subclass.yml
+      - tests/aot/int_layout/**
+      - crates/ryupy-hir/src/int_subclass.rs
+      - runtime/RyuPy.Runtime/PyIntSubclass.cs
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/int-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定双解释器、原始入口与上锁发行归档
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          t=$RUNNER_TEMP
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.404
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          cp="$t/3.12.13/bin/python"
+          echo "CP=$cp" >> "$GITHUB_ENV"
+          "$cp" -IBS - "$t" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path.cwd() / "tests"))
+          import fetch_projects as fetch
+          row, = [r for r in fetch.LOCK.read_text().splitlines() if r.startswith("attrs\t23.2.0\t")]
+          _, _, archive, digest, url = row.split("\t")
+          assert archive == "attrs-23.2.0.tar.gz" and digest == "935dc3b529c262f6cf76e50877d35a4bd3c1de194fd41f47a2b7ae8f19971f30"
+          assert fetch.download(url, Path(sys.argv[1]) / archive) == digest
+          PY
+      - name: 同源默认门保留原拒绝
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          cargo build --locked -p ryupy-cli --target-dir "$t/default"
+          mapfile -t dll < <(find "$t"/default/debug/build -type f -path "*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll")
+          test "${#dll[@]}" = 1
+          test -s "${dll[0]}"
+          "$CP" -IBS tests/aot/int_layout/gate.py --baseline --cli "$t/default/debug/ryupy" \
+            --archive "$t/attrs-23.2.0.tar.gz" --cp39 "$t/3.9.25/bin/python" \
+            --runtime "$(dirname "${dll[0]}")" --evidence "$t/baseline"
+      - name: 显式整数布局及冷入口验证
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          export RYU_INT39_ORACLE="$t/baseline/strict_int_trial39"
+          export RYU_INT312_ORACLE="$t/baseline/strict_int_trial312"
+          cargo build --locked -p ryupy-cli --features native-int-subclass
+          test_contract() {
+            cargo test --locked -p "$1" --lib --features native-int-subclass "$2" | tee "$t/$1.log"
+            grep -F "test result: ok. $3 passed;" "$t/$1.log"
+          }
+          test_contract ryupy-hir int_subclass_ 2
+          test_contract ryupy-mir int_subclass_ 1
+          test_contract ryupy-codegen-cil lexical_class_factory_references_have_exact_clr_signatures 1
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release -p:NativeIntSubclass=true \
+            --filter 'FullyQualifiedName~PyIntSubclass|FullyQualifiedName~PyIntegerRootTests|FullyQualifiedName~PyInspectTests' \
+            --logger 'trx;LogFileName=types.trx' --results-directory "$t"
+          "$CP" -IBS - "$t/types.trx" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          tests = ET.parse(sys.argv[1]).findall(".//{*}UnitTestResult")
+          assert len([t for t in tests if "PyIntSubclass" in t.get("testName", "")]) == 6
+          assert len(tests) >= 17 and all(t.get("outcome") == "Passed" for t in tests)
+          PY
+      - name: 原包剩余诊断、独立双 PIC、真实类摘录与另一布局搬迁
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          mapfile -t dll < <(find target/debug/build -type f -path "*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll")
+          test "${#dll[@]}" = 1
+          test -s "${dll[0]}"
+          "$CP" -IBS tests/aot/int_layout/gate.py --onefile --cli target/debug/ryupy \
+            --archive "$t/attrs-23.2.0.tar.gz" --cp39 "$t/3.9.25/bin/python" \
+            --runtime "$(dirname "${dll[0]}")" --evidence "$t/candidate"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: int-layout-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/types.trx
+            ${{ runner.temp }}/baseline/shapes-*.json
+            ${{ runner.temp }}/candidate/shapes-*.json
+            ${{ runner.temp }}/baseline/**/*.stderr
+            ${{ runner.temp }}/candidate/**/*.stderr
+            ${{ runner.temp }}/baseline/**/*.stdout
+            ${{ runner.temp }}/candidate/**/*.stdout
+          retention-days: 5

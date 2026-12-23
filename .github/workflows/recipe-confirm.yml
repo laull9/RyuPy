@@ -1,0 +1,93 @@
+name: S3 独立确认（无运行时探针，非晋升门）
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/recipe-confirm.yml
+      - tools/recipe_confirm/**
+permissions:
+  contents: read
+jobs:
+  confirm:
+    if: github.repository == 'laull9/RyuPy' && github.run_attempt == '1' && startsWith(github.event.head_commit.message, '[profile:recipe-confirm] ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      S3: 12a17f894d5b582d1f89dcb16bc2b49a3b005da7
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: driver
+          fetch-depth: 2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: s3
+          ref: ${{ env.S3 }}
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/batch-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 独立检出 S3，不使用触发提交中的产品
+        id: qualified
+        run: |
+          set -euo pipefail
+          test "$(git -C driver rev-parse HEAD)" = "$GITHUB_SHA"
+          git -C driver diff --exit-code HEAD^ HEAD -- . ':(exclude)tools/recipe_confirm' ':(exclude).github/workflows/recipe-confirm.yml'
+          cd s3
+          test "$(git rev-parse HEAD)" = "$S3"
+          test "$(git rev-parse HEAD^{tree})" = ddb72f3009c072cca8b33eaa9d4c8302ac427ea4
+          t="$RUNNER_TEMP"; e="$t/results"; d="$t/body-work"
+          mkdir "$e" "$e/semantic" "$d" "$d/stock" "$d/candidate"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.404
+          uv venv --managed-python --python 3.12.13 "$t/oracle"
+          uv venv --managed-python --python 3.9.25 "$t/limit39"
+          py="$t/oracle/bin/python"
+          { dotnet --version; rustc -Vv; "$py" -VV; git rev-parse HEAD HEAD^{tree}; echo "$GITHUB_SHA"; } >"$e/versions.txt"
+          "$py" -IBS ../driver/tools/recipe_confirm/confirm.py preflight
+          for arm in stock candidate; do
+            git archive HEAD runtime/RyuPy.Runtime runtime/Directory.Build.props | tar -xf - -C "$d/$arm"
+          done
+          cargo build --locked -p ryupy-cli
+          # 仅向冻结的语义脚本提供被测检出身份；新报告始终同时记录两个提交。
+          GITHUB_SHA="$S3" "$py" -IBS tools/recipe_semantics/gate.py "$d" "$e/semantic"
+          git diff --exit-code HEAD
+      - name: 原 64 请求，三形态预注册
+        run: |
+          cd s3
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          "$RUNNER_TEMP/oracle/bin/python" -IBS ../driver/tools/recipe_confirm/confirm.py batch
+      - name: 原版 Markdown 文件 CLI，仅完整进程
+        if: ${{ !cancelled() && steps.qualified.outcome == 'success' && !startsWith(github.event.head_commit.message, '[profile:recipe-confirm] batch-only ') }}
+        run: |
+          cd s3
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          "$RUNNER_TEMP/oracle/bin/python" -IBS ../driver/tools/recipe_confirm/confirm.py markdown
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recipe-confirm-${{ github.sha }}
+          path: ${{ runner.temp }}/results
+          if-no-files-found: error
+          retention-days: 7

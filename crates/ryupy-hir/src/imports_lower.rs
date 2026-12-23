@@ -42,11 +42,21 @@ impl StmtLowerCtx<'_> {
             }
             ast::Stmt::ImportFrom(from) => {
                 let level = from.level;
+                let relative = ((self.global_scope.instance_globals
+                    || self.global_scope.star_imports.contains_key(&from.range))
+                    && level != 0)
+                    .then(|| {
+                        (
+                            level,
+                            from.module.as_ref().map_or("", |m| m.as_str()).to_owned(),
+                        )
+                    });
                 let Some(module) = imports::absolute_module(
                     from.module.as_ref().map(|m| m.as_str()),
                     level,
                     self.package,
-                ) else {
+                )
+                .or_else(|| relative.as_ref().map(|(_, name)| name.clone())) else {
                     self.diagnostics.push(
                         Diagnostic::error(
                             Span::new(self.file, stmt.range()),
@@ -58,9 +68,21 @@ impl StmtLowerCtx<'_> {
                     return;
                 };
                 let mut names = Vec::new();
+                let mut star_explicit = None;
                 for alias in &from.names {
                     let name = alias.name.as_str();
                     if name == "*" {
+                        if self.module_scope
+                            && let Some(plan) = self.global_scope.star_imports.get(&from.range)
+                        {
+                            star_explicit = Some(plan.explicit);
+                            for n in &plan.names {
+                                if let Some(bind) = self.resolve_binding(&Name::from(n.as_str())) {
+                                    names.push((n.clone(), bind));
+                                }
+                            }
+                            continue;
+                        }
                         self.diagnostics.push(
                             Diagnostic::error(
                                 Span::new(self.file, alias.range),
@@ -81,11 +103,16 @@ impl StmtLowerCtx<'_> {
                     };
                     names.push((name.to_owned(), bind));
                 }
-                if names.is_empty() {
+                if names.is_empty() && star_explicit.is_none() {
                     return;
                 }
                 let id = self.body.stmts.alloc(Stmt {
-                    kind: StmtKind::ImportFrom { module, names },
+                    kind: StmtKind::ImportFrom {
+                        star_explicit,
+                        module,
+                        relative,
+                        names,
+                    },
                     range: stmt.range(),
                     line,
                 });

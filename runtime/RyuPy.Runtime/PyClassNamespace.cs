@@ -8,7 +8,11 @@ public static partial class PyOps
     /// <param name="name">待查的类体绑定名。</param>
     public static bool ClassNamespaceContains(object cls, string name)
     {
+#if NATIVE_INT_SUBCLASS
+        if (cls is PyIntSubclass integer) return integer.Contains(name);
+#endif
         if (cls is not PyClass target) throw new PyTypeError("class namespace target must be a class");
+        if (PyForeignClassConstruction.TryGet(target, out IPyForeignClassDefinition definition)) return definition.Contains(name);
         return target.Attributes.ContainsKey(name);
     }
 }

@@ -9,7 +9,11 @@ use ryupy_syntax::ast::visitor::{Visitor, walk_expr, walk_stmt};
 
 #[derive(Default)]
 struct Scan {
+    // yield 决定函数的生成器身份；await 只影响当前执行片段的暂停准备。
     has_yield: bool,
+    return_values: Vec<ryupy_base::TextRange>,
+    delegations: Vec<ryupy_base::TextRange>,
+    has_await: bool,
     // 局部注解不执行，但其中直接yield仍参与CPython的生成器符号判定。
     ignored_annotation: bool,
     unsupported: Vec<(ryupy_base::TextRange, &'static str)>,
@@ -28,6 +32,7 @@ impl<'a> Visitor<'a> for Scan {
                 return;
             }
             ast::Stmt::ClassDef(_) => return,
+            ast::Stmt::Return(ret) if ret.value.is_some() => self.return_values.push(ret.range),
             ast::Stmt::AnnAssign(assign) => {
                 self.visit_expr(&assign.target);
                 if let Some(value) = &assign.value {
@@ -51,7 +56,12 @@ impl<'a> Visitor<'a> for Scan {
                 }
                 return;
             }
-            ast::Expr::Yield(_) | ast::Expr::YieldFrom(_) => self.has_yield = true,
+            ast::Expr::Yield(_) => self.has_yield = true,
+            ast::Expr::YieldFrom(expr) => {
+                self.has_yield = true;
+                self.delegations.push(expr.range);
+            }
+            ast::Expr::Await(_) => self.has_await = true,
             ast::Expr::Call(call)
                 if matches!(call.func.as_ref(), ast::Expr::Name(name) if name.id.as_str() == "super")
                     && call.arguments.args.is_empty()
@@ -69,12 +79,33 @@ impl<'a> Visitor<'a> for Scan {
     }
 }
 
-pub(crate) fn analyze(file: FileId, body: &[ast::Stmt], diagnostics: &mut Vec<Diagnostic>) -> bool {
+pub(crate) fn analyze(
+    file: FileId,
+    body: &[ast::Stmt],
+    diagnostics: &mut Vec<Diagnostic>,
+    coroutine: bool,
+    lexical_resume: bool,
+) -> bool {
     let mut scan = Scan::default();
     for stmt in body {
         scan.visit_stmt(stmt);
     }
-    finish(scan, file, diagnostics)
+    if cfg!(feature = "native-async-generators") && coroutine && scan.has_yield {
+        for &range in &scan.return_values {
+            diagnostics.push(
+                Diagnostic::error(Span::new(file, range), "异步生成器不允许带返回值的 return")
+                    .with_code("E0100"),
+            );
+        }
+        for &range in &scan.delegations {
+            diagnostics.push(
+                Diagnostic::error(Span::new(file, range), "异步生成器不允许 yield from")
+                    .with_code("E0100"),
+            );
+        }
+    }
+    // 仅支持已证实的原生协程方法；普通生成器、异步生成器和 legacy 仍保留诊断。
+    finish(scan, file, diagnostics, coroutine && !lexical_resume)
 }
 
 pub(crate) fn analyze_lambda(
@@ -84,11 +115,11 @@ pub(crate) fn analyze_lambda(
 ) -> bool {
     let mut scan = Scan::default();
     scan.visit_expr(body);
-    finish(scan, file, diagnostics)
+    finish(scan, file, diagnostics, false)
 }
 
-fn finish(scan: Scan, file: FileId, diagnostics: &mut Vec<Diagnostic>) -> bool {
-    if scan.has_yield {
+fn finish(scan: Scan, file: FileId, diagnostics: &mut Vec<Diagnostic>, coroutine: bool) -> bool {
+    if scan.has_yield || coroutine {
         for (range, message) in scan.unsupported {
             diagnostics.push(
                 Diagnostic::error(Span::new(file, range), message)
@@ -175,7 +206,7 @@ fn visit_defaults<'a>(visitor: &mut impl Visitor<'a>, parameters: &'a ast::Param
     }
 }
 
-/// 当前调用的实参准备尚不能跨暂停，避免把方法绑定 / 星号展开延迟到恢复后。
+/// 检查当前调用的实参是否暂停，以便先绑定方法并快照混合位置组的星号展开。
 /// lambda 本体不在此处执行，但其默认值和生成器表达式最左 iterable 会执行。
 pub(crate) fn call_suspends(call: &ast::ExprCall) -> bool {
     let mut scan = Scan::default();
@@ -185,7 +216,8 @@ pub(crate) fn call_suspends(call: &ast::ExprCall) -> bool {
     for keyword in &call.arguments.keywords {
         scan.visit_expr(&keyword.value);
     }
-    scan.has_yield
+    // 关闭协程候选时沿用原 yield/yield-from 准入；await 的语法支持另由 HIR 诊断。
+    scan.has_yield || (cfg!(feature = "native-coroutines") && scan.has_await)
 }
 
 /// 当前内建构造 ABI 的能力门禁应在 HIR 诊断，不让 MIR 混用 E01xx。
@@ -202,9 +234,17 @@ pub(crate) fn prepared_builtin_supported(
         Builtin::Int
             | Builtin::Float
             | Builtin::Str
-            | Builtin::Type
             | Builtin::Exception(_)
             | Builtin::Dynamic("bool" | "bytes" | "bytearray")
     );
     !narrow || (args.len() == 1 && matches!(args[0], CallArg::Positional(_)))
+}
+
+/// 仅当前函数的yield事实，供结构化实例能力预检复用。
+pub(crate) fn contains_yield(body: &[ast::Stmt]) -> bool {
+    let mut scan = Scan::default();
+    for stmt in body {
+        scan.visit_stmt(stmt);
+    }
+    scan.has_yield
 }

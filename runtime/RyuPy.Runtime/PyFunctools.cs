@@ -17,6 +17,7 @@ public static class PyFunctools
             [null, null, Assignments, Updates], 2, a => UpdateWrapper(a[0], a[1], a[2], a[3]));
         return new()
         {
+            ["cached_property"] = PyCachedProperty.Type,
             ["partial"] = new PyNativeType("partial", "functools", Partial, x => x is PyPartial),
             ["reduce"] = PyNativeFunctions.Create("reduce", ["function", "iterable", "initial"],
                 [null, null, MissingInitial], 2, a => Reduce(a[0], a[1], a[2]), ["posonly", "posonly", "posonly"]),

@@ -1,0 +1,49 @@
+# 仅真机发布验证；不把 JIT 或单独解析目录视作 NativeAOT 结果。
+name: Native gettext AOT
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-gettext-aot.yml
+      - tests/validation/gettext_native_aot.py
+      - tests/validation/gettext_native.py
+      - runtime/RyuPy.Runtime/PyNativeLocales.cs
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定 SDK、架构并安装 GNU msgfmt
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils gettext
+          msgfmt --version
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+      - run: cargo build --locked --release -p ryupy-cli
+      - name: 删除构建和输入目录后运行两套 NativeAOT
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: uv run --no-project --managed-python --python 3.12.13 python -IS tests/validation/gettext_native_aot.py target/release/ryupy

@@ -1,0 +1,89 @@
+# 独立内建语义检查，不发布制品、不调项目兼容计数。
+name: Native any and all — short-circuit consumption
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-any-all.yml
+      - tests/aot/any_all_gate.py
+      - tests/e2e/phase3/any_all_short_circuit.py
+      - tests/e2e/stdlib/abc_values_short_circuit.py
+      - runtime/RyuPy.Runtime.Tests/PyAnyAllTests.cs
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/short-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Freeze CPython and build the ordinary CLI and runtime
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
+          cp="$RUNNER_TEMP/cp/bin/python"
+          e="$RUNNER_TEMP/any-all"
+          mkdir "$e"
+          unset RYUPY_RUNTIME_DIR
+          cargo build --locked -p ryupy-cli
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyAnyAllTests' \
+            --logger 'trx;LogFileName=checks.trx' --results-directory "$e"
+          "$cp" -IBS - "$e/checks.trx" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          counts = ET.parse(sys.argv[1]).find(".//{*}Counters").attrib
+          if counts["total"] != "4" or counts["passed"] != "4":
+              raise RuntimeError(counts)
+          PY
+          rt="$GITHUB_WORKSPACE/runtime/RyuPy.Runtime/bin/Release/net10.0"
+          echo "RYUPY_RUNTIME_DIR=$rt" >> "$GITHUB_ENV"
+          echo "CP=$cp" >> "$GITHUB_ENV"
+          echo "E=$e" >> "$GITHUB_ENV"
+          {
+            git rev-parse HEAD 'HEAD^{tree}'
+            rustc -Vv
+            dotnet --version
+            sha256sum "$cp" target/debug/ryupy "$rt/RyuPy.Runtime.dll" Cargo.lock \
+              runtime/RyuPy.Runtime/PyBuiltins.cs tests/aot/any_all_gate.py tests/benchlib/artifact.py \
+              tests/aot/ordinary_mi/view_gate.py tests/e2e/{phase3/any_all,stdlib/abc_values}_short_circuit.py
+          } | tee "$e/inputs.txt"
+      - name: JIT with and without inline caches
+        run: '"$CP" -IBS tests/aot/any_all_gate.py --cli target/debug/ryupy --mode jit --evidence "$E/jit"'
+      - name: Relocated NativeAOT OneFile, then an independent loader check
+        run: '"$CP" -IBS tests/aot/any_all_gate.py --cli target/debug/ryupy --mode onefile --evidence "$E/onefile"'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: short-circuit-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/any-all/
+          if-no-files-found: warn
+          retention-days: 7

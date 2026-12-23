@@ -16,8 +16,15 @@
 
 允许的成员 RHS：整数（含负数和大整数）、字符串、bool、None 字面量，以及
 此前已声明成员的别名。允许普通无装饰的非特殊方法，沿普通方法绑定/MRO
-执行；不允许特殊钩子、混入类、方法装饰器、name/value 方法覆盖、复杂 RHS
+执行；普通 Enum 另允许无装饰同步 `__repr__` 与 `__bool__`。不允许其它特殊钩子、混入类、方法装饰器、name/value 方法覆盖、复杂 RHS
 或重复名称。再次派生枚举（包括空枚举）仍明确拒绝，不以成员数猜测安全性。
+
+普通 Enum 的纯整数域（含 bool）另允许直接无参 `enum.auto()`。仅稳定原生导入
+及其 import 别名可用；赋值时核对真实 callee 与基类身份，不猜测同名函数。
+空前缀从 1 开始，否则取此前最大整数加一；按固定 CPython 3.12 的语义，
+末项不是最大值时先发 DeprecationWarning。每次 auto 扫描已写入的类属性，
+连续 n 个 auto 的定义阶段最坏为 O(n²)，不改变成员读取。Flag、自定义生成器、
+非整数混用、含实参或动态别名均未开放；普通构造调用明确拒绝。
 
 ## API 表
 
@@ -30,12 +37,12 @@
 | `value in Color` | Python 3.12 形式，接受成员对象或匹配的原值 | 不扩展 Flag 的伪成员语义 |
 | `member.name` / `.value` | 只读，别名读取规范名字和值；成员名称本身为 name/value 时也不覆盖实例描述符 | 赋值/删除 AttributeError；私有元数据修改明确拒绝 |
 | 类成员绑定 | 类属性返回真实成员；不能重绑定/删除成员 | AttributeError；动态特殊钩子/描述符元数据修改 NotImplementedError |
-| `str` / `repr` / `hash` | str 使用 `Color.RED`，repr 包括原值；hash 取规范名字；普通 Enum 不与原值自动相等 | 不支持用户自定义特殊钩子与 IntEnum 的整数语义 |
+| `str` / `repr` / `hash` | str 使用 `Color.RED`，repr 包括原值；hash 取规范名字；普通 Enum 不与原值自动相等 | 普通 Enum 的显式 __repr__ 优先，不替代默认 str；不支持 IntEnum 的整数语义 |
 | `EnumType` / `EnumMeta` | 两个导出指向同一类型元数据；`type(Color)`、类/成员 `__class__`、isinstance、type 祖先判定 | 不开放元类构造、元类派生或可编程 EnumType |
 | `__members__` | 含别名的只读活映射；名称按定义顺序，值保成员身份 | 不是 dict 子类，不能写入/删除，不自动接受 JSON |
 | 映射 proxy 方法 | 下标、get、keys/values/items、copy、iter、len、contains、相等比较 | `copy` 与 `dict(proxy)` 返回可变副本，不改变枚举；未提供可变映射方法 |
 
-未实现 `IntEnum`、`StrEnum`、`IntFlag`、`auto`、`unique`、`verify`、
+未实现 `IntEnum`、`StrEnum`、`IntFlag`、通用 `auto` 构造、`unique`、`verify`、
 完整 sunder/dunder 元数据、pickle、复杂成员工厂或自定义 EnumType。缺失导出
 与非法调用明确失败，不隐式转 CPython，不针对固定项目做名称特判。
 

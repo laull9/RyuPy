@@ -7,8 +7,8 @@ namespace RyuPy.Runtime;
 /// Python <c>range</c> 对象：惰性、可重复迭代。
 /// </summary>
 /// <remarks>
-/// 编译产物里的 <c>for i in range(...)</c> 会被改写成计数循环，不经过这里；
-/// 本类只服务 `range(...)` 作为**值**出现的场合（`list(range(5))`、传给函数、`reversed` 等）。
+/// 普通数值函数的 <c>for i in range(...)</c> 使用计数循环；通用伴生体复用本对象迭代。
+/// 本类也服务 `range(...)` 作为**值**出现的场合（`list(range(5))`、传给函数、`reversed` 等）。
 /// </remarks>
 public sealed class PyRange
 {
@@ -31,18 +31,23 @@ public sealed class PyRange
         Step = step;
     }
 
-    /// <summary>元素个数（与 CPython 的公式一致）。</summary>
+    // 真值和迭代无需把长度缩小到 Py_ssize_t。
+    internal bool IsEmpty => Step > 0 ? Start >= Stop : Start <= Stop;
+
+    /// <summary>元素个数；超出有符号 64 位时与 CPython 的 len 一样抛出 OverflowError。</summary>
     public long Length
     {
         get
         {
-            long span = Step > 0 ? Stop - Start : Start - Stop;
-            if (span <= 0)
-            {
-                return 0;
-            }
-            long step = Math.Abs(Step);
-            return (span + step - 1) / step;
+            if (IsEmpty) return 0;
+            // 非空时数学跨度在 [1, 2^64 - 1]；无符号差可精确表示跨零跨度和最小负步长的绝对值。
+            ulong span = unchecked((ulong)(Step > 0 ? Stop - Start : Start - Stop));
+            ulong stride = unchecked((ulong)(Step > 0 ? Step : -Step));
+            ulong count = 1 + (span - 1) / stride;
+            if (count > long.MaxValue)
+                throw (PyOverflowError)PyErrors.PrepareRaise(
+                    new PyOverflowError("Python int too large to convert to C ssize_t"));
+            return (long)count;
         }
     }
 
@@ -76,7 +81,14 @@ public sealed class PyRangeIter : IPyIterator
         }
         else
         {
-            _current += _range.Step;
+            // 下一项若越过了 long 的表示边界，必已越过同为 long 的不含终点。
+            long next = unchecked(_current + _range.Step);
+            if (_range.Step > 0 ? next < _current : next > _current)
+            {
+                _done = true;
+                return false;
+            }
+            _current = next;
         }
         bool inRange = _range.Step > 0 ? _current < _range.Stop : _current > _range.Stop;
         if (!inRange)
@@ -84,6 +96,19 @@ public sealed class PyRangeIter : IPyIterator
             _done = true;
         }
         return inRange;
+    }
+
+    // 仅私有收集器读取；Int128避免宽range计数溢出，预留上限限制提前分配。
+    internal int RemainingCapacity()
+    {
+        if (_done) return 0;
+        Int128 step = _range.Step;
+        Int128 first = _started ? (Int128)_current + step : _range.Start;
+        Int128 span = step > 0 ? (Int128)_range.Stop - first : first - _range.Stop;
+        if (span <= 0) return 0;
+        Int128 stride = step > 0 ? step : -step;
+        Int128 count = (span + stride - 1) / stride;
+        return (int)Int128.Min(count, 65536);
     }
 
     /// <inheritdoc/>
@@ -95,6 +120,7 @@ public sealed class PyEnumerateIter : IPyIterator
 {
     private readonly IPyIterator _inner;
     private long _index;
+    private object? _current;
 
     /// <summary>包装一个迭代器并记录起始下标。</summary>
     public PyEnumerateIter(IPyIterator inner, long start)
@@ -106,24 +132,48 @@ public sealed class PyEnumerateIter : IPyIterator
     /// <inheritdoc/>
     public bool MoveNext()
     {
-        if (!_inner.MoveNext())
-        {
-            return false;
-        }
+        try { return Advance(); }
+        catch (PyStopIteration) { return false; }
+    }
+
+    private bool Advance()
+    {
+        // 显式 next 不一定填充内层游标的 Current。保留实际返回的那一项。
+        if (!PyToolIterator.TryReadItem(_inner, out var item)) return false;
+        _current = item;
         _index++;
         return true;
     }
 
+    internal bool TryReadTuple(out object? value)
+    {
+        if (!Advance())
+        {
+            value = null;
+            return false;
+        }
+        value = Current();
+        return true;
+    }
+
+    internal object? Next(object? fallback = null, bool hasFallback = false)
+    {
+        try { return TryReadTuple(out var value) ? value : throw new PyStopIteration(); }
+        catch (PyStopIteration) when (hasFallback) { return fallback; }
+    }
+
     /// <inheritdoc/>
-    public object? Current() => new PyTuple([_index - 1, _inner.Current()]);
+    public object? Current() => new PyTuple([CurrentIndex(), CurrentValue()]);
+    // 精确游标快路分别读取同一次推进取得的两个分量。
+    internal object CurrentIndex() => _index - 1;
+    internal object? CurrentValue() => _current;
 }
 
-/// <summary>`zip(...)` 的迭代器：任一输入耗尽即结束。</summary>
+/// <summary>`zip(...)` 的迭代器：每次调用按从左到右的顺序读取一行。</summary>
 public sealed class PyZipIter : IPyIterator
 {
     private readonly List<IPyIterator> _inputs;
     private object?[] _current = [];
-    private bool _done;
 
     /// <summary>用各输入的迭代器构造 zip。</summary>
     public PyZipIter(List<IPyIterator> inputs) => _inputs = inputs;
@@ -131,26 +181,42 @@ public sealed class PyZipIter : IPyIterator
     /// <inheritdoc/>
     public bool MoveNext()
     {
-        // 任一输入耗尽后迭代器永久结束；`zip()` 没有输入时同样立即结束
-        if (_done || _inputs.Count == 0)
+        try
         {
-            _done = true;
+            if (!TryReadRow(out var row)) return false;
+            _current = row!;
+            return true;
+        }
+        catch (PyStopIteration)
+        {
             return false;
         }
-        var values = new object?[_inputs.Count];
-        foreach (IPyIterator input in _inputs)
+    }
+
+    internal object? Next(object? fallback = null, bool hasFallback = false)
+    {
+        try
         {
-            if (!input.MoveNext())
-            {
-                _done = true;
-                return false;
-            }
+            return TryReadRow(out var row) ? new PyTuple(row!) : throw new PyStopIteration();
         }
+        catch (PyStopIteration) when (hasFallback)
+        {
+            return fallback;
+        }
+    }
+
+    private bool TryReadRow(out object?[]? row)
+    {
+        row = null;
+        // 某一列的 StopIteration 仅结束本次读取。后续调用仍从第一列开始。
+        if (_inputs.Count == 0) return false;
+        var values = new object?[_inputs.Count];
         for (int i = 0; i < _inputs.Count; i++)
         {
-            values[i] = _inputs[i].Current();
+            // 多个位置可以共享游标；推进下一列前必须保存本次取得的元素。
+            if (!PyToolIterator.TryReadItem(_inputs[i], out values[i])) return false;
         }
-        _current = values;
+        row = values;
         return true;
     }
 
@@ -189,7 +255,7 @@ public sealed class PyReversedIter : IPyIterator
 /// <summary>迭代相关的运行时工具。</summary>
 public static partial class PyOps
 {
-    /// <summary>把迭代器剩余元素全部取出（`list(it)`、`sum(it)` 等共用）。</summary>
+    /// <summary>把迭代器剩余元素全部取出（`list(it)` 等容器构造共用）。</summary>
     internal static object?[] DrainIterator(IPyIterator iterator)
     {
         var items = new List<object?>();

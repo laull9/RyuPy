@@ -1,0 +1,138 @@
+# 只读诊断。生产源码不接入试验，两个临时 worktree 都从冻结基线出发。
+name: attrs 整数子类独立诊断
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/attrs-int-diagnostic.yml
+      - tests/projects/probes/strict_int/**
+permissions:
+  contents: read
+jobs:
+  integer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    env:
+      BASE: 18290fd7d30780aa84a8c2e8e5dde16bcee63767
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      NO_COLOR: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE }}
+          path: frozen
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/attrs-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定源树、锁定发行归档、双 CP 原始入口及摘录
+        id: prepare
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          t=$RUNNER_TEMP
+          mkdir "$t/logs"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C frozen rev-parse HEAD)" = "$BASE"
+          test "$(git -C frozen rev-parse HEAD^{tree})" = 8c0cf371d1d78a5b5f0124dfe231499d4e73df80
+          for arm in A B; do git -C frozen worktree add --detach "$t/$arm" "$BASE"; done
+          cp -r tests/projects/probes/strict_int "$t/probe"
+          cd "$t"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          test "$(dotnet --version)" = 10.0.403
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          cd "$t/A"
+          "$t/3.12.13/bin/python" -IBS "$t/probe/run.py" prepare | tee "$t/logs/prepare.txt"
+          cd "$t/B"
+          "$t/3.12.13/bin/python" -IBS "$t/probe/overlay.py"
+          test "$(git diff --cached --full-index | sha256sum | cut -d' ' -f1)" = 100f2e6987eaccc6fe9c0eaf6f7b17777d232dbbb8c1fa7bd2fb75548ec9f54a
+          git diff --cached --stat > "$t/logs/overlay.txt"
+      - name: A 原始入口与摘录必须复现未知基类
+        id: baseline
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          cd "$t/A"
+          cargo build --locked --release -p ryupy-cli
+          "$t/3.12.13/bin/python" -IBS "$t/probe/run.py" A | tee "$t/logs/A.txt"
+      - name: B 关开双臂、真实嵌入 PE 与 CLR 语义
+        id: candidate
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          cd "$t/B"
+          cargo build --locked --release -p ryupy-cli --target-dir "$t/default"
+          mkdir "$t/off"
+          cp "$t/cases312/locked.py" "$t/off"
+          code=0
+          "$t/default/release/ryupy" --native run "$t/off/locked.py" > "$t/logs/off.out" 2> "$t/logs/off.err" || code=$?
+          test ! -s "$t/logs/off.out"
+          test "$code" = 1
+          grep -F '[E0100] Error: 未知基类 `int`' "$t/logs/off.err"
+          grep -F 'locked.py:82:' "$t/logs/off.err"
+          cargo build --locked --release -p ryupy-cli --features strict-int-trial
+          dll() {
+            local files=("$1"/release/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll)
+            test "${#files[@]}" = 1 && test -f "${files[0]}" || return 1
+            echo "${files[0]}"
+          }
+          a=$(dll "$t/A/target")
+          off=$(dll "$t/default")
+          b=$(dll "$t/B/target")
+          sha256sum "$a" "$off" "$b" "$t"/{A/target,default,B/target}/release/ryupy | tee "$t/logs/identity.txt"
+          dotnet run --project "$t/probe/Contract.csproj" -c Release -- "$a" "$off" "$b" | tee "$t/logs/pe.txt"
+          export RYU_INT39_ORACLE="$t/logs/strict_int_trial39"
+          export RYU_INT312_ORACLE="$t/logs/strict_int_trial312"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release -p:DefineConstants=STRICT_INT_PROBE --filter 'FullyQualifiedName~PyStrictInt|FullyQualifiedName~PyIntegerRootTests|FullyQualifiedName~PyInspectTests'
+      - name: HIR 限域、MIR 发布顺序、CIL 方法签名
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/B"
+          check() {
+            cargo test --locked --release -p "$1" --lib --features strict-int-trial "$2" | tee "$RUNNER_TEMP/logs/$1.txt"
+            grep -F "test result: ok. $3 passed;" "$RUNNER_TEMP/logs/$1.txt"
+          }
+          check ryupy-hir strict_int_trial 2
+          check ryupy-mir strict_int_trial 1
+          check ryupy-codegen-cil lexical_class_factory_references_have_exact_clr_signatures 1
+      - name: B 原始入口只记后继阻断，摘录单独校验搬迁
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          cd "$t/B"
+          "$t/3.12.13/bin/python" -IBS "$t/probe/run.py" B | tee "$t/logs/B.txt"
+          git diff --exit-code
+          test "$(git write-tree)" = 34df9ecf713cef921276b9d0cfc49cf687297a61
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: attrs-int-diagnostic-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/logs/*.txt
+            ${{ runner.temp }}/logs/*.err
+            ${{ runner.temp }}/logs/**/*.stdout
+            ${{ runner.temp }}/logs/**/*.stderr
+            ${{ runner.temp }}/logs/**/*.json
+          retention-days: 5

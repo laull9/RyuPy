@@ -1,0 +1,79 @@
+# 仅限冻结原类片段的诊断，不推进整包计数或 AOT。上传脱敏 JSON，不收集路径、源码或二进制。
+name: Native module chain JIT (source slices only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-module-chain-cli.yml
+      - tests/validation/native/module_chain_cli/**
+permissions:
+  contents: read
+jobs:
+  module-chain:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: gate
+          persist-credentials: false
+      # 仅复查 47b5 那次隔离实验。新门不是当前产品，绝不从新版本提取产品或原验收输入。
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: baseline
+          ref: 47b5b429e0617192597050e00440ab584c37e0ac
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/module-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Freeze originals and compare native JIT with both CPython oracles
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd gate
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          test "$(rustc -V | cut -d' ' -f2)" = 1.99.1
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(cd "$RUNNER_TEMP" && dotnet --version)" = 10.0.404
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$RUNNER_TEMP/$v"
+            test "$("$RUNNER_TEMP/$v/bin/python" -V)" = "Python $v"
+          done
+          archive="$RUNNER_TEMP/six-1.16.0.tar.gz"
+          curl --fail --silent --show-error --retry 3 --proto '=https' \
+            'https://files.pythonhosted.org/packages/71/39/171f1c67cd00715f190ba0b100d606d440a28c93c7714febeca8b79af85e/six-1.16.0.tar.gz' -o "$archive"
+          echo "1e61c37477a1626458e36f7b1d82aa5c9b094fa4802892072e49de9c60c4c926  $archive" | sha256sum --check
+          unset RYUPY_RUNTIME_DIR
+          "$RUNNER_TEMP/3.12.13/bin/python" -IBS tests/validation/native/module_chain_cli/run.py \
+            --baseline "$GITHUB_WORKSPACE/baseline" --cp39 "$RUNNER_TEMP/3.9.25/bin/python" --archive "$archive" \
+            --work "$RUNNER_TEMP/isolated" --report "$RUNNER_TEMP/module-chain.json"
+          git diff --exit-code
+          git -C "$GITHUB_WORKSPACE/baseline" diff --exit-code
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: module-chain-jit-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/module-chain.json
+          if-no-files-found: error

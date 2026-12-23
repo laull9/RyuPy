@@ -1,4 +1,4 @@
-//! Enum/Flag的明确语法边界：Enum只接标量/别名，Flag额外接非负整数的有限位运算。
+//! Enum/Flag的明确语法边界：Enum只接标量/别名和已认证整数auto，Flag额外接非负整数的有限位运算。
 //! 不推测动态元类行为，成员仍在类命名空间按源码顺序求值。
 use crate::hir::Name;
 use rustc_hash::FxHashSet;
@@ -8,11 +8,16 @@ use ryupy_syntax::ast;
 pub(crate) fn members(
     class: &ast::StmtClassDef,
     flag: bool,
+    globals: &crate::scope::GlobalScope,
+    automatic: &mut rustc_hash::FxHashMap<ryupy_base::TextRange, u32>,
+    line_starts: &[usize],
     file: FileId,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<Name> {
     let mut members = Vec::new();
     let mut assigned = FxHashSet::default();
+    let mut integers = true;
+    let mut uses_auto = false;
     for stmt in &class.body {
         let problem = match stmt {
             ast::Stmt::Pass(_) => None,
@@ -20,15 +25,30 @@ pub(crate) fn members(
             ast::Stmt::Assign(assign) if assign.targets.len() == 1 => {
                 if let ast::Expr::Name(target) = &assign.targets[0] {
                     let name = Name::from(target.id.as_str());
+                    // RHS 在写目标之前取名；此前同名成员或方法遮蔽模块导入。
+                    let auto = !flag && enum_auto(&assign.value, globals, &assigned);
+                    uses_auto |= auto;
+                    integers &= !matches!(
+                        &*assign.value,
+                        ast::Expr::StringLiteral(_) | ast::Expr::NoneLiteral(_)
+                    );
                     if special(name.as_str()) {
                         Some("暂不支持Enum特殊名字或元类配置")
                     } else if !assigned.insert(name.clone()) {
                         Some("Enum成员/方法名字不能重复声明")
                     } else if flag && !flag_value(&assign.value, &members, 0) {
                         Some("Flag成员仅支持非负整数字面量、此前成员及有限|/&/^组合")
-                    } else if !flag && !literal_or_alias(&assign.value, &members) {
+                    } else if uses_auto && !integers {
+                        Some("Enum auto() 仅支持整数域")
+                    } else if !flag && !auto && !literal_or_alias(&assign.value, &members) {
                         Some("Enum成员仅支持int/str/bool/None字面量及此前成员别名")
                     } else {
+                        if auto {
+                            let line = line_starts.partition_point(|&pos| {
+                                pos <= assign.value.range().start().to_usize()
+                            });
+                            automatic.insert(assign.range, line as u32);
+                        }
                         members.push(name);
                         None
                     }
@@ -38,7 +58,11 @@ pub(crate) fn members(
             }
             ast::Stmt::FunctionDef(function) => {
                 let name = Name::from(function.name.as_str());
-                if special(name.as_str()) || matches!(name.as_str(), "name" | "value") {
+                let supported_hook =
+                    !flag && !function.is_async && matches!(name.as_str(), "__repr__" | "__bool__");
+                if (special(name.as_str()) && !supported_hook)
+                    || matches!(name.as_str(), "name" | "value")
+                {
                     Some("暂不支持Enum特殊方法、构造钩子或覆盖name/value描述符")
                 } else if !function.decorator_list.is_empty() {
                     Some("暂不支持Enum方法装饰器，不能静默遗漏装饰后变成的成员")
@@ -103,4 +127,27 @@ fn flag_value(expr: &ast::Expr, members: &[Name], depth: usize) -> bool {
         }
         _ => false,
     }
+}
+
+/// 不按 auto 拼写推断身份；沿用原生基类导入见证，限制为直接别名或单段模块属性。
+fn enum_auto(
+    expr: &ast::Expr,
+    globals: &crate::scope::GlobalScope,
+    assigned: &FxHashSet<Name>,
+) -> bool {
+    let ast::Expr::Call(call) = expr else {
+        return false;
+    };
+    if !call.arguments.args.is_empty() || !call.arguments.keywords.is_empty() {
+        return false;
+    }
+    let Some((root, path)) = crate::exception_imports::attribute_path(&call.func) else {
+        return false;
+    };
+    let key = Name::from(root);
+    !assigned.contains(&key)
+        && globals
+            .exception_imports
+            .get(&key)
+            .is_some_and(|import| import.resolve_enum_auto(&path, call.range().start()))
 }

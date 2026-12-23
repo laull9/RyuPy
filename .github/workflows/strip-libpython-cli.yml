@@ -1,0 +1,102 @@
+name: Explicit libpython debug stripping
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/strip-libpython-cli.yml
+      - scripts/duckdb_strip_cli.py
+      - scripts/duckdb_strip_debug.py
+      - crates/ryupy-cli/src/args.rs
+      - crates/ryupy-cli/src/main.rs
+      - crates/ryupy-driver/src/session.rs
+      - crates/ryupy-driver/src/cpython_provider.rs
+      - crates/ryupy-driver/src/cpython_deployment.rs
+      - crates/ryupy-driver/src/cpython_strip_debug.rs
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        if: runner.os == 'Linux'
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 确认发行 CLI 构建基线
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          git rev-parse HEAD HEAD^{tree} >evidence/inputs.txt
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          (dotnet --version; rustc -vV) >>evidence/inputs.txt
+      - name: 准备真实 DuckDB / Jinja 项目
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/duck"
+          uv pip install --only-binary=:all: --python "$RUNNER_TEMP/duck/bin/python" duckdb==1.4.4 Jinja2==3.1.6 MarkupSafe==3.0.3 packaging==25.0
+          echo "XDG_CACHE_HOME=$RUNNER_TEMP/duck-cache" >>"$GITHUB_ENV"
+      - name: 预热受控 PBS 发行缓存
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          "$RUNNER_TEMP/duck/bin/python" -IBS -X utf8
+          tests/cpython/ci_prepare_portable.py --version 3.9.25 --build 20251031
+      - name: 构建真实命令行
+        run: |
+          cargo build --locked --release -p ryupy-cli
+          shasum -a 256 target/release/ryupy >>evidence/inputs.txt
+      - name: macOS 必须明确拒绝
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          python3 -IB -u scripts/duckdb_strip_cli.py --ryupy target/release/ryupy --unsupported 2>&1 | tee evidence/unsupported.log
+      - name: 真实 CLI、搬迁、环境变量对照、独立进程默认值和冷工具输入保护
+        if: runner.os == 'Linux'
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          python3 -IB -u scripts/duckdb_strip_cli.py --ryupy target/release/ryupy \
+            --python "$RUNNER_TEMP/duck/bin/python" --output evidence 2>&1 | tee evidence/cli.log
+          git diff --exit-code
+      - name: 代码格式
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: libpython-cli-${{ runner.os }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 7

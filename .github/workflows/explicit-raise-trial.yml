@@ -1,0 +1,115 @@
+# 仅在独立临时工作树上做异常顺序实验，不更新项目基线或交付产物。
+name: Explicit raise order isolated trial
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/explicit-raise-trial.yml
+      - tests/validation/raise_trial/**
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [checks, native, trace]
+    env:
+      BASE: a98500f59445cde0612de22d5457f5354b970cf3
+      TREE: 7d1c9529144d10f54b706624238b1c62fa5b5d13
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LANE: ${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: frozen
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/raise-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 核验提交与隔离工作树，未通过前禁止修改
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          d="$GITHUB_WORKSPACE/tests/validation/raise_trial"
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C frozen rev-parse HEAD)" = "$BASE"
+          test "$(git -C frozen rev-parse HEAD^{tree})" = "$TREE"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          mkdir "$t/logs"
+          sha256sum "$d"/* | tee "$t/logs/trial.sha256"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          git -C frozen worktree add --detach "$t/raise-B" "$BASE"
+          if test "$LANE" = native; then
+            git -C frozen worktree add --detach "$t/raise-A" "$BASE"
+            sudo apt-get update
+            sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          fi
+          cd "$t/raise-B"
+          test "$(dotnet --version)" = 10.0.403
+          rustc --version | grep '^rustc 1\.99\.1 '
+          for version in 3.12.13 3.9.25; do
+            uv venv --managed-python --python "$version" "$t/$version"
+            test "$("$t/$version/bin/python" -V)" = "Python $version"
+          done
+          "$t/3.12.13/bin/python" -IBS "$d/overlay.py" prepare | tee "$t/logs/changes.sha256"
+      - name: 独立编译、验证和真实运行
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          d="$GITHUB_WORKSPACE/tests/validation/raise_trial"
+          py="$t/3.12.13/bin/python"
+          cd "$t/raise-B"
+          case "$LANE" in
+            checks) bash "$d/checks.sh" ;;
+            trace) "$py" -IBS "$d/trace.py" ;;
+            native)
+              for arm in A B; do
+                cd "$t/raise-$arm"
+                cargo build --locked --release -p ryupy-cli
+                sha256sum target/release/ryupy target/release/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll | tee "$t/logs/$arm.sha256"
+              done
+              test -z "$(git -C "$t/raise-A" diff --name-only HEAD)"
+              "$py" -IBS "$d/native.py" "$t/3.9.25/bin/python" compare
+              ;;
+            *) exit 1 ;;
+          esac
+      - name: 复查候选和冻结源
+        if: always()
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          cd "$t/raise-B"
+          "$t/3.12.13/bin/python" -IBS "$GITHUB_WORKSPACE/tests/validation/raise_trial/overlay.py" audit
+          sha256sum -c "$t/logs/trial.sha256"
+          test -z "$(git -C "$GITHUB_WORKSPACE/frozen" status --porcelain)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raise-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/logs
+          retention-days: 5
+          if-no-files-found: error

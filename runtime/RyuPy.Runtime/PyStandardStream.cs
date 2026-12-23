@@ -42,6 +42,44 @@ public sealed class PyStandardStream : PyNativeObject, IPyIterator
 
     private void CheckOpen() { if (_closed) throw new PyValueError("I/O operation on closed file."); }
 
+    // TextIOWrapper 先取真实字符串载荷，再检查流。不能调用子类的 __str__ 或 encode。
+    private long WriteItem(object? item)
+    {
+        if (!PyStringLayout.TryGet(item, out string text))
+        {
+            // 保留外部字符串原有的标量读取及错误传播；不做隐式转换。
+            if (item is IPyForeignObject or PyInstance { ForeignInstance: not null })
+                text = PyCast.ToStr(item);
+            else
+                throw new PyTypeError($"write() argument must be str, not {(PyIO.IsNone(item) ? "None" : PyRepr.TypeName(item))}");
+        }
+        CheckOpen();
+        if (_writer is null) throw new PyUnsupportedOperation("not writable");
+        long count = PyTextFileWriter.StrictLength(item!, text);
+        Write(text);
+        return count;
+    }
+
+    private PyFunction BindWriter(string name)
+    {
+        bool one = name == "write";
+        var signature = PySignature.Create(name, [one ? "text" : "lines"], ["posonly"], ["0"]);
+        return new PyFunction(name, signature, (_, args, names, _) =>
+        {
+            if (names.Length != 0)
+                throw new PyTypeError(one ? "TextIOWrapper.write() takes no keyword arguments"
+                    : "_IOBase.writelines() takes no keyword arguments");
+            if (args.Length != 1)
+                throw new PyTypeError($"TextIOWrapper.{name}() takes exactly one argument ({args.Length} given)");
+            if (one) return WriteItem(args[0]);
+            // 先检查关闭，是否可写则逐项检查。空序列不会触发只读流的写入。
+            CheckOpen();
+            var iterator = PyIter.Create(args[0]!);
+            while (iterator.MoveNext()) WriteItem(iterator.Current());
+            return PyNone.Instance;
+        }, [null], false);
+    }
+
     private string Read(long size, bool line)
     {
         CheckOpen();
@@ -73,10 +111,10 @@ public sealed class PyStandardStream : PyNativeObject, IPyIterator
     /// <inheritdoc />
     public override object? GetAttr(string name) => name switch
     {
+        "__class__" => PyTextStreamIdentity.Type,
         "name" => _name, "mode" => _reader is null ? "w" : "r", "encoding" => "utf-8",
         "errors" => "strict", "closed" => _closed,
-        "write" => PyNativeFunctions.Create("write", ["text"], [null], 1, args =>
-        { string text = PyCast.ToStr(args[0]); Write(text); return PyText.Length(text); }),
+        "write" or "writelines" => BindWriter(name),
         "read" or "readline" => PyNativeFunctions.Create(name, ["size"], [-1L], 0,
             args => PyIO.Guard(() => Read(PyCast.ToInt64(args[0]), name == "readline"))),
         "flush" => PyNativeFunctions.Create(name, [], [], 0, _ => { Flush(); return PyNone.Instance; }),

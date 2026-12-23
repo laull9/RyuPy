@@ -1,0 +1,159 @@
+// 直接调用产品 ABI，不执行应用 Python 源码。反向探针用真实 PyImport_ImportModule 触发 finder。
+using RyuPy.CPython;
+using RyuPy.Runtime;
+
+static void Require(bool condition, string message)
+{
+    if (!condition) throw new Exception(message);
+}
+
+if (args[1] == "invalid")
+{
+    foreach (string path in args.Skip(2))
+    {
+        try { HostConfiguration.Read(path); }
+        catch (InvalidDataException failure) when (failure.Message.Contains("cil_import_policy")) { continue; }
+        throw new Exception("accepted bad configuration: " + path);
+    }
+    Console.WriteLine("PASS invalid " + (args.Length - 2));
+    return;
+}
+
+try { Bootstrap.Start(args[0], ["policy-demo"]); }
+catch (InvalidDataException error) when (args[1] == "legacy" && error.Message.Contains("CPython配置要求schema=1"))
+{
+    Console.WriteLine("PASS legacy rejected v2");
+    return;
+}
+var host = Bootstrap.Host;
+static void Deny(Action action, string tag)
+{
+    try { action(); }
+    catch (PyBaseException error) when (error.Message.Contains("cil_import_policy"))
+    {
+        Console.WriteLine("DENY " + tag);
+        return;
+    }
+    throw new Exception("policy did not reject " + tag);
+}
+
+void Reverse(string name)
+{
+    using var lease = host.Enter();
+    Native.rp_decref(host.Check(Native.rp_op(1, s: name)));
+}
+
+try
+{
+    if (args[1] is "compat" or "legacy")
+    {
+        Require(host.Owns("foreign.child"), "legacy domain");
+        Reverse("foreign");
+        Console.WriteLine("PASS compat");
+        return;
+    }
+    static void Register(string name, string package, string path, bool packageRoot, PyModuleExecute body) =>
+        PyModules.RegisterStockModuleSourceLocated(name, package, path, 1, "/virtual/" + path, packageRoot, body);
+
+    int count = 0;
+    Register("ledger", "ledger", "ledger/__init__.py", true,
+        state => PyModuleInstances.StoreName(state, "offset", 4L));
+    Register("ledger.rollup", "ledger", "ledger/rollup.py", false, state =>
+    {
+        count++;
+        Require(ReferenceEquals(PyModules.Import("sys"), host.Import("sys")), "sys identity");
+        long offset = PyCast.ToInt64(PyModules.ImportAttr("ledger", "offset"));
+        var package = PyModuleInstances.ImportName(state, "", 1, new object?[] { "offset" }, true);
+        Require(PyCast.ToInt64(PyModuleInstances.ImportAttribute(state, package, "offset")) == offset, "relative attribute");
+        Require(PyModuleInstances.ImportName(state, "rollup", 1, new object?[] { "total" }, true) is not null, "partial module");
+        Deny(() => PyModuleInstances.ImportName(state, "", 2, null, true), "above-root");
+        PyModuleInstances.StoreName(state, "__package__", "foreign");
+        Deny(() => PyModuleInstances.ImportName(state, "", 1, null, true), "wrong-package");
+        PyModuleInstances.StoreName(state, "__package__", "ledger");
+        PyModuleInstances.StoreName(state, "total", 38L + offset);
+    });
+    Register("__main__", "", "app.py", false, state =>
+    {
+        Require(PyCast.ToInt64(PyModules.ImportAttr("ledger.rollup", "total")) == 42, "package value");
+        Require(PyCast.ToInt64(PyModules.ImportAttr("ledger.rollup", "total")) == 42 && count == 1, "cache");
+        Require(PyModuleInstances.ImportName(state, "sys", 0, null, true) is not null, "compiled import sys");
+        var parent = PyModuleInstances.ImportName(state, "ledger", 0, new object?[] { "rollup" }, false);
+        Require(PyModuleInstances.ImportAttribute(state, parent, "rollup") is not null && count == 1, "cached child");
+        Deny(() => PyModuleInstances.ImportName(state, "builtins", 0, null, true), "cached-undeclared");
+        using var lease = host.Enter();
+        nint sys = host.Check(Native.rp_op(1, s: "sys"));
+        nint rollup = host.Check(Native.rp_op(1, s: "ledger.rollup"));
+        nint foreign = host.Check(Native.rp_op(1, s: "builtins"));
+        try
+        {
+            nint original = host.Check(Native.rp_op(2, foreign, s: "__import__"));
+            nint replacement = host.Check(Native.rp_op(2, foreign, s: "len"));
+            try
+            {
+                Native.rp_decref(host.Check(Native.rp_op(3, foreign, replacement, s: "__import__")));
+                Deny(() => PyModuleInstances.ImportName(state, "sys", 0, null, true), "replaced-importer");
+            }
+            finally
+            {
+                Native.rp_decref(host.Check(Native.rp_op(3, foreign, original, s: "__import__")));
+                Native.rp_decref(original); Native.rp_decref(replacement);
+            }
+            Native.rp_decref(host.Check(Native.rp_op(23, foreign, s: "foreign")));
+            // 覆盖范围对照：裸 CPython 命中缓存时不进 finder；不把这一命中算作策略批准。
+            nint raw = host.Check(Native.rp_op(1, s: "foreign"));
+            try { Require(raw == foreign, "raw cached import control"); }
+            finally { Native.rp_decref(raw); }
+            Native.rp_decref(host.Check(Native.rp_op(23, foreign, s: "ledger.alias")));
+            Native.rp_decref(host.Check(Native.rp_op(23, foreign, s: "ledger.rollup")));
+            Native.rp_decref(host.Check(Native.rp_op(23, foreign, s: "sys")));
+            Deny(() => PyModuleInstances.ImportName(state, "foreign", 0, null, true), "cached-foreign");
+            Deny(() => PyModuleInstances.ImportName(state, "sys", 0, null, true), "cached-wrong-builtin");
+            Deny(() => PyModuleInstances.ImportName(state, "ledger.rollup", 0, null, true), "cached-wrong-compiled");
+            Deny(() => PyModuleInstances.ImportName(state, "ledger", 0, new object?[] { "alias" }, true), "cached-fromlist-alias");
+        }
+        finally
+        {
+            Native.rp_decref(host.Check(Native.rp_op(23, sys, s: "sys")));
+            Native.rp_decref(host.Check(Native.rp_op(23, rollup, s: "ledger.rollup")));
+            Native.rp_decref(host.Check(Native.rp_op(30, s: "foreign")));
+            Native.rp_decref(host.Check(Native.rp_op(30, s: "ledger.alias")));
+            Native.rp_decref(sys); Native.rp_decref(rollup); Native.rp_decref(foreign);
+        }
+    });
+    Deny(() => Register("extra", "", "extra.py", false, _ => { }), "extra-code");
+    Deny(PyModules.RunMain, "missing-code");
+    Register("reverse_leaf", "", "reverse_leaf.py", false,
+        state => PyModuleInstances.StoreName(state, "ok", 1L));
+    PyModules.RunMain();
+    Require(host.Owns("sys") && !host.Owns("ledger.rollup"), "wrong authority");
+    Reverse("reverse_leaf");
+    Require(PyCast.ToInt64(PyModules.ImportAttr("reverse_leaf", "ok")) == 1, "reverse CIL");
+    Deny(() => host.Import("foreign"), "direct");
+    Deny(() => PyModules.Import("foreign.child"), "prefix");
+    Deny(() => host.Import("ledger.rollup"), "wrong-owner");
+    Deny(() => PyModules.Import("sys.shadow"), "builtin-prefix");
+    Deny(() => host.Import("sys\0shadow"), "nul");
+    Deny(() => host.Import("builtins"), "undeclared-builtin");
+    Deny(() => Reverse("foreign"), "native-finder");
+    Deny(() => Reverse("unlisted"), "unlisted-finder");
+    using (var lease = host.Enter())
+    {
+        nint real = host.Check(Native.rp_op(1, s: "sys"));
+        nint wrong = host.Check(Native.rp_op(1, s: "builtins"));
+        try
+        {
+            Native.rp_decref(host.Check(Native.rp_op(23, wrong, s: "sys")));
+            Deny(() => PyModules.Import("sys"), "substituted-cache");
+        }
+        finally
+        {
+            Native.rp_decref(host.Check(Native.rp_op(23, real, s: "sys")));
+            Native.rp_decref(real); Native.rp_decref(wrong);
+        }
+    }
+    Require(ReferenceEquals(host.Import("sys"), PyModules.Import("sys")), "restored identity");
+    Deny(() => Register("reverse_leaf", "", "replacement.py", false, _ => { }), "duplicate");
+    Deny(() => PyModules.Import("reverse_leaf"), "replaced-token");
+    Console.WriteLine("PASS policy");
+}
+finally { Bootstrap.Stop(); }

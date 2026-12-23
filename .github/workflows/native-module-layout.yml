@@ -1,0 +1,137 @@
+# Opt-in file-level proof only. Does not qualify the NetworkX package, provider or performance.
+name: Native module subclass and private names (file only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-module-layout.yml
+      - tests/aot/native_module_layout/**
+      - tests/aot/class_private/**
+      - tests/aot/ordinary_mi/view_gate.py
+      - crates/ryupy-hir/src/private_names.rs
+      - runtime/RyuPy.Runtime/PyModuleSubclass.cs
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      CilEntryProbe: 'false'
+      UseSharedCompilation: 'false'
+      SDIST_SHA256: 0c127d8b2f4865f59ae9cb8aafcd60b5c70f3241ebd66f7defad7c4ab90126c9
+      GATE: tests/aot/native_module_layout/gate.py
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/abc-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Freeze entry, source archive and CPython reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          e="$RUNNER_TEMP/class-evidence"
+          mkdir "$e"
+          cp="$RUNNER_TEMP/cp/bin/python"
+          src="$RUNNER_TEMP/networkx-3.3.tar.gz"
+          echo "E=$e" >> "$GITHUB_ENV"
+          echo "CP=$cp" >> "$GITHUB_ENV"
+          echo "ARCHIVE=$src" >> "$GITHUB_ENV"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
+          curl --fail --silent --show-error --retry 3 --proto '=https' \
+            'https://files.pythonhosted.org/packages/04/e6/b164f94c869d6b2c605b5128b7b0cfe912795a87fc90e78533920001f3ec/networkx-3.3.tar.gz' -o "$src"
+          echo "$SDIST_SHA256  $src" | sha256sum --check
+          {
+            git rev-parse HEAD 'HEAD^{tree}'
+            rustc -Vv
+            dotnet --version
+            "$cp" -IBS -c 'import sys; print(sys.version); assert sys.implementation.name == "cpython"'
+            sha256sum "$cp" "$src" Cargo.lock "$GATE" tests/aot/ordinary_mi/view_gate.py tests/aot/native_module_layout/*.py tests/aot/class_private/*.py \
+              tests/projects/compiled_class_graph.py tests/projects/lock.tsv
+          } | tee "$e/inputs.txt"
+          "$cp" -IBS "$GATE" "$src" --mode cp --evidence "$e/cp" 2>&1 | tee "$e/cp.log"
+      - name: Same-tree CLI axes with no entry probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset RYUPY_RUNTIME_DIR
+          build() {
+            local name="$1"
+            shift
+            cargo build --locked -p ryupy-cli "$@"
+            cp target/debug/ryupy "$RUNNER_TEMP/cli-$name"
+          }
+          build 00
+          build 10 --features native-class-private
+          build 01 --features native-module-subclass
+          build 11 --features native-class-private,native-module-subclass
+          sha256sum "$RUNNER_TEMP"/cli-{00,10,01,11} | tee -a "$E/inputs.txt"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release -p:NativeModuleSubclass=false \
+            --filter 'FullyQualifiedName~PyModuleConstructorTests' 2>&1 | tee "$E/disabled-runtime.log"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release -p:NativeModuleSubclass=true \
+            --filter 'FullyQualifiedName~PyModule|FullyQualifiedName~PyRuntimeDerivedClassTests|FullyQualifiedName~PyOrdinaryConstructionTests|FullyQualifiedName~PyForeignClassBridgeTests|FullyQualifiedName~PyLexicalClass|FullyQualifiedName~PyTypeCallTests' \
+            2>&1 | tee "$E/enabled-runtime.log"
+          grep -F 'Passed!' "$E/disabled-runtime.log"
+          grep -F 'Passed!' "$E/enabled-runtime.log"
+      - name: Tiny JIT controls on 00, 10, 01 and 11
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$CP" -IBS tests/aot/native_module_layout/matrix.py --bin "$RUNNER_TEMP" \
+            --evidence "$E/matrix" 2>&1 | tee "$E/matrix.log"
+          "$CP" -IBS tests/aot/native_module_layout/controls.py --cli "$RUNNER_TEMP/cli-11" \
+            --disabled "$RUNNER_TEMP/cli-00" --evidence "$E/controls" 2>&1 | tee "$E/controls.log"
+      - name: Combined uninstrumented JIT, relocated directory and OneFile
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$CP" -IBS "$GATE" "$ARCHIVE" --mode jit --cli "$RUNNER_TEMP/cli-11" \
+            --evidence "$E/jit" 2>&1 | tee "$E/jit.log"
+          "$CP" -IBS "$GATE" "$ARCHIVE" --mode onefile --cli "$RUNNER_TEMP/cli-11" \
+            --check-loader --evidence "$E/onefile" 2>&1 | tee "$E/onefile.log"
+      - name: Separate JIT probe, never used for packaging or timing
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 使用独立目标目录，不能依赖 cargo 是否重新读取变化的 MSBuild 环境。
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/attribution-target"
+          export CilEntryProbe=true
+          cargo build --locked -p ryupy-cli --features native-class-private,native-module-subclass
+          probe="$CARGO_TARGET_DIR/debug/ryupy"
+          sha256sum "$probe" | tee -a "$E/inputs.txt"
+          "$CP" -IBS "$GATE" "$ARCHIVE" --mode jit --instrumented --cli "$probe" \
+            --evidence "$E/attribution" 2>&1 | tee "$E/attribution.log"
+          "$CP" -IBS tests/aot/native_module_layout/matrix.py --verify --evidence "$E"
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: module-layout-file-only-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/class-evidence
+          if-no-files-found: error
+          retention-days: 10

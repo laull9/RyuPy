@@ -1,0 +1,45 @@
+{
+    "cases": {
+        "key": [
+            "from dataclasses import dataclass\ncalls = []\n\n\nclass Never:\n    def __hash__(self):\n        return 7\n\n    def __eq__(self, other):\n        calls.append(1)\n        return False\n\n\n@dataclass\nclass Record:\n    def __hash__(self):\n        return 7\n\n    def __eq__(self, other):\n        calls.append(1)\n        return False\n\n\nfor cls in (Never, Record):\n    x = cls()\n    d = {x: 19}\n    s = {x}\n    for y in (x, cls()):\n        calls.clear()\n        answer = x == y\n        direct = len(calls)\n        calls.clear()\n        found_d = y in d\n        dc = len(calls)\n        calls.clear()\n        found_s = y in s\n        print(cls is Record, x is y, answer, direct, found_d, dc, found_s, len(calls))\n",
+            "False True False 1 True 0 True 0\nFalse False False 1 False 1 False 1\nTrue True False 1 True 0 True 0\nTrue False False 1 False 1 False 1\n"
+        ],
+        "rich": [
+            "from dataclasses import dataclass\n\n\nevents = []\nmarker = ValueError(\"marker\")\nresult = []\n\n\n@dataclass\nclass Reject:\n    def __eq__(self, other):\n        events.append(\"left-eq\")\n        return NotImplemented\n\n    def __ne__(self, other):\n        events.append(\"left-ne\")\n        return NotImplemented\n\n\n@dataclass\nclass Back:\n    def __eq__(self, other):\n        events.append(\"right-eq\")\n        return result\n\n    def __ne__(self, other):\n        events.append(\"right-ne\")\n        return result\n\n\n@dataclass(frozen=True)\nclass Explodes:\n    def __eq__(self, other):\n        events.append(\"raise\")\n        raise marker\n\n\n@dataclass\nclass Implicit:\n    def __eq__(self, other):\n        events.append(\"implicit\")\n        return result\n\n\nx = Reject()\ny = Back()\nprint((x == y) is result, (x != y) is result, events)\nevents.clear()\nprint(x == x, x != x, events)\nevents.clear()\na = Implicit()\nprint((a == a) is result, a != a, events)\nevents.clear()\nb = Explodes()\ntry:\n    value = b == b\nexcept ValueError as exc:\n    print(exc is marker)\ntry:\n    value = b != b\nexcept ValueError as exc:\n    print(exc is marker)\nprint(events)\n",
+            "True True ['left-eq', 'right-eq', 'left-ne', 'right-ne']\nTrue False ['left-eq', 'left-eq', 'left-ne', 'left-ne']\nTrue True ['implicit', 'implicit']\nTrue\nTrue\n['raise', 'raise']\n"
+        ],
+        "same": [
+            "from dataclasses import dataclass\ncalls = []\n\n\nclass Never:\n    def __eq__(self, other):\n        calls.append(1)\n        return False\n\n\n@dataclass\nclass Record:\n    def __eq__(self, other):\n        calls.append(1)\n        return False\n\n\nclass K:\n    pass\n\n\ndef decision(x):\n    match x:\n        case K.item:\n            return True\n    return False\n\n\nfor cls in (Never, Record):\n    x = cls()\n    for y in (x, cls()):\n        K.item = y\n        calls.clear()\n        print(cls is Record, x is y, decision(x), len(calls))\n",
+            "False True False 1\nFalse False False 1\nTrue True False 1\nTrue False False 1\n"
+        ],
+        "ordinary": [
+            "from enum import Enum\n\n\nclass State(Enum):\n    WAIT = 1\n    DONE = 2\n    FAIL = 3\n\n\nclass Box:\n    pass\n\n\ndef resolve(obj):\n    match obj.state:\n        case State.WAIT:\n            return\n        case State.DONE:\n            return obj.result\n        case State.FAIL:\n            raise RuntimeError(\"failed\") from obj.cause\n\n\nbox = Box()\nbox.result = 23\nbox.cause = ValueError(\"cause\")\nfor mode in (State.WAIT, State.DONE, State.FAIL, None):\n    box.state = mode\n    try:\n        print(resolve(box))\n    except RuntimeError as exc:\n        print(str(exc), exc.__cause__ is box.cause)\n",
+            "None\n23\nfailed True\nNone\n"
+        ],
+        "effects": [
+            "events = []\nfailure = ValueError(\"no\")\n\n\nclass Answer:\n    def __init__(self, name):\n        self.name = name\n\n    def __bool__(self):\n        events.append(\"bool:\" + self.name)\n        if self.name == \"bad truth\":\n            raise failure\n        return self.name == \"yes\"\n\n\nclass Subject:\n    def __init__(self, mode):\n        self.mode = mode\n\n    def __eq__(self, other):\n        events.append(\"eq:\" + other)\n        if self.mode == \"bad eq\":\n            raise failure\n        if self.mode == \"bad truth\":\n            return Answer(self.mode)\n        if self.mode == \"mutate\":\n            keys.pick = \"yes\"\n        return Answer(other)\n\n\nclass Keys:\n    @property\n    def first(self):\n        events.append(\"read:left\")\n        return \"no\"\n\n    @property\n    def second(self):\n        events.append(\"read:right\")\n        return self.pick\n\n    @property\n    def last(self):\n        events.append(\"read:last\")\n        raise failure\n\n\nkeys = Keys()\n\n\ndef subject(mode):\n    events.append(\"subject\")\n    return Subject(mode)\n\n\ndef select(mode):\n    match subject(mode):\n        case keys.first | keys.second:\n            return \"early\"\n        case keys.last:\n            return \"late\"\n        case _:\n            return \"none\"\n\n\nfor m in (\"mutate\", \"bad eq\", \"bad truth\", \"bad property\"):\n    keys.pick = \"no\"\n    try:\n        print(m, select(m))\n    except ValueError as e:\n        print(m, e is failure)\n    print(events)\n    events.clear()\n",
+            "mutate early\n['subject', 'read:left', 'eq:no', 'bool:no', 'read:right', 'eq:yes', 'bool:yes']\nbad eq True\n['subject', 'read:left', 'eq:no']\nbad truth True\n['subject', 'read:left', 'eq:no', 'bool:bad truth']\nbad property True\n['subject', 'read:left', 'eq:no', 'bool:no', 'read:right', 'eq:no', 'bool:no', 'read:last']\n"
+        ],
+        "lexical": [
+            "events = []\n\n\nclass Key:\n    item = 3\n\n\nclass Value:\n    def __eq__(self, other):\n        events.append(\"left\")\n        return NotImplemented\n\n\nclass Child(Value):\n    def __eq__(self, other):\n        events.append(\"right\")\n        return False\n\n\ndef test(k, subject):\n    match subject:\n        case k.item:\n            return \"match\"\n        case _:\n            return \"miss\"\n\n\ndef no_match(k, subject):\n    match subject:\n        case k.item:\n            return \"match\"\n    return \"after\"\n\n\ndef outer(k):\n    def nested(v):\n        match v:\n            case k.item:\n                return \"lexical\"\n        return \"miss\"\n\n    return nested\n\n\nk = Key()\nprint(test(k, 3), test(k, 2), no_match(k, 0))\ns = outer(k)\nk.item = 4\nprint(s(3), s(4), Key.item)\nk.item = Child()\nprint(test(k, Value()), events)\nevents.clear()\nprint(test(k, k.item), events)\n",
+            "match miss after\nmiss lexical 3\nmiss ['right']\nmiss ['right']\n"
+        ],
+        "future": [
+            "from anyio._core._futures import Future\n\n\ndef check(f):\n    try:\n        f._check_pending()\n        print(\"pending\")\n    except Exception as e:\n        print(type(e).__name__, str(e))\n\n\ndef read(f, cause):\n    print(f.status.name)\n    check(f)\n    try:\n        print(\"error\", f.exception is cause)\n    except Exception as e:\n        print(type(e).__name__, str(e))\n    try:\n        print(\"value\", f.return_value)\n    except Exception as e:\n        print(type(e).__name__, str(e), e.__cause__ is cause)\n\n\npending = Future()\nread(pending, None)\nready = Future()\nready.return_value = 37\nread(ready, None)\nfailed = Future()\ncause = ValueError(\"source\")\nfailed.exception = cause\nread(failed, cause)\ncancelled = Future()\ncancelled.cancel()\nread(cancelled, None)\n",
+            "PENDING\npending\nFutureNotFinished the future has not finished yet\nFutureNotFinished the future has not finished yet True\nFINISHED\nFutureAlreadyFinished future has already finished\nerror True\nvalue 37\nFAILED\nFutureAlreadyFinished future already failed\nerror True\nFutureFailed the future raised an exception True\nCANCELLED\nFutureCancelled future was cancelled\nFutureCancelled the future was cancelled\nFutureCancelled the future was cancelled True\n"
+        ],
+        "slotted": [
+            "from dataclasses import dataclass\n\n\n@dataclass(frozen=True, slots=True)\nclass Slotted:\n    x: int\n\n\na = Slotted(9)\nb = Slotted(9)\nprint(a == b, a != b, {a: 4}[b], len({a, b}))\n",
+            "True False 4 1\n"
+        ]
+    },
+    "negative": {
+        "capture": "def decide(x):\n    match x:\n        case result:\n            return result\n",
+        "guard": "def decide(x, key):\n    match x:\n        case key.item if x is not None:\n            return x\n",
+        "class_body": "class Data:\n    match 1:\n        case _:\n            pass\n",
+        "subject_walrus": "def decide(x):\n    match (k := x):\n        case _:\n            return k\n",
+        "class_pattern": "def decide(x):\n    match x:\n        case int():\n            return x\n",
+        "singleton": "def decide(x):\n    match x:\n        case True:\n            return x\n",
+        "import": "def decide(x, key):\n    match x:\n        case key.item:\n            import sys\n"
+    }
+}

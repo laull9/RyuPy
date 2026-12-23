@@ -3,8 +3,19 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants Condition="'$(NativeTypeFactory)' == 'true'">$(DefineConstants);NATIVE_TYPE_FACTORY</DefineConstants>
+    <DefineConstants Condition="'$(NativeModuleSubclass)' == 'true'">$(DefineConstants);NATIVE_MODULE_SUBCLASS</DefineConstants>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <!-- 显式隔离CP oracle构建；默认测试不读取外部oracle也不包含此Fact。 -->
+    <DefineConstants Condition="'$(RecordsCpOracleTest)' == 'true'">$(DefineConstants);RECORDS_CP_ORACLE_TEST</DefineConstants>
+    <!-- 只在隔离probe测试构建启用，与ProjectReference的全局属性一致。 -->
+    <DefineConstants Condition="'$(CilEntryProbe)' == 'true'">$(DefineConstants);CIL_ENTRY_PROBE</DefineConstants>
+    <DefineConstants Condition="'$(RyuPyNativeCodecFile)' == 'true'">$(DefineConstants);RYUPY_NATIVE_CODEC_FILE</DefineConstants>
+    <DefineConstants Condition="'$(NativeIntSubclass)' == 'true'">$(DefineConstants);NATIVE_INT_SUBCLASS</DefineConstants>
+    <DefineConstants Condition="'$(TraceAdapterTest)' == 'true'">$(DefineConstants);TRACE_ADAPTER_TEST</DefineConstants>
+    <!-- 真实冻结dev ABI门仅在专用CI显式编译；默认套件不追加跳过项。 -->
+    <DefineConstants Condition="'$(GeneratorAbiBaselineTest)' == 'true'">$(DefineConstants);GENERATOR_ABI_BASELINE_TEST</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

@@ -1,0 +1,248 @@
+# 仅记录同一批原入口的显式原生单文件结果，不参与默认 JIT 门或发布。
+name: Frozen Python projects NativeAOT onefile
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        type: boolean
+        default: false
+        description: '追加同轮 20 个入口与组合负载成本诊断'
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - crates/ryupy-codegen-cil/src/assembly.rs
+      - .github/workflows/frozen-projects-onefile.yml
+      - runtime/RyuPy.Runtime/PyObjectInstanceWrites.cs
+      - runtime/RyuPy.Runtime/PyPicAttrs.cs
+      - runtime/RyuPy.Runtime/PyTee.cs
+      - runtime/RyuPy.Runtime/PyJitCatalog.cs
+      - runtime/RyuPy.Runtime/PyItertools.cs
+      - runtime/RyuPy.Runtime/PyCopy.cs
+      - runtime/RyuPy.Runtime/PyListInsertIndex.cs
+      - runtime/RyuPy.Runtime/PyOps.cs
+      - runtime/RyuPy.Runtime/PyInspectCleanDoc.cs
+      - runtime/RyuPy.Runtime/PyIdentifierData.cs
+      - runtime/RyuPy.Runtime/PyTextPredicates.cs
+      - runtime/RyuPy.Runtime/PyTextExpandTabs.cs
+      - tests/e2e/phase3/m3_7_integer_roots.py
+      - runtime/RyuPy.Runtime/PyBuiltinTypes.cs
+      - runtime/RyuPy.Runtime/PyObjectExceptions.cs
+      - tests/run_projects_onefile.py
+      - tests/profile_text_coordinates.py
+      - tests/projects/probes/unicode_coordinates.py
+      - runtime/RyuPy.Runtime.Tests/PyTextCoordinatesTests.cs
+      - runtime/RyuPy.Runtime/PyText.cs
+      - runtime/RyuPy.Runtime/PyRegexUnicode.cs
+      - tests/project_cost.py
+      - tests/test_project_cost.py
+      - tests/projects/probes/batch_report.py
+      - tests/test_projects_onefile.py
+      - tests/aot/default_source_aot/large_graph.py
+      - tests/aot/ordinary_mi/sequence_abc_release.py
+      - tests/aot/ordinary_mi/dict_marker_release.py
+      - tests/aot/ordinary_mi/dict_marker_fixtures/**
+      - tests/aot/ordinary_mi/local_dataclass_release.py
+      - runtime/RyuPy.Runtime/PyModuleConstructor.cs
+      - runtime/RyuPy.Runtime/PyTypeCall.cs
+      - tests/e2e/phase3/m3_12_module_constructor.py
+      - runtime/RyuPy.Runtime/PyThreadLocal.cs
+      - runtime/RyuPy.Runtime/PyContextRoot.cs
+      - runtime/RyuPy.Runtime/PyCallOps.cs
+      - tests/e2e/phase3/m3_7_none_constructor.py
+      - tests/e2e/phase3/typing_context_manager_rebind.py
+      - runtime/RyuPy.Runtime/PyOsPath.cs
+      - tests/e2e/phase3/thread_local.py
+      - tests/e2e/phase3/os_pathsep.py
+      - tests/e2e/phase2/type_creation_owner.py
+      - tests/e2e/phase2/fixtures/type_owner.py
+      - tests/aot/ordinary_mi/click_ranges_release.py
+      - crates/ryupy-hir/src/sibling_diamond.rs
+      - runtime/RyuPy.Runtime/PySiblingDiamond.cs
+      - tests/e2e/phase3/m3_11_local_dataclass.py
+      - tests/e2e/phase3/m3_11_generator_record*.py
+      - tests/e2e/phase3/m3_11_generator_delete*.py
+      - tests/e2e/phase3/operator_attrgetter.py
+      - tests/e2e/phase3/types_traceback_type.py
+      - tests/e2e/phase3/m3_7_stat.py
+      - runtime/RyuPy.Runtime/PyStat.cs
+      - tests/e2e/stdlib/functools_cached_property.py
+      - runtime/RyuPy.Runtime/PyCachedProperty.cs
+      - tests/e2e/phase3/m3_11_class_doc_*.py
+      - tests/e2e/phase3/weak_key_dictionary.py
+      - runtime/RyuPy.Runtime/PyWeakKeyDictionary.cs
+      - tests/e2e/phase3/m3_7_typing_alias_forward.py
+      - runtime/RyuPy.Runtime/PyTypingSpecialForms.cs
+      - tests/e2e/phase3/m3_11_complex_*.py
+      - runtime/RyuPy.Runtime/PyComplex.cs
+      - tests/e2e/phase3/m3_7_typing_io_subscription.py
+      - tests/e2e/phase3/m3_7_typing_type_alias.py
+      - tests/e2e/phase3/m3_11_generator_named_tuple*.py
+      - tests/e2e/phase3/m3_12_named_local.py
+      - tests/e2e/phase3/m3_12_named_eager.py
+      - tests/e2e/phase3/m3_12_named_module.py
+      - tests/e2e/phase3/m3_12_named_genexpr.py
+      - tests/e2e/phase3/m3_12_class_rebinding.py
+      - tests/e2e/phase3/fixtures/rebound_class_slot.py
+      - tests/e2e/phase3/m3_12_class_global.py
+      - tests/e2e/phase3/fixtures/global_class_slot.py
+      - tests/e2e/stdlib/dataclasses_slots*.py
+      - crates/ryupy-hir/src/decorators.rs
+      - runtime/RyuPy.Runtime/PyDataclassSlots.cs
+      - runtime/RyuPy.Runtime/PySlotDataclassChild.cs
+      - tests/e2e/phase3/io_text_identity.py
+      - tests/e2e/phase3/m3_1_named_module.py
+      - tests/e2e/phase3/aot_hex_integer_protocol.py
+      - runtime/RyuPy.Runtime/PyOctBuiltin.cs
+      - runtime/RyuPy.Runtime/PyTextStreamIdentity.cs
+      - tests/e2e/phase3/fixtures/named_*.py
+      - tests/e2e/phase3/m3_owner_cell_nested.py
+      - tests/e2e/phase3/io_read1.py
+      - runtime/RyuPy.Runtime/PyTypingIoSubscription.cs
+      - crates/ryupy-hir/src/lexical_class_lower.rs
+      - runtime/RyuPy.Runtime/PyLexicalClassFactory.cs
+      - crates/ryupy-driver/src/ordinary_mi.rs
+      - runtime/RyuPy.Runtime/PyAbc.cs
+      - crates/ryupy-driver/src/resources.rs
+      - crates/ryupy-driver/src/resources_sdist*.rs
+      - crates/ryupy-driver/src/resources_stage.rs
+      - crates/ryupy-driver/src/linked_compile.rs
+      - runtime/RyuPy.Runtime/PyDefaultSourcePlan.cs
+permissions:
+  contents: read
+
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: 设置独立 SDK 位置
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/onefile-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定 SDK、解释器与上游归档
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python "$(cat tests/pinned-python.txt)" "$RUNNER_TEMP/cp"
+          "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py
+          "$RUNNER_TEMP/cp/bin/python" -B tests/test_projects_onefile.py
+          "$RUNNER_TEMP/cp/bin/python" -B tests/test_project_cost.py
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo build --locked --release -p ryupy-cli
+      - name: 显式异常求值顺序、原生 CIL 与严格追踪边界
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          cargo test --locked -p ryupy-mir --lib explicit_raise_orders_binding_before_preparation_without_trace_admission | tee "$t/raise-mir.log"
+          cargo test --locked -p ryupy-mir --lib --features trace-adapter-test explicit_raise_orders_binding_before_preparation_without_trace_admission | tee "$t/raise-mir-probe.log"
+          cargo test --locked -p ryupy-codegen-cil --lib explicit_raise_binds_once_before_prepare_and_throw_in_real_pe | tee "$t/raise-cil.log"
+          for log in "$t"/raise-{mir,mir-probe,cil}.log; do
+            grep -F '1 passed; 0 failed' "$log"
+          done
+      - name: 原样跑完 20 个入口和实际单文件
+        env:
+          PROFILE: ${{ inputs.profile }}
+        run: |
+          args=()
+          # push 仍受上面的 paths 约束；只读已检出提交标题，不把消息插入 shell 源码。
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/wip/real-project-aot-20261212 &&
+                "$(git log -1 --format=%s)" == "[profile:allocations] "* ]]; then
+            args+=(--profile-allocations)
+          elif [[ "$PROFILE" == true ]] || {
+            [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/wip/real-project-aot-20261212 ]] &&
+            [[ "$(git log -1 --format=%s)" == "[profile:onefile] "* ]]
+          }; then
+            args+=(--profile)
+          fi
+          "$RUNNER_TEMP/cp/bin/python" -B tests/run_projects_onefile.py \
+            --cli target/release/ryupy --output "$RUNNER_TEMP/onefile-evidence" "${args[@]}"
+      - name: 仅显式 WIP 坐标实验，A/B 同提交且不替代原 20 项
+        if: github.event_name == 'push' && github.ref == 'refs/heads/wip/real-project-aot-20261212' && startsWith(github.event.head_commit.message, '[profile:coordinates] ')
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          [[ "$(git log -1 --format=%s)" == "[profile:coordinates] "* ]] || exit 0
+          export PYTHON="$t/cp/bin/python" PYTHONDONTWRITEBYTECODE=1
+          for arm in A B; do
+            # --artifacts-path 在仓库外；测试从 AppContext.BaseDirectory 向上找预言输入。
+            mkdir -p "$t/runtime-$arm"
+            ln -s "$GITHUB_WORKSPACE/tests" "$t/runtime-$arm/tests"
+            enabled=false
+            if [[ $arm == B ]]; then enabled=true; fi
+            export RYUPY_COORDINATES_EXPECTED="$enabled"
+            dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release \
+              --artifacts-path "$t/runtime-$arm" -p:ExperimentalTextCoordinates="$enabled" \
+              --filter 'FullyQualifiedName~PyText|FullyQualifiedName~PyRegex|FullyQualifiedName~PyUnicode' \
+              --logger "trx;LogFileName=coordinates-$arm.trx" --results-directory "$t/coordinates-tests"
+            grep -F 'EncodedCodePointsAreDecodedBeforeProjection' "$t/coordinates-tests/coordinates-$arm.trx"
+            cmp "$t/runtime-$arm/bin/RyuPy.Runtime.Tests/release/RyuPy.Runtime.dll" \
+                "$t/runtime-$arm/bin/RyuPy.Runtime/release/RyuPy.Runtime.dll"
+          done
+          unset RYUPY_COORDINATES_EXPECTED
+          "$t/cp/bin/python" -B tests/profile_text_coordinates.py target/release/ryupy \
+            "$t/runtime-A/bin/RyuPy.Runtime/release" "$t/runtime-B/bin/RyuPy.Runtime/release" \
+            "$t/coordinate-evidence"
+      - name: 282 自动位置单文件与 513 上限反证
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          "$p" -B tests/aot/default_source_aot/test_schema4.py
+          cargo test --locked -p ryupy-driver --lib automatic_locations_accept_a_larger_graph
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter FullyQualifiedName~PyDefaultAotStructureTests
+          "$p" -B tests/aot/default_source_aot/large_graph.py target/release/ryupy
+      - name: 受限序列 ABC 真机单文件及伪根负例
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          "$p" -B tests/aot/ordinary_mi/sequence_abc_release.py target/release/ryupy
+      - name: 受限词法字典混入的真实 TOML inline 与拒绝
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/cp/bin/python"
+          "$p" -B tests/aot/ordinary_mi/dict_marker_release.py target/release/ryupy third_party/projects
+      - name: 独立语言和标准库用例的单文件差分
+        if: ${{ !cancelled() }}
+        run: |
+          "$RUNNER_TEMP/cp/bin/python" -B tests/aot/ordinary_mi/local_dataclass_release.py target/release/ryupy
+      - name: 原版 Click 范围类型与受限 C3 多继承单文件差分
+        if: ${{ !cancelled() }}
+        run: |
+          "$RUNNER_TEMP/cp/bin/python" -B tests/aot/ordinary_mi/click_ranges_release.py target/release/ryupy third_party/projects
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-onefile-projects-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/coordinate-evidence/*.json
+            ${{ runner.temp }}/coordinate-evidence/*/evidence/*
+            ${{ runner.temp }}/coordinates-tests/coordinates-*.trx
+            ${{ runner.temp }}/onefile-evidence/*.json
+            ${{ runner.temp }}/onefile-evidence/*/evidence/*
+          if-no-files-found: warn
+          retention-days: 14

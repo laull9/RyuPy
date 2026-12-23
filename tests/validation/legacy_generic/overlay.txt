@@ -1,0 +1,546 @@
+diff --git a/runtime/RyuPy.Runtime/PyLegacyGeneric.cs b/runtime/RyuPy.Runtime/PyLegacyGeneric.cs
+new file mode 100644
+--- /dev/null
++++ b/runtime/RyuPy.Runtime/PyLegacyGeneric.cs
+@@ -0,0 +1,47 @@
++// Opt-in lab only. One direct Generic[T] origin. No custom subscription or MRO hooks.
++using System;
++
++namespace RyuPy.Runtime;
++
++internal static class PyLegacyGeneric
++{
++    private static PyNotImplementedError Held(string reason) =>
++        PyTypingGeneric.Unsupported("legacy generic: " + reason);
++
++    private static bool Ordinary(PyClass cls) =>
++        !cls.HasMultipleInheritance && !cls.HasForeignHierarchy && !cls.IsLexicalFactoryFamily
++        && !cls.DataclassActive && !cls.HasSlotLayout && !cls.HasEnumMetadata
++        && !cls.IsTypingIoFamily && cls.BuiltinBase is null && !cls.IsNativeRuntimeClass
++        && cls.ExceptionFactory is null && cls.NamedTupleLayout is null;
++
++    // Never issue this capability from public __orig_bases__ or a class name.
++    internal static bool Direct(PyClass cls) =>
++        Ordinary(cls) && ReferenceEquals(cls.BaseClass, PyTypingGeneric.Root)
++        && cls.GenericDefinition is { State: PyTypingGenericDefinition.Phase.Ready,
++            OriginalBases.Items: [PyTypingGenericAlias { IsUser: false } declared] }
++        && declared.Arguments.Items is [PyTypingTypeVar];
++
++    internal static object Subscribe(PyClass cls, object? key)
++    {
++        if (!Direct(cls)) throw Held("single declared type variable required");
++        if (cls.TryLookup("__class_getitem__", out _, out _))
++            throw Held("custom subscription");
++        PyTypingGeneric.GuardExport(PyTyping.CreateAttributes());
++        PyTyping.GuardHelper("_GenericAlias");
++        PyTyping.GuardHelper("_check_generic");
++        var original = (PyTypingGenericAlias)cls.GenericDefinition!.OriginalBases!.Items[0]!;
++        if (!cls.Attributes.TryGetValue("__parameters__", out var current)
++            || !ReferenceEquals(current, original.Parameters))
++            throw Held("changed parameters");
++        if (key is not PyTypingTypeVar && !ReferenceEquals(key, PyType.Get("int")))
++            throw Held("one TypeVar or int expected");
++        return PyTypingGenericCache.Intern(false, [key], cls);
++    }
++
++    internal static bool Allows(PyClass start, object? receiver) =>
++        receiver is PyInstance instance && ReferenceEquals(instance.Class, start)
++        && Ordinary(start)
++        && start.GenericDefinition is { State: PyTypingGenericDefinition.Phase.Ready,
++            OriginalBases.Items: [PyTypingGenericAlias { IsUser: true } alias] }
++        && ReferenceEquals(alias.Origin, start.BaseClass) && Direct(alias.Origin);
++}
+diff --git a/runtime/RyuPy.Runtime/PyIndexing.cs b/runtime/RyuPy.Runtime/PyIndexing.cs
+--- a/runtime/RyuPy.Runtime/PyIndexing.cs
++++ b/runtime/RyuPy.Runtime/PyIndexing.cs
+@@ -11,7 +11,7 @@
+         IPyForeignObject foreign => foreign.Item(key),
+         PyInstance { ForeignInstance: { } foreignDerived } => foreignDerived.Item(key),
+         PyClass { IsTypingGenericRoot: true } => PyTypingGeneric.Subscribe(key),
+-        PyClass { IsTypingGenericFamily: true } => throw PyTypingGeneric.Unsupported("user Generic class subscription is not supported yet"),
++        PyClass { IsTypingGenericFamily: true } generic => PyLegacyGeneric.Subscribe(generic, key),
+         PyClass cls when PyEnum.IsEnumClass(cls) => PyEnum.GetItem(cls, key),
+         PyClass cls when cls.IsTypingIoFamily => PyTypingIo.Subscribe(cls, key),
+         PyType type when type.Name is "list" or "dict" or "tuple" or "set" or "frozenset" => PyTyping.SubscribeNative(type, key),
+diff --git a/runtime/RyuPy.Runtime/PyTyping.cs b/runtime/RyuPy.Runtime/PyTyping.cs
+--- a/runtime/RyuPy.Runtime/PyTyping.cs
++++ b/runtime/RyuPy.Runtime/PyTyping.cs
+@@ -45,7 +45,7 @@
+     {
+         GuardHelper("_AnnotatedAlias"); GuardHelper("_BaseGenericAlias");
+         GuardHelper("GenericAlias"); GuardHelper("ParamSpecArgs"); GuardHelper("ParamSpecKwargs");
+-        if (value is PyTypingGenericAlias) return PyTypingGeneric.Root;
++        if (value is PyTypingGenericAlias generic) return generic.Origin;
+         if (value is PyTypingAlias alias) return alias.Origin;
+         if (value is PyTypingForm form && form.Name is not ("Any" or "NoReturn" or "Optional" or "Union" or "ClassVar" or "Literal")) return Origin(form.Name);
+         PyTypingGeneric.GuardExport(Attributes.Value);
+diff --git a/runtime/RyuPy.Runtime/PyTypingGenericCache.cs b/runtime/RyuPy.Runtime/PyTypingGenericCache.cs
+--- a/runtime/RyuPy.Runtime/PyTypingGenericCache.cs
++++ b/runtime/RyuPy.Runtime/PyTypingGenericCache.cs
+@@ -8,13 +8,14 @@
+
+ internal static class PyTypingGenericCache
+ {
+-    private sealed class Key(bool tuple, object?[] arguments) : IEquatable<Key>
++    private sealed class Key(bool tuple, object?[] arguments, PyClass origin) : IEquatable<Key>
+     {
++        internal readonly PyClass Origin = origin;
+         internal readonly bool Tuple = tuple;
+         internal readonly object?[] Arguments = (object?[])arguments.Clone();
+         public bool Equals(Key? other)
+         {
+-            if (other is null || Tuple != other.Tuple || Arguments.Length != other.Arguments.Length) return false;
++            if (other is null || !ReferenceEquals(Origin, other.Origin) || Tuple != other.Tuple || Arguments.Length != other.Arguments.Length) return false;
+             for (int i = 0; i < Arguments.Length; i++)
+                 if (!ReferenceEquals(Arguments[i], other.Arguments[i])) return false;
+             return true;
+@@ -22,7 +23,7 @@
+         public override bool Equals(object? other) => other is Key key && Equals(key);
+         public override int GetHashCode()
+         {
+-            var hash = new HashCode(); hash.Add(Tuple);
++            var hash = new HashCode(); hash.Add(Tuple); hash.Add(RuntimeHelpers.GetHashCode(Origin));
+             foreach (object? argument in Arguments) hash.Add(RuntimeHelpers.GetHashCode(argument!));
+             return hash.ToHashCode();
+         }
+@@ -32,9 +33,9 @@
+     private static readonly LinkedList<Entry> Recent = new();
+     private static readonly object Sync = new();
+
+-    internal static PyTypingGenericAlias Intern(bool tuple, object?[] arguments)
++    internal static PyTypingGenericAlias Intern(bool tuple, object?[] arguments, PyClass? owner = null)
+     {
+-        var key = new Key(tuple, arguments);
++        var key = new Key(tuple, arguments, owner ?? PyTypingGeneric.Root);
+         lock (Sync)
+         {
+             if (Entries.TryGetValue(key, out LinkedListNode<Entry>? node))
+@@ -43,7 +44,7 @@
+             }
+             // CP 的缓存命中不重读可写 Generic 全局；仅 miss 才实际消费它。
+             PyTypingGeneric.GuardExport(PyTyping.CreateAttributes());
+-            var alias = new PyTypingGenericAlias(arguments);
++            var alias = new PyTypingGenericAlias(arguments, key.Origin);
+             if (Entries.Count == 128)
+             {
+                 Entries.Remove(Recent.First!.Value.Key); Recent.RemoveFirst();
+diff --git a/runtime/RyuPy.Runtime/PyTypingGenericParameters.cs b/runtime/RyuPy.Runtime/PyTypingGenericParameters.cs
+--- a/runtime/RyuPy.Runtime/PyTypingGenericParameters.cs
++++ b/runtime/RyuPy.Runtime/PyTypingGenericParameters.cs
+@@ -45,7 +45,7 @@
+         {
+             if (item is PyTypingTypeVar variable) Add(variable, ordered, seen);
+             else if (item is PyTypingGenericAlias generic)
+-                foreach (object? parameter in generic.Arguments.Items) Add(parameter!, ordered, seen);
++                foreach (object? parameter in generic.Parameters.Items) Add(parameter!, ordered, seen);
+             else if (item is PyTypingAlias alias)
+                 foreach (object? parameter in alias.Parameters.Items) Add(parameter!, ordered, seen);
+         }
+@@ -54,7 +54,7 @@
+         PyTuple? genericParameters = null;
+         foreach (object? item in tuple.Items)
+         {
+-            if (item is not PyTypingGenericAlias alias) continue;
++            if (item is not PyTypingGenericAlias alias || alias.IsUser) continue;
+             if (genericParameters is not null)
+                 throw PyTypingGeneric.Error(new PyTypeError("Cannot inherit from Generic[...] multiple times."));
+             genericParameters = alias.Parameters;
+diff --git a/runtime/RyuPy.Runtime/PyTypingGenericClass.cs b/runtime/RyuPy.Runtime/PyTypingGenericClass.cs
+--- a/runtime/RyuPy.Runtime/PyTypingGenericClass.cs
++++ b/runtime/RyuPy.Runtime/PyTypingGenericClass.cs
+@@ -73,7 +73,7 @@
+         if (value is not PyTypingGenericAlias alias) return value;
+         original = new PyTuple([alias]);
+         _ = alias.MroEntries(original);
+-        return PyTypingGeneric.Root;
++        return alias.Origin;
+     }
+
+     internal static bool Attribute(PyClass cls, string name, out object? value)
+diff --git a/runtime/RyuPy.Runtime/PyRuntimeBases.cs b/runtime/RyuPy.Runtime/PyRuntimeBases.cs
+--- a/runtime/RyuPy.Runtime/PyRuntimeBases.cs
++++ b/runtime/RyuPy.Runtime/PyRuntimeBases.cs
+@@ -6,6 +6,14 @@
+ /// <summary>普通动态基类的能力守卫；不推断跨模块ClassId，不实现任意元类协议。</summary>
+ public static class PyRuntimeBases
+ {
++    /// <summary>Require the private, validated one-parent alias before class-body entry.</summary>
++    public static object ValidateLegacyAlias(object? value)
++    {
++        if (value is not PyTypingGenericAlias { IsUser: true } alias || !PyLegacyGeneric.Direct(alias.Origin))
++            throw PyTypingGeneric.Unsupported("legacy generic: real user alias required");
++        return alias;
++    }
++
+     /// <summary>验证真实普通类及完整祖先链，或保留已知Generic alias交给MakeClass解析。</summary>
+     /// <param name="value">在类定义处仅求值一次的基类值。</param>
+     /// <returns>通过验证的原类对象。</returns>
+diff --git a/runtime/RyuPy.Runtime/PyLexicalSuper.cs b/runtime/RyuPy.Runtime/PyLexicalSuper.cs
+--- a/runtime/RyuPy.Runtime/PyLexicalSuper.cs
++++ b/runtime/RyuPy.Runtime/PyLexicalSuper.cs
+@@ -59,7 +59,8 @@
+             return new PySuper(start, receiver);
+ #endif
+         bool dictReceiver = receiver is PyInstance { Class.HasDictC3Layout: true } or PyClass { HasDictC3Layout: true };
+-        GuardOrdinaryClass(start, dictReceiver);
++        bool aliasFrame = start.IsTypingGenericFamily && PyLegacyGeneric.Allows(start, receiver);
++        GuardOrdinaryClass(start, dictReceiver, aliasFrame);
+         // CP将真实None首参解释为未绑定super；本切不开放未绑定代理。
+         if (receiver is PyNone)
+             throw new PyNotImplementedError("unbound super receivers are not supported");
+@@ -87,7 +88,7 @@
+         bool related = false;
+         foreach (PyClass current in instance.Class.MroClasses())
+         {
+-            GuardOrdinaryClass(current, dictReceiver);
++            GuardOrdinaryClass(current, dictReceiver, aliasFrame);
+             related |= ReferenceEquals(current, start);
+         }
+         if (!related && instance.Class.HasForeignHierarchy)
+@@ -110,10 +111,10 @@
+     private static object? ReadCell(object? cell) => cell is object?[] { Length: 1 } values ? values[0]
+         : throw new PyNotImplementedError("super requires a real lexical cell");
+
+-    private static void GuardOrdinaryClass(PyClass cls, bool allowDict)
++    private static void GuardOrdinaryClass(PyClass cls, bool allowDict, bool aliasFrame = false)
+     {
+         if (cls.BuiltinBase is not null || cls.HasStringLayout || cls.HasListLayout || cls.HasDictLayout && !allowDict
+-            || cls.NamedTupleLayout is not null || cls.HasEnumMetadata || cls.IsTypingIoFamily || cls.IsTypingGenericFamily)
++            || cls.NamedTupleLayout is not null || cls.HasEnumMetadata || cls.IsTypingIoFamily || cls.IsTypingGenericFamily && !aliasFrame)
+             throw new PyNotImplementedError("super native class layouts are not supported");
+     }
+
+diff --git a/runtime/RyuPy.Runtime/PyTypingGenericAlias.cs b/runtime/RyuPy.Runtime/PyTypingGenericAlias.cs
+--- a/runtime/RyuPy.Runtime/PyTypingGenericAlias.cs
++++ b/runtime/RyuPy.Runtime/PyTypingGenericAlias.cs
+@@ -9,12 +9,16 @@
+     private readonly PyTuple _arguments;
+     private readonly PyTuple _parameters;
+     private readonly object? _module;
+-    internal PyTypingGenericAlias(object?[] arguments)
++    internal PyClass Origin { get; }
++    internal bool IsUser => !ReferenceEquals(Origin, PyTypingGeneric.Root);
++    internal PyTypingGenericAlias(object?[] arguments, PyClass origin)
+     {
++        Origin = origin;
+         _arguments = new PyTuple((object?[])arguments.Clone());
+         // args/parameters 内容相同但必须是两个稳定的 tuple 对象。
+-        _parameters = new PyTuple(_arguments.Items);
+-        _module = PyTypingGeneric.Root.NativeModuleValue;
++        _parameters = IsUser && arguments[0] is not PyTypingTypeVar
++            ? new PyTuple([]) : new PyTuple(_arguments.Items);
++        _module = IsUser ? (origin.NativeModuleValue ?? "__main__") : PyTypingGeneric.Root.NativeModuleValue;
+     }
+     internal PyTuple Arguments => _arguments;
+     internal PyTuple Parameters => _parameters;
+@@ -22,15 +26,16 @@
+     public override object? GetAttr(string name) => name switch
+     {
+         "__class__" => PyObject.TypeOf(this),
+-        "__origin__" => PyTypingGeneric.Root,
++        "__origin__" => Origin,
+         "__args__" => _arguments, "__parameters__" => _parameters,
+         "__module__" => _module,
+-        "__name__" or "__qualname__" => PyObject.GetAttr(PyTypingGeneric.Root, "__name__"),
++        "__name__" or "__qualname__" => PyObject.GetAttr(Origin, IsUser ? name : "__name__"),
+         "__eq__" => PyNativeFunctions.Create("__eq__", ["other"], [null], 1, args => Equal(args[0])),
+         "__ne__" => PyNativeFunctions.Create("__ne__", ["other"], [null], 1, args =>
+             Equal(args[0]) is bool equal ? !equal : PyNotImplemented.Instance),
+         "__hash__" => PyNativeFunctions.Create("__hash__", [], [], 0,
+-            _ => PyHash.Of(new PyTuple([PyTypingGeneric.Root, _arguments]))),
++            _ => PyHash.Of(new PyTuple([Origin, _arguments]))),
++        "__getitem__" when IsUser => throw PyTypingGeneric.Unsupported("legacy generic: alias resubscription"),
+         "__getitem__" => PyNativeFunctions.Create("__getitem__", ["args"], [null], 1,
+             _ => throw PyTypingGeneric.Error(new PyTypeError("Cannot subscript already-subscripted " + PythonRepr()))),
+         "__mro_entries__" => PyNativeFunctions.Create("__mro_entries__", ["bases"], [null], 1, args => MroEntries(args[0])),
+@@ -39,7 +44,7 @@
+         "__instancecheck__" or "__subclasscheck__" => PyNativeFunctions.Create(name, ["cls"], [null], 1,
+             _ => PyTypingGeneric.RejectRuntimeAlias()),
+         "__dict__" => throw PyTypingGeneric.Unsupported("Generic alias dictionary reflection is not supported"),
+-        _ when !name.StartsWith("__", StringComparison.Ordinal) => PyObject.GetAttr(PyTypingGeneric.Root, name),
++        _ when !name.StartsWith("__", StringComparison.Ordinal) => PyObject.GetAttr(Origin, name),
+         _ => throw Missing(name),
+     };
+     public override void SetAttr(string name, object? value) =>
+@@ -50,7 +55,7 @@
+     private object Equal(object? other)
+     {
+         if (other is not PyTypingGenericAlias alias) return PyNotImplemented.Instance;
+-        if (_arguments.Items.Length != alias._arguments.Items.Length) return false;
++        if (!ReferenceEquals(Origin, alias.Origin) || _arguments.Items.Length != alias._arguments.Items.Length) return false;
+         for (int i = 0; i < _arguments.Items.Length; i++)
+             if (!ReferenceEquals(_arguments.Items[i], alias._arguments.Items[i])) return false;
+         return true;
+@@ -59,6 +64,12 @@
+     // 首切只承诺 exact tuple 的单元素真实 alias 域，等价但非同一对象也须命中 index。
+     internal object MroEntries(object? bases)
+     {
++        if (IsUser)
++        {
++            if (bases is not PyTuple raw || raw.GetType() != typeof(PyTuple))
++                throw PyTypingGeneric.Unsupported("legacy generic: exact bases tuple required");
++            return new PyTuple([Origin]);
++        }
+         var attributes = PyTyping.CreateAttributes();
+         PyTypingGeneric.GuardExport(attributes);
+         if (attributes.ContainsKey("Protocol"))
+@@ -73,6 +84,7 @@
+
+     public object? Invoke(object?[] args, string[] names, object?[] values)
+     {
++        if (IsUser) throw PyTypingGeneric.Unsupported("legacy generic: alias construction");
+         // CP 返回后写 __orig_class__；空根会拒绝该写入。未知 setattr 不得吞成普通 AttributeError。
+         object result = PyTypingGeneric.Construct(args, names);
+         PyTypingGeneric.GuardProtocol("__setattr__");
+@@ -86,12 +98,12 @@
+         // module 取当前根值，alias 自己的 module 仍是创建时快照。
+         var parts = new string[_arguments.Items.Length];
+         for (int i = 0; i < parts.Length; i++) parts[i] = PyTyping.Display(_arguments.Items[i]);
+-        object? module = PyTypingGeneric.Root.NativeModuleValue;
++        object? module = IsUser ? PyObject.GetAttr(Origin, "__module__") : PyTypingGeneric.Root.NativeModuleValue;
+         // CP 先比较 module 与 builtins，再做空格式规范；不能以 __str__ 替代未知 __format__。
+         if (module is PyInstance or PyNativeObject or PyBaseException)
+             throw PyTypingGeneric.Unsupported("Generic alias module with custom comparison or formatting is not supported");
+         string prefix = module is "builtins" ? "" : PyRepr.Str(module) + ".";
+-        return prefix + PyObject.GetAttr(PyTypingGeneric.Root, "__qualname__") + "[" + string.Join(", ", parts) + "]";
++        return prefix + PyObject.GetAttr(Origin, "__qualname__") + "[" + string.Join(", ", parts) + "]";
+     }
+     private sealed class Call(PyTypingGenericAlias owner) : PyNativeObject, IPyNativeCallable
+     {
+diff --git a/crates/ryupy-mir/src/runtime_fn.rs b/crates/ryupy-mir/src/runtime_fn.rs
+--- a/crates/ryupy-mir/src/runtime_fn.rs
++++ b/crates/ryupy-mir/src/runtime_fn.rs
+@@ -419,6 +419,8 @@
+     TypedDictFinish,
+     /// `PyRuntimeBases.Validate(object) -> object`：检查真实普通类与整个祖先链。
+     ValidateOrdinaryBase,
++    /// Guard a real, single, issued Generic alias before opening a Legacy cell.
++    ValidateLegacyAlias,
+     /// 大字典逐对插入：先拒绝非精确标量键，不调用用户hash/eq。
+     DictSetScalarKey,
+     /// `PyOps.DictUnpackMapping(object, object)`：字面量mapping-only合并。
+diff --git a/crates/ryupy-mir/src/validate_runtime_calls.rs b/crates/ryupy-mir/src/validate_runtime_calls.rs
+--- a/crates/ryupy-mir/src/validate_runtime_calls.rs
++++ b/crates/ryupy-mir/src/validate_runtime_calls.rs
+@@ -236,7 +236,7 @@
+             RuntimeFn::NumericAccumulatorCreate
+             | RuntimeFn::NumericAccumulatorValue
+             | RuntimeFn::TypedDictFinish
+-            | RuntimeFn::ValidateOrdinaryBase => Some(&[MirType::Dynamic]),
++            | RuntimeFn::ValidateOrdinaryBase | RuntimeFn::ValidateLegacyAlias => Some(&[MirType::Dynamic]),
+             RuntimeFn::TypedDictBegin => {
+                 Some(&[MirType::Str, MirType::Dynamic, MirType::Bool, MirType::Str])
+             }
+@@ -327,7 +327,7 @@
+                     "模块绑定位ABI"
+                 } else if matches!(runtime, RuntimeFn::ClassNamespaceContains) {
+                     "类命名空间存在性ABI"
+-                } else if matches!(runtime, RuntimeFn::ValidateOrdinaryBase) {
++                } else if matches!(runtime, RuntimeFn::ValidateOrdinaryBase | RuntimeFn::ValidateLegacyAlias) {
+                     "普通基类守卫ABI"
+                 } else if matches!(runtime, RuntimeFn::ModuleFile | RuntimeFn::ModuleMetadata) {
+                     "模块位置ABI"
+@@ -594,6 +594,7 @@
+                     | RuntimeFn::GuardedListSetFalseLoop
+                     | RuntimeFn::NumericAccumulatorValue
+                     | RuntimeFn::ValidateOrdinaryBase
++                    | RuntimeFn::ValidateLegacyAlias
+                     | RuntimeFn::TypedDictBegin
+                     | RuntimeFn::TypedDictFinish
+                     | RuntimeFn::UnpackEx
+diff --git a/crates/ryupy-codegen-cil/src/stackify_runtime.rs b/crates/ryupy-codegen-cil/src/stackify_runtime.rs
+--- a/crates/ryupy-codegen-cil/src/stackify_runtime.rs
++++ b/crates/ryupy-codegen-cil/src/stackify_runtime.rs
+@@ -286,6 +286,9 @@
+         RuntimeFn::CaptureTypeKeyword => ins.push(Instruction::call(
+             ctx.runtime_refs.classes.capture_type_keyword,
+         )),
++        RuntimeFn::ValidateLegacyAlias => {
++            ins.push(Instruction::call(ctx.runtime_refs.classes.validate_legacy_alias))
++        }
+         RuntimeFn::ValidateOrdinaryBase => {
+             ins.push(Instruction::call(ctx.runtime_refs.classes.validate))
+         }
+diff --git a/crates/ryupy-codegen-cil/src/class_refs.rs b/crates/ryupy-codegen-cil/src/class_refs.rs
+--- a/crates/ryupy-codegen-cil/src/class_refs.rs
++++ b/crates/ryupy-codegen-cil/src/class_refs.rs
+@@ -23,6 +23,7 @@
+     pub begin_type_keywords: MethodRefIndex,
+     pub capture_type_keyword: MethodRefIndex,
+     pub validate: MethodRefIndex,
++    pub validate_legacy_alias: MethodRefIndex,
+     pub namespace_contains: MethodRefIndex,
+ }
+ impl ClassRefs {
+@@ -88,6 +89,8 @@
+             capture_type_keyword: res.push_method_reference(
+                 method_ref! { static object @ops::CaptureTypeKeyword(object, string, object) },
+             ),
++            validate_legacy_alias: res
++                .push_method_reference(method_ref! { static object @ty::ValidateLegacyAlias(object) }),
+             validate: res
+                 .push_method_reference(method_ref! { static object @ty::Validate(object) }),
+             namespace_contains: res.push_method_reference(
+diff --git a/crates/ryupy-hir/src/lexical_class_registry.rs b/crates/ryupy-hir/src/lexical_class_registry.rs
+--- a/crates/ryupy-hir/src/lexical_class_registry.rs
++++ b/crates/ryupy-hir/src/lexical_class_registry.rs
+@@ -173,7 +173,10 @@
+             for item in crate::module_definitions::definitions(&parsed.module.body) {
+                 let ast::Stmt::ClassDef(c) = item else { continue };
+                 if c.arguments.as_ref().is_some_and(|a|
+-                    !a.keywords.is_empty() || a.args.len() > 1 || a.args.iter().any(|b| !matches!(b, ast::Expr::Name(_))))
++                    !a.keywords.is_empty() || a.args.len() > 1 || a.args.iter().any(|b|
++                        !matches!(b, ast::Expr::Name(_)) && !matches!(b, ast::Expr::Subscript(sub)
++                            if matches!(sub.value.as_ref(), ast::Expr::Name(_))
++                            && matches!(sub.slice.as_ref(), ast::Expr::Name(_)))))
+                     || !c.body.iter().any(|s| matches!(s,ast::Stmt::FunctionDef(f) if f.is_async))
+                 {
+                     continue;
+diff --git a/crates/ryupy-hir/src/lower.rs b/crates/ryupy-hir/src/lower.rs
+--- a/crates/ryupy-hir/src/lower.rs
++++ b/crates/ryupy-hir/src/lower.rs
+@@ -354,10 +354,13 @@
+                 .any(|info| info.class_cell == Some(cls_id));
+             #[cfg(feature = "native-legacy-super")]
+             if parsed_cls.has_class_cell && !info.instance_globals
+-                && (parsed_cls.ordinary_mi_bases.is_some() || parsed_cls.deferred_runtime_base
++                && (parsed_cls.ordinary_mi_bases.is_some()
+                     || parsed_cls.is_exception || parsed_cls.enum_members.is_some()
+                     || parsed_cls.runtime_dataclass || parsed_cls.is_dataclass
+-                    || !matches!(parsed_cls.base, None | Some(crate::hir::ClassBase::User(_))))
++                    || !(matches!(parsed_cls.base, None | Some(crate::hir::ClassBase::User(_)))
++                        && !parsed_cls.deferred_runtime_base
++                        || matches!(parsed_cls.base, Some(crate::hir::ClassBase::Runtime(_)))
++                            && parsed_cls.deferred_runtime_base))
+             {
+                 diagnostics.push(crate::class::unsupported_class_statement(
+                     parsed.file, cls_def.range(), "legacy super: non-ordinary class",
+diff --git a/crates/ryupy-hir/src/lower_fn.rs b/crates/ryupy-hir/src/lower_fn.rs
+--- a/crates/ryupy-hir/src/lower_fn.rs
++++ b/crates/ryupy-hir/src/lower_fn.rs
+@@ -95,7 +95,11 @@
+                 let shadow = module_vars.contains_key(&name)
+                     || global_scope.names.contains_key(&name)
+                     || global_scope.dynamic_names.contains(&name);
+-                if !lexical_resume || shadow || crate::generator_scan::contains_yield(&def.body) {
++                let sync = !is_coroutine
++                    && (!def.parameters.posonlyargs.is_empty() || !def.parameters.args.is_empty())
++                    && analysis.infos.get(&func_id).is_some_and(|info|
++                        info.free.len() == 1 && info.cells.is_empty());
++                if !(lexical_resume || sync) || shadow || crate::generator_scan::contains_yield(&def.body) {
+                     diagnostics.push(Diagnostic::error(
+                         Span::new(file, functions[func_id].range),
+                         "legacy super: requires ordinary coroutine frame and no module super binding",
+diff --git a/crates/ryupy-mir/src/lexical_super.rs b/crates/ryupy-mir/src/lexical_super.rs
+--- a/crates/ryupy-mir/src/lexical_super.rs
++++ b/crates/ryupy-mir/src/lexical_super.rs
+@@ -24,7 +24,7 @@
+     pub(crate) fn supports_zero_call_frame(&self) -> bool {
+         let function = &self.hir.functions[self.current_hir_fn];
+         (self.hir.info.instance_globals
+-            || (cfg!(feature = "native-legacy-super") && function.is_generator && function.is_coroutine
++            || (cfg!(feature = "native-legacy-super") && (!function.is_generator || function.is_coroutine)
+                 && function.closure.class_cell.is_some_and(|id| self.hir.classes[id].lexical.is_none())))
+             && function.kind != ryupy_hir::FunctionKind::ModuleMain
+             && (!function.is_generator
+diff --git a/crates/ryupy-mir/src/validate_lexical_super.rs b/crates/ryupy-mir/src/validate_lexical_super.rs
+--- a/crates/ryupy-mir/src/validate_lexical_super.rs
++++ b/crates/ryupy-mir/src/validate_lexical_super.rs
+@@ -36,7 +36,12 @@
+                             && program.functions.iter().any(|(owner, f)| owner == cell.owner
+                                 && crate::lexical_class_cells::legacy_source(f, cell)
+                                 && f.source_file == function.source_file));
+-                if legacy || matches!(
++                let legacy_sync = legacy && function.module_state.is_none()
++                    && function.env.is_some()
++                    && capture.is_some_and(|c| matches!(c.source, ClassCellEnvSource::Parameter))
++                    && !function.body.blocks.iter().flat_map(|(_,b)| &b.stmts).any(|s|
++                        matches!(s, Statement::Assign { value: Rvalue::MakeGenerator { .. }, .. }));
++                if (legacy && !legacy_sync) || matches!(
+                     function.module_state_source,
+                     Some(InstanceStateSource::GeneratorFrame { .. })
+                 ) {
+@@ -63,7 +68,7 @@
+                     && function.core == FunctionCore::StockThinStatic
+                     && function.env.is_none()
+                     && frame.class == SuperClassSource::Missing;
+-                if (!thin
++                if (!thin && !legacy_sync
+                     && function.module_state_source != Some(InstanceStateSource::FunctionParameter))
+                     || function.definition.is_none()
+                     || operand_type(program, function, callee) != Some(MirType::Dynamic)
+diff --git a/crates/ryupy-mir/src/build_class.rs b/crates/ryupy-mir/src/build_class.rs
+--- a/crates/ryupy-mir/src/build_class.rs
++++ b/crates/ryupy-mir/src/build_class.rs
+@@ -122,11 +122,18 @@
+                 Some(ClassBase::Runtime(expr)) if int_layout => vec![self.freeze_expression(expr)],
+                 Some(ClassBase::Runtime(expr)) => {
+                     let value = self.freeze_expression(expr);
+-                    vec![self.expr_builder().runtime_call(
+-                        RuntimeFn::ValidateOrdinaryBase,
+-                        vec![value],
+-                        MirType::Dynamic,
+-                    )]
++                    let checked = self.expr_builder().runtime_call(
++                        RuntimeFn::ValidateOrdinaryBase, vec![value], MirType::Dynamic,
++                    );
++                    if cfg!(feature = "native-legacy-super") && cls.has_class_cell
++                        && !self.hir.info.instance_globals && deferred_runtime_base
++                    {
++                        vec![self.expr_builder().runtime_call(
++                            RuntimeFn::ValidateLegacyAlias, vec![checked], MirType::Dynamic,
++                        )]
++                    } else {
++                        vec![checked]
++                    }
+                 }
+                 None => Vec::new(),
+             }
+@@ -211,7 +218,8 @@
+         });
+         let legacy = class_global.filter(|_| cfg!(feature = "native-legacy-super")
+             && cls.has_class_cell && !self.hir.info.instance_globals
+-            && constructor == RuntimeFn::MakeClass && !deferred_publication);
++            && (constructor == RuntimeFn::MakeClass && !deferred_publication
++                || constructor == RuntimeFn::PrepareRuntimeDerivedClass && deferred_runtime_base));
+         if let Some(global) = class_global.filter(|_| !deferred_publication && legacy.is_none()) {
+             self.push_stmt(Statement::SetGlobal {
+                 dest: global,
+@@ -287,7 +295,7 @@
+                 args: vec![class_object.clone()],
+             }));
+         }
+-        if deferred_publication && let Some(global) = class_global {
++        if deferred_publication && legacy.is_none() && let Some(global) = class_global {
+             self.push_stmt(Statement::SetGlobal {
+                 dest: global,
+                 value: class_object.clone(),
+diff --git a/crates/ryupy-mir/src/lexical_class_cells.rs b/crates/ryupy-mir/src/lexical_class_cells.rs
+--- a/crates/ryupy-mir/src/lexical_class_cells.rs
++++ b/crates/ryupy-mir/src/lexical_class_cells.rs
+@@ -105,6 +105,25 @@
+     }
+     let created = crate::validate_class_cells::assignments(function, cell.cell);
+     let ctor = crate::validate_class_cells::assignments(function, cell.original_class);
++    // Exact same-block chain. Raw receiver, user metadata or a forged local cannot replace either check.
++    if let ([((b,i),Rvalue::Call {callee:Callee::Runtime(RuntimeFn::PrepareRuntimeDerivedClass),args})],
++            [((born,slot),Rvalue::Call {callee:Callee::Runtime(RuntimeFn::CellNew),..})])
++        = (ctor.as_slice(), created.as_slice())
++        && b == born && *b == cell.block && i + 1 == *slot
++        && let [Operand::Const(Constant::Str(_)), Operand::Array(bases)] = args.as_slice()
++        && let [Operand::Local(alias)] = bases.as_slice()
++    {
++        let signed = crate::validate_class_cells::assignments(function, *alias);
++        if let [((block,at),Rvalue::Call {callee:Callee::Runtime(RuntimeFn::ValidateLegacyAlias),args})] = signed.as_slice()
++            && block == b && at + 1 == *i
++            && let [Operand::Local(checked)] = args.as_slice()
++        {
++            return matches!(crate::validate_class_cells::assignments(function, *checked).as_slice(),
++                [((guard,pos),Rvalue::Call {callee:Callee::Runtime(RuntimeFn::ValidateOrdinaryBase),args})]
++                    if guard == b && pos + 1 == *at && args.len() == 1);
++        }
++        return false;
++    }
+     matches!((ctor.as_slice(), created.as_slice()),
+         ([((b,i),Rvalue::Call {callee:Callee::Runtime(RuntimeFn::MakeClass),args})],
+          [((born,slot),Rvalue::Call {callee:Callee::Runtime(RuntimeFn::CellNew),..})])

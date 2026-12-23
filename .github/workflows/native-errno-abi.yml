@@ -1,0 +1,91 @@
+# 各交付宿主以自己的固定 CPython 对照原生 errno；不把交叉头文件检查当真机证据。
+name: Native errno ABI
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-errno-abi.yml
+      - runtime/RyuPy.Runtime/PyErrno.cs
+      - runtime/RyuPy.Runtime/PyNativeModules.cs
+      - tests/e2e/phase3/m3_7_errno.py
+      - tests/validation/errno_abi.py
+permissions:
+  contents: read
+jobs:
+  abi:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            cli: target/release/ryupy
+          - os: macos-15
+            cli: target/release/ryupy
+          - os: windows-2022
+            cli: target/release/ryupy.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 缩短 Windows Cargo 源码路径
+        if: runner.os == 'Windows'
+        run: |
+          "CARGO_HOME=D:\c" >> $env:GITHUB_ENV
+          git config --global core.longpaths true
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 安装 Linux NativeAOT 系统依赖
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Unix 固定 SDK 与目标架构
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = macOS ]; then test "$(uname -m)" = arm64; else test "$(uname -m)" = x86_64; fi
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+      - name: Windows 固定 SDK 与目标架构
+        if: runner.os == 'Windows'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw '需要 Windows x64 runner' }
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$env:RUNNER_TEMP"
+      - run: cargo build --locked --release -p ryupy-cli
+      - name: 本机 CPython 对照 原生 JIT
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        run: >-
+          uv run --no-project --managed-python --python 3.12.13
+          python -IS tests/validation/errno_abi.py "${{ matrix.cli }}"
+      - name: 本机 CPython 对照 独立 NativeAOT
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        run: >-
+          uv run --no-project --managed-python --python 3.12.13
+          python -IS tests/validation/errno_abi.py "${{ matrix.cli }}" --aot

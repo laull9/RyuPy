@@ -1,0 +1,185 @@
+# Opt-in file-level proof only. Does not qualify the NetworkX package, provider or performance.
+name: Native ABC class graph — linked ordinary classes and storage
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-linked-classes.yml
+      - tests/aot/ordinary_mi/linked*.py
+      - tests/aot/ordinary_mi/multi_entry.py
+      - tests/aot/ordinary_mi/sequence_hint.py
+      - tests/aot/setter_descriptor/**
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      SDIST_SHA256: 0c127d8b2f4865f59ae9cb8aafcd60b5c70f3241ebd66f7defad7c4ab90126c9
+      GATE: tests/aot/ordinary_mi/linked_gate.py
+      SETTER: tests/aot/setter_descriptor/gate.py
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/abc-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Freeze entry, source archive and CPython reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          e="$RUNNER_TEMP/class-evidence"
+          mkdir "$e"
+          cp="$RUNNER_TEMP/cp/bin/python"
+          src="$RUNNER_TEMP/networkx-3.3.tar.gz"
+          echo "E=$e" >> "$GITHUB_ENV"
+          echo "CP=$cp" >> "$GITHUB_ENV"
+          echo "ARCHIVE=$src" >> "$GITHUB_ENV"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
+          curl --fail --silent --show-error --retry 3 --proto '=https' \
+            'https://files.pythonhosted.org/packages/04/e6/b164f94c869d6b2c605b5128b7b0cfe912795a87fc90e78533920001f3ec/networkx-3.3.tar.gz' -o "$src"
+          echo "$SDIST_SHA256  $src" | sha256sum --check
+          {
+            git rev-parse HEAD 'HEAD^{tree}'
+            rustc -Vv
+            dotnet --version
+            "$cp" -IBS -c 'import sys; print(sys.version); assert sys.implementation.name == "cpython"'
+            sha256sum "$cp" "$src" Cargo.lock "$GATE" tests/aot/ordinary_mi/{multi_entry,sequence_hint,linked_controls,view_gate}.py "$SETTER" \
+              tests/projects/compiled_class_graph.py tests/projects/lock.tsv
+          } | tee "$e/inputs.txt"
+          "$cp" -IBS "$GATE" "$src" --mode cp --evidence "$e/cp" 2>&1 | tee "$e/cp.log"
+          "$cp" -IBS "$SETTER" --archive "$src" --mode cp --evidence "$e/setter-cp" 2>&1 | tee "$e/setter-cp.log"
+      - name: Build both CLIs and the diagnostic-only runtime from this commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset RYUPY_RUNTIME_DIR
+          {
+            cargo build --locked -p ryupy-cli
+            cp target/debug/ryupy "$RUNNER_TEMP/disabled"
+            cargo test --locked -p ryupy-driver --lib native_sequence_abc
+            cargo build --locked -p ryupy-cli --features native-linked-diamond,native-declared-slots
+            cp target/debug/ryupy "$RUNNER_TEMP/enabled"
+            cargo test --locked -p ryupy-driver --features native-abc-views --lib native_abc_views
+            cargo test --locked -p ryupy-codegen-cil --features native-abc-views --lib lexical_class_factory_references_have_exact_clr_signatures
+            dotnet test runtime/RyuPy.Runtime.Tests -c Release -p:CilEntryProbe=true \
+              --filter 'FullyQualifiedName~PyNativeViewClassTests|FullyQualifiedName~PyNativeClassPublicationTests|FullyQualifiedName~CilEntryProbeTests|FullyQualifiedName~PyRuntimeDerivedClassTests|FullyQualifiedName~PySiblingDiamondTests|FullyQualifiedName~PyOrdinaryMiTests|FullyQualifiedName~PyAbcFamilyTests|FullyQualifiedName~PyForeignClassBridgeTests|FullyQualifiedName~PyUnpackExTests|FullyQualifiedName~PySetterDescriptorTests|FullyQualifiedName~PyCachedPropertyTests|FullyQualifiedName~PyLexicalClassMutationTests|FullyQualifiedName~PyDelAttrTests'
+          } 2>&1 | tee "$E/build.log"
+          rt="$GITHUB_WORKSPACE/runtime/RyuPy.Runtime/bin/Release/net10.0"
+          echo "RYUPY_RUNTIME_DIR=$rt" >> "$GITHUB_ENV"
+          sha256sum "$RUNNER_TEMP"/{enabled,disabled} "$rt/RyuPy.Runtime.dll" | tee -a "$E/inputs.txt"
+          if cmp -s "$RUNNER_TEMP/enabled" "$RUNNER_TEMP/disabled"; then exit 1; fi
+      - name: Whole-package frontier, not a success claim
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$CP" -IBS tests/projects/compiled_class_graph.py networkx "$ARCHIVE" > "$E/full-cp.json"
+          "$CP" -IBS - <<'PY' 2>&1 | tee "$E/frontier.log"
+          import os, runpy, shutil, subprocess, tempfile
+          from pathlib import Path
+          graph = runpy.run_path("tests/projects/compiled_class_graph.py")
+          dest = Path(os.environ["E"])
+          archive = Path(os.environ["ARCHIVE"])
+          for mode, name, expected in (("aot", "disabled", "classes/coreviews.py:1:1"),
+                                       ("aot", "enabled", "utils/configs.py:183:1"),
+                                       ("jit", "enabled", "utils/configs.py:183:1")):
+              with tempfile.TemporaryDirectory() as directory:
+                  root = Path(directory)
+                  graph["unpack"]("networkx", archive, root)
+                  script = Path("tests/projects/entries/networkx_sample.py")
+                  shutil.copyfile(script, root / script.name)
+                  args = ["build", script.name, "--aot", "-o", "out"] if mode == "aot" else ["run", script.name]
+                  cli = Path(os.environ["RUNNER_TEMP"]) / name
+                  p = subprocess.run([cli, "--native", *args], cwd=root, capture_output=True, timeout=480)
+                  (dest / f"full-{name}-{mode}.stderr").write_bytes(p.stderr)
+                  if not (p.returncode and not p.stdout and b"E0100" in p.stderr and expected.encode() in p.stderr):
+                      raise RuntimeError(("review whole-package frontier change", name, mode, p.stderr[-1000:]))
+                  print(name, mode, "blocked at", expected)
+          PY
+      - name: Static graph refusals, runtime identities, failed import retry and source hints
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$CP" -IBS tests/aot/ordinary_mi/linked_controls.py --cli "$RUNNER_TEMP/enabled" \
+            --disabled-cli "$RUNNER_TEMP/disabled" --evidence "$E/controls" 2>&1 | tee "$E/controls.log"
+      - name: File-level compiled methods and state descriptors, JIT
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$CP" -IBS "$GATE" "$ARCHIVE" --mode jit --cli "$RUNNER_TEMP/enabled" \
+            --evidence "$E/jit" 2>&1 | tee "$E/jit.log"
+          "$CP" -IBS "$SETTER" --archive "$ARCHIVE" --mode jit --cli "$RUNNER_TEMP/enabled" \
+            --evidence "$E/setter-jit" 2>&1 | tee "$E/setter-jit.log"
+      - name: File-level PE, clean relocated NativeAOT directory and OneFile
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$CP" -IBS "$GATE" "$ARCHIVE" --mode onefile --cli "$RUNNER_TEMP/enabled" \
+            --check-loader --evidence "$E/onefile" 2>&1 | tee "$E/onefile.log"
+          "$CP" -IBS "$SETTER" --archive "$ARCHIVE" --mode onefile --cli "$RUNNER_TEMP/enabled" \
+            --check-loader --evidence "$E/setter-onefile" 2>&1 | tee "$E/setter-onefile.log"
+          git diff --exit-code
+      - name: Reject missing method, generator resume or owner evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$CP" -IBS - <<'PY' 2>&1 | tee "$E/mutation.log"
+          import json, os, runpy
+          from pathlib import Path
+          receipts = runpy.run_path(os.environ["GATE"])["receipts"]
+          base = Path(os.environ["E"])
+          ref = json.loads((base / "cp/multi_entry/reference.json").read_bytes())
+          for sample in ("jit/multi_entry", "onefile/multi_entry", "onefile/multi_entry-standalone"):
+              root = base / sample
+              path = root / "entries.jsonl"
+              receipts(path, "multi_entry", ref)
+              events = [json.loads(row) for row in path.read_bytes().splitlines()]
+              for method in ("MultiDiGraph.add_edge", "InMultiEdgeView.__iter__", "MultiGraph.new_edge_key"):
+                  idx = next(i for i, row in enumerate(events) if row["qualname"] == method)
+                  altered = events[:idx] + events[idx + 1:]
+                  if method == "MultiGraph.new_edge_key":
+                      altered.append(dict(events[idx], module="another.multigraph"))
+                  bad = base / "mutant.jsonl"
+                  bad.write_text("".join(json.dumps(r) + "\n" for r in altered))
+                  try:
+                      receipts(bad, "multi_entry", ref)
+                  except (RuntimeError, ValueError):
+                      print(sample, "rejected", method)
+                  else:
+                      raise RuntimeError("accepted invalid receipt")
+                  finally:
+                      bad.unlink()
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linked-class-files-only-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/class-evidence
+          if-no-files-found: error
+          retention-days: 10

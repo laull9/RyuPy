@@ -6,9 +6,52 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# 只签发真实 module 直接派生布局，与编译期私名机制独立。
+native-module-subclass = []
+# 整数派生布局使用独立的冷发布入口，默认关闭。
+native-type-factory = ["ryupy-mir/native-type-factory", "ryupy-codegen-cil/native-type-factory"]
+native-int-subclass = ["ryupy-mir/native-int-subclass", "ryupy-codegen-cil/native-int-subclass"]
+# 仅实验：保留空字段插槽模板的真实装饰器与子类回调。
+native-dataclass-templates = ["ryupy-mir/native-dataclass-templates"]
+# 只组合固定 ABI 的独立实验入口，默认无参数、无导入权限。
+native-text-abi = ["ryupy-codegen-cil/native-text-abi"]
+# 仅 UUID 值协议实验；还需运行时显式开启，不涉及节点识别和名称生成。
+native-uuid-values = []
+# 仅为非空字面量元组的普通本地类链签发独立槽权限。
+native-declared-slots = ["native-abc-views"]
+# 四个源码模块的普通菱形；不拓宽默认构造路径。
+native-linked-diamond = ["native-abc-views"]
+# 显式实验的 Mapping / Set 视图构造，不改变默认 AOT 准入。
+native-abc-views = ["ryupy-mir/native-abc-views", "ryupy-codegen-cil/native-abc-views"]
+# ADR-0208 C3 显式原生协程候选；默认关闭。
+native-async-generators = ["native-coroutines", "ryupy-hir/native-async-generators", "ryupy-mir/native-async-generators"]
+native-instance-factory = ["native-coroutines", "ryupy-hir/native-instance-factory"]
+native-coroutines = ["ryupy-hir/native-coroutines", "ryupy-mir/native-coroutines"]
+# 生成器消费融合候选；真实差分与性能验收前默认关闭。
+generator-sum-experiment = ["ryupy-mir/generator-sum-experiment"]
+records-increment-experiment = ["ryupy-mir/records-increment-experiment"]
+records-increment-diagnostics = ["records-increment-experiment"]
+# 仅 CIL 真实项目 A/B 实验构建；还需 schema 2 和运行时显式开启。
+local-reduction-probe = []
+# 仅隔离S2a测试产物；不用于默认项目或发布。
+trace-adapter-test = ["ryupy-mir/trace-adapter-test", "ryupy-codegen-cil/trace-adapter-test"]
+# 隔离JIT候选；尚未通过默认晋升条件，发行构建保持关闭。
+ordinary-dynamic-module-pilot = []
+# ADR-0241：完整启动对照收益未确认，最小Mach-O重定位仅编译期实验。
+experimental-minimal-macho-relocation = []
+# 模块顶层普通类的词法私名；不授予任何原生对象布局。
+native-class-private = ["ryupy-hir/native-class-private"]
+# 仅编译期试验：静态同源无闭包转发函数的身份替换。
+native-forward = ["ryupy-codegen-cil/native-forward", "ryupy-hir/native-forward"]
+
 [dependencies]
 # 仅构建期文件身份；Windows 同目标仍只放行同一已验证 lexical 记录。
 same-file = "1.0.6"
+# 静态读取实际原生导出；不加载库或依赖宿主nm，复用锁内版本。
+object = { version = "0.38.1", default-features = false, features = ["read_core", "std", "elf", "macho", "pe", "unaligned"] }
+# 标准File锁要求更高MSRV；仅用于内嵌运行时的短暂原子缓存提交。
+fs2 = "0.4.3"
 ryupy-base.workspace = true
 ryupy-syntax.workspace = true
 ryupy-hir.workspace = true
@@ -20,8 +63,10 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 
-[dev-dependencies]
-insta.workspace = true
-
 [lints]
 workspace = true
+
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))'.dependencies]
+# 独立符号套件：复用锁中 CRC32 与 Linux 不覆盖原子 rename，不引入外部 objcopy。
+crc32fast = "1.5.3"
+rustix = { version = "1.1.6", features = ["fs"] }

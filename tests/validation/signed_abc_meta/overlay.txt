@@ -1,0 +1,94 @@
+diff --git a/runtime/RyuPy.Runtime/PyNativeType.cs b/runtime/RyuPy.Runtime/PyNativeType.cs
+--- a/runtime/RyuPy.Runtime/PyNativeType.cs
++++ b/runtime/RyuPy.Runtime/PyNativeType.cs
+@@ -21,9 +21,14 @@
+     /// <summary>登记受支持的原生类型；bases为明确支持的全部祖先短名。</summary>
+     public PyNativeType(string name, string module, Func<object?[], string[], object?[], object?>? factory,
+         Func<object?, bool> accepts, params string[] bases)
++        : this(name, module, factory, accepts, true, bases) { }
++
++    // A canonical metaclass is not a short-name instance protocol.
++    internal PyNativeType(string name, string module, Func<object?[], string[], object?[], object?>? factory,
++        Func<object?, bool> accepts, bool registerByName, params string[] bases)
+     {
+         Name = name; Module = module; _factory = factory; _accepts = accepts; _bases = new(bases, StringComparer.Ordinal);
+-        Types[name] = this;
++        if (registerByName) Types[name] = this;
+     }
+
+     // 内部真实根身份元数据；不接受公开字符串授权，不改变公开构造ABI。
+diff --git a/runtime/RyuPy.Runtime/PyAbcMeta.cs b/runtime/RyuPy.Runtime/PyAbcMeta.cs
+new file mode 100644
+--- /dev/null
++++ b/runtime/RyuPy.Runtime/PyAbcMeta.cs
+@@ -0,0 +1,36 @@
++// Existing signed native ABC roots only. No metaclass keyword, dynamic construction,
++// registration grant, user marker, or private class identity derived from a public export.
++namespace RyuPy.Runtime;
++
++public static partial class PyAbc
++{
++    internal static PyNativeType Metaclass => MetaOwner.Value;
++
++    private static class MetaOwner
++    {
++        internal static readonly PyNativeType Value = Create();
++
++        private static PyNativeType Create()
++        {
++            var meta = new PyNativeType("ABCMeta", "abc", null,
++                value => value is PyClass cls && SignedMetaclass(cls), false, "type");
++            var type = PyType.Get("type");
++            meta.SetAttr("__class__", type);
++            meta.SetAttr("__base__", type);
++            meta.SetAttr("__bases__", new PyTuple([type]));
++            meta.SetAttr("__mro__", new PyTuple([meta, type, PyBaseObject.Type]));
++            return meta;
++        }
++    }
++
++    internal static bool SignedMetaclass(PyClass cls)
++    {
++        // A concrete child has an empty (not null) private snapshot.
++        if (cls.AbcAbstractNames is null || cls.ForeignClass is not null || cls.HasEnumMetadata)
++            return false;
++        if (NeedsMetaclass(cls)) return true;
++        foreach (PyClass owner in cls.MroClasses())
++            if (IsAbc(owner)) return true;
++        throw new PyNotImplementedError("unverified native ABC owner");
++    }
++}
+diff --git a/runtime/RyuPy.Runtime/PyNativeModules.cs b/runtime/RyuPy.Runtime/PyNativeModules.cs
+--- a/runtime/RyuPy.Runtime/PyNativeModules.cs
++++ b/runtime/RyuPy.Runtime/PyNativeModules.cs
+@@ -116,6 +116,7 @@
+         PyModules.RegisterNative("collections", PyCollections.CreateAttributes());
+         PyModules.RegisterNative("collections.abc", PyAbc.CreateAttributes());
+         PyModules.Import("collections.abc");
++        PyModules.RegisterNative("abc", new Dictionary<string, object?> { ["ABCMeta"] = PyAbc.Metaclass });
+         // 只登记已闭合的真实类型，不提前导入，保留源码同名模块覆盖和普通属性重绑定。
+         PyModules.RegisterNative("weakref", new Dictionary<string, object?>
+         {
+diff --git a/runtime/RyuPy.Runtime/PyObject.cs b/runtime/RyuPy.Runtime/PyObject.cs
+--- a/runtime/RyuPy.Runtime/PyObject.cs
++++ b/runtime/RyuPy.Runtime/PyObject.cs
+@@ -82,7 +82,7 @@
+         PyClass cls when cls.ForeignClass is not null =>
+             PyForeignClassBridge.IsPlainType(cls.ForeignClass.ForeignType)
+                 ? PyType.Get("type") : cls.ForeignClass.ForeignType,
+-        PyClass cls when PyAbc.NeedsMetaclass(cls) => throw new PyNotImplementedError("ABCMeta reflection is not supported"),
++        PyClass cls when PyAbc.SignedMetaclass(cls) => PyAbc.Metaclass,
+         PyClass => PyType.Get("type"),
+         PyBaseException exception when exception.PythonClass is not null => exception.PythonClass,
+         PyBoundMethod => PyType.Get("method"),
+diff --git a/runtime/RyuPy.Runtime/PyBuiltinTypes.cs b/runtime/RyuPy.Runtime/PyBuiltinTypes.cs
+--- a/runtime/RyuPy.Runtime/PyBuiltinTypes.cs
++++ b/runtime/RyuPy.Runtime/PyBuiltinTypes.cs
+@@ -94,6 +94,7 @@
+                 // 仅补 Callable 的已证直接父边；原生类型登记与同名命中仍优先。
+                 || native is PyTypingAlias { Name: "Callable" }
+                     && PyTyping.IsCallableAliasBase(native.TypeName, expected)),
++        PyNativeType meta when ReferenceEquals(meta, PyAbc.Metaclass) => expected == "type",
+         PyClass => expected == "type",
+         PyType => expected == "type",
+         PyBoundMethod => expected == "method",

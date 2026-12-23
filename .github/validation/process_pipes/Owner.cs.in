@@ -1,0 +1,65 @@
+// 一次性专用测试宿主。测试父进程只在校验过启动产物及双端点后才发放本次授权凭据。
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
+using RyuPy.Runtime;
+
+public static class Owner
+{
+    public static int Main(string[] a)
+    {
+        // 既不能被外部 Main 调用取得资格，也不从重定向标志或 writer 类型猜测资格。
+        if (!ReferenceEquals(Assembly.GetEntryAssembly(), typeof(Owner).Assembly)) return 80;
+        if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture != Architecture.X64
+            || RuntimeFeature.IsDynamicCodeSupported != __DYNAMIC__
+            || a.Length != 2 || a[0] is not (__MODES__)
+            || !int.TryParse(a[1], out int proof) || proof <= 2) return 81;
+        // 此处运行于审核过的干净独立产品，捕获前不得有非受信模块或启动扩展。
+        TextWriter initialOut = Console.Out, initialError = Console.Error;
+        if (!ReferenceEquals(initialOut,Console.Out) || !ReferenceEquals(initialError,Console.Error)
+            || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DOTNET_STARTUP_HOOKS")))
+            return 82;
+        if (typeof(global::RyuPy.Generated.Module).Assembly.GetName().Name!="Guest"
+            || typeof(PyProcessPipeHostV1).Assembly.GetName().Name!="RyuPy.Runtime") return 86;
+        using var channel = new FileStream(new SafeFileHandle(proof,true),FileAccess.Read,1);
+        byte[] key=new byte[32];
+        try { channel.ReadExactly(key); }
+        catch (EndOfStreamException) { return 83; }
+        if (channel.ReadByte()!=-1 || !CryptographicOperations.FixedTimeEquals(
+            SHA256.HashData(key), Convert.FromHexString("__DIGEST__"))) return 83;
+        CryptographicOperations.ZeroMemory(key);
+
+        // 故意测替换与未签发，不把任何 CLI 选项当作开启产品能力的唯一条件。
+        if (a[0]=="embed")
+        {
+            try { PySystem.InitializeProcessPipesV1("forbidden.py",[]); return 90; }
+            catch (InvalidOperationException) { return 84; }
+        }
+        using var replacement = new StringWriter();
+        if (a[0]=="replace-out") Console.SetOut(replacement);
+        if (a[0]=="replace-err") Console.SetError(replacement);
+        TextWriter savedOut=Console.Out, savedErr=Console.Error;
+        // 宿主拥有进程交付的 fd 1、2；仅在 Run 归还后由宿主 Dispose，Runtime 无权关闭。
+        using var one = new SafeFileHandle(1,true);
+        using var two = new SafeFileHandle(2,true);
+        bool entered=false;
+        try
+        {
+            int result = PyProcessPipeHostV1.RunLinuxX64Cp31213(one,two,initialOut,initialError,()=>{
+                entered=true;
+                return global::RyuPy.Generated.Module.Main(__ARGV__);
+            });
+            if (!entered || one.IsClosed || two.IsClosed) return 92;
+            object? target=PySystem.Stdout;
+            if (PyObject.GetAttr(target,"closed") is not true) return 93;
+            return result;
+        }
+        catch (InvalidOperationException) when (!entered)
+        {
+            return ReferenceEquals(savedOut,Console.Out) && ReferenceEquals(savedErr,Console.Error)
+                && replacement.ToString()=="" ? 85 : 94;
+        }
+    }
+}

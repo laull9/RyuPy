@@ -1,0 +1,158 @@
+# 单独验证真实 TCP 服务，不发布、不上传产品。
+name: FastAPI TCP NativeAOT
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/fastapi-tcp-aot.yml
+      - tests/general_projects/fastapi_tcp/**
+      - tests/fixtures/projects/fastapi-restful/**
+      - tests/cpython/ci_prepare_portable.py
+      - tests/cpython/portable_archive_test.py
+      - tests/cpython/onefile_support.py
+      - tests/cpython/support.py
+      - crates/**
+      - runtime/**
+      - Cargo.lock
+permissions:
+  contents: read
+
+jobs:
+  tcp:
+    name: FastAPI + Uvicorn TCP [${{ matrix.rid }}${{ matrix.strip && ' / strip-debug' || '' }}]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            rid: linux-x64
+            python: bin/python
+            cli: target/release/ryupy
+          - os: ubuntu-24.04
+            rid: linux-x64
+            python: bin/python
+            cli: target/release/ryupy
+            strip: true
+          - os: windows-2022
+            rid: win-x64
+            python: Scripts/python.exe
+            cli: target/release/ryupy.exe
+          - os: macos-15
+            rid: osx-arm64
+            python: bin/python
+            cli: target/release/ryupy
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONUTF8: '1'
+      TCP_PROFILE: ${{ matrix.rid == 'linux-x64' && !matrix.strip && (contains(github.event.head_commit.message, '[tcp-profile]') || contains(github.event.head_commit.message, '[tcp-stages]') || contains(github.event.head_commit.message, '[tcp-release]')) }}
+      TCP_RELEASE: ${{ matrix.rid == 'linux-x64' && !matrix.strip && contains(github.event.head_commit.message, '[tcp-release]') && !contains(github.event.head_commit.message, '[tcp-stages]') }}
+      TCP_STAGES: ${{ matrix.rid == 'linux-x64' && !matrix.strip && contains(github.event.head_commit.message, '[tcp-stages]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 缩短 Windows 构建路径
+        if: runner.os == 'Windows'
+        run: |
+          "CARGO_HOME=D:\c" >> $env:GITHUB_ENV
+          git config --global core.longpaths true
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定仓库与临时项目的 SDK
+        run: |
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "${{ runner.temp }}"
+      - name: 安装 Linux 原生工具链
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+      - name: 准备 CPython 3.13.3 与固定 wheel
+        run: |
+          uv venv --managed-python --python 3.13.3 "${{ runner.temp }}/web"
+          uv pip install --only-binary=:all: --python "${{ runner.temp }}/web/${{ matrix.python }}" -r tests/general_projects/fastapi_tcp/requirements.txt
+      - name: 验证 POSIX 归档工具与提前结束的解包流
+        if: runner.os != 'Windows'
+        run: >-
+          "${{ runner.temp }}/web/${{ matrix.python }}"
+          -IBS -X utf8 tests/cpython/portable_archive_test.py
+      - name: 准备官方 PBS 缓存（Windows）
+        if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          & "${{ runner.temp }}/web/${{ matrix.python }}"
+          -IBS -X utf8 tests/cpython/ci_prepare_portable.py --version 3.13.3 --build 20250529
+      - name: 准备官方 PBS 缓存（POSIX）
+        if: runner.os != 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          "${{ runner.temp }}/web/${{ matrix.python }}"
+          -IBS -X utf8 tests/cpython/ci_prepare_portable.py --version 3.13.3 --build 20250529
+      - name: 构建内嵌运行时的发布 CLI
+        run: cargo build --locked --release -p ryupy-cli
+      - name: 验证 ELF 调试副本和伪装映像
+        if: matrix.strip
+        run: python3 -IB tests/general_projects/fastapi_tcp/test_alias_probe.py
+      - name: 检查配对与负载统计
+        if: env.TCP_PROFILE == 'true'
+        run: python3 -IB tests/general_projects/fastapi_tcp/test_tcp_load.py
+      - name: 验证阶段计时、镜像和字节守恒
+        if: env.TCP_STAGES == 'true'
+        run: python3 -IB tests/general_projects/onnx_cpu/stages/test_stages.py
+      - name: 验证报告语义、资源计量和试验顺序
+        if: env.TCP_RELEASE == 'true'
+        run: python3 -IB tests/general_projects/fastapi_tcp/test_tcp_release.py
+      - name: 搬迁目录与单文件，验证 TCP、持久化与正常退出
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        run: >-
+          uv run --no-project --managed-python --python 3.13.3
+          python -IB -X utf8 tests/general_projects/fastapi_tcp/check.py
+          --python "${{ runner.temp }}/web/${{ matrix.python }}"
+          --ryupy "${{ matrix.cli }}" --expected-rid "${{ matrix.rid }}"
+          ${{ matrix.strip && format('--compare-strip="{0}/strip-compare.json" --probe-libpython-alias', runner.temp) || '' }}
+          ${{ env.TCP_PROFILE == 'true' && format('--profile="{0}/tcp-profile.json"', runner.temp) || '' }}
+          ${{ env.TCP_STAGES == 'true' && format('--stage-report="{0}/tcp-stages.json"', runner.temp) || '' }}
+          ${{ env.TCP_RELEASE == 'true' && format('--release-report="{0}/tcp-release.json"', runner.temp) || '' }}
+      - uses: actions/upload-artifact@v4
+        if: env.TCP_RELEASE == 'true'
+        with:
+          name: tcp-release-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tcp-release.json
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: env.TCP_STAGES == 'true'
+        with:
+          name: tcp-stages-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tcp-stages.json
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: env.TCP_PROFILE == 'true'
+        with:
+          name: tcp-profile-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tcp-profile.json
+          retention-days: 14
+          if-no-files-found: error

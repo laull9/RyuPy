@@ -1,3 +1,4 @@
+// 一等可调用对象的运行时入口：统一实参展开、原生异常身份分派与绑定错误。
 using System;
 using System.Collections.Generic;
 
@@ -45,8 +46,18 @@ public static partial class PyOps
     {
         // 编译器内部用限定名避免与同名用户异常类的CLR引用冲突。
         "json.JSONDecodeError" => "JSONDecodeError",
+        "zipfile.BadZipFile" => "BadZipFile",
+        "binascii.Error" => "Error",
+        "getopt.GetoptError" or "getopt.error" => "GetoptError",
         "io.UnsupportedOperation" => "UnsupportedOperation",
         "re.error" => "error",
+        "xml.etree.ElementTree.ParseError" => "ParseError",
+        "optparse.OptParseError" => "OptParseError",
+        "optparse.OptionError" => "OptionError",
+        "optparse.OptionConflictError" => "OptionConflictError",
+        "optparse.OptionValueError" => "OptionValueError",
+        "optparse.BadOptionError" => "BadOptionError",
+        "optparse.AmbiguousOptionError" => "AmbiguousOptionError",
         "dataclasses.FrozenInstanceError" => "FrozenInstanceError",
         _ => name,
     });
@@ -67,18 +78,28 @@ public static partial class PyOps
         object?[] rawValues
     )
     {
-        var (args, names, values) = FlattenArgs(rawArgs, rawNames, rawValues);
+        var (args, names, values) = FlattenArgs(rawArgs, rawNames, rawValues, callable is PyType { Name: "type" });
         return callable switch
         {
             PyType type when IsBuiltinConstructor(type.Name) => PyOps.CallBuiltin(type.Name, args, names, values),
             PyType type when PyExceptionHierarchy.IsSubclass(type.Name, "Warning") =>
                 ConstructWarning(type.Name, args, names),
+            PyType type when ReferenceEquals(type, PyModuleIdentity.Root) => PyModuleConstructor.Create(args, names, values),
+            PyType { Name: "NoneType" } => args.Length == 0 && names.Length == 0
+                ? PyNone.Instance
+                : throw (PyTypeError)PyErrors.PrepareRaise(new PyTypeError("NoneType takes no arguments")),
             PyType { Name: "ellipsis" } => PyEllipsis.Create(args, names),
             PyType { Name: "_TypedDictMeta" } => throw new PyNotImplementedError("direct TypedDict metaclass construction is not supported"),
             PyType { Name: "NotImplementedType" } => PyNotImplemented.Create(args, names),
             PyType { Name: "error" } => PyRegex.ConstructError(args, names, values),
             PyType { Name: "JSONDecodeError" } => PyJsonModule.ConstructError(args, names, values),
             PyType { Name: "UnsupportedOperation" } => PyUnsupportedOperation.Construct(args, names),
+            PyType { Name: "SyntaxError" or "ParseError" } type => PySyntaxError.Construct(type.Name, args, names),
+            PyType { Name: "BadZipFile" } => PyBadZipFile.Construct(args, names),
+            PyType { Name: "GetoptError" } => PyGetoptError.Construct(args, names, values),
+            PyType type when PyOptParseExceptions.IsType(type.Name) => PyOptParseExceptions.Construct(type.Name, args, names, values),
+            // 专门异常构造协议优先；普通真实类型对象复用异常工厂，不制造包装callable。
+            PyType type when PyExceptionTypes.IsKnown(type.Name) => PyExceptionConstructors.Create(type.Name, args, names),
             IPyNativeCallable native => native.Invoke(args, names, values),
             PyFunction function => function.Invoke(args, names, values),
             PyBuiltinFunction function => function.Invoke(args, names, values),
@@ -104,8 +125,8 @@ public static partial class PyOps
 
     /// <summary>作为值传递的受支持内建构造器；dataclass工厂等不能把list类型误判为不可调用。</summary>
     internal static bool IsBuiltinConstructor(string name) => name is
-        "int" or "float" or "str" or "bool" or "list" or "tuple" or "dict" or "set" or "frozenset"
-        or "bytes" or "bytearray" or "type" or "object";
+        "int" or "float" or "complex" or "str" or "bool" or "list" or "tuple" or "dict" or "set" or "frozenset"
+        or "bytes" or "bytearray" or "slice" or "type" or "object";
 
     // 固定一参快速调用仍允许公共helper收到内部star标记，必须回原展开路径。
     internal static bool IsStarredArgument(object? value) => value is StarredArg;
@@ -136,7 +157,8 @@ public static partial class PyOps
     internal static (object?[] Args, string[] Names, object?[] Values) FlattenArgs(
         object?[] rawArgs,
         object?[] rawNames,
-        object?[] rawValues
+        object?[] rawValues,
+        bool typeCall = false
     )
     {
         // 没有关键字时数组已经是展开形态，直接复用，避免每次调用分配。
@@ -154,11 +176,15 @@ public static partial class PyOps
             }
             return (rawArgs, plainNames, rawValues);
         }
+        // 既有快返回之后才检查；OD/proxy 在进入 binder 前查重，普通 dict 仍走原路径。
+        bool mergeKeywords = PyMappingProxyConsumers.NeedsKeywordMerge(rawNames, rawValues);
         var args = new List<object?>(rawArgs.Length);
         foreach (object? arg in rawArgs)
         {
             if (arg is StarredArg starred)
             {
+                if (typeCall && rawArgs.Length == 1 && starred.Value is null or PyNone or long or int or bool or double)
+                    throw new PyTypeError($"type() argument after * must be an iterable, not {PyRepr.TypeName(starred.Value)}");
                 foreach (object? item in ToSequence(starred.Value))
                 {
                     args.Add(item);
@@ -168,6 +194,12 @@ public static partial class PyOps
             {
                 args.Add(arg);
             }
+        }
+
+        if (mergeKeywords)
+        {
+            var keywords = PyMappingProxyConsumers.Keywords(rawNames, rawValues);
+            return ([.. args], keywords.Names, keywords.Values);
         }
 
         var names = new List<string>(rawNames.Length);
@@ -180,8 +212,14 @@ public static partial class PyOps
             {
                 // `**mapping`：接受字典及原生 dict 子类；任意 Mapping 协议仍单独验收。
                 PyDict? mapping = value as PyDict ?? (value as IPyNativeMapping)?.Dictionary;
+                // 核心iter覆盖在类完成/late守卫处拒绝；真实dict来源沿根存储而非业务keys覆盖。
+                if (value is PyDictInstance derived) mapping = derived.Payload;
                 if (mapping is null)
                 {
+                    if (typeCall && value is PyInstance or IPyForeignObject)
+                        throw new PyNotImplementedError("type() custom keyword mapping is not supported");
+                    if (typeCall)
+                        throw new PyTypeError($"type() argument after ** must be a mapping, not {PyRepr.TypeName(value)}");
                     throw new PyTypeError(
                         $"argument after ** must be a mapping, not "
                             + $"'{PyRepr.TypeName(value)}'"
@@ -191,6 +229,7 @@ public static partial class PyOps
                 {
                     if (key is not string text)
                     {
+                        if (typeCall) throw new PyTypeError("keywords must be strings");
                         throw new PyTypeError(
                             $"keywords must be strings, not '{PyRepr.TypeName(key)}'"
                         );
@@ -215,6 +254,11 @@ public static partial class PyOps
         object?[] values
     )
     {
+        if (instance.ForeignInstance is { } foreign)
+        {
+            return foreign.Invoke(args, names, values);
+        }
+        instance.Class.GuardInheritedGenericProtocol("__call__");
         if (instance.Class.TryLookup("__call__", out PyClass owner, out object? call))
         {
             return PyObject.InvokeBound(call, owner, instance, args, names, values);

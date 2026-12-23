@@ -1,0 +1,231 @@
+diff --git a/runtime/RyuPy.Runtime.Tests/PyForeignClassBridgeTests.cs b/runtime/RyuPy.Runtime.Tests/PyForeignClassBridgeTests.cs
+index 2bad4bd77f38cded265d5538526b0deb12a6f326..74539abfbdf7c4ff0a9cc79361e8ae0512abac07 100644
+--- a/runtime/RyuPy.Runtime.Tests/PyForeignClassBridgeTests.cs
++++ b/runtime/RyuPy.Runtime.Tests/PyForeignClassBridgeTests.cs
+@@ -12,0 +13,17 @@ public class PyForeignClassBridgeTests
++    [Fact]
++    public void TextWriteDescriptorRejectsForeignReceiverWithoutBridgeCalls()
++    {
++        var foreign = new MockForeignObject("TextIOWrapper", PyTextStreamIdentity.Type)
++        {
++            OnInvoke = (_, _, _) => throw new InvalidOperationException("unexpected call"),
++            OnAccepts = _ => throw new InvalidOperationException("unexpected isinstance"),
++        };
++        var derived = new PyInstance(new PyClass("TextIOWrapper")) { ForeignInstance = foreign };
++        var d = PyObject.GetAttr(PyTextStreamIdentity.Type, "write");
++        foreach (var value in new object[] { foreign, derived })
++        {
++            Assert.Throws<PyNotImplementedError>(() => PyOps.CallValue(d, [value, "X"], [], []));
++            Assert.Throws<PyNotImplementedError>(() => PyOps.CallValue(PyObject.GetAttr(d, "__get__"), [value], [], []));
++        }
++    }
++
+diff --git a/runtime/RyuPy.Runtime.Tests/PyTextWriteDescriptorTests.cs b/runtime/RyuPy.Runtime.Tests/PyTextWriteDescriptorTests.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3789f65b0c10663c5074c0ecf256ae33af895747
+--- /dev/null
++++ b/runtime/RyuPy.Runtime.Tests/PyTextWriteDescriptorTests.cs
+@@ -0,0 +1,107 @@
++using RyuPy.Runtime;
++
++namespace RyuPy.Runtime.Tests;
++
++public class PyTextWriteDescriptorTests
++{
++    private sealed class Impostor : PyNativeObject
++    {
++        public override string TypeName => "TextIOWrapper";
++        public override object? GetAttr(string name) => throw new InvalidOperationException("no dispatch");
++    }
++
++    private static object Descriptor => PyObject.GetAttr(PyTextStreamIdentity.Type, "write")!;
++    private static object? Call(object? method, params object?[] args) => PyOps.CallValue(method, args, [], []);
++
++    [Fact]
++    public void ClassAttributeRebindsDescriptorButNotSavedBuiltin()
++    {
++        var stream = new PyStandardStream("<stdout>", null, new StringWriter());
++        var saved = stream.GetAttr("write");
++        var cls = new PyClass("Holder");
++        cls.SetAttr("borrowed", Descriptor);
++        cls.SetAttr("kept", saved);
++        var holder = new PyInstance(cls);
++        Assert.Same(saved, PyObject.GetAttr(holder, "kept"));
++        Assert.Same(saved, PyObject.GetAttr(cls, "kept"));
++        Assert.Same(Descriptor, PyObject.GetAttr(cls, "borrowed"));
++        Assert.Contains("doesn't apply", Assert.Throws<PyTypeError>(() => PyObject.GetAttr(holder, "borrowed")).PyMessage);
++        Assert.Equal("($self, text, /)", PyObject.GetAttr(saved, "__text_signature__"));
++        Assert.Same(PyObject.TypeOf(saved), PyObject.GetAttr(saved, "__class__"));
++        Assert.Same(PyObject.TypeOf(Descriptor), PyObject.GetAttr(Descriptor, "__class__"));
++    }
++
++    [Fact]
++    public void SameDescriptorFreshBoundMethodAndPinnedReceiver()
++    {
++        var writer = new StringWriter();
++        var stream = new PyStandardStream("<stdout>", null, writer);
++        object d = Descriptor;
++        Assert.Same(d, Descriptor);
++        Assert.Same(PyTextStreamIdentity.Type, PyObject.GetAttr(d, "__objclass__"));
++        Assert.Equal("TextIOWrapper.write", PyObject.GetAttr(d, "__qualname__"));
++        var get = PyObject.GetAttr(d, "__get__");
++        Assert.Same(d, Call(get, PyNone.Instance, PyTextStreamIdentity.Type));
++        Assert.Throws<PyTypeError>(() => Call(get, PyNone.Instance));
++        var saved = Call(get, stream);
++        var direct = stream.GetAttr("write");
++        Assert.NotSame(direct, saved);
++        Assert.True(PyHash.Equal(saved, direct));
++        Assert.Equal(PyHash.Of(saved), PyHash.Of(direct));
++        Assert.Same(stream, PyObject.GetAttr(saved, "__self__"));
++        Assert.False(PyHash.Equal(saved, new PyStandardStream("<stdout>", null, writer).GetAttr("write")));
++        Assert.Equal(1L, Call(saved, "x"));
++        Assert.Equal(1L, Call(d, stream, "😀"));
++        Assert.Equal("x😀", writer.ToString());
++        Call(stream.GetAttr("close"));
++        Assert.Throws<PyValueError>(() => Call(saved, ""));
++        Assert.Throws<PyTypeError>(() => Call(d, stream, 1L));
++    }
++
++    [Fact]
++    public void RejectWrongSelfBeforeArgumentsAndDoNotDispatch()
++    {
++        var d = Descriptor;
++        var get = PyObject.GetAttr(d, "__get__");
++        foreach (object wrong in new object[] { new Impostor(), new PyInstance(new PyClass("TextIOWrapper")), 1L, PyNone.Instance })
++        {
++            Assert.Contains("doesn't apply", Assert.Throws<PyTypeError>(() =>
++                PyOps.CallValue(d, [wrong], ["text"], ["x"])).PyMessage);
++            Assert.Throws<PyTypeError>(() => Call(get, wrong));
++        }
++        var input = new PyStandardStream("<stdin>", new StringReader(""), null);
++        Assert.Throws<PyTypeError>(() => Call(d));
++        Assert.Throws<PyTypeError>(() => Call(d, input));
++        Assert.Throws<PyTypeError>(() => PyOps.CallValue(d, [input], ["text"], ["x"]));
++        Assert.Throws<PyUnsupportedOperation>(() => Call(d, input, "x"));
++    }
++
++    [Theory]
++    [InlineData(false)]
++    [InlineData(true)]
++    public void ExistingFileMethodUnchangedAndBorrowRefused(bool compressed)
++    {
++        string path = Path.GetTempFileName();
++        object Open(string mode) => compressed ? PyGzipFile.Open([path, mode, 9L, null, null, null])!
++            : PyIO.Open([path, mode], [], [])!;
++        void Use(string mode, Action<object> check)
++        {
++            object stream = Open(mode);
++            try { check(stream); }
++            finally { Call(PyObject.GetAttr(stream, "close")); }
++        }
++        try
++        {
++            object d = Descriptor;
++            Use("wt", stream =>
++            {
++                Assert.Throws<PyNotImplementedError>(() => Call(d, stream, "X"));
++                Assert.Throws<PyNotImplementedError>(() => Call(PyObject.GetAttr(d, "__get__"), stream));
++                Assert.Equal(1L, PyOps.CallMethod(stream, "write", ["Y"], [], []));
++            });
++            Use("rt", stream => Assert.Equal("Y", Call(PyObject.GetAttr(stream, "read"))));
++            Use("rb", stream => Assert.Throws<PyTypeError>(() => Call(d, stream, "X")));
++        }
++        finally { File.Delete(path); }
++    }
++}
+diff --git a/runtime/RyuPy.Runtime/PyPreparedMethods.cs b/runtime/RyuPy.Runtime/PyPreparedMethods.cs
+index 607fd8d39d75c4a35e0eabcc687b78df41cdda24..c9db8b8f138d6185dc392804df5554d0799e9120 100644
+--- a/runtime/RyuPy.Runtime/PyPreparedMethods.cs
++++ b/runtime/RyuPy.Runtime/PyPreparedMethods.cs
+@@ -31,0 +32,2 @@ public sealed class PyBuiltinMethod
++        "__text_signature__" when _name == "write" && _receiver is PyStandardStream => "($self, text, /)",
++        "__class__" when _name == "write" && _receiver is PyStandardStream => PyType.Get("builtin_function_or_method"),
+@@ -81,0 +84 @@ public sealed class PyBuiltinMethod
++        if (_name == "write" && _receiver is PyStandardStream) return _call(_receiver, _name, args, names, values);
+diff --git a/runtime/RyuPy.Runtime/PyStandardStream.cs b/runtime/RyuPy.Runtime/PyStandardStream.cs
+index 76ab417af54bd4e71f3ac1bcddb304e2b172a8d0..4cd8e5a0d264f9b5f4a7e824978eeb174ff995ab 100644
+--- a/runtime/RyuPy.Runtime/PyStandardStream.cs
++++ b/runtime/RyuPy.Runtime/PyStandardStream.cs
+@@ -46 +46 @@ public sealed class PyStandardStream : PyNativeObject, IPyIterator
+-    private long WriteItem(object? item)
++    internal long WriteItem(object? item)
+@@ -93 +93 @@ public sealed class PyStandardStream : PyNativeObject, IPyIterator
+-    private PyFunction BindWriter(string name)
++    private PyFunction BindLines(string name)
+@@ -95,2 +95 @@ public sealed class PyStandardStream : PyNativeObject, IPyIterator
+-        bool one = name == "write";
+-        var signature = PySignature.Create(name, [one ? "text" : "lines"], ["posonly"], ["0"]);
++        var signature = PySignature.Create(name, ["lines"], ["posonly"], ["0"]);
+@@ -100,2 +99 @@ public sealed class PyStandardStream : PyNativeObject, IPyIterator
+-                throw new PyTypeError(one ? "TextIOWrapper.write() takes no keyword arguments"
+-                    : "_IOBase.writelines() takes no keyword arguments");
++                throw new PyTypeError("_IOBase.writelines() takes no keyword arguments");
+@@ -104 +101,0 @@ public sealed class PyStandardStream : PyNativeObject, IPyIterator
+-            if (one) return WriteItem(args[0]);
+@@ -147 +144,2 @@ public sealed class PyStandardStream : PyNativeObject, IPyIterator
+-        "write" or "writelines" => BindWriter(name),
++        "write" => PyTextWriteDescriptor.Bound(this),
++        "writelines" => BindLines(name),
+diff --git a/runtime/RyuPy.Runtime/PyTextStreamIdentity.cs b/runtime/RyuPy.Runtime/PyTextStreamIdentity.cs
+index 4be6b4cfe150b539dafee32bf5deb8e9dad97c51..75627a47696ac56856c32202db101c3c2018c25f 100644
+--- a/runtime/RyuPy.Runtime/PyTextStreamIdentity.cs
++++ b/runtime/RyuPy.Runtime/PyTextStreamIdentity.cs
+@@ -6,0 +7,2 @@ internal static class PyTextStreamIdentity
++    static PyTextStreamIdentity() => Type.SetAttr("write", new PyTextWriteDescriptor());
++
+diff --git a/runtime/RyuPy.Runtime/PyTextWriteDescriptor.cs b/runtime/RyuPy.Runtime/PyTextWriteDescriptor.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d163cc205d69313ec93337475b084ea5b9f935ee
+--- /dev/null
++++ b/runtime/RyuPy.Runtime/PyTextWriteDescriptor.cs
+@@ -0,0 +1,50 @@
++// 仅绑定已注册原生 TextIOWrapper；不通过 Python 属性或同名类授权。
++namespace RyuPy.Runtime;
++
++internal sealed class PyTextWriteDescriptor : PyNativeObject, IPyNativeCallable, IPyNativeDescriptor
++{
++    public override string TypeName => "method_descriptor";
++    public override string PythonRepr() => "<method 'write' of '_io.TextIOWrapper' objects>";
++    public override object? GetAttr(string name) => name switch
++    {
++        "__name__" => "write",
++        "__qualname__" => "TextIOWrapper.write",
++        "__objclass__" => PyTextStreamIdentity.Type,
++        "__class__" => PyType.Get(TypeName),
++        "__text_signature__" => "($self, text, /)",
++        "__get__" => PyNativeFunctions.Create(name, ["instance", "owner"], [null, PyNone.Instance], 1,
++            a => !PyIO.IsNone(a[0]) ? Bound(Receiver(a[0])) : !PyIO.IsNone(a[1]) ? this
++                : throw new PyTypeError("__get__(None, None) is invalid"), ["posonly", "posonly"]),
++        _ => throw Missing(name),
++    };
++
++    public object? Bind(PyClass owner, object? self) => PyIO.IsNone(self) ? this : Bound(Receiver(self));
++
++    internal static PyBuiltinMethod Bound(PyStandardStream receiver) => new(receiver, "write",
++        static (target, _, args, names, _) => Write(target, args, names, 0));
++
++    public object? Invoke(object?[] args, string[] names, object?[] values)
++    {
++        if (args.Length == 0) throw new PyTypeError("unbound method TextIOWrapper.write() needs an argument");
++        return Write(Receiver(args[0]), args, names, 1);
++    }
++
++    private static PyStandardStream Receiver(object? value)
++    {
++        if (value is PyStandardStream stream) return stream;
++        if (PyTextStreamIdentity.Accepts(value))
++            throw new PyNotImplementedError("TextIOWrapper.write descriptor: file receivers not enabled");
++        if (value is IPyForeignObject or PyInstance { ForeignInstance: not null })
++            throw new PyNotImplementedError("TextIOWrapper.write cannot bind a foreign receiver");
++        string name = value is PyIOTextMemory or PyIOBinary ? "_io." + PyRepr.TypeName(value) : PyRepr.TypeName(value);
++        throw new PyTypeError($"descriptor 'write' for '_io.TextIOWrapper' objects doesn't apply to a '{name}' object");
++    }
++
++    private static object? Write(object target, object?[] args, string[] names, int offset)
++    {
++        if (names.Length != 0) throw new PyTypeError("TextIOWrapper.write() takes no keyword arguments");
++        if (args.Length - offset != 1)
++            throw new PyTypeError($"TextIOWrapper.write() takes exactly one argument ({args.Length - offset} given)");
++        return ((PyStandardStream)target).WriteItem(args[offset]);
++    }
++}

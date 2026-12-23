@@ -1,0 +1,11 @@
+{
+    "schema": 1,
+    "module": "dispatch",
+    "source_sha256": "81ae39d6e0e758d9f4541a727eb70a1bcad51f67ae2ee77cb2152993083d5820",
+    "compile_offset": 96,
+    "exec_offset": 134,
+    "merge_offset": 305,
+    "bodies": [
+        "def project(user, path, count, *, mode, **extra):\n    return handler(user, path, count, mode=mode, **extra)\n"
+    ]
+}

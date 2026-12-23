@@ -1,0 +1,87 @@
+diff --git a/runtime/RyuPy.Runtime/PyAbcMeta.cs b/runtime/RyuPy.Runtime/PyAbcMeta.cs
+--- a/runtime/RyuPy.Runtime/PyAbcMeta.cs
++++ b/runtime/RyuPy.Runtime/PyAbcMeta.cs
+@@ -4,6 +4,18 @@
+
+ public static partial class PyAbc
+ {
++    internal static PyFunction CreateAbstractMethod()
++    {
++        var fn = PyNativeFunctions.Create("abstractmethod", ["funcobj"], [null], 1, args =>
++        {
++            if (args[0] is not PyFunction f)
++                throw new PyNotImplementedError("abstractmethod requires a compiled function");
++            return f.MarkCompiledAbstract();
++        });
++        fn.CaptureModule("abc");
++        return fn;
++    }
++
+     internal static PyNativeType Metaclass => MetaOwner.Value;
+
+     private static class MetaOwner
+@@ -34,3 +46,19 @@
+         throw new PyNotImplementedError("unverified native ABC owner");
+     }
+ }
++
++public sealed partial class PyFunction
++{
++    // One bit of local provenance, never a global registry and never derived from __dict__.
++    internal bool MarkedCompiledAbstract { get; private set; }
++
++    internal PyFunction MarkCompiledAbstract()
++    {
++        if (PyFunctionDefinition.Source(Signature) is not { LexicalStaticV1: true, IsInstance: false }
++            || DefinitionFirstLine <= 0)
++            throw new PyNotImplementedError("abstractmethod requires a compiled function");
++        SetMetadata("__isabstractmethod__", true);
++        MarkedCompiledAbstract = true;
++        return this;
++    }
++}
+diff --git a/runtime/RyuPy.Runtime/PyNativeModules.cs b/runtime/RyuPy.Runtime/PyNativeModules.cs
+--- a/runtime/RyuPy.Runtime/PyNativeModules.cs
++++ b/runtime/RyuPy.Runtime/PyNativeModules.cs
+@@ -116,7 +116,11 @@
+         PyModules.RegisterNative("collections", PyCollections.CreateAttributes());
+         PyModules.RegisterNative("collections.abc", PyAbc.CreateAttributes());
+         PyModules.Import("collections.abc");
+-        PyModules.RegisterNative("abc", new Dictionary<string, object?> { ["ABCMeta"] = PyAbc.Metaclass });
++        PyModules.RegisterNative("abc", new Dictionary<string, object?>
++        {
++            ["ABCMeta"] = PyAbc.Metaclass,
++            ["abstractmethod"] = PyAbc.CreateAbstractMethod(),
++        });
+         // 只登记已闭合的真实类型，不提前导入，保留源码同名模块覆盖和普通属性重绑定。
+         PyModules.RegisterNative("weakref", new Dictionary<string, object?>
+         {
+diff --git a/runtime/RyuPy.Runtime/PyAbcRoots.cs b/runtime/RyuPy.Runtime/PyAbcRoots.cs
+--- a/runtime/RyuPy.Runtime/PyAbcRoots.cs
++++ b/runtime/RyuPy.Runtime/PyAbcRoots.cs
+@@ -55,6 +55,11 @@
+     internal static object? Call(object? value, string name, params object?[] args) => PyOps.CallMethod(value, name, args, [], []);
+     private static bool AbstractMember(object? value)
+     {
++        if (value is PyProperty p && (p.Getter is PyFunction { MarkedCompiledAbstract: true }
++            || p.Setter is PyFunction { MarkedCompiledAbstract: true } || p.Deleter is PyFunction { MarkedCompiledAbstract: true })
++            || value is PyStaticMethod { Value: PyFunction { MarkedCompiledAbstract: true } }
++            || value is PyClassMethod { Value: PyFunction { MarkedCompiledAbstract: true } })
++            throw new PyNotImplementedError("abstractmethod descriptor composition is not supported");
+         value = value switch { PyStaticMethod s => s.Value, PyClassMethod c => c.Value, _ => value };
+         if (value is not PyFunction function) return false;
+         object? marker;
+@@ -65,6 +70,13 @@
+             if (marker is not true) throw new PyNotImplementedError("mutating abstract method markers is not supported");
+             return true;
+         }
++        if (function.MarkedCompiledAbstract)
++            return marker switch
++            {
++                bool enabled => enabled,
++                null => false,
++                _ => throw new PyNotImplementedError("abstractmethod marker must be a bool or deleted"),
++            };
+         if (marker is not null) throw new PyNotImplementedError("custom abstract method markers are not supported");
+         return false;
+     }

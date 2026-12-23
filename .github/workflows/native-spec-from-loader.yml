@@ -1,0 +1,118 @@
+# 只测非文件规格，不代表 six 整包、完整导入链、性能或 AOT。原生参考 3.12，不冒称 3.9 全行为。
+name: Native spec from loader
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-spec-from-loader.yml
+      - tests/aot/spec_from_loader/**
+      - runtime/RyuPy.Runtime/PyImportlibSpecFromLoader.cs
+      - runtime/RyuPy.Runtime/PyImportlibUtil.cs
+      - runtime/RyuPy.Runtime.Tests/PySpecFromLoaderTests.cs
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: ['false', 'true']
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      CilEntryProbe: ${{ matrix.probe }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/spec-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定双 CPython 预言与实际构建工具
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.404
+          echo "DOTNET_ROOT=$DOTNET_INSTALL_DIR" >> "$GITHUB_ENV"
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          # 固定原候选的产品文件和第一批正反输入，不按项目名或解释器版本改写入口。
+          sha256sum -c - <<'LOCK'
+          fe53d06937a2d8b6959216067859052263674526e880933bb7cd21661055624e  runtime/RyuPy.Runtime/PyImportlibUtil.cs
+          baa39e0ecaa731ddaa9009195335a9b27f2de3b3c80e8fda952b80f8ab6a4dba  runtime/RyuPy.Runtime/PyImportlibSpecFromLoader.cs
+          a335cc9a2407fa6245454fb1f61a01a501fc61fa1e56be44d58a0260b0b3a089  runtime/RyuPy.Runtime.Tests/PySpecFromLoaderTests.cs
+          b63940f90c058d004e49deaa7ecab130ded23cebebbc93152deed91539051770  tests/aot/spec_from_loader/file_boundary.py
+          692b88df5f61d6d3a028ba5b78a08c19becb2b64e40b59e02064d3db4b4bb698  tests/aot/spec_from_loader/protocol.py
+          c749c61ea774fb3af74a2d855138362dc56b32ce2940f44427ceac6e5656a9c8  tests/aot/spec_from_loader/retry/entry.py
+          b0430f84302c7be67b03ad41c5883e9a080d39c3414c046faa49d0e8606e16b8  tests/aot/spec_from_loader/retry/pkg/__init__.py
+          b0967cea53f0852dd1d2aaabf252cbdc32f9cf494590e6bfeb0d06433cd570cd  tests/aot/spec_from_loader/retry/pkg/child.py
+          LOCK
+          mkdir "$t/proof"
+          {
+            git rev-parse HEAD 'HEAD^{tree}'
+            rustc -Vv
+            dotnet --version
+            sha256sum "$t"/3.*/bin/python Cargo.lock runtime/RyuPy.Runtime/PyImportlib{Util,SpecFromLoader}.cs \
+              runtime/RyuPy.Runtime.Tests/PySpecFromLoaderTests.cs tests/aot/spec_from_loader/*.py \
+              tests/aot/spec_from_loader/retry/{entry,pkg/{__init__,child}}.py \
+              tests/aot/{application_layout,native_evidence,ordinary_mi/view_gate}.py \
+              tests/benchlib/artifact.py tests/projects/compiled_class_graph.py
+          } | tee "$t/proof/inputs.txt"
+      - name: 默认运行时检查
+        if: matrix.probe == 'false'
+        run: |
+          set -euo pipefail
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PySpecFromLoaderTests|FullyQualifiedName~PyImportlibUtilTests|FullyQualifiedName~PyModuleSpecTests|FullyQualifiedName~PyModuleSpecDescriptorTests|FullyQualifiedName~PySourceImportPathTests|FullyQualifiedName~PyModuleFromSpecTests|FullyQualifiedName~PyModuleCacheAliasTests|FullyQualifiedName~PyDefaultSourceCandidatesTests|FullyQualifiedName~PyLocationlessModuleMetadataTests' \
+            --logger 'console;verbosity=normal' | tee "$RUNNER_TEMP/proof/tests.log"
+          grep -F 'Passed RyuPy.Runtime.Tests.PySpecFromLoaderTests.' "$RUNNER_TEMP/proof/tests.log"
+      - name: 同树 CLI、双版本差分、移除输入和搬迁 JIT
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          export TMPDIR="$t"
+          unset RYUPY_RUNTIME_DIR PYTHONHOME PYTHONPATH VIRTUAL_ENV
+          out="$t/target"
+          cargo build --locked -p ryupy-cli --target-dir "$out"
+          mapfile -t dll < <(find "$out/debug/build" -type f -path "*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll")
+          test "${#dll[@]}" = 1
+          test -s "${dll[0]}"
+          sha256sum "$out/debug/ryupy" "${dll[0]}" > "$t/proof/compiled.sha256"
+          flags=()
+          if [[ "$CilEntryProbe" == true ]]; then flags+=(--probe); fi
+          "$t/3.12.13/bin/python" -IBS tests/aot/spec_from_loader/gate.py \
+            --cp39 "$t/3.9.25/bin/python" --cli "$out/debug/ryupy" --runtime "${dll[0]}" \
+            --evidence "$t/proof/results" "${flags[@]}" 2>&1 | tee "$t/proof/gate.log"
+          sha256sum -c "$t/proof/compiled.sha256"
+          git diff --exit-code HEAD -- runtime crates tests .github/workflows
+          echo '独立非文件 spec JIT；3.12.13 参考，3.9.25 仅共同子集及差异负例。文件协议明确拒绝。retry 单列实例 globals 模式。' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: spec-loader-${{ github.sha }}-probe-${{ matrix.probe }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 5
+          path: ${{ runner.temp }}/proof

@@ -1,0 +1,102 @@
+# Single typed projection; no generic compile/exec, package, performance or provider claim.
+name: Native frozen forwarding — one typed recipe
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-frozen-forward.yml
+      - tests/aot/frozen_forward/**
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      GATE: tests/aot/frozen_forward/gate.py
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/abc-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pin compiler, source and external oracle
+        shell: bash
+        run: |
+          set -euo pipefail
+          e="$RUNNER_TEMP/forward-evidence"
+          mkdir "$e"
+          cp="$RUNNER_TEMP/cp/bin/python"
+          echo "E=$e" >> "$GITHUB_ENV"
+          echo "CP=$cp" >> "$GITHUB_ENV"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
+          {
+            git rev-parse HEAD 'HEAD^{tree}'
+            rustc -Vv
+            dotnet --version
+            "$cp" -IBS -c 'import sys; print(sys.version)'
+            sha256sum "$cp" Cargo.lock tests/aot/frozen_forward/*.{json,py}
+          } | tee "$e/inputs.txt"
+          "$cp" -IBS "$GATE" --mode cp --evidence "$e/oracle"
+      - name: Matched CLIs, diagnostics and runtime regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset RYUPY_RUNTIME_DIR
+          {
+            cargo build --locked -p ryupy-cli
+            cp target/debug/ryupy "$RUNNER_TEMP/disabled"
+            cargo build --locked -p ryupy-cli --features native-forward
+            cp target/debug/ryupy "$RUNNER_TEMP/enabled"
+            dotnet test runtime/RyuPy.Runtime.Tests -c Release -p:CilEntryProbe=true -p:NativeFrozenForward=true \
+              --filter 'FullyQualifiedName~PyFunctionDefaultsTests|FullyQualifiedName~PyFunctionDefinitionTests|FullyQualifiedName~PyFunctionMetadataTests|FullyQualifiedName~PyGlobalBindingTests|FullyQualifiedName~PyModuleConstructorTests|FullyQualifiedName~PyModuleInstancesTests|FullyQualifiedName~CilEntryProbeTests'
+          } 2>&1 | tee "$E/build.log"
+          rt="$GITHUB_WORKSPACE/runtime/RyuPy.Runtime/bin/Release/net10.0"
+          echo "RYUPY_RUNTIME_DIR=$rt" >> "$GITHUB_ENV"
+          sha256sum "$RUNNER_TEMP"/{enabled,disabled} "$rt/RyuPy.Runtime.dll" | tee -a "$E/inputs.txt"
+          if cmp -s "$RUNNER_TEMP/enabled" "$RUNNER_TEMP/disabled"; then exit 1; fi
+      - name: HIR shadow guards, AST refusals, function identity and CIL ownership
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$CP" -IBS "$GATE" --mode jit --cli "$RUNNER_TEMP/enabled" \
+            --disabled "$RUNNER_TEMP/disabled" --evidence "$E/jit" | tee "$E/jit.log"
+      - name: Moved standalone and OneFile without source, input plan or Python search path
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$CP" -IBS "$GATE" --mode onefile --cli "$RUNNER_TEMP/enabled" \
+            --evidence "$E/onefile" | tee "$E/onefile.log"
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frozen-forward-only-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/forward-evidence
+          if-no-files-found: error
+          retention-days: 10

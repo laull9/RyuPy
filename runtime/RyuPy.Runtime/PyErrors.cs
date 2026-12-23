@@ -50,6 +50,7 @@ public static partial class PyErrors
         {
             // 显式 Cause 与隐式 Context 可以是同一实例；显示时优先 Cause，不应删掉可读的 Context。
             exception.Context = current;
+            exception.ForeignObject?.SynchronizeException(exception, write: true);
         }
         return exception;
     }
@@ -57,7 +58,12 @@ public static partial class PyErrors
     /// <summary>进入 except 体；内部传 None 时只取得 finally 清理所需的上下文快照。</summary>
     /// <param name="exception">捕获到的异常；null 或 PyNone 表示只读取 token，不修改状态。</param>
     /// <returns>进入之前的异常上下文 token，退出时传回 <see cref="LeaveHandler"/>。</returns>
-    public static object? EnterHandler(object? exception)
+    public static object? EnterHandler(object? exception) => EnterHandlerCore(exception, true);
+
+    /// <summary>内部finally/匹配ambient保存相同异常token，但保留正在传播的traceback。</summary>
+    public static object? EnterHandlerGuard(object? exception) => EnterHandlerCore(exception, false);
+
+    private static object? EnterHandlerCore(object? exception, bool matched)
     {
         if (exception is null or PyNone) return _current;
         if (exception is not PyBaseException caught)
@@ -65,6 +71,7 @@ public static partial class PyErrors
             throw new PyTypeError("exceptions must derive from BaseException");
         }
         PyExceptionContext? previous = _current;
+        if (matched) caught.NativeTraceback?.EnterHandler();
         _current = new PyExceptionContext(caught, previous);
         return previous;
     }
@@ -74,14 +81,26 @@ public static partial class PyErrors
     public static void LeaveHandler(object? previous) => _current = previous as PyExceptionContext;
 
     /// <summary>裸 <c>raise</c>：重抛当前异常；没有则抛 <c>RuntimeError</c>。</summary>
-    public static object Reraise() =>
-        Current ?? throw new PyRuntimeError("No active exception to reraise");
+    public static object Reraise()
+    {
+        var error = Current ?? throw new PyRuntimeError("No active exception to reraise");
+        error.NativeTraceback?.Reraise();
+        return error;
+    }
 
     /// <summary>
     /// 抛出前的准备：记录 traceback 栈帧、挂上隐式上下文，返回同一个异常对象。
     /// </summary>
     /// <param name="exception">即将抛出的异常。</param>
     public static object PrepareRaise(object exception)
+    {
+        PyBaseException ex = NormalizeRaise(exception);
+        PyTraceback.Attach(ex);
+        return Prepare(ex);
+    }
+
+    // 归一化不附Frames，供隔离测试在旧Attach之前拒绝历史混用；默认顺序保持不变。
+    internal static PyBaseException NormalizeRaise(object exception)
     {
         // `raise SomeClass` / `raise SomeClass(...)`：类对象先实例化（无参构造）。
         switch (exception)
@@ -93,8 +112,14 @@ public static partial class PyErrors
             case PyType { Name: "error" }:
                 exception = PyRegex.ConstructError([], [], [])!;
                 break;
+            case PyType { Name: "GetoptError" }:
+                exception = PyGetoptError.Construct([], [], []);
+                break;
             case PyType { Name: "JSONDecodeError" }:
                 exception = PyJsonModule.ConstructError([], [], []);
+                break;
+            case PyType type when PyOptParseExceptions.IsType(type.Name):
+                exception = PyOptParseExceptions.Construct(type.Name, [], [], []);
                 break;
             case PyType type when PyExceptionHierarchy.IsKnown(type.Name):
                 exception = PyExceptionTypes.Create(type.Name, string.Empty);
@@ -104,8 +129,8 @@ public static partial class PyErrors
         {
             throw new PyTypeError("exceptions must derive from BaseException");
         }
-        PyTraceback.Attach(ex);
-        return Prepare(ex);
+        ex.ForeignObject?.SynchronizeException(ex, write: false);
+        return ex;
     }
 
     /// <summary>按名字构造异常；<paramref name="arg"/> 为 <c>None</c> 时消息为空。</summary>
@@ -115,6 +140,8 @@ public static partial class PyErrors
     {
         // StopIteration 的首参是终值对象，不能先 str() 再丢失身份或提前执行用户代码。
         // 当前单参 ABI 尚不区分无参和显式 None；二者沿用内部耗尽的空 args 约定。
+        if (PyOptParseExceptions.IsType(typeName)) return PyOptParseExceptions.Construct(typeName, arg is null ? [] : [arg], [], []);
+        if (typeName == "GetoptError") return PyGetoptError.Construct(arg is null ? [] : [arg], [], []);
         if (typeName == "StopIteration") return new PyStopIteration(arg);
         if (typeName == "SystemExit") return new PySystemExit(arg);
         if (PyExceptionHierarchy.IsSubclass(typeName, "Warning"))
@@ -128,17 +155,30 @@ public static partial class PyErrors
     /// <param name="cause">显式原因。</param>
     public static PyBaseException WithCause(object exception, object? cause)
     {
-        if (exception is not PyBaseException ex)
+        // 两个表达式都求值之后，才依次实例化异常类。原因无效时不得改写目标的上下文或栈。
+        var ex = ExplicitOperand(exception, false);
+        var reason = cause is null or PyNone ? null : ExplicitOperand(cause, true);
+        return ex.WithCause(reason);
+    }
+
+    private static PyBaseException ExplicitOperand(object? value, bool cause)
+    {
+        if (value is PyBaseException error) return error;
+        if (!PyExceptionMatch.IsLocalExceptionClass(value))
+            throw (PyTypeError)PrepareRaise(new PyTypeError(cause
+                ? "exception causes must derive from BaseException"
+                : "exceptions must derive from BaseException"));
+        try
         {
-            throw new PyTypeError("exceptions must derive from BaseException");
+            // 复用真实零参调用，包括需要参数的专用异常；不可用空消息伪造成功。
+            return PyOps.CallValue(value, [], [], []) as PyBaseException
+                ?? throw new PyTypeError("exceptions must derive from BaseException");
         }
-        PyBaseException? causeException = cause switch
+        catch (PyBaseException failure)
         {
-            PyBaseException c => c,
-            null or PyNone => null,
-            _ => throw new PyTypeError("exception causes must derive from BaseException"),
-        };
-        return ex.WithCause(causeException);
+            Prepare(failure);
+            throw;
+        }
     }
 
     /// <summary>
@@ -148,10 +188,11 @@ public static partial class PyErrors
     /// 一个参数直接输出它的 <c>str</c>；多个参数输出 <c>(a, b)</c> 形式；
     /// 没有参数时为空。生成代码的异常构造函数从这里取消息。
     /// </remarks>
+    // 生成的 ValueError 派生类可能在 __init__ 中改写 args；此处不能抢先执行用户 __str__。
     public static string UserExceptionMessageForBase(string builtinBase, object?[] args) =>
-        PyExceptionHierarchy.IsSubclass(builtinBase, "Warning") || builtinBase is "UnsupportedOperation" or "io.UnsupportedOperation" ? "" : UserExceptionMessage(args);
+        PyExceptionHierarchy.IsSubclass(builtinBase, "Warning") || builtinBase is "ValueError" or "StopIteration" or "UnsupportedOperation" or "io.UnsupportedOperation" or "BadZipFile" or "zipfile.BadZipFile" ? "" : UserExceptionMessage(args);
 
-    /// <summary>按参数生成显式异常消息；警告仅在真正格式化时调用。</summary>
+    /// <summary>按参数生成显式异常消息；延迟类在真正格式化时调用。</summary>
     public static string UserExceptionMessage(object?[] args)
     {
         if (args.Length == 0)
@@ -177,9 +218,9 @@ public static partial class PyErrors
     {
         if (value is null or PyUnbound)
         {
-            throw new PyUnboundLocalError(
+            throw PyTraceProduct.NativeFresh(new PyUnboundLocalError(
                 $"cannot access local variable '{name}' where it is not associated with a value"
-            );
+            ));
         }
         return value;
     }

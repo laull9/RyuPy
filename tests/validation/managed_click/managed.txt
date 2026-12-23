@@ -1,0 +1,853 @@
+diff --git a/crates/ryupy-codegen-cil/src/class_refs.rs b/crates/ryupy-codegen-cil/src/class_refs.rs
+index 00db0ed..751c194 100644
+--- a/crates/ryupy-codegen-cil/src/class_refs.rs
++++ b/crates/ryupy-codegen-cil/src/class_refs.rs
+@@ -89,7 +89,7 @@ impl ClassRefs {
+                 method_ref! { static object @ops::CaptureTypeKeyword(object, string, object) },
+             ),
+             validate: res
+-                .push_method_reference(method_ref! { static object @ty::Validate(object) }),
++                .push_method_reference(method_ref! { static object @ty::ForDeclaration(object) }),
+             namespace_contains: res.push_method_reference(
+                 method_ref! { static bool @ops::ClassNamespaceContains(object, string) },
+             ),
+diff --git a/runtime/RyuPy.Runtime/CodecInfo.cs b/runtime/RyuPy.Runtime/CodecInfo.cs
+new file mode 100644
+index 0000000..22e9f6d
+--- /dev/null
++++ b/runtime/RyuPy.Runtime/CodecInfo.cs
+@@ -0,0 +1,156 @@
++// 仅复制到临时 runtime。真正的四元组与每实例字段分开，别名字典也不跨注册表共用。
++using System;
++using System.Collections.Generic;
++using System.Text;
++using Utf8Prototype;
++
++namespace RyuPy.Runtime;
++
++internal sealed class Utf8Registry
++{
++    private readonly Dictionary<string, Utf8Info> entries = new(StringComparer.Ordinal);
++    private readonly Utf8Encoder encode = new();
++    private readonly PyFunction decode;
++
++    internal Utf8Registry()
++    {
++        decode = PyNativeFunctions.Create("decode", ["input", "errors"], [null, "strict"], 1, args =>
++        {
++            var bytes = PyBinaryBuffer.Read(args[0]);
++            if (args[1] is not (null or PyNone) && !PyStringLayout.TryGet(args[1], out _))
++                throw new PyTypeError($"utf_8_decode() argument 2 must be str or None, not {PyRepr.TypeName(args[1])}");
++            CheckStrict(args[1]);
++            var result = StrictUtf8.Decode(bytes, final: true);
++            return new PyTuple([result.Text, (long)result.Consumed]);
++        });
++        decode.SetMetadata("__module__", "encodings.utf_8");
++    }
++
++    internal static void CheckStrict(object? errors)
++    {
++        if (errors is null or PyNone) return;
++        if (!PyStringLayout.TryGet(errors, out string value) || value != "strict")
++            throw new PyNotImplementedError("private UTF-8 prototype requires strict errors");
++    }
++
++    // 不是公开 lookup。未命中只表示此阶段不接管，不吞错，不调用 hook，不做负缓存。
++    internal Utf8Info? Find(object? argument)
++    {
++        if (!PyStringLayout.TryGet(argument, out string text))
++        {
++            string type = argument is null or PyNone ? "None" : PyRepr.TypeName(argument);
++            throw new PyTypeError($"lookup() argument must be str, not {type}");
++        }
++        var key = new StringBuilder(text.Length);
++        bool pending = false;
++        for (int i = 0; i < text.Length;)
++        {
++            char ch = text[i];
++            int width = PyText.CodePointWidth(text, i);
++            if (width == 1 && char.IsSurrogate(ch)) StrictUtf8.Encode(argument!);
++            i += width;
++            if (ch != '.' && !char.IsAsciiLetterOrDigit(ch))
++            {
++                pending = key.Length != 0;
++                continue;
++            }
++            if (pending) key.Append('_');
++            pending = false;
++            key.Append(char.ToLowerInvariant(ch));
++        }
++        if (text.Contains('\0')) throw new PyValueError("embedded null character");
++        string normalized = key.ToString();
++        if (entries.TryGetValue(normalized, out Utf8Info? cached)) return cached;
++        string module = PyLocaleAliases.Codec(normalized) ?? PyLocaleAliases.Codec(normalized.Replace('.', '_')) ?? normalized;
++        if (module != "utf_8") return null;
++        var next = new Utf8Info(encode, decode, Utf8Device.ReaderType, Utf8Device.WriterType,
++            Utf8Device.EncoderType, Utf8Device.DecoderType, "utf-8", PyNone.Instance);
++        entries.Add(normalized, next);
++        return next;
++    }
++}
++
++internal sealed class Utf8Info : PyTuple
++{
++    internal static readonly PyNativeType Type = new("CodecInfo", "codecs", Construct, x => x is Utf8Info, "tuple");
++    internal readonly PyDict Fields = new();
++
++    static Utf8Info()
++    {
++        Type.SetAttr("_is_text_encoding", true);
++        Type.SetAttr("__base__", PyType.Get("tuple"));
++        Type.SetAttr("__bases__", new PyTuple([PyType.Get("tuple")]));
++    }
++
++    internal Utf8Info(object? encode, object? decode, object? reader, object? writer,
++        object? encoder, object? decoder, object? name, object? text) : base([encode, decode, reader, writer])
++    {
++        Fields.Set("name", name); Fields.Set("encode", encode); Fields.Set("decode", decode);
++        Fields.Set("incrementalencoder", encoder); Fields.Set("incrementaldecoder", decoder);
++        Fields.Set("streamwriter", writer); Fields.Set("streamreader", reader);
++        if (text is not (null or PyNone)) Fields.Set("_is_text_encoding", text);
++    }
++
++    private static object Construct(object?[] args, string[] names, object?[] values)
++    {
++        var none = PyNone.Instance;
++        var a = PyInspectModule.Arguments("CodecInfo",
++            ["encode", "decode", "streamreader", "streamwriter", "incrementalencoder", "incrementaldecoder", "name", "_is_text_encoding"],
++            ["pos", "pos", "pos", "pos", "pos", "pos", "pos", "kwonly"],
++            [null, null, none, none, none, none, none, none], 2, args, names, values);
++        return new Utf8Info(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
++    }
++
++    internal object? Attribute(string key)
++    {
++        if (key == "__class__") return Type;
++        if (key == "__dict__") return Fields;
++        if (Fields.TryGet(key, out object? value)) return value;
++        return key switch
++        {
++            "_is_text_encoding" => Type.GetAttr(key),
++            "count" or "index" or "__len__" => PyOps.PrepareMethod(this, key),
++            _ => throw new PyAttributeError($"'CodecInfo' object has no attribute '{key}'")
++        };
++    }
++
++    internal void Update(string key, object? value, bool remove)
++    {
++        if (key is "__class__" or "__dict__") throw new PyNotImplementedError("structural attribute change");
++        if (!remove) Fields.Set(key, value);
++        else if (!Fields.DeleteIfPresent(key)) throw new PyAttributeError(key);
++    }
++
++    internal string Display()
++    {
++        long id = PyCast.ToInt64(PyOps.CallBuiltin("id", [this], [], []));
++        return $"<codecs.CodecInfo object for encoding {PyRepr.Str(Attribute("name"))} at 0x{id:x}>";
++    }
++}
++
++internal sealed class Utf8Encoder : PyNativeObject, IPyNativeCallable
++{
++    public override string TypeName => "builtin_function_or_method";
++    public override object? GetAttr(string name) => name switch
++    {
++        "__name__" => "utf_8_encode", "__module__" => "_codecs",
++        _ => throw Missing(name)
++    };
++
++    public object Invoke(object?[] args, string[] names, object?[] values)
++    {
++        if (names.Length > 0) throw new PyTypeError("_codecs.utf_8_encode() takes no keyword arguments");
++        if (args.Length == 0) throw new PyTypeError("utf_8_encode expected at least 1 argument, got 0");
++        if (args.Length > 2) throw new PyTypeError($"utf_8_encode expected at most 2 arguments, got {args.Length}");
++        if (!PyStringLayout.TryGet(args[0], out _))
++            throw new PyTypeError($"utf_8_encode() argument 1 must be str, not {(args[0] is null or PyNone ? "None" : PyRepr.TypeName(args[0]))}");
++        if (args.Length == 2)
++        {
++            if (args[1] is not (null or PyNone) && !PyStringLayout.TryGet(args[1], out _))
++                throw new PyTypeError($"utf_8_encode() argument 2 must be str or None, not {PyRepr.TypeName(args[1])}");
++            Utf8Registry.CheckStrict(args[1]);
++        }
++        var result = StrictUtf8.Encode(args[0]!);
++        return new PyTuple([result.Data, (long)result.Consumed]);
++    }
++}
+diff --git a/runtime/RyuPy.Runtime/Devices.cs b/runtime/RyuPy.Runtime/Devices.cs
+new file mode 100644
+index 0000000..6408bab
+--- /dev/null
++++ b/runtime/RyuPy.Runtime/Devices.cs
+@@ -0,0 +1,90 @@
++// 以显式类型身份选择四种 UTF-8 设备，不用类型名或字符串接管其它设备。
++using System;
++using Utf8Prototype;
++
++namespace RyuPy.Runtime;
++
++internal sealed class Utf8Device : PyNativeObject
++{
++    internal static readonly PyNativeType ReaderType = Make("StreamReader", true);
++    internal static readonly PyNativeType WriterType = Make("StreamWriter", true);
++    internal static readonly PyNativeType EncoderType = Make("IncrementalEncoder", false);
++    internal static readonly PyNativeType DecoderType = Make("IncrementalDecoder", false);
++    internal readonly PyNativeType Kind;
++    private readonly Reader? reader;
++    private readonly Writer? writer;
++    private readonly Incremental? decoder;
++    private readonly object? stream;
++    private readonly object? errors;
++
++    private static PyNativeType Make(string name, bool stream)
++    {
++        PyNativeType? kind = null;
++        kind = new(name, "encodings.utf_8", (args, names, values) =>
++        {
++            var a = stream
++                ? PyInspectModule.Arguments(name, ["stream", "errors"], ["pos", "pos"], [null, "strict"], 1, args, names, values)
++                : PyInspectModule.Arguments(name, ["errors"], ["pos"], ["strict"], 0, args, names, values);
++            Utf8Registry.CheckStrict(a[^1]);
++            return new Utf8Device(kind!, stream ? a[0] : null, a[^1]);
++        }, x => x is Utf8Device d && ReferenceEquals(d.Kind, kind));
++        return kind;
++    }
++
++    private Utf8Device(PyNativeType kind, object? source, object? errors)
++    {
++        Kind = kind; stream = source; this.errors = errors;
++        if (kind == ReaderType) reader = new Reader(source!);
++        if (kind == WriterType) writer = new Writer(source!);
++        if (kind == DecoderType) decoder = new Incremental();
++    }
++
++    public override string TypeName => Kind.Name;
++
++    public override object? GetAttr(string name)
++    {
++        if (name == "__class__") return Kind;
++        if (name == "errors") return errors;
++        if (name == "stream" && (reader != null || writer != null)) return stream;
++        if (name == "reset") return PyNativeFunctions.Create(name, [], [], 0, _ =>
++        {
++            decoder?.Reset(); reader?.Reset(); return PyNone.Instance;
++        });
++        if (reader != null) return name switch
++        {
++            "bytebuffer" => reader.PendingBytes, "charbuffer" => reader.PendingText,
++            "read" => PyNativeFunctions.Create(name, ["size", "chars", "firstline"], [-1L, -1L, false], 0, a =>
++            {
++                if (PyOps.Truthy(a[2])) throw new PyNotImplementedError("firstline");
++                return reader.Read(Count(a[0]), Count(a[1]));
++            }),
++            "seek" => PyNativeFunctions.Create(name, ["offset", "whence"], [null, 0L], 1, a =>
++            { reader.Seek(Count(a[0]), Count(a[1])); return PyNone.Instance; }),
++            _ => throw Missing(name),
++        };
++        if (writer != null) return name switch
++        {
++            "write" => PyNativeFunctions.Create(name, ["object"], [null], 1, a =>
++            { writer.Write(a[0]!); return PyNone.Instance; }),
++            _ => throw Missing(name),
++        };
++        return name switch
++        {
++            "getstate" => PyNativeFunctions.Create(name, [], [], 0, _ =>
++                decoder == null ? 0L : new PyTuple([decoder.Save(), 0L])),
++            "setstate" => PyNativeFunctions.Create(name, ["state"], [null], 1, a =>
++            {
++                if (decoder != null && a[0] is PyTuple { Items: [PyBytes prefix, 0L] }) decoder.Restore(prefix);
++                else if (decoder != null || a[0] is not 0L) throw new PyNotImplementedError("external state");
++                return PyNone.Instance;
++            }),
++            "decode" when decoder != null => PyNativeFunctions.Create(name, ["input", "final"], [null, false], 1,
++                a => decoder.Decode(a[0]!, PyOps.Truthy(a[1]))),
++            "encode" when Kind == EncoderType => PyNativeFunctions.Create(name, ["input", "final"], [null, false], 1,
++                a => StrictUtf8.Encode(a[0]!).Data),
++            _ => throw Missing(name),
++        };
++    }
++
++    private static long Count(object? input) => input is long n ? n : throw new PyNotImplementedError("non-int size");
++}
+diff --git a/runtime/RyuPy.Runtime/PrivateLookup.cs b/runtime/RyuPy.Runtime/PrivateLookup.cs
+new file mode 100644
+index 0000000..69a88ce
+--- /dev/null
++++ b/runtime/RyuPy.Runtime/PrivateLookup.cs
+@@ -0,0 +1,31 @@
++// 只有临时 B 树的模块注册调用此入口。仅 UTF-8 正缓存，不是通用搜索注册表。
++using System.Collections.Generic;
++namespace RyuPy.Runtime;
++
++internal sealed class PrivateLookup : PyNativeObject, IPyNativeCallable
++{
++    private readonly Utf8Registry registry = new();
++
++    internal static Dictionary<string, object?> Bind(Dictionary<string, object?> members)
++    {
++        members.Add("CodecInfo", Utf8Info.Type);
++        members.Add("lookup", new PrivateLookup());
++        return members;
++    }
++
++    public override string TypeName => "builtin_function_or_method";
++    public override object? GetAttr(string name) => name switch
++    {
++        "__name__" => "lookup",
++        "__module__" => "_codecs",
++        _ => throw Missing(name),
++    };
++
++    public object Invoke(object?[] args, string[] names, object?[] values)
++    {
++        if (PyProvider.Current is not null || PyForeignClassBridge.Current is not null) throw TextDeclaration.Deny();
++        if (names.Length != 0) throw new PyTypeError("_codecs.lookup() takes no keyword arguments");
++        if (args.Length != 1) throw new PyTypeError($"_codecs.lookup() takes exactly one argument ({args.Length} given)");
++        return registry.Find(args[0]) ?? throw new PyNotImplementedError("private UTF-8 lookup: unresolved codec");
++    }
++}
+diff --git a/runtime/RyuPy.Runtime/PyBuiltinTypes.cs b/runtime/RyuPy.Runtime/PyBuiltinTypes.cs
+index ccb67f5..f28512c 100644
+--- a/runtime/RyuPy.Runtime/PyBuiltinTypes.cs
++++ b/runtime/RyuPy.Runtime/PyBuiltinTypes.cs
+@@ -87,6 +87,7 @@ public static partial class PyOps
+         PyTypedDictType => expected is "_TypedDictMeta" or "type" or "object",
+         PyEllipsis => expected is "ellipsis" or "object",
+         PyNamedTupleInstance => expected is "tuple" or "object",
++        Utf8Info => expected is "tuple" or "object",
+         PyUrlResult => expected is "tuple" or "object",
+         IPyNativeMapping => expected is "dict" or "object",
+         PyNativeObject native => PyNativeType.LookupByName(native.TypeName)?.IsSubclassOfBuiltin(expected)
+@@ -182,6 +183,8 @@ public static partial class PyOps
+         (PyType { Name: "ellipsis" }, PyType { Name: "object" }) => true,
+         (_, PyClass abc) when PyAbc.IsAbc(abc) => PyAbc.IsSubclass(child, abc),
+         (PyNativeType derived, PyClass protocol) when derived.IsIdentitySubclassOf(protocol) => true,
++        (PyClass or PyNativeType, PyNativeType parentType) when TextDeclaration.BlockBase(child)
++            => TextDeclaration.Subclass(child, parentType),
+         (PyNativeType derived, PyNativeType baseType) => derived.IsSubclassOf(baseType),
+ #if NATIVE_MODULE_SUBCLASS
+         (PyClass { HasModuleLayout: true }, PyType moduleRoot) when ReferenceEquals(moduleRoot, PyModuleIdentity.Root) => true,
+diff --git a/runtime/RyuPy.Runtime/PyClassMro.cs b/runtime/RyuPy.Runtime/PyClassMro.cs
+index 7f593e5..2ec0646 100644
+--- a/runtime/RyuPy.Runtime/PyClassMro.cs
++++ b/runtime/RyuPy.Runtime/PyClassMro.cs
+@@ -16,6 +16,8 @@ public sealed partial class PyClass
+     // 类体前只冻结真实引用及能力，不在此计算C3/重复基错误。
+     internal void PrepareMultipleBases(object?[] bases)
+     {
++        foreach (object? x in bases)
++            if (TextDeclaration.BlockBase(x)) throw TextDeclaration.Deny();
+         if (ForeignCandidate(bases))
+         {
+             foreach (object? value in bases)
+diff --git a/runtime/RyuPy.Runtime/PyClassOps.cs b/runtime/RyuPy.Runtime/PyClassOps.cs
+index 176f215..f4ff122 100644
+--- a/runtime/RyuPy.Runtime/PyClassOps.cs
++++ b/runtime/RyuPy.Runtime/PyClassOps.cs
+@@ -32,6 +32,13 @@ public static partial class PyOps
+     internal static object PrepareRuntimeDerivedClassForMode(string name, object?[] bases, bool supportsDynamicCode)
+     {
+         if (bases.Length != 1) throw new PyTypeError("runtime derived class requires exactly one base");
++        if (ReferenceEquals(bases[0], TextDeclaration.Token))
++        {
++            if (PyProvider.Current is not null || PyForeignClassBridge.Current is not null) throw TextDeclaration.Deny();
++            var shell = new PyClass(name) { DeclarationRoot = true };
++            PyClassNamespaceMetadata.Capture(shell);
++            return shell;
++        }
+         return MakeClassCore(name, bases, null, captureAmbientMetadata: true,
+             allowDeferredMi: true, supportsDynamicCode: supportsDynamicCode);
+     }
+diff --git a/runtime/RyuPy.Runtime/PyClasses.cs b/runtime/RyuPy.Runtime/PyClasses.cs
+index b67cf56..7ed6c0d 100644
+--- a/runtime/RyuPy.Runtime/PyClasses.cs
++++ b/runtime/RyuPy.Runtime/PyClasses.cs
+@@ -131,6 +131,7 @@ public sealed partial class PyClass
+     /// <summary>写入 / 替换类属性。</summary>
+     public void SetAttr(string name, object? value)
+     {
++        if (_ordinaryFinalized && Declaration) throw TextDeclaration.Deny();
+ #if NATIVE_TYPE_FACTORY
+         if (_publishedType is not null) CheckPublishedWrite(name, value);
+ #endif
+@@ -173,6 +174,7 @@ public sealed partial class PyClass
+     /// <summary>删除类属性；不存在时返回 <c>false</c>。</summary>
+     public bool DeleteAttr(string name)
+     {
++        if (_ordinaryFinalized && Declaration) throw TextDeclaration.Deny();
+ #if NATIVE_TYPE_FACTORY
+         if (_publishedType is not null) CheckPublishedWrite(name, null);
+ #endif
+@@ -379,6 +381,7 @@ public sealed partial class PyClass
+     /// <summary>创建实例并执行 `__init__`。</summary>
+     public object? Invoke(object?[] args, string[] kwNames, object?[] kwValues)
+     {
++        if (Declaration) throw TextDeclaration.Deny();
+ #if NATIVE_TYPE_FACTORY
+         if (_publishedType is not null) return InvokePublished(args, kwNames, kwValues);
+ #endif
+@@ -477,6 +480,7 @@ public partial class PyInstance
+
+     private protected PyInstance(PyClass cls, bool skipSlots)
+     {
++        if (cls.Declaration) throw TextDeclaration.Deny();
+         Class = cls;
+         if (skipSlots) return;
+         int count = cls.InstanceSlotCount;
+diff --git a/runtime/RyuPy.Runtime/PyCollectionMethodCall.cs b/runtime/RyuPy.Runtime/PyCollectionMethodCall.cs
+index e7e672b..c1c0b8e 100644
+--- a/runtime/RyuPy.Runtime/PyCollectionMethodCall.cs
++++ b/runtime/RyuPy.Runtime/PyCollectionMethodCall.cs
+@@ -48,6 +48,7 @@ public static partial class PyOps
+         if (obj is PyNamedTupleInstance || obj is PyClass { NamedTupleLayout: not null })
+             return CallValue(CaptureModuleTarget(obj, name), rawArgs, rawNames, rawValues);
+         // URL 结果扩展 tuple，HTTPError 扩展异常；先解析真实属性以保留关键字与绑定语义。
++        if (obj is Utf8Info info) return CallValue(info.Attribute(name), rawArgs, rawNames, rawValues);
+         if (obj is PyUrlResult && name is not ("count" or "index" or "__len__") || obj is PyHTTPError)
+             return CallValue(PyObject.GetAttr(obj, name), rawArgs, rawNames, rawValues);
+         var (args, kwNames, kwValues) = FlattenArgs(rawArgs, rawNames, rawValues);
+diff --git a/runtime/RyuPy.Runtime/PyNativeModules.cs b/runtime/RyuPy.Runtime/PyNativeModules.cs
+index 6fd881d..e4d5ec1 100644
+--- a/runtime/RyuPy.Runtime/PyNativeModules.cs
++++ b/runtime/RyuPy.Runtime/PyNativeModules.cs
+@@ -55,9 +55,8 @@ public static class PyNativeModules
+                 value => value is PyIOTextMemory, "TextIOBase", "IOBase"),
+             ["BytesIO"] = new PyNativeType("BytesIO", "_io", PyIO.CreateBytesIO,
+                 value => value is PyIOBinary binary && binary.TypeName == "BytesIO", "BufferedIOBase", "IOBase"),
+-            ["IOBase"] = new PyNativeType("IOBase", "io", null, value => value is PyIOStream or PyStandardStream),
+-            ["TextIOBase"] = new PyNativeType("TextIOBase", "io", null,
+-                value => value is PyIOTextMemory || PyTextStreamIdentity.Accepts(value), "IOBase"),
++            ["IOBase"] = TextDeclaration.IoABC,
++            ["TextIOBase"] = TextDeclaration.TextABC,
+             ["BufferedIOBase"] = new PyNativeType("BufferedIOBase", "io", null,
+                 value => value is PyIOBinary binary && binary.TypeName != "FileIO", "IOBase"),
+             ["TextIOWrapper"] = PyTextStreamIdentity.Type,
+@@ -69,7 +68,7 @@ public static class PyNativeModules
+         });
+         PyErrno.Register();
+         PyStat.Register();
+-        PyModules.RegisterNative("codecs", PyCodecs.CreateAttributes());
++        PyModules.RegisterNative("codecs", PrivateLookup.Bind(PyCodecs.CreateAttributes()));
+         PyModules.RegisterNative("zlib", PyCompression.ZlibAttributes());
+         PyModules.RegisterNative("gzip", PyCompression.GzipAttributes());
+
+diff --git a/runtime/RyuPy.Runtime/PyNativeType.cs b/runtime/RyuPy.Runtime/PyNativeType.cs
+index 49aa94e..54e400e 100644
+--- a/runtime/RyuPy.Runtime/PyNativeType.cs
++++ b/runtime/RyuPy.Runtime/PyNativeType.cs
+@@ -51,7 +51,14 @@ public sealed class PyNativeType
+         ? throw new PyNotImplementedError($"construction of {Module}.{Name} is not supported")
+         : _factory(args, names, values);
+     /// <summary>读取类型名或显式登记的类方法。</summary>
+-    public object? GetAttr(string name) => name switch
++    internal PyNativeType(string name, Func<object?, bool> accepts)
++    {
++        Name = name; Module = "_io"; _factory = null; _accepts = accepts;
++        _bases = new(StringComparer.Ordinal);
++    }
++    /// <summary>试验类只公开身份元数据。</summary>
++    public object? GetAttr(string name) => TextDeclaration.Native(this)
++        ? TextDeclaration.Attribute(this, name) : name switch
+     {
+         "mro" or "__dict__" or "__flags__" or "__text_signature__" when ReferenceEquals(this, PyOrderedDict.Type)
+             => throw PyOrderedDict.Unsupported("type reflection " + name),
+diff --git a/runtime/RyuPy.Runtime/PyObject.cs b/runtime/RyuPy.Runtime/PyObject.cs
+index 91328ed..4051473 100644
+--- a/runtime/RyuPy.Runtime/PyObject.cs
++++ b/runtime/RyuPy.Runtime/PyObject.cs
+@@ -59,6 +59,7 @@ public static partial class PyObject
+         PyIntSubclass.Value integer => integer.Layout,
+         PyIntSubclass => PyType.Get("type"),
+ #endif
++        Utf8Device device => device.Kind,
+         PyNativeObject native => native is PyTypingTypeVar ? PyTypingTypeVar.Type
+             : native is PyStarMap ? PyStarMap.Type
+             : native is PyAttrGetter ? PyAttrGetter.Type
+@@ -66,6 +67,7 @@ public static partial class PyObject
+             : NativeInstanceType(native),
+         PyNativeType => PyType.Get("type"),
+         PySuper => PyLexicalSuper.Type,
++        Utf8Info => Utf8Info.Type,
+         PyUrlResult result => PyNativeType.LookupByName(result.Parsed ? "ParseResult" : "SplitResult")!,
+         PyNamedTupleInstance instance => instance.Class,
+         PyInstance instance => instance.Class,
+@@ -113,6 +115,7 @@ public static partial class PyObject
+         PyNativeType native => native.GetAttr(name),
+         PyNativeObject native => native.GetAttr(name),
+         PyModule module => module.GetAttr(name),
++        Utf8Info info => info.Attribute(name),
+         PyUrlResult result => result.Attribute(name),
+         PyNamedTupleInstance instance => PyNamedTupleLayout.GetInstanceAttribute(instance, name),
+         PyInstance instance => GetInstanceAttr(instance, name),
+@@ -164,6 +167,7 @@ public static partial class PyObject
+             case PyType type when ReferenceEquals(type, PySlice.Type):
+                 PySliceMembers.RejectTypeMutation(name, deleting: false);
+                 return;
++            case Utf8Info info: info.Update(name, value, false); return;
+             case PyNamedTupleInstance namedTuple:
+                 if (PyTypingNamedTupleMembers.TryWriteProperty(namedTuple, name, value, deleting: false)) return;
+                 PyNamedTupleLayout.RejectInstanceMutation(namedTuple, name, deleting: false);
+@@ -508,6 +512,8 @@ public static partial class PyObject
+     /// <summary>读取类对象上的属性。</summary>
+     private static object? GetClassAttr(PyClass cls, string name)
+     {
++        if (cls.Declaration)
++            return TextDeclaration.Attribute(cls, name);
+         cls.RequireLexicalFactoryReady();
+         if (cls.TryForeignGetClassAttr(name, out object? foreignValue)) return foreignValue;
+         if (PyTypingGenericMetadata.ClassAttribute(cls, name, out object? genericValue)) return genericValue;
+diff --git a/runtime/RyuPy.Runtime/PyObjectAttributeDeletion.cs b/runtime/RyuPy.Runtime/PyObjectAttributeDeletion.cs
+index 3a1a7a0..95f4544 100644
+--- a/runtime/RyuPy.Runtime/PyObjectAttributeDeletion.cs
++++ b/runtime/RyuPy.Runtime/PyObjectAttributeDeletion.cs
+@@ -11,6 +11,7 @@ public static partial class PyObject
+         PyAttributeDeletion.Guard(obj, name, fromObject);
+         switch (obj)
+         {
++            case Utf8Info info: info.Update(name, null, true); return;
+             case PyBaseException { ForeignObject: PyNativeObject origin } error:
+                 origin.DelAttr(name); error.ForeignObject.SynchronizeException(error, false); return;
+             case PyBaseException when name == "__traceback__":
+diff --git a/runtime/RyuPy.Runtime/PyOrdinaryConstruction.cs b/runtime/RyuPy.Runtime/PyOrdinaryConstruction.cs
+index 6138b56..698b172 100644
+--- a/runtime/RyuPy.Runtime/PyOrdinaryConstruction.cs
++++ b/runtime/RyuPy.Runtime/PyOrdinaryConstruction.cs
+@@ -9,6 +9,21 @@ public sealed partial class PyClass
+     private long _constructionVersion = -1;
+     private ConstructionSlots? _constructionSlots;
+     private bool _ordinaryFinalized;
++    internal bool DeclarationRoot { get; init; }
++    internal bool Declaration
++    {
++        get
++        {
++            if (BaseClass is null) return DeclarationRoot;
++            var seen = new HashSet<PyClass>(ReferenceEqualityComparer.Instance);
++            for (PyClass? c = this; c is not null; c = c.BaseClass)
++            {
++                if (!seen.Add(c)) throw TextDeclaration.Deny();
++                if (c.DeclarationRoot) return true;
++            }
++            return false;
++        }
++    }
+
+     // 每版本至多构造一次冷分类。普通无new热路径不新建参数数组/绑定包装。
+     private sealed record ConstructionSlots(bool Special, bool CustomNew, bool CustomInit,
+@@ -57,6 +72,7 @@ public sealed partial class PyClass
+
+     internal void RequireOrdinaryAllocation()
+     {
++        if (Declaration) throw TextDeclaration.Deny();
+ #if NATIVE_MODULE_SUBCLASS
+         if (HasModuleLayout)
+             throw new PyTypeError($"object.__new__({Name}) is not safe, use {Name}.__new__()");
+diff --git a/runtime/RyuPy.Runtime/PyPreparedMethods.cs b/runtime/RyuPy.Runtime/PyPreparedMethods.cs
+index 73df26d..0714c34 100644
+--- a/runtime/RyuPy.Runtime/PyPreparedMethods.cs
++++ b/runtime/RyuPy.Runtime/PyPreparedMethods.cs
+@@ -126,6 +126,7 @@ public static partial class PyOps
+         // 精确dict的下标方法与dict根描述符共用绑定器，保存后仍读取原字典的活存储。
+         if (receiver is PyDict dictionary && name == "__getitem__")
+             return PyDictDescriptors.Bind(dictionary, name);
++        if (receiver is Utf8Info info && (name is not ("count" or "index" or "__len__") || info.Fields.Contains(name))) return info.Attribute(name);
+         if (receiver is PyUrlResult url && name is not ("count" or "index" or "__len__")) return url.Attribute(name);
+         if (receiver is PyNamedTupleInstance || receiver is PyClass { NamedTupleLayout: not null })
+             return CaptureModuleTarget(receiver, name);
+diff --git a/runtime/RyuPy.Runtime/PyRepr.cs b/runtime/RyuPy.Runtime/PyRepr.cs
+index 009922e..4614de9 100644
+--- a/runtime/RyuPy.Runtime/PyRepr.cs
++++ b/runtime/RyuPy.Runtime/PyRepr.cs
+@@ -35,6 +35,7 @@ public static partial class PyRepr
+         PyComplex => "complex",
+         double or float => "float",
+         string => "str",
++        Utf8Info => "CodecInfo",
+         PyUrlResult result => result.Parsed ? "ParseResult" : "SplitResult",
+         PyNamedTupleInstance instance => instance.Class.Name,
+         PyTuple => "tuple",
+@@ -86,6 +87,7 @@ public static partial class PyRepr
+         // str(异常) 是消息本身，不含类型名（与 CPython 一致）
+         PyBaseException exception => StrException(exception),
+         PyNamedTupleInstance instance => PyNamedTupleLayout.Repr(instance),
++        Utf8Info info => info.Display(),
+         PyUrlResult result => result.Repr(),
+         PyTuple tuple => ReprTuple(tuple),
+         PyList list => ReprList(list),
+@@ -122,6 +124,7 @@ public static partial class PyRepr
+         string s => Quote(s),
+         PyBaseException exception => ReprException(exception),
+         PyNamedTupleInstance instance => PyNamedTupleLayout.Repr(instance),
++        Utf8Info info => info.Display(),
+         PyUrlResult result => result.Repr(),
+         PyTuple tuple => ReprTuple(tuple),
+         PyList list => ReprList(list),
+diff --git a/runtime/RyuPy.Runtime/PyRuntimeBases.cs b/runtime/RyuPy.Runtime/PyRuntimeBases.cs
+index aaf98a2..6d5296a 100644
+--- a/runtime/RyuPy.Runtime/PyRuntimeBases.cs
++++ b/runtime/RyuPy.Runtime/PyRuntimeBases.cs
+@@ -6,6 +6,10 @@ namespace RyuPy.Runtime;
+ /// <summary>普通动态基类的能力守卫；不推断跨模块ClassId，不实现任意元类协议。</summary>
+ public static class PyRuntimeBases
+ {
++    /// <summary>声明专用，不把原生根当成普通类。</summary>
++    public static object ForDeclaration(object? value) =>
++        PyProvider.Current is null && PyForeignClassBridge.Current is null && ReferenceEquals(value, TextDeclaration.Root) ? TextDeclaration.Token : Validate(value);
++
+     /// <summary>验证真实普通类及完整祖先链，或保留已知Generic alias交给MakeClass解析。</summary>
+     /// <param name="value">在类定义处仅求值一次的基类值。</param>
+     /// <returns>通过验证的原类对象。</returns>
+diff --git a/runtime/RyuPy.Runtime/PySuper.cs b/runtime/RyuPy.Runtime/PySuper.cs
+index 3efa5f2..db3963d 100644
+--- a/runtime/RyuPy.Runtime/PySuper.cs
++++ b/runtime/RyuPy.Runtime/PySuper.cs
+@@ -28,7 +28,11 @@ public sealed class PySuper
+     internal object? ReadForeign(string name) => ((ForeignTarget)target).Read(name);
+
+     /// <summary>构造本地词法代理；其实际接收者可具有完整外部层级。</summary>
+-    public PySuper(PyClass owner, object? self) { target = owner; Self = self; }
++    public PySuper(PyClass owner, object? self) {
++        if (owner.Declaration || self is PyClass { Declaration: true }) throw TextDeclaration.Deny();
++        target = owner;
++        Self = self;
++    }
+     private PySuper(IPyForeignObject foreign, Func<string, object?> readForeign)
+     { target = new ForeignTarget(null, foreign, readForeign); }
+
+diff --git a/runtime/RyuPy.Runtime/StrictUtf8.cs b/runtime/RyuPy.Runtime/StrictUtf8.cs
+new file mode 100644
+index 0000000..4bf4dbf
+--- /dev/null
++++ b/runtime/RyuPy.Runtime/StrictUtf8.cs
+@@ -0,0 +1,93 @@
++// 只在隔离验证程序集内运行。尚不公开 CodecInfo、注册表或 errors 参数。
++using System;
++using System.Buffers;
++using System.Text;
++using System.Text.Unicode;
++using RyuPy.Runtime;
++using static System.FormattableString;
++
++namespace Utf8Prototype;
++
++internal static class StrictUtf8
++{
++    private static readonly UTF8Encoding Strict = new(false, true);
++
++    // 私有类型仅保留异常五元参数和文本；不改运行时全局异常绑定。
++    private sealed class EncodeError(object input, int start, int end, char invalid)
++        : PyUnicodeEncodeError("UnicodeEncodeError", "",
++            ["utf-8", input, (long)start, (long)end, "surrogates not allowed"])
++    {
++        public override string PyMessage => end == start + 1
++            ? Invariant($"'utf-8' codec can't encode character '\\u{(int)invalid:x4}' in position {start}: surrogates not allowed")
++            : Invariant($"'utf-8' codec can't encode characters in position {start}-{end - 1}: surrogates not allowed");
++    }
++
++    private sealed class DecodeError(PyBytes bytes, int start, int end, string reason)
++        : PyUnicodeDecodeError("UnicodeDecodeError", "", ["utf-8", bytes, (long)start, (long)end, reason])
++    {
++        public override string PyMessage => end == start + 1
++            ? Invariant($"'utf-8' codec can't decode byte 0x{bytes.Bytes[start]:x2} in position {start}: {reason}")
++            : Invariant($"'utf-8' codec can't decode bytes in position {start}-{end - 1}: {reason}");
++    }
++
++    internal static (PyBytes Data, int Consumed) Encode(object input)
++    {
++        string text = PyStringLayout.RequireRaw(input);
++        int count = 0;
++        for (int offset = 0; offset < text.Length; count++)
++        {
++            int width = PyText.CodePointWidth(text, offset);
++            if (width == 1 && char.IsSurrogate(text[offset]))
++            {
++                int end = offset + 1;
++                while (end < text.Length && char.IsSurrogate(text[end]) && PyText.CodePointWidth(text, end) == 1)
++                    end++;
++                throw new EncodeError(input, count, count + (end - offset), text[offset]);
++            }
++            offset += width;
++        }
++        return (new PyBytes(Strict.GetBytes(text)), count);
++    }
++
++    internal static (string Text, int Consumed) Decode(ReadOnlySpan<byte> data, bool final)
++    {
++        // 不经过替换解码；仅在非完整输入上计算首个错误范围或可保留后缀。
++        if (Utf8.IsValid(data)) return (Strict.GetString(data), data.Length);
++        int offset = 0;
++        while (offset < data.Length)
++        {
++            var tail = data[offset..];
++            var result = Rune.DecodeFromUtf8(tail, out _, out int size);
++            if (result == OperationStatus.Done)
++            {
++                offset += size;
++                continue;
++            }
++            // CPython 的非终结解码延迟判断 ED A0..BF 这两个字节，直到再读一字节或收到 final。
++            if (!final && (result == OperationStatus.NeedMoreData ||
++                (tail.Length == 2 && tail[0] == 0xed && tail[1] is >= 0xa0 and <= 0xbf)))
++                break;
++            string reason = result == OperationStatus.NeedMoreData ? "unexpected end of data"
++                : tail[0] is < 0xc2 or > 0xf4 ? "invalid start byte" : "invalid continuation byte";
++            throw new DecodeError(new PyBytes(data.ToArray()), offset, offset + size, reason);
++        }
++        return (Strict.GetString(data[..offset]), offset);
++    }
++}
++
++// 只在一次操作完全成功后提交新状态。失败时保留原前缀，而非把坏的输入写回。
++internal sealed class Incremental
++{
++    private byte[] pending = [];
++    internal PyBytes Save() => new((byte[])pending.Clone());
++    internal void Restore(PyBytes snapshot) => pending = snapshot.Span.ToArray();
++    internal void Reset() => pending = [];
++    internal string Decode(object input, bool final)
++    {
++        ReadOnlySpan<byte> bytes = PyBinaryBuffer.Read(input);
++        ReadOnlySpan<byte> joined = pending.Length == 0 ? bytes : [.. pending, .. bytes];
++        var result = StrictUtf8.Decode(joined, final);
++        pending = joined[result.Consumed..].ToArray();
++        return result.Text;
++    }
++}
+diff --git a/runtime/RyuPy.Runtime/TextDeclaration.cs b/runtime/RyuPy.Runtime/TextDeclaration.cs
+new file mode 100644
+index 0000000..a674ed0
+--- /dev/null
++++ b/runtime/RyuPy.Runtime/TextDeclaration.cs
+@@ -0,0 +1,71 @@
++// B 专用：仅声明与身份。没有接收者、描述符、析构或底流所有权。
++using System;
++using System.Collections.Generic;
++using System.Runtime.CompilerServices;
++
++namespace RyuPy.Runtime;
++
++internal static class TextDeclaration
++{
++    internal static readonly object Token = new();
++    // Freeze actual initialized ABC identities once; no table keyed by a writable short name.
++    internal static readonly PyNativeType IoABC = new("IOBase", "io", null,
++        value => value is PyIOStream or PyStandardStream);
++    internal static readonly PyNativeType TextABC = new("TextIOBase", "io", null,
++        value => value is PyIOTextMemory || PyTextStreamIdentity.Accepts(value), "IOBase");
++    internal static PyNativeType Root => PyTextStreamIdentity.Type;
++    private static readonly PyNativeType Io = new("_IOBase", x =>
++        x is PyIOStream or PyStandardStream || PyTextStreamIdentity.Accepts(x));
++    private static readonly PyNativeType Text = new("_TextIOBase", x =>
++        x is PyIOTextMemory || PyTextStreamIdentity.Accepts(x));
++
++    internal static PyNotImplementedError Deny() =>
++        new("text declaration only: no native stream operations");
++
++    internal static bool Native(object? x) =>
++        ReferenceEquals(x, Root) || ReferenceEquals(x, Text) || ReferenceEquals(x, Io);
++
++    internal static bool BlockBase(object? x) =>
++        Native(x) || ReferenceEquals(x, Token) || x is PyClass { Declaration: true };
++
++    // 元数据必须按身份驻留；内部 _io 实现祖先不能冒充 io 模块的 ABC。
++    private sealed record Info(object Parent, PyTuple Bases, PyTuple Mro);
++    private static readonly ConditionalWeakTable<object, Info> Cache = new();
++    private static Info Describe(object key) => Cache.GetValue(key, static x =>
++    {
++        object parent = x is PyClass c ? (object?)c.BaseClass ?? Root :
++            ReferenceEquals(x, Root) ? Text : ReferenceEquals(x, Text) ? Io :
++            ReferenceEquals(x, Io) ? PyBaseObject.Type : throw Deny();
++        var chain = new List<object?> { x };
++        if (ReferenceEquals(parent, PyBaseObject.Type)) chain.Add(parent);
++        else chain.AddRange(Describe(parent).Mro.Items);
++        return new(parent, new PyTuple([parent]), new PyTuple(chain.ToArray()));
++    });
++
++    internal static bool Subclass(object key, PyNativeType parent)
++    {
++        foreach (var node in Describe(key).Mro.Items)
++        {
++            if (ReferenceEquals(node, parent)) return true;
++            if (ReferenceEquals(node, Text) && ReferenceEquals(parent, TextABC)) return true;
++            if (ReferenceEquals(node, Io) && ReferenceEquals(parent, IoABC)) return true;
++        }
++        return false;
++    }
++
++    internal static object Attribute(object key, string name) => name switch
++    {
++        "__base__" => Describe(key).Parent,
++        "__bases__" => Describe(key).Bases,
++        "__mro__" => Describe(key).Mro,
++        "__class__" => PyType.Get("type"),
++        "__name__" => key is PyClass cls ? cls.Name : ((PyNativeType)key).Name,
++        "__qualname__" when key is PyNativeType n => n.Name,
++        "__module__" when key is PyNativeType n => n.Module,
++        "__module__" or "__qualname__" when key is PyClass c =>
++            c.Attributes.TryGetValue(name, out object? entry)
++                ? entry as string ?? throw Deny()
++                : name == "__module__" ? "__main__" : c.Name,
++        _ => throw Deny(),
++    };
++}
+diff --git a/runtime/RyuPy.Runtime/Utf8Streams.cs b/runtime/RyuPy.Runtime/Utf8Streams.cs
+new file mode 100644
+index 0000000..6694190
+--- /dev/null
++++ b/runtime/RyuPy.Runtime/Utf8Streams.cs
+@@ -0,0 +1,55 @@
++// 对实际运行时二进制流做严格 UTF-8 读取和写入；没有公开的 Python 流包装器。
++using System.Text;
++using RyuPy.Runtime;
++
++namespace Utf8Prototype;
++
++internal sealed class Reader(object stream)
++{
++    private readonly Incremental decoder = new();
++    internal PyBytes PendingBytes => decoder.Save();
++    private readonly StringBuilder text = new();
++    internal string PendingText => text.ToString();
++
++    internal void Reset()
++    {
++        decoder.Reset();
++        text.Clear();
++    }
++
++    internal void Seek(long offset, long whence = 0)
++    {
++        PyOps.CallMethod(stream, "seek", [offset, whence], [], []);
++        Reset();
++    }
++
++    // size 控制底层每次读取字节，chars 控制返回码点数；StreamReader 的 EOF 不是 final=True。
++    internal string Read(long size = -1, long chars = -1)
++    {
++        long limit = chars < 0 ? size : chars;
++        long count = PyText.Length(PendingText);
++        while (limit < 0 || count < limit)
++        {
++            object? input = PyOps.CallMethod(stream, "read", size < 0 ? [] : [size], [], []);
++            if (input is not PyBytes bytes) throw new PyTypeError("expected binary stream");
++            string chunk = decoder.Decode(bytes, final: false);
++            text.Append(chunk);
++            count += PyText.Length(chunk);
++            if (bytes.Count == 0) break;
++        }
++        string buffer = PendingText;
++        int end = limit < 0 || count <= limit ? buffer.Length : PyText.OffsetOf(buffer, limit);
++        string answer = buffer[..end];
++        text.Remove(0, end);
++        return answer;
++    }
++}
++
++internal sealed class Writer(object stream)
++{
++    internal void Write(object value)
++    {
++        PyBytes encoded = StrictUtf8.Encode(value).Data;
++        PyOps.CallMethod(stream, "write", [encoded], [], []);
++    }
++}

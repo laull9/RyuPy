@@ -1,0 +1,76 @@
+using System;
+using System.Linq;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using System.Threading;
+using RyuPy.Runtime;
+using Xunit;
+
+namespace RyuPy.Runtime.Tests;
+
+[Collection("生成器帧栈")]
+public sealed class PyRegexStartMatchTests
+{
+    private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+
+    [Fact]
+    public void ExecutorHonorsPositionAndKeepsOtherPlansIndependent()
+    {
+        string? arm = Environment.GetEnvironmentVariable("START_MATCH_ARM");
+        Assert.True(arm is "A" or "B");
+        var pattern = new PyRegexPattern("(?<=x)(a+)b", 8);
+        var search = Assert.IsType<Regex>(typeof(PyRegexPattern).GetField("_search", Private)!.GetValue(pattern));
+        var full = Assert.IsAssignableFrom<Lazy<Regex>>(typeof(PyRegexPattern).GetField("_full", Private)!.GetValue(pattern));
+        var method = typeof(PyRegexPattern).GetMethod("SingleExecutor", Private);
+        Assert.Equal(arm == "B", method is not null);
+        Regex Choose(string name) => method is null
+            ? (name == "fullmatch" ? full.Value : search)
+            : Assert.IsType<Regex>(method.Invoke(pattern, [name]));
+        Assert.False(full.IsValueCreated);
+        Assert.Same(search, Choose("search"));
+        string value = new string('!', 4096) + "xaab";
+        var plans = new Regex?[4];
+        var errors = new Exception?[4];
+        using var barrier = new Barrier(4);
+        var threads = Enumerable.Range(0, 4).Select(i => new Thread(() =>
+        {
+            try
+            {
+                Assert.True(barrier.SignalAndWait(TimeSpan.FromSeconds(15)));
+                plans[i] = Choose("match");
+            }
+            catch (Exception error) { errors[i] = error; }
+        })).ToArray();
+        foreach (var thread in threads) thread.Start();
+        foreach (var thread in threads) Assert.True(thread.Join(30000));
+        Assert.All(errors, error => Assert.Null(error));
+        var at = Choose("match");
+        Assert.All(plans, plan => Assert.Same(at, plan));
+        Assert.False(full.IsValueCreated);
+        Assert.Equal(search.Options, at.Options);
+        Assert.Equal(TimeSpan.FromSeconds(2), search.MatchTimeout);
+        Assert.Equal(search.MatchTimeout, at.MatchTimeout);
+        Assert.Equal(arm == "A", at.Match(value, 0).Success);
+        Assert.Equal(4097, search.Match(value, 0).Index);
+        Assert.Equal(4097, at.Match(value, 4097).Index);
+        Assert.Same(PyNone.Instance, pattern.Apply("match", value, 0, value.Length));
+        Assert.IsType<PyRegexMatch>(pattern.Apply("match", value, 4097, value.Length));
+        Assert.Same(PyNone.Instance, pattern.Apply("match", value, 4097, value.Length - 1));
+        Assert.False(full.IsValueCreated);
+        Assert.True(Choose("fullmatch").Match(value, 4097).Success);
+        Assert.True(full.IsValueCreated);
+        Assert.Same(search, Choose("search"));
+    }
+
+    [Fact]
+    public void SplitMetadataAndLocaleRefusalsDoNotEnterTheHostMatcher()
+    {
+        string split = PyOps.UnicodeFromCodePoints("\0\ud800\0\udc00");
+        var cls = (PyClass)PyOps.MakeClass("Label", [PyType.Get("str")], null);
+        PyOps.FinalizeOrdinaryClass(cls);
+        var subject = cls.Invoke([split], [], []);
+        var pattern = PyRegex.Compile(".");
+        Assert.Throws<PyNotImplementedError>(() => PyOps.CallValue(pattern.GetAttr("match"), [subject], [], []));
+        Assert.Throws<PyNotImplementedError>(() => PyRegex.Compile(new PyBytes([97]), 4L));
+    }
+}

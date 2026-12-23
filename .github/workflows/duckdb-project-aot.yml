@@ -1,0 +1,134 @@
+# 仅在实验分支验证真实项目；不发布、不上传产品，不向构建或业务程序传入凭据。
+name: DuckDB project NativeAOT
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/duckdb-project-aot.yml
+      - tests/general_projects/duckdb_report/**
+      - tests/cpython/ci_prepare_portable.py
+      - tests/cpython/support.py
+      - tests/cpython/onefile_support.py
+      - tests/**
+      - crates/**
+      - runtime/**
+      - Cargo.lock
+      - Makefile
+permissions:
+  contents: read
+
+jobs:
+  relocate:
+    name: DuckDB + Jinja2 [${{ matrix.rid }}]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            rid: linux-x64
+            python: bin/python
+            cli: target/release/ryupy
+          - os: windows-2022
+            rid: win-x64
+            python: Scripts/python.exe
+            cli: target/release/ryupy.exe
+          - os: macos-15
+            rid: osx-arm64
+            python: bin/python
+            cli: target/release/ryupy
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 缩短 Windows 构建路径
+        if: runner.os == 'Windows'
+        run: |
+          "CARGO_HOME=D:\c" >> $env:GITHUB_ENV
+          git config --global core.longpaths true
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定仓库与临时项目的 SDK
+        run: |
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "${{ runner.temp }}"
+          dotnet --version
+          rustc -vV
+      - name: 安装 Linux 原生工具链
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: 准备真实 CPython 3.9.25 轮子
+        run: |
+          uv venv --managed-python --python 3.9.25 "${{ runner.temp }}/duck"
+          uv pip install --only-binary=:all: --python "${{ runner.temp }}/duck/${{ matrix.python }}" duckdb==1.4.4 Jinja2==3.1.6 MarkupSafe==3.0.3 packaging==25.0
+      - name: 准备官方 PBS 缓存（Windows）
+        if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          & "${{ runner.temp }}/duck/${{ matrix.python }}"
+          -IBS -X utf8 tests/cpython/ci_prepare_portable.py --version 3.9.25 --build 20251031
+      - name: 准备官方 PBS 缓存（POSIX）
+        if: runner.os != 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          "${{ runner.temp }}/duck/${{ matrix.python }}"
+          -IBS -X utf8 tests/cpython/ci_prepare_portable.py --version 3.9.25 --build 20251031
+      - name: 验证公开入口路径合同
+        run: >-
+          uv run --no-project --managed-python --python 3.9.25
+          python -B -X utf8 tests/cpython/test_product_layout.py
+      - name: Windows 实际映射路径判定的离线负例
+        if: runner.os == 'Windows'
+        run: >-
+          uv run --no-project --managed-python --python 3.9.25
+          python -IB -X utf8 tests/general_projects/duckdb_report/test_windows_modules.py
+      - name: 构建内嵌运行时的发布 CLI
+        run: cargo build --locked --release -p ryupy-cli
+      - name: 目录与单文件 NativeAOT 搬迁、来源、报表差分及缺失扩展负例
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        run: >-
+          uv run --no-project --managed-python --python 3.9.25
+          python -IB -X utf8 tests/general_projects/duckdb_report/run.py
+          --python "${{ runner.temp }}/duck/${{ matrix.python }}"
+          --ryupy "${{ matrix.cli }}" --expected-rid "${{ matrix.rid }}"
+          --mode standalone --mode onefile
+      - name: 缺模块与缺成员 traceback 匹配固定 CPython（JIT、搬迁 AOT）
+        if: runner.os == 'Linux'
+        run: |
+          uv python install 3.12.13
+          python_path="$(uv python find --managed-python 3.12.13)"
+          "$python_path" -BS tests/aot/import_traceback.py target/release/ryupy
+          "$python_path" -BS tests/aot/import_traceback.py target/release/ryupy --aot
+      - name: Rust、托管运行时与 Python 差分全套检查
+        if: runner.os == 'Linux'
+        run: |
+          uv python install 3.12.13
+          python_path="$(uv python find --managed-python 3.12.13)"
+          PYTHON="$python_path" RYUPY_FOREACH_PYTHON="$python_path" make check

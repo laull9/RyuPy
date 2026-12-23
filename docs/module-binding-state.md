@@ -8,9 +8,9 @@ HIR 先按现有局部、闭包、类体、模块绑定与已实现内建规则�
 
 因此 Python 3 兼容分支中未执行的 `unicode` 不再是编译期 E0106；真正执行时按普通未知名字抛 NameError。未知槽首次绑定为 None 后是已绑定的 Python None，不与 CLR null/PyUnbound 哨兵混淆。局部赋值的词法作用域规则不变，未赋局部读取仍是 UnboundLocalError。
 
-固定 CPython 3.12 中已知而未实现的内建名称，在没有用户绑定优先命中时继续明确 E0100。**此处不是完整 builtin fallback**：如果已预登记同名模块槽（包括 global 声明或死分支赋值），除下述 Ellipsis 常量外，当前未绑定读取仍不会回退到内建；固定 CPython 3.12 内建名称的缺值分支（包括已实现的 len 和未实现的 locals）明确 NotImplementedError，表示尚未实现模块槽到内建的回退，不伪装成普通未知名字 NameError。正常已解析内建调用和已绑定用户槽不受此冷分支影响。`len` 前读后赋和未实现 `locals` 同名槽回退由独立 `m3_7_builtin_shadow_fallback_pending.py` 保留，这些未实现回退不可视为正确兼容。
+普通静态模块中，已预登记的同名模块槽先读当前用户值，仅在未绑定时读取默认 builtins 字典中已实现的内建对象（例如 len、zip、range）。这类槽保留 Dynamic，以容纳内建对象和之后的用户重绑。未实现的 builtin（例如 eval）和需要调用者状态的普通回退（locals、super）继续明确拒绝。异常类型有关的静态绑定与匹配保持原样。未知名字仍抛 NameError；模块属性读取和删除不回退到 builtins。
 
-本轮新增 Ellipsis 单例的窄回退（固定 3.12.13 差分与第五轮聚合门禁已通过）：同名模块槽保为 Dynamic，未绑定时读取返回真实单例，已绑定用户值（包括 None）保持原值；外部模块属性缺失仍抛 AttributeError。源码 `...` 直接取单例，不受 `Ellipsis` 名字重绑影响。此规则不将其它同名内建槽全部降为 Dynamic，也不宣称完整 builtin fallback 已完成。
+Ellipsis 走同一内建回退规则。源码 `...` 直接取单例，不受 `Ellipsis` 名字重绑影响。
 
 ## 静态值与绑定位
 

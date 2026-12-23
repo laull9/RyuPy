@@ -1,0 +1,81 @@
+# 实验分支上的冻结旧新对照；不在共享 runner 强制速度提升。
+name: NativeAOT records paired trial
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths: [.github/workflows/native-aot-records-pair.yml]
+permissions:
+  contents: read
+jobs:
+  records:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BASE: b1d6174dca4dfa7cbf20bb13754b49f31888d006
+      CANDIDATE: ca1b1061bcd5ac54ff4ceb7254d297b424216c5a
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+      - name: 隔离固定 SDK
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/records-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: cp
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: 同源码载荷与分别冻结 CLI
+        env:
+          CP: ${{ steps.cp.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD:tests/benchmarks)" = "$(git rev-parse "$BASE:tests/benchmarks")"
+          test "$(git rev-parse HEAD:tests/benchmarks)" = "$(git rev-parse "$CANDIDATE:tests/benchmarks")"
+          test "$(dotnet --version)" = 10.0.403
+          "$CP" -IB tests/perf/aot_hotspot_pair.py --help
+          "$CP" -IB -c 'import sys; assert sys.version_info[:3] == (3, 12, 13)'
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils
+          git worktree add --detach "$RUNNER_TEMP/records-base" "$BASE"
+          CARGO_TARGET_DIR="$RUNNER_TEMP/target-a" cargo build --manifest-path "$RUNNER_TEMP/records-base/Cargo.toml" --locked --release -p ryupy-cli
+          git worktree add --detach "$RUNNER_TEMP/records-candidate" "$CANDIDATE"
+          CARGO_TARGET_DIR="$RUNNER_TEMP/target-b" cargo build --manifest-path "$RUNNER_TEMP/records-candidate/Cargo.toml" --locked --release -p ryupy-cli
+          cp "$RUNNER_TEMP/target-a/release/ryupy" "$RUNNER_TEMP/records-a"
+          cp "$RUNNER_TEMP/target-b/release/ryupy" "$RUNNER_TEMP/records-b"
+          sha256sum "$RUNNER_TEMP/records-a" "$RUNNER_TEMP/records-b" "$CP" tests/benchmarks/records.py
+      - name: 未改原版负载，完整双流、搬迁与六排列配对
+        env:
+          CP: ${{ steps.cp.outputs.python-path }}
+        run: |
+          "$CP" -IB tests/perf/aot_hotspot_pair.py \
+            --old "$RUNNER_TEMP/records-a" --new "$RUNNER_TEMP/records-b" --python "$CP" \
+            --output "$RUNNER_TEMP/records-pair.json" --only records --balanced-order --runs 30
+          "$CP" - "$RUNNER_TEMP/records-pair.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, statistics, sys
+          row, = json.load(open(sys.argv[1], encoding="utf-8"))["rows"]
+          # 同轮 A/B 商的中位数不同于两臂各自中位数的商。
+          a, b = (row["samples"][name] for name in ("A", "B"))
+          print("共享跑机，30 轮配对；数值低于 1 代表候选较低。")
+          for key in ("ms", "rss"):
+              ratios = [y[key] / x[key] for x, y in zip(a, b, strict=True)]
+              assert len(ratios) == 30
+              print(f"- {key}: B/A 中位 {statistics.median(ratios):.4f}，{sum(x < 1 for x in ratios)}/30 较低。")
+          print(f"- 独立统计轮分配量：{row['stats']['A']['alloc_bytes']} → {row['stats']['B']['alloc_bytes']} B")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-aot-records-pair-${{ github.sha }}
+          path: ${{ runner.temp }}/records-pair.json
+          if-no-files-found: error
+          retention-days: 14

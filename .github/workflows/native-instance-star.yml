@@ -1,0 +1,103 @@
+name: 单条与有序实例星号边（仅原生 JIT 实验）
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-instance-star.yml
+      - tests/validation/instance_star/**
+      - crates/ryupy-driver/src/original_sites_tests.rs
+      - crates/ryupy-driver/src/legacy_star/instance.rs
+      - crates/ryupy-hir/src/legacy_star/instance.rs
+      - runtime/RyuPy.Runtime/PyInstanceStar.cs
+      - runtime/RyuPy.Runtime.Tests/InstanceStarTests.cs
+      - runtime/RyuPy.Runtime.Tests/OrderedInstanceStarTests.cs
+      - runtime/RyuPy.Runtime/PyOrderedInstanceStar.cs
+      - runtime/RyuPy.Runtime/PyOrderedParent.cs
+      - runtime/RyuPy.Runtime.Tests/PublishedInstanceStarTests.cs
+      - crates/ryupy-hir/src/legacy_star/ordered.rs
+      - crates/ryupy-mir/src/validate_ordered_star.rs
+permissions:
+  contents: read
+jobs:
+  linux:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 位置、生命周期与失败重试
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable
+          cargo test --locked -p ryupy-hir --lib legacy_star
+          cargo test --locked -p ryupy-driver --lib stable_star_link_requires_both_actual_endpoints_and_one_fixed_op
+          cargo test --locked -p ryupy-driver --lib ordered_star_link_proves_every_site_in_cfg_order
+          cargo test --locked -p ryupy-driver --lib published_star_link_rejects_joint_operand_drift_and_missing_authority
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter FullyQualifiedName~InstanceStarTests
+      - name: 旧单边 strict 双版本对照，完整 dateutil 仍未通过
+        run: |
+          set -euo pipefail
+          cargo build --locked -p ryupy-cli
+          sha256sum target/debug/ryupy
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$RUNNER_TEMP/cp-$v"
+            "$RUNNER_TEMP/cp-$v/bin/python" -IBS tests/validation/instance_star/gate.py target/debug/ryupy strict
+          done
+      - name: 独立稳定覆盖 overlap 双版本对照，非多边与 AOT
+        run: |
+          set -euo pipefail
+          for v in 3.9.25 3.12.13; do
+            "$RUNNER_TEMP/cp-$v/bin/python" -IBS tests/validation/instance_star/gate.py target/debug/ryupy overlap
+          done
+      - name: 有序直系星号双版本对照，非循环或父包回读
+        run: |
+          set -euo pipefail
+          for v in 3.9.25 3.12.13; do
+            "$RUNNER_TEMP/cp-$v/bin/python" -IBS tests/validation/instance_star/ordered.py target/debug/ryupy
+          done
+      - name: 单一私有键发布和父包回读双版本对照，非任意循环
+        run: |
+          set -euo pipefail
+          for v in 3.9.25 3.12.13; do
+            "$RUNNER_TEMP/cp-$v/bin/python" -IBS tests/validation/instance_star/publication.py target/debug/ryupy
+          done
+      - name: 命名先行、同来源暖星号和同键拒绝，仅原生 JIT
+        run: |
+          set -euo pipefail
+          for v in 3.9.25 3.12.13; do
+            "$RUNNER_TEMP/cp-$v/bin/python" -IBS tests/validation/instance_star/named_first.py target/debug/ryupy
+          done
+      - name: 原始发行包逐站点诊断、真实冷暖状态和独立反例（不授予编译许可）
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/cp-3.12.13/bin/python" -IBS tests/validation/instance_star/source_receipt.py \
+            target/debug/ryupy "$RUNNER_TEMP/cp-3.9.25/bin/python"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: source-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-source-receipts/*.json
+          if-no-files-found: warn
+          retention-days: 7

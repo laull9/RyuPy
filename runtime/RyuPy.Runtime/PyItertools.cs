@@ -20,7 +20,12 @@ public static class PyItertools
         var repeat = Type("repeat", PyNativeFunctions.Create("repeat", ["object", "times"], [null, Omitted], 1,
             args => new PyRepeatIterator(args[0], ReferenceEquals(args[1], Omitted) ? null : Index(args[1]))));
         var islice = Type("islice", PyNativeFunctions.CreateVariadic("islice", Slice));
-        return new(StringComparer.Ordinal) { ["chain"] = chain, ["repeat"] = repeat, ["islice"] = islice };
+        return new(StringComparer.Ordinal)
+        {
+            ["chain"] = chain, ["repeat"] = repeat, ["islice"] = islice, ["zip_longest"] = PyZipLongest.Type,
+            ["tee"] = new PyTeeFunction(), ["_tee"] = PyTee.Type,
+            ["count"] = PyCount.Type, ["starmap"] = PyStarMap.Type, ["cycle"] = PyCycle.Type,
+        };
     }
     private static PyNativeType Type(string name, PyFunction factory) => new(name, "itertools",
         (args, keys, values) => PyOps.CallValue(factory, args, keys, values),
@@ -65,6 +70,37 @@ public static class PyItertools
 /// <summary>原生惰性迭代器共享 Python 入口；Current 与耗尽状态分离。</summary>
 public abstract class PyToolIterator : PyNativeObject, IPyIterator
 {
+    // 显式 next 保留原始 StopIteration.value；不能用仅返回 bool 的循环协议替代。
+    internal static object? ReadItem(IPyIterator iterator) =>
+        TryReadItem(iterator, out object? value) ? value : throw new PyStopIteration();
+
+    // 普通游标的耗尽仍走布尔路径；能传出异常的游标保留原始异常。
+    internal static bool TryReadItem(IPyIterator iterator, out object? value)
+    {
+        switch (iterator)
+        {
+            case PyGenerator generator: value = generator.Next(null, false); return true;
+            case PyFilter filter: value = filter.Next(); return true;
+            case PyCallableIterator callable: value = callable.Next(); return true;
+            case PyMap map: value = map.Next(); return true;
+            case PyStarMap starMap: value = starMap.Next(); return true;
+            case PyEnumerateIter enumerate: return enumerate.TryReadTuple(out value);
+            case PySliceIterator slice: return slice.TryReadValue(out value);
+            case PyZipIter zip: value = zip.Next(); return true;
+            case PyInstanceIterator user:
+                if (PyObject.TryMethod(user.Instance, "__next__", [], out value)) return true;
+                throw new PyTypeError("object is not an iterator");
+            default:
+                if (iterator.MoveNext())
+                {
+                    value = iterator.Current();
+                    return true;
+                }
+                value = null;
+                return false;
+        }
+    }
+
     /// <inheritdoc />
     public override object? GetAttr(string name) => name switch
     {
@@ -152,20 +188,48 @@ public sealed class PySliceIterator : PyToolIterator
     /// <inheritdoc />
     public override bool MoveNext()
     {
-        if (_source is null) return false;
-        long target = _stop is long stop && _consumed > 0 ? Math.Min(_next, stop) : _next;
-        while (_consumed < target)
-        {
-            if (!_source.MoveNext()) return Finish();
-            _consumed++;
-        }
-        if (_stop is long end && _consumed >= end) return Finish();
-        if (!_source.MoveNext()) return Finish();
-        _current = _source.Current();
-        _consumed++;
-        _next = _next > long.MaxValue - _step ? long.MaxValue : _next + _step;
-        return true;
+        try { return TryReadValue(out _); }
+        catch (PyStopIteration) { return false; }
     }
+
+    /// <inheritdoc />
+    public override object? GetAttr(string name) => name == "__next__"
+        ? PyNativeFunctions.Create(name, [], [], 0, _ => Next())
+        : base.GetAttr(name);
+
+    internal object? Next(object? fallback = null, bool hasFallback = false)
+    {
+        try { return TryReadValue(out var item) ? item : throw new PyStopIteration(); }
+        catch (PyStopIteration) when (hasFallback) { return fallback; }
+    }
+
+    internal bool TryReadValue(out object? item)
+    {
+        item = null;
+        if (_source is not { } source) return false;
+        try
+        {
+            long target = _stop is long stop && _consumed > 0 ? Math.Min(_next, stop) : _next;
+            while (_consumed < target)
+            {
+                if (!TryReadItem(source, out _)) return Finish();
+                _consumed++;
+            }
+            if (_stop is long end && _consumed >= end) return Finish();
+            if (!TryReadItem(source, out item)) return Finish();
+            _current = item;
+            _consumed++;
+            _next = _next > long.MaxValue - _step ? long.MaxValue : _next + _step;
+            return true;
+        }
+        catch (PyBaseException)
+        {
+            // islice 在来源抛出异常后不再读取；保留原异常，不关闭借用的迭代器。
+            Finish();
+            throw;
+        }
+    }
+
     private bool Finish() { _source = null; _current = null; return false; }
     /// <inheritdoc />
     public override object? Current() => _current;

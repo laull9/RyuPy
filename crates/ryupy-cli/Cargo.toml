@@ -6,11 +6,51 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# 只签发真实 module 直接派生布局，与编译期私名机制独立。
+native-module-subclass = ["ryupy-driver/native-module-subclass"]
+# 整数派生布局使用独立的冷发布入口，默认关闭。
+native-type-factory = ["ryupy-driver/native-type-factory"]
+native-int-subclass = ["ryupy-driver/native-int-subclass"]
+# 仅实验：保留空字段插槽模板的真实装饰器与子类回调。
+native-dataclass-templates = ["ryupy-driver/native-dataclass-templates"]
+# 只组合固定 ABI 的独立实验入口，默认无参数、无导入权限。
+native-text-abi = ["ryupy-driver/native-text-abi"]
+# 仅 UUID 值协议实验；还需运行时显式开启，不涉及节点识别和名称生成。
+native-uuid-values = ["ryupy-driver/native-uuid-values"]
+# 仅为非空字面量元组的普通本地类链签发独立槽权限。
+native-declared-slots = ["ryupy-driver/native-declared-slots"]
+# 四个源码模块的普通菱形；不拓宽默认构造路径。
+native-linked-diamond = ["ryupy-driver/native-linked-diamond"]
+# 显式实验的 Mapping / Set 视图构造，不改变默认 AOT 准入。
+native-abc-views = ["ryupy-driver/native-abc-views"]
+# ADR-0208 C3 显式原生协程候选；默认关闭。
+native-async-generators = ["native-coroutines", "ryupy-driver/native-async-generators"]
+native-instance-factory = ["native-coroutines", "ryupy-driver/native-instance-factory"]
+native-coroutines = ["ryupy-driver/native-coroutines"]
+# 生成器消费融合候选；真实差分与性能验收前默认关闭。
+generator-sum-experiment = ["ryupy-driver/generator-sum-experiment"]
+records-increment-experiment = ["ryupy-driver/records-increment-experiment"]
+records-increment-diagnostics = ["records-increment-experiment", "ryupy-driver/records-increment-diagnostics"]
+# 仅 CIL 真实项目 A/B 实验构建；还需 schema 2 和运行时显式开启。
+local-reduction-probe = ["ryupy-driver/local-reduction-probe"]
+# 仅隔离S2a测试产物；不用于默认项目或发布。
+trace-adapter-test = ["ryupy-driver/trace-adapter-test"]
+# ADR-0241显式实验构建；发行默认保持严格重定位。
+experimental-minimal-macho-relocation = ["ryupy-driver/experimental-minimal-macho-relocation"]
+# 模块顶层普通类的词法私名；不授予任何原生对象布局。
+native-class-private = ["ryupy-driver/native-class-private"]
+# 仅编译期试验：静态同源无闭包转发函数的身份替换。
+native-forward = ["ryupy-driver/native-forward"]
+
 [dependencies]
 ryupy-driver.workspace = true
 ryupy-base.workspace = true
 clap.workspace = true
 anyhow.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [[bin]]
 name = "ryupy"

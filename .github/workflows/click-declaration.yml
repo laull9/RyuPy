@@ -1,0 +1,157 @@
+# 仅做指定版本的原始阻断对照；没有发布、缓存或兼容率写回。
+name: Click 声明阻断独立对照
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/click-declaration.yml
+      - tests/projects/probes/*text*.py
+      - tests/projects/probes/TextDeclaration*
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      BASE: a89901fba1ff50fa9a87745962eb85145f8d4332
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: frozen
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/click-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 两棵独立树与 CPython 底流对照
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          t=$RUNNER_TEMP
+          test "$(git -C frozen rev-parse HEAD)" = "$BASE"
+          test "$(git -C frozen rev-parse HEAD^{tree})" = 59b9c00188fbecd75686f2c43073f556ad046ab4
+          mkdir "$t"/{logs,A,B}
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          for arm in A B; do
+            git -C frozen archive HEAD | tar x -C "$t/$arm"
+          done
+          d=$GITHUB_WORKSPACE/tests/projects/probes
+          for f in compare_text.py overlay_text.py TextDeclaration.cs run_click_text_lifecycle.py click_text_lifecycle.py text_ancestry.py text_reject.py; do
+            cmp "$d/$f" "$t/A/tests/projects/probes/$f"
+          done
+          cd "$t/A"
+          test "$(dotnet --version)" = 10.0.403
+          for version in 3.12.13 3.9.25; do
+            uv venv --managed-python --python "$version" "$t/$version"
+            py=$t/$version/bin/python
+            test "$("$py" -V)" = "Python $version"
+            if test "$version" = 3.12.13; then "$py" -B "$d/compare_text.py" fetch; fi
+            "$py" -EBS "$d/run_click_text_lifecycle.py" "$t/store/_dist/click-8.1.7.tar.gz" > "$t/logs/$version"
+          done
+          cmp "$t/logs/3.12.13" "$t/logs/3.9.25"
+          cat "$t/logs/3.12.13"
+          sha256sum tests/projects/{entries/click_sample.py,lock.tsv} "$d/text_witness.py" \
+            "$t/store/_dist/click-8.1.7.tar.gz" "$t/store"/click-8.1.7/*/src/click/*.py > "$t/logs/fixtures.sha256"
+      - name: 原始 A 和仅限临时目录的 B
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          d=$GITHUB_WORKSPACE/tests/projects/probes
+          py=$t/3.12.13/bin/python
+          for arm in A B; do
+            cd "$t/$arm"
+            sha256sum -c "$t/logs/fixtures.sha256"
+            if test "$arm" = B; then
+              "$py" -B "$d/overlay_text.py"
+              cp -a "$t/B" "$t/C"
+              diff -qr "$t/B" "$t/C"
+              dotnet run --project tests/projects/probes/TextDeclarationTests.csproj -c Release
+            fi
+            cargo build --locked --release -p ryupy-cli
+            sha256sum target/release/ryupy target/release/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll | tee "$t/logs/$arm.sha256"
+          done
+      - name: A 原样入口，必须复现原阻断
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/A"
+          "$RUNNER_TEMP/3.12.13/bin/python" -B tests/projects/probes/compare_text.py A 2>&1 | tee "$RUNNER_TEMP/logs/A.compare.txt"
+      - name: B 声明试验，保留原严格分类
+        id: compare_b
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/B"
+          "$RUNNER_TEMP/3.12.13/bin/python" -B tests/projects/probes/compare_text.py B 2>&1 | tee "$RUNNER_TEMP/logs/B.compare.txt"
+      - name: B 后验，双形态越过 core.py 2651 和 2533
+        if: ${{ !cancelled() && steps.compare_b.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/B"
+          "$RUNNER_TEMP/3.12.13/bin/python" -EBS "$GITHUB_WORKSPACE/tests/projects/probes/identifier_progress.py" check | tee "$RUNNER_TEMP/logs/B.progress.txt"
+      - name: B 的真实读取与拒绝控制
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          cd "$t/B"
+          d=$GITHUB_WORKSPACE/tests/projects/probes
+          "$t/3.12.13/bin/python" -EBS "$d/text_ancestry.py" > "$t/logs/ancestry.cp"
+          target/release/ryupy --native run "$d/text_ancestry.py" > "$t/logs/ancestry.b" 2> "$t/logs/ancestry.err"
+          test ! -s "$t/logs/ancestry.err"
+          cmp "$t/logs/ancestry.cp" "$t/logs/ancestry.b"
+          target/release/ryupy --native run "$d/text_reject.py" > "$t/logs/reject.b" 2> "$t/logs/reject.err"
+          test ! -s "$t/logs/reject.err"
+          printf "%s\n" "constructor False b''" new allocate borrow init | cmp - "$t/logs/reject.b"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: click-declaration-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/logs/*.*
+            ${{ runner.temp }}/logs/*/*.*
+            ${{ runner.temp }}/logs/*/onefile/evidence/*.*
+          retention-days: 5
+      - name: C 只旁录成对无帧错误的构造位置，B 仍失败
+        timeout-minutes: 30
+        if: ${{ !cancelled() && steps.compare_b.outcome == 'failure' }}
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          cd "$t/C"
+          py="$t/3.12.13/bin/python"
+          probe="$GITHUB_WORKSPACE/tests/projects/probes/text_witness.py"
+          sha256sum -c "$t/logs/fixtures.sha256"
+          "$py" -B "$probe" instrument 2>&1 | tee "$t/logs/C.preflight.txt"
+          sha256sum runtime/RyuPy.Runtime/{PyExceptionBase,PyTraceback}.cs > "$t/logs/C.source.sha256"
+          cargo build --locked --release -p ryupy-cli
+          sha256sum target/release/ryupy target/release/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll | tee "$t/logs/C.sha256"
+          "$py" -B "$probe" observe 2>&1 | tee "$t/logs/C.observe.txt"
+          sha256sum -c "$t/logs/fixtures.sha256"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.compare_b.outcome == 'failure' }}
+        with:
+          name: click-witness-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/logs/C.*
+            ${{ runner.temp }}/logs/C/*.*
+            ${{ runner.temp }}/logs/C/onefile/evidence/*.*
+          retention-days: 5

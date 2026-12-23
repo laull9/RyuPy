@@ -1,0 +1,106 @@
+# 仅补充兼容性实测，不改固定 20 项分母；默认编译器，不注入实验 DLL。
+name: Native frozenset disjoint and tomli
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-frozen-disjoint.yml
+      - tests/validation/native/frozen_disjoint/**
+      - runtime/RyuPy.Runtime/PyFrozenSetDisjoint.cs
+permissions:
+  contents: read
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [jit, standalone, onefile]
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      MODE: ${{ matrix.mode }}
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/frozen-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定工具链和原版源码，构建默认内嵌 CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          test "$(rustc -V | cut -d' ' -f2)" = 1.99.1
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR" TMPDIR="$RUNNER_TEMP"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(cd "$RUNNER_TEMP" && dotnet --version)" = 10.0.404
+          test "$(dotnet --version)" = 10.0.404
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$RUNNER_TEMP/$v"
+            test "$("$RUNNER_TEMP/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$RUNNER_TEMP/3.12.13/bin/python"
+          out="$RUNNER_TEMP/frozen-proof"
+          mkdir "$out"
+          while IFS=$'\t' read -r name version file sha url; do
+            case "$file" in
+              Markdown-3.5.2.tar.gz|tabulate-0.9.0.tar.gz|tomli-2.0.1.tar.gz) ;;
+              *) continue ;;
+            esac
+            [[ "$url" == https://files.pythonhosted.org/packages/*/"$file" ]]
+            curl --fail --silent --show-error --retry 3 --proto '=https' "$url" -o "$RUNNER_TEMP/$file"
+            echo "$sha  $RUNNER_TEMP/$file" | sha256sum -c -
+          done < tests/projects/lock.tsv
+          unset RYUPY_RUNTIME_DIR
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/frozen-target"
+          cargo build --locked -p ryupy-cli
+          cli="$CARGO_TARGET_DIR/debug/ryupy"
+          echo "$GITHUB_SHA" > "$out/head"
+          sha256sum "$cli" "$CARGO_TARGET_DIR"/debug/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll "$RUNNER_TEMP"/*.tar.gz > "$out/sha256"
+          lab=tests/validation/native/frozen_disjoint
+          if [[ "$MODE" == jit ]]; then
+            dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter FullyQualifiedName~PySet
+            "$PYTHON" -IBS "$lab/check.py" "$cli" "$RUNNER_TEMP/3.9.25/bin/python" \
+              "$PYTHON" "$RUNNER_TEMP" | tee "$out/relocation.log"
+          else
+            sudo apt-get update
+            sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+            export IO_FEED="$RUNNER_TEMP/frozen-feed"
+            "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed | tee "$out/feed.log"
+            unset PYTHONPATH PYTHONHOME VIRTUAL_ENV CustomBeforeMicrosoftCommonTargets RestoreFallbackFolders
+            export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+            runtime=("$CARGO_TARGET_DIR"/debug/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll)
+            test "${#runtime[@]}" -eq 1
+            "$PYTHON" -IBS "$lab/aot.py" "$MODE" "$cli" "$RUNNER_TEMP/3.9.25/bin/python" \
+              "$PYTHON" "$RUNNER_TEMP" "${runtime[0]}" "$out" | tee "$out/relocation.log"
+          fi
+          sha256sum -c "$out/sha256"
+          git diff --exit-code
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frozen-${{ matrix.mode }}-${{ github.sha }}
+          path: ${{ runner.temp }}/frozen-proof
+          if-no-files-found: error
+          retention-days: 7

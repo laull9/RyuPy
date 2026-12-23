@@ -1,0 +1,54 @@
+# Test-only. Neither the CPython oracle nor an MIR rejection proves native app execution.
+name: Instance coroutine ownership (validation only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/instance-coroutine-contract.yml
+      - .github/validation/instance_coroutine/**
+permissions:
+  contents: read
+jobs:
+  contract:
+    if: >-
+      github.repository == 'laull9/RyuPy' &&
+      github.ref == 'refs/heads/wip/real-project-aot-20261212' &&
+      (github.event_name == 'workflow_dispatch' ||
+       startsWith(github.event.head_commit.message, '[probe:instance-coroutine] '))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Pin checkout
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/evidence"
+          echo toolchain > "$RUNNER_TEMP/evidence/stage"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse HEAD 'HEAD^{tree}' > "$RUNNER_TEMP/evidence/revision"
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: CP oracle, MIR normal / remap controls, then admission negatives
+        run: |
+          set -euo pipefail
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          bash .github/validation/instance_coroutine/gate.sh "$RUNNER_TEMP/oracle/bin/python"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: instance-coroutine-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+          retention-days: 10

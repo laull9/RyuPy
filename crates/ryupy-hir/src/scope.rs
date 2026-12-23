@@ -28,17 +28,45 @@ pub enum Resolution {
 /// 模块级名字表：第一遍收集所有顶层 `def` / `class`，因此函数之间可以前向引用。
 #[derive(Debug, Default)]
 pub struct GlobalScope {
+    #[cfg(feature = "native-forward")]
+    pub(crate) forward_sites: Option<crate::lower::ForwardSites>,
+    pub(crate) package_key_guards: bool,
+    /// 仅模块语句及其直接急切推导；整个模块降级共用，按赋值节点而非名字分派。
+    pub(crate) named_module: FxHashMap<TextRange, crate::ModuleVarId>,
+    /// 叶子星号导入只承认预检过的模块直属语句，不按模块名传播到内层。
+    pub(crate) star_imports: FxHashMap<TextRange, crate::legacy_star::StarExports>,
+    /// 原源码仅供syntax层恢复Ruff无法存储的代理码点，降级完成后不进入产品IR。
+    pub(crate) source_text: String,
+    /// 真实名字从当前模块实例命名空间读取，内建也不可静态直达。
+    pub instance_globals: bool,
+    /// 固定provider模块开放已验证的急切推导式和运行期变量注解。
+    pub(crate) provider_namespace: bool,
+    /// provider 类体允许 prepared mapping 注入任意裸名。
+    pub(crate) foreign_class_construction: bool,
+    #[cfg(feature = "native-type-factory")]
+    pub(crate) owned_types: FxHashSet<TextRange>,
+    /// 整数布局仅认可本模块的直接定义位置。
+    #[cfg(feature = "native-int-subclass")]
+    pub(crate) int_subclass: FxHashSet<TextRange>,
+    /// 同模块MI族定义只获得延后公开入口；实际基值仍必须逐值验证。
+    pub(crate) ordinary_mi: FxHashSet<TextRange>,
     /// TypedDict仅登记候选语法，真实根/父身份仍在执行定义时验证。
     pub(crate) typed_dict_roots: FxHashSet<Name>,
     pub(crate) typed_dict_modules: FxHashSet<Name>,
     pub(crate) typed_dict_classes: FxHashSet<Name>,
     /// future annotations：注解仅保存规范字符串，不参与名称求值与布局假设。
     pub postponed_annotations: bool,
+    /// driver认证的原生模块集合；只传身份，不把函数别名提升为模块导出。
+    pub(crate) native_exception_modules: FxHashSet<String>,
     /// driver 已确认的原生模块异常导入别名。
     pub(crate) exception_imports: FxHashMap<Name, crate::exception_imports::ExceptionImport>,
     pub names: FxHashMap<Name, Resolution>,
     /// 装饰后的公开绑定读取模块变量，names只保留内部定义身份/静态基类信息。
     pub dynamic_names: FxHashSet<Name>,
+    /// 当前模块及函数global删除集合，在任何定义体降级之前建立。
+    pub deleted_names: FxHashSet<Name>,
+    /// 仅因删除才公开的类名不顺便放开旧重复类/混合定义禁域。
+    pub delete_only_definitions: FxHashSet<Name>,
     /// 定义位置已验证的 dataclasses 导入装饰器。
     pub dataclass_markers: FxHashSet<TextRange>,
 }
@@ -46,6 +74,12 @@ pub struct GlobalScope {
 /// 单个函数的局部名字表。
 #[derive(Debug, Default)]
 pub struct FunctionScope {
+    /// 仅本函数正文中的赋值表达式。按源码位置登记，不能误认同名的缺省参数或推导式目标。
+    pub(crate) outer_writes: FxHashSet<TextRange>,
+    pub(crate) named_candidates: FxHashSet<TextRange>,
+    /// 当前函数直属稳定导入；每函数独立，不传播free/cell身份或保护模块导出。
+    pub(crate) exception_imports:
+        FxHashMap<Name, crate::function_exception_imports::LocalExceptionImport>,
     pub locals: FxHashMap<Name, LocalId>,
     /// 该函数里 `global` 声明的名字：它们不是局部变量，赋值/读取都落到模块命名空间。
     pub globals: FxHashSet<Name>,
@@ -157,6 +191,14 @@ pub fn collect_assigned_names(body: &[ast::Stmt]) -> Vec<(Name, TextRange)> {
                         collect_expr(target, names, seen);
                     }
                 }
+                ast::Stmt::Delete(s) => {
+                    // 仅裸名字构成局部绑定；属性与下标的base仍是普通读取。
+                    for target in &s.targets {
+                        if let ast::Expr::Name(_) = target {
+                            collect_expr(target, names, seen);
+                        }
+                    }
+                }
                 ast::Stmt::AnnAssign(s) => {
                     collect_expr(&s.target, names, seen);
                 }
@@ -262,6 +304,9 @@ pub(crate) fn collect_function_bindings(stmts: &[ast::Stmt]) -> Vec<(Name, TextR
 }
 
 pub fn resolve_builtin(name: &str) -> Option<Builtin> {
+    if cfg!(feature = "native-coroutines") && name == "StopAsyncIteration" {
+        return Some(Builtin::Exception("StopAsyncIteration"));
+    }
     // Python 3 的历史名称是 OSError 同一对象；统一规范名让构造、catch 和基类共用身份。
     if matches!(name, "IOError" | "EnvironmentError") {
         return Some(Builtin::Exception("OSError"));
@@ -286,11 +331,13 @@ pub fn resolve_builtin(name: &str) -> Option<Builtin> {
         "GeneratorExit",
         "ArithmeticError",
         "BufferError",
+        "MemoryError",
         "ZeroDivisionError",
         "OverflowError",
         "LookupError",
         "IndexError",
         "KeyError",
+        "SyntaxError",
         "ValueError",
         "UnicodeError",
         "UnicodeDecodeError",
@@ -309,6 +356,7 @@ pub fn resolve_builtin(name: &str) -> Option<Builtin> {
         "FileNotFoundError",
         "FileExistsError",
         "PermissionError",
+        "TimeoutError",
         "IsADirectoryError",
         "NotADirectoryError",
         "StopIteration",
@@ -325,7 +373,9 @@ pub fn resolve_builtin(name: &str) -> Option<Builtin> {
         "input" => Builtin::Dynamic("input"),
         "object" => Builtin::Dynamic("object"),
         "pow" => Builtin::Dynamic("pow"),
+        "divmod" => Builtin::Dynamic("divmod"),
         "int" => Builtin::Int,
+        "complex" => Builtin::Dynamic("complex"),
         "float" => Builtin::Float,
         "abs" => Builtin::Abs,
         "str" => Builtin::Str,
@@ -333,6 +383,8 @@ pub fn resolve_builtin(name: &str) -> Option<Builtin> {
         "len" => Builtin::Dynamic("len"),
         "ord" => Builtin::Dynamic("ord"),
         "chr" => Builtin::Dynamic("chr"),
+        "oct" => Builtin::Dynamic("oct"),
+        "hex" => Builtin::Dynamic("hex"),
         "list" => Builtin::Dynamic("list"),
         "tuple" => Builtin::Dynamic("tuple"),
         "dict" => Builtin::Dynamic("dict"),
@@ -340,10 +392,12 @@ pub fn resolve_builtin(name: &str) -> Option<Builtin> {
         "frozenset" => Builtin::Dynamic("frozenset"),
         "bytes" => Builtin::Dynamic("bytes"),
         "bytearray" => Builtin::Dynamic("bytearray"),
+        "slice" => Builtin::Dynamic("slice"),
         "memoryview" => Builtin::Dynamic("memoryview"),
         "sorted" => Builtin::Dynamic("sorted"),
         "hash" => Builtin::Dynamic("hash"),
         "repr" => Builtin::Dynamic("repr"),
+        "format" => Builtin::Dynamic("format"),
         "dir" => Builtin::Dynamic("dir"),
         "Ellipsis" => Builtin::Dynamic("Ellipsis"),
         "NotImplemented" => Builtin::Dynamic("NotImplemented"),
@@ -353,6 +407,7 @@ pub fn resolve_builtin(name: &str) -> Option<Builtin> {
         "range" => Builtin::Dynamic("range"),
         "enumerate" => Builtin::Dynamic("enumerate"),
         "zip" => Builtin::Dynamic("zip"),
+        "filter" => Builtin::Dynamic("filter"),
         "map" => Builtin::Dynamic("map"),
         "exit" => Builtin::Dynamic("exit"),
         "quit" => Builtin::Dynamic("quit"),
@@ -370,8 +425,11 @@ pub fn resolve_builtin(name: &str) -> Option<Builtin> {
         "classmethod" => Builtin::Dynamic("classmethod"),
         "super" => Builtin::Dynamic("super"),
         "id" => Builtin::Dynamic("id"),
+        "__import__" => Builtin::Dynamic("__import__"),
         "getattr" => Builtin::Dynamic("getattr"),
         "setattr" => Builtin::Dynamic("setattr"),
+        "delattr" => Builtin::Dynamic("delattr"),
+        "locals" => Builtin::Dynamic("locals"),
         "hasattr" => Builtin::Dynamic("hasattr"),
         "callable" => Builtin::Dynamic("callable"),
         _ => return None,

@@ -5,6 +5,10 @@ use std::ops::{Deref, DerefMut};
 
 #[derive(Default)]
 pub struct DefinitionMetadata {
+    /// 外层函数证明的推导写：绑定到实际合成函数及节点，不能借用同名自由变量。
+    pub(crate) outer_writes: FxHashMap<FuncId, rustc_hash::FxHashSet<ryupy_base::TextRange>>,
+    pub class_cell_reads: rustc_hash::FxHashSet<crate::ClassId>,
+    pub lexical_classes: FxHashMap<crate::ClassId, crate::lexical_class_lower::LoweredClass>,
     pub defaults: FxHashMap<FuncId, Vec<Option<ExprId>>>,
     pub annotations: FxHashMap<FuncId, Vec<(Name, ExprId)>>,
 }

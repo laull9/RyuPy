@@ -33,7 +33,10 @@ impl ExprBuilder<'_> {
             return self.none_value();
         }
         // 真正的内建绑定不会被修改；同名用户变量已经解析成普通名字路径。
-        if let ExprKind::Builtin(builtin) = kind {
+        // __import__ 使用真实可变绑定；和普通 callable 一样在参数可能暂停前取值。
+        if let ExprKind::Builtin(builtin) = kind
+            && !matches!(builtin, Builtin::Dynamic("__import__"))
+        {
             let name = match builtin {
                 Builtin::Print => "print",
                 Builtin::Int => "int",
@@ -82,7 +85,8 @@ impl ExprBuilder<'_> {
             value: Rvalue::Use(callable),
         });
         let result = if has_star {
-            let (positional, names, values) = self.build_prepared_call_arrays(args);
+            let (positional, names, values) =
+                self.callable_arrays(&Operand::Local(saved), args, None, true);
             self.runtime_call(
                 RuntimeFn::CallValue,
                 vec![

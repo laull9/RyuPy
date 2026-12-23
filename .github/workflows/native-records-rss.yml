@@ -1,0 +1,86 @@
+# 只验 Linux 内存，不混入以往大小/耗时报告。
+name: NativeAOT records 内层 wait4 内存
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-records-rss.yml
+      - tests/perf/records_rss/**
+permissions:
+  contents: read
+jobs:
+  memory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      STOCK_REVISION: 1f54fe499e96683227e6f897dbb6cacc5b1f472b
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: trial
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.STOCK_REVISION }}
+          path: baseline
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/records-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: cp
+        with:
+          python-version-file: baseline/tests/pinned-python.txt
+      - name: 同一内层、两种单文件布局，独立重建并测量
+        env:
+          CP: ${{ steps.cp.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          test "$(git -C trial rev-parse HEAD)" = "$GITHUB_SHA"
+          cd baseline
+          test "$(git rev-parse HEAD)" = "$STOCK_REVISION"
+          test "$(git rev-parse 'HEAD^{tree}')" = f8d908d5d75413e1270e50cbeecd111807c17140
+          test "$(dotnet --version)" = 10.0.403
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP"; test "$(dotnet --version)" = 10.0.403)
+          "$CP" -IB -c 'import sys; assert sys.version_info[:3] == (3,12,13)'
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils
+          unset RYUPY_RUNTIME_DIR
+          cargo build --locked --release -p ryupy-cli
+          cli="$RUNNER_TEMP/ryupy"
+          cp target/release/ryupy "$cli"
+          cd tests/perf
+          mkdir records_{memory,pack,profile,rss}
+          for f in records_profile/payload.py records_pack/{products,timing}.py \
+                   records_memory/{calibrate.py,lean_wait.c,touched.c} records_rss/measure_memory.py; do
+            cp "$GITHUB_WORKSPACE/trial/tests/perf/$f" "$f"
+          done
+          sha256sum --check --strict <<'SHA'
+          149e9c5cbabafceb98e1abe483b9bbc6f65d26422a8778c4d0bf5e4db7af2d49  records_profile/payload.py
+          1159397f5a3fa942ac71c6fcffa91580f27a6cad412e1f1654adfdbac2001846  records_pack/products.py
+          72fb0d48ce2f6f493d65a3ba2b7da9ee36a6b5276dce9a44b47e5496e48eb777  records_pack/timing.py
+          c11142449061aa996c769a7fbc28863275bb8213677224e97b6a3b04714b9298  records_memory/lean_wait.c
+          68addf81f3f7597cd752ccd952b8e90e2f333ca4ab262d808a6daf2bd286dba4  records_memory/touched.c
+          d5bc22e590a6c3ea504c3ba961abbb0f21072f4147314f30fd10608c44706bfe  records_memory/calibrate.py
+          SHA
+          cd ../..
+          timeout -k 30s 45m "$CP" -IB tests/perf/records_rss/measure_memory.py "$cli" "$RUNNER_TEMP/records-rss.json"
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        with:
+          name: records-rss-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/records-rss.json
+          if-no-files-found: error
+          retention-days: 14

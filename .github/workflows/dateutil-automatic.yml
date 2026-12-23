@@ -1,0 +1,84 @@
+# 与严格原生 20 项分开；只将前两臂计作自动环境下的编译入口。
+name: 日期原始入口的编译、传递依赖与搬迁
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/dateutil-automatic.yml
+      - tests/general_projects/dateutil_automatic/**
+      - runtime/RyuPy.CPython/CPythonExecutionAudit.cs
+      - runtime/RyuPy.CPython/native/execution_audit.h
+      - tests/cpython/execution_audit.py
+      - tests/cpython/execution_audit/**
+      - tests/cil_execution/check_audit.py
+      - tests/cil_execution/test_audit_gate.py
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/date-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定解释器和上下游输入，基础环境不安装日期库和 six
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/seed"
+          echo 'packaging==25.0 --hash=sha256:29572ef2b1f17581046b3a2227d5c611fb25ec70ca1ba8554b24b0e69331a484' > "$RUNNER_TEMP/pin.txt"
+          uv pip install --require-hashes --only-binary=:all: --python "$RUNNER_TEMP/seed/bin/python" -r "$RUNNER_TEMP/pin.txt"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --retry-all-errors -O https://files.pythonhosted.org/packages/ec/57/56b9bcc3c9c6a792fcbaf139543cee77261f3651ca9da0c93f5c1221264b/python_dateutil-2.9.0.post0-py2.py3-none-any.whl
+          curl -fsSL --retry 3 --retry-all-errors -O https://files.pythonhosted.org/packages/d9/5a/e7c31adbe875f2abbb91bd84cf2dc52d792b5a01506781dbcf25c91daf11/six-1.16.0-py2.py3-none-any.whl
+          curl -fsSL --retry 3 --retry-all-errors -O https://files.pythonhosted.org/packages/66/c0/0c8b6ad9f17a802ee498c46e004a0eb49bc148f2fd230864601a86dcf6db/python-dateutil-2.9.0.post0.tar.gz
+          curl -fsSL --retry 3 --retry-all-errors -O https://files.pythonhosted.org/packages/71/39/171f1c67cd00715f190ba0b100d606d440a28c93c7714febeca8b79af85e/six-1.16.0.tar.gz
+      - name: 执行审计源码坐标与不完整覆盖拒绝
+        run: |
+          set -euo pipefail
+          py="$RUNNER_TEMP/seed/bin/python"
+          "$py" -B tests/cpython/execution_audit.py --python "$py"
+          "$py" -IB -m unittest discover -s tests/cil_execution -p test_audit_gate.py
+      - name: 准备固定 PBS 缓存
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          "$RUNNER_TEMP/seed/bin/python" -IBS -X utf8 tests/cpython/ci_prepare_portable.py
+          --version 3.12.13 --build 20260807
+      - name: 自动 JIT 和默认单文件；显式委派只作反证
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p ryupy-cli
+          TMPDIR="$RUNNER_TEMP" "$RUNNER_TEMP/seed/bin/python" -IB tests/general_projects/dateutil_automatic/run.py \
+            target/release/ryupy "$RUNNER_TEMP/seed" "$RUNNER_TEMP" "$RUNNER_TEMP/date-logs"
+          git diff --exit-code -- tests/projects tests/general_projects/dateutil_automatic
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: dateutil-automatic-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/date-logs/*.*
+          retention-days: 5

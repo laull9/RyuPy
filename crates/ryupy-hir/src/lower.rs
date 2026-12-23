@@ -25,37 +25,84 @@ use crate::hir::{
 use crate::lower_fn::{FnSource, LowerArgs, lower_function_body};
 use crate::scope::{FunctionScope, GlobalScope, Resolution};
 
-/// 降级整个模块。即使有错误也返回一个结构完整的 `Module`。
-///
-/// `info` 由 driver 提供（模块名 / 包名 / 文件名），HIR 不读文件也不搜索模块；
-/// 它只影响 `__name__` 等特殊变量、相对导入的绝对化以及诊断展示。
-pub fn lower_module(
-    parsed: &ParsedModule,
-    info: &ModuleInfo,
-    source: &str,
-) -> (Module, Vec<Diagnostic>) {
-    lower_module_with_native_exceptions(parsed, info, source, &[])
-}
+#[path = "lower_context.rs"]
+mod context;
+pub(crate) use context::{StmtLowerCtx, lower_default_expr};
+#[path = "lower_entry.rs"]
+mod entry;
+pub use entry::{
+    lower_legacy_source, lower_module, lower_module_with_native_exceptions,
+    lower_module_with_stars, lower_with_sites,
+};
 
-/// driver 提供未被本地源码遮蔽的原生模块名；HIR 不做文件系统探测。
-pub fn lower_module_with_native_exceptions(
+#[cfg(feature = "native-forward")]
+pub use entry::ForwardSites;
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn lower_with_factory(
+    direct: Option<crate::instance_factory::Site<'_>>,
+    #[cfg(feature = "native-forward")] forward_sites: Option<ForwardSites>,
     parsed: &ParsedModule,
     info: &ModuleInfo,
     source: &str,
     native_exceptions: &[&str],
+    leaves: &crate::legacy_star::Leaves,
+    package_key_guards: bool,
 ) -> (Module, Vec<Diagnostic>) {
-    let mut diagnostics = Vec::new();
+    #[cfg(feature = "native-forward")]
+    let needs_forward_sites = forward_sites.is_some();
+    if let Some(rejected) =
+        entry::reject_instance_profile(direct, parsed, info, source, native_exceptions)
+    {
+        return rejected;
+    }
+    let mut diagnostics = crate::lexical_private::validate(parsed.file, &parsed.module.body);
+    crate::debug_constant::validate(parsed.file, &parsed.module.body, &mut diagnostics);
     crate::future_imports::validate(&parsed.module.body, parsed.file, &mut diagnostics);
-    let line_starts = compute_line_starts(source);
+    #[cfg(feature = "native-class-private")]
+    let private_tree = (!info.instance_globals
+        // Ruff 会先做 NFKC；源码的第二个下划线可以不是 ASCII。
+        && (!source.is_ascii() || source.contains("__"))
+        && crate::module_definitions::definitions(&parsed.module.body)
+            .into_iter()
+            .any(|stmt| matches!(stmt, ast::Stmt::ClassDef(_))))
+    .then(|| crate::private_names::rewrite(parsed, &mut diagnostics));
+    #[cfg(feature = "native-class-private")]
+    let parsed = private_tree.as_ref().unwrap_or(parsed);
+    let line_starts = crate::source_lines::line_starts(source);
     let mut functions = Arena::default();
     let mut classes = Arena::default();
     let mut global_scope = GlobalScope {
+        #[cfg(feature = "native-forward")]
+        forward_sites,
+        source_text: source.to_owned(),
+        package_key_guards: package_key_guards
+            && info.resolve_file_at_runtime
+            && !info.instance_globals
+            && !info.stock_thin_functions
+            && !info.foreign_class_construction
+            && !info.instance_capabilities.provider_namespace
+            && !info.package.is_empty()
+            && info.name == info.package,
+        instance_globals: info.instance_globals,
+        provider_namespace: info.instance_capabilities.provider_namespace,
+        foreign_class_construction: info.foreign_class_construction,
+        deleted_names: crate::module_deletions::collect(&parsed.module.body),
         postponed_annotations: crate::future_imports::annotations(&parsed.module.body),
+        native_exception_modules: native_exceptions
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect(),
         exception_imports: crate::exception_imports::collect(
             &parsed.module.body,
             native_exceptions,
         ),
-        dataclass_markers: crate::decorators::dataclass_markers(&parsed.module.body),
+        dataclass_markers: if info.instance_capabilities.provider_namespace {
+            Default::default()
+        } else {
+            crate::decorators::dataclass_markers(&parsed.module.body)
+        },
         ..GlobalScope::default()
     };
 
@@ -67,7 +114,29 @@ pub fn lower_module_with_native_exceptions(
     );
 
     // 模块级变量与导入绑定（M2.7）：见 module_vars.rs。
-    let (mut vars, mut module_var_ids) = crate::module_vars::collect_module_vars(parsed, info);
+    let (mut vars, mut module_var_ids) =
+        crate::module_vars::collect_module_vars(parsed, info, &global_scope.deleted_names);
+    crate::legacy_star::register(
+        parsed,
+        info,
+        leaves,
+        &mut global_scope,
+        &mut vars,
+        &mut module_var_ids,
+    );
+    crate::named_module::register(
+        parsed,
+        info,
+        &mut global_scope,
+        &mut vars,
+        &mut module_var_ids,
+    );
+    crate::module_deletions::validate_default_builtins(
+        &vars,
+        info.instance_globals,
+        parsed.file,
+        &mut diagnostics,
+    );
 
     crate::typed_dict::register(parsed, info, native_exceptions, &mut global_scope);
 
@@ -76,51 +145,14 @@ pub fn lower_module_with_native_exceptions(
     // 类体的方法也是普通函数：这里先把它们全部分配 FuncId，函数体内可以互相前向
     // 引用（通过 `self.other()` 在运行时查找），也保证类体属性表达式与方法体在
     // 同一轮之后统一降级。
-    // 同名定义若包含装饰链，全部定义位置共用公开动态槽；失败时保留此前绑定。
-    for stmt in crate::module_definitions::definitions(&parsed.module.body) {
-        match stmt {
-            ast::Stmt::FunctionDef(def) if !def.decorator_list.is_empty() => {
-                global_scope
-                    .dynamic_names
-                    .insert(Name::from(def.name.as_str()));
-            }
-            ast::Stmt::ClassDef(class)
-                if crate::decorators::has_runtime_class_decorators(
-                    class,
-                    &global_scope.dataclass_markers,
-                ) || crate::runtime_bases::candidate(class, &global_scope, &module_var_ids)
-                    .is_some()
-                    || matches!(
-                        crate::native_bases::resolve(class, &global_scope),
-                        Some((
-                            crate::hir::NativeBase::Enum | crate::hir::NativeBase::Flag,
-                            _
-                        ))
-                    ) =>
-            {
-                global_scope
-                    .dynamic_names
-                    .insert(Name::from(class.name.as_str()));
-            }
-            _ => {}
-        }
-    }
-    // 原生Enum即使没有装饰器，也只在完成成员转换之后发布到动态公开槽。
-    for stmt in crate::module_definitions::definitions(&parsed.module.body) {
-        if let ast::Stmt::ClassDef(class) = stmt {
-            let name = Name::from(class.name.as_str());
-            if global_scope.dynamic_names.contains(&name) {
-                module_var_ids.entry(name.clone()).or_insert_with(|| {
-                    vars.alloc(ModuleVar {
-                        name,
-                        range: class.range(),
-                        annotation: None,
-                        is_global: true,
-                    })
-                });
-            }
-        }
-    }
+    // 在任何函数体/default降级前统一公开绑定；内部FuncId登记并不等于执行def。
+    crate::module_definition_bindings::register(
+        parsed,
+        &info.package,
+        &mut global_scope,
+        &mut vars,
+        &mut module_var_ids,
+    );
     let mut definition_functions = FxHashMap::default();
     let mut definition_classes = FxHashMap::default();
     let mut raw_classes = Vec::new();
@@ -132,7 +164,8 @@ pub fn lower_module_with_native_exceptions(
             ast::Stmt::ClassDef(cls_def) => {
                 let name = Name::from(cls_def.name.as_str());
                 if global_scope.names.contains_key(&name)
-                    && !global_scope.dynamic_names.contains(&name)
+                    && (!global_scope.dynamic_names.contains(&name)
+                        || global_scope.delete_only_definitions.contains(&name))
                 {
                     diagnostics.push(
                         Diagnostic::error(
@@ -144,8 +177,19 @@ pub fn lower_module_with_native_exceptions(
                     );
                 }
                 let cls_id = classes.alloc(crate::hir::Class {
+                    lexical: None,
+                    has_class_cell: false,
                     name: name.clone(),
                     base: None,
+                    ordinary_mi_bases: None,
+                    #[cfg(feature = "native-type-factory")]
+                    owned_type: false,
+                    #[cfg(feature = "native-type-factory")]
+                    factory_meta: None,
+                    deferred_runtime_base: false,
+                    #[cfg(feature = "native-int-subclass")]
+                    int_subclass: false,
+                    dataclass_template: None,
                     fields: Vec::new(),
                     has_annotations: false,
                     declared_fields: Vec::new(),
@@ -177,6 +221,8 @@ pub fn lower_module_with_native_exceptions(
                 for fn_def in crate::class_body::methods(&cls_def.body) {
                     let method_name = Name::from(fn_def.name.as_str());
                     let func_id = functions.alloc(crate::hir::Function {
+                        is_comprehension: false,
+                        definition: None,
                         name: method_name.clone(),
                         kind: crate::hir::FunctionKind::User,
                         params: Vec::new(),
@@ -185,9 +231,17 @@ pub fn lower_module_with_native_exceptions(
                         range: fn_def.range(),
                         closure: Default::default(),
                         is_generator: false,
+                        is_coroutine: false,
+                        is_async_generator: false,
                         docstring: None,
                         annotation_values: Vec::new(),
                     });
+                    #[cfg(feature = "native-class-private")]
+                    let method_name = if info.instance_globals {
+                        method_name
+                    } else {
+                        crate::private_names::binding(cls_def.name.as_str(), method_name)
+                    };
                     methods.push(crate::class::MethodSlot {
                         name: method_name,
                         func: func_id,
@@ -200,7 +254,8 @@ pub fn lower_module_with_native_exceptions(
             ast::Stmt::FunctionDef(fn_def) => {
                 let name = Name::from(fn_def.name.as_str());
                 if global_scope.names.contains_key(&name)
-                    && !global_scope.dynamic_names.contains(&name)
+                    && (!global_scope.dynamic_names.contains(&name)
+                        || global_scope.delete_only_definitions.contains(&name))
                 {
                     diagnostics.push(
                         Diagnostic::error(
@@ -212,6 +267,8 @@ pub fn lower_module_with_native_exceptions(
                     );
                 }
                 let func_id = functions.alloc(Function {
+                    is_comprehension: false,
+                    definition: None,
                     name: name.clone(),
                     kind: FunctionKind::User,
                     params: Vec::new(),
@@ -220,6 +277,8 @@ pub fn lower_module_with_native_exceptions(
                     range: fn_def.range(),
                     closure: Default::default(),
                     is_generator: false,
+                    is_coroutine: false,
+                    is_async_generator: false,
                     docstring: None,
                     annotation_values: Vec::new(),
                 });
@@ -237,6 +296,8 @@ pub fn lower_module_with_native_exceptions(
 
     // 分配 main 入口函数
     let main_id = functions.alloc(Function {
+        is_comprehension: false,
+        definition: None,
         name: "main".into(),
         kind: FunctionKind::ModuleMain,
         params: Vec::new(),
@@ -245,15 +306,26 @@ pub fn lower_module_with_native_exceptions(
         range: parsed.module.range,
         closure: Default::default(),
         is_generator: false,
+        is_coroutine: false,
+        is_async_generator: false,
         docstring: None,
         annotation_values: Vec::new(),
     });
 
     // M3.0：闭包作用域分析——发现嵌套 def / lambda 并计算 free / cell 变量。
     // 必须在降级任何函数体之前完成：名字解析（Free / cell）和 lambda 表达式
-    // 都依赖它的登记表。
-    let analysis =
-        crate::closures::analyze_closures(parsed, &mut functions, main_id, &mut diagnostics);
+    // 都依赖它的登记表；新类模板同时明确每个表达式arena的真实owner。
+    let analysis = crate::lexical_class_registry::analyze(
+        parsed,
+        &mut functions,
+        &mut classes,
+        main_id,
+        info.instance_globals.then_some(&definition_classes),
+        &definition_classes,
+        &global_scope,
+        &line_starts,
+        &mut diagnostics,
+    );
     let mut nested_defaults = crate::definition_metadata::DefinitionMetadata::default();
 
     let mut main_body = Body::default();
@@ -263,8 +335,9 @@ pub fn lower_module_with_native_exceptions(
     // 解析所有类：基类必须已经解析过，因此这里保持源码顺序。
     // 类体属性表达式降级到 main_body，由 MIR 在 `class` 语句位置求值。
     for (cls_def, cls_id, methods) in raw_classes {
-        if let Some(parsed_cls) = crate::class::parse_class_def(
+        if let Some(mut parsed_cls) = crate::class::parse_class_def(
             cls_def,
+            &line_starts,
             parsed.file,
             &global_scope,
             &classes,
@@ -276,6 +349,17 @@ pub fn lower_module_with_native_exceptions(
             &mut main_body,
             &mut diagnostics,
         ) {
+            parsed_cls.has_class_cell = analysis
+                .infos
+                .values()
+                .any(|info| info.class_cell == Some(cls_id));
+            if parsed_cls.has_class_cell && parsed_cls.dataclass_template.is_some() {
+                diagnostics.push(crate::class::unsupported_class_statement(
+                    parsed.file,
+                    cls_def.range(),
+                    "带 __class__ cell 的插槽模板",
+                ));
+            }
             classes[cls_id] = parsed_cls;
         }
     }
@@ -362,6 +446,10 @@ pub fn lower_module_with_native_exceptions(
         module_vars: &module_var_ids,
         vars: &mut vars,
         module_scope: true,
+        lexical_owner: crate::lexical_class_lower::Owner::Ordinary,
+        allow_local_delete: false,
+        allow_cell_delete: false,
+        direct_stmt_index: 0,
         package: &info.package,
         classes: &classes,
         nested_funcs: &analysis.nested_funcs,
@@ -373,14 +461,17 @@ pub fn lower_module_with_native_exceptions(
     };
     // `__name__` / `__package__` / `__file__` 在模块代码执行前写入。
     main_lower_ctx.emit_special_module_vars(info, parsed.module.range);
-    if global_scope.postponed_annotations
+    if (global_scope.postponed_annotations || global_scope.provider_namespace)
         && crate::annotation_stmts::has_module_annotations(&parsed.module.body)
     {
         main_lower_ctx.setup_annotations(parsed.module.range);
     }
-    for stmt in &parsed.module.body {
+    for (index, stmt) in parsed.module.body.iter().enumerate() {
+        if index == 0 && main_lower_ctx.lower_instance_docstring(stmt) {
+            continue;
+        }
         match stmt {
-            // `def` 不产生普通语句，但它的默认值必须在**定义位置**求值
+            // 静态def只初始化默认值；公开动态def必须在定义成功后才发布新函数对象。
             ast::Stmt::FunctionDef(fn_def) => {
                 let name = Name::from(fn_def.name.as_str());
                 if let Some(func_id) = definition_functions.get(&fn_def.range) {
@@ -430,11 +521,13 @@ pub fn lower_module_with_native_exceptions(
         }
     }
 
+    crate::lexical_class_lower::apply(&mut classes, &mut nested_defaults);
     for (func_id, annotations) in nested_defaults.annotations {
         functions[func_id].annotation_values = annotations;
     }
 
     let mut module = Module {
+        legacy_facade: leaves.get(&info.name).is_some_and(|p| p.facade),
         protected_exports: crate::exception_imports::protected_names(
             &global_scope.exception_imports,
         ),
@@ -450,149 +543,57 @@ pub fn lower_module_with_native_exceptions(
         default_exprs: all_default_exprs,
     };
 
+    // await 的合法位置由 HIR 函数身份决定，不能让普通函数留下暂停边。
+    for (_, function) in module.functions.iter() {
+        if function.is_async_generator && info.introspection_profile {
+            diagnostics.push(
+                Diagnostic::error(
+                    Span::new(parsed.file, function.range),
+                    "异步生成器不支持 inspect profile",
+                )
+                .with_code("E0100"),
+            );
+        }
+        if !function.is_coroutine {
+            for (_, expression) in function.body.exprs.iter() {
+                if matches!(expression.kind, crate::ExprKind::Await { .. }) {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            Span::new(parsed.file, expression.range),
+                            "await 只能出现在 async 函数体内",
+                        )
+                        .with_code("E0100"),
+                    );
+                }
+            }
+        }
+    }
+    #[cfg(feature = "native-forward")]
+    if needs_forward_sites {
+        let mut counts = [0_u32; 3];
+        for (_, function) in module.functions.iter() {
+            for (_, expression) in function.body.exprs.iter() {
+                if let crate::ExprKind::Builtin(crate::Builtin::Dynamic(kind)) = expression.kind {
+                    match kind {
+                        "@frozen-forward-compile" => counts[0] += 1,
+                        "@frozen-forward-exec" => counts[1] += 1,
+                        "@frozen-forward-update" => counts[2] += 1,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if counts != [1; 3] {
+            diagnostics.push(
+                Diagnostic::error(
+                    Span::new(parsed.file, ryupy_base::TextRange::default()),
+                    "frozen forwarding requires exact unshadowed compile/exec sites",
+                )
+                .with_code("E0100"),
+            );
+        }
+    }
     crate::unresolved_globals::resolve(&mut module);
+    crate::legacy_star::validate_slots(&module, leaves, &mut diagnostics);
     (module, diagnostics)
-}
-pub(crate) struct StmtLowerCtx<'a> {
-    pub(crate) file: FileId,
-    pub(crate) diagnostics: &'a mut Vec<Diagnostic>,
-    pub(crate) global_scope: &'a GlobalScope,
-    pub(crate) func_scope: &'a mut FunctionScope,
-    /// 模块级变量表：模块作用域里的名字直接落到这里。
-    pub(crate) module_vars: &'a FxHashMap<Name, ModuleVarId>,
-    /// 模块级变量 arena；`x: T = ...` 要在 lowering 时补上标注。
-    pub(crate) vars: &'a mut Arena<ModuleVar>,
-    /// 是否位于模块顶层（只有模块顶层允许 import 语句）。
-    pub(crate) module_scope: bool,
-    /// 当前模块的 `__package__`，用于把相对导入换算成绝对模块名。
-    pub(crate) package: &'a str,
-    /// 已解析的类（`except` 需要判断用户类是否属于异常家族）。
-    pub(crate) classes: &'a Arena<crate::hir::Class>,
-    /// 嵌套 def / lambda 的 AST 位置 → FuncId（M3.0，见 closures.rs）。
-    pub(crate) nested_funcs: &'a FxHashMap<ryupy_base::TextRange, crate::hir::FuncId>,
-    /// 嵌套函数的默认值：在**外层作用域** def 位置求值，先暂存、循环结束后
-    /// 回填进对应函数的 `Param::default`。
-    pub(crate) nested_defaults: &'a mut crate::definition_metadata::DefinitionMetadata,
-    pub(crate) body: &'a mut Body,
-    pub(crate) loop_depth: usize,
-    /// 当前所处的 `except` 体层数。只有 > 0 时裸 `raise` 才有意义。
-    pub(crate) handler_depth: usize,
-    /// 每一行的起始字节偏移，用于把 `TextRange` 换算成行号。
-    pub(crate) line_starts: &'a [usize],
-}
-
-/// 把参数默认值表达式降级到模块入口函数的 body。
-///
-/// 默认值在模块作用域求值，因此这里用空函数作用域 + 模块变量表解析名字；
-/// 默认值里若还有 lambda（带参数默认值），同样登记进 `nested_defaults`。
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn lower_default_expr(
-    class_names: Option<&crate::class_scope::ClassScope>,
-    file: FileId,
-    global_scope: &GlobalScope,
-    module_vars: &FxHashMap<Name, ModuleVarId>,
-    nested_funcs: &FxHashMap<ryupy_base::TextRange, crate::hir::FuncId>,
-    nested_defaults: &mut crate::definition_metadata::DefinitionMetadata,
-    body: &mut Body,
-    diagnostics: &mut Vec<Diagnostic>,
-    expr: &ast::Expr,
-) -> ExprId {
-    let scope = FunctionScope::default();
-    let mut ctx = ExprLowerCtx {
-        class_names,
-        allow_yield: false,
-        file,
-        global_scope,
-        func_scope: &scope,
-        module_vars,
-        nested_funcs,
-        nested_defaults,
-        body,
-        diagnostics,
-    };
-    ctx.lower_expr(expr)
-}
-
-/// 预先算出每一行的起始字节偏移，供 `TextRange` → 行号换算。
-fn compute_line_starts(source: &str) -> Vec<usize> {
-    let mut starts = vec![0usize];
-    for (idx, byte) in source.bytes().enumerate() {
-        if byte == b'\n' {
-            starts.push(idx + 1);
-        }
-    }
-    starts
-}
-
-impl StmtLowerCtx<'_> {
-    /// 字节偏移 → 1 起行号。
-    pub(crate) fn line_of(&self, offset: usize) -> u32 {
-        match self.line_starts.binary_search(&offset) {
-            Ok(idx) => idx as u32 + 1,
-            Err(idx) => idx as u32,
-        }
-    }
-
-    /// 语句降级复用：把下标位置（可能是切片）降级成表达式。
-    pub(crate) fn lower_subscript_index(&mut self, slice: &ast::Expr) -> ExprId {
-        let mut expr_ctx = ExprLowerCtx {
-            class_names: None,
-            allow_yield: !self.module_scope,
-            file: self.file,
-            global_scope: self.global_scope,
-            func_scope: self.func_scope,
-            module_vars: self.module_vars,
-            nested_funcs: self.nested_funcs,
-            nested_defaults: self.nested_defaults,
-            body: self.body,
-            diagnostics: self.diagnostics,
-        };
-        expr_ctx.lower_subscript_index(slice)
-    }
-
-    pub(crate) fn lower_expr(&mut self, expr: &ast::Expr) -> ExprId {
-        let mut expr_ctx = ExprLowerCtx {
-            class_names: None,
-            allow_yield: !self.module_scope,
-            file: self.file,
-            global_scope: self.global_scope,
-            func_scope: self.func_scope,
-            module_vars: self.module_vars,
-            nested_funcs: self.nested_funcs,
-            nested_defaults: self.nested_defaults,
-            body: self.body,
-            diagnostics: self.diagnostics,
-        };
-        expr_ctx.lower_expr(expr)
-    }
-
-    /// 在当前位置插入一条「求值某函数默认值」的内部语句。
-    pub(crate) fn lower_function_defaults(
-        &mut self,
-        func_id: crate::hir::FuncId,
-        range: ryupy_base::TextRange,
-    ) {
-        let line = self.line_of(range.start().to_usize());
-        let stmt_id = self.body.stmts.alloc(Stmt {
-            kind: StmtKind::FunctionDefaults(func_id),
-            range,
-            line,
-        });
-        self.body.root.push(stmt_id);
-    }
-
-    /// 在当前位置插入一条类定义语句（类体属性与方法对象由 MIR 按顺序执行）。
-    pub(crate) fn lower_class_def(
-        &mut self,
-        cls_id: crate::hir::ClassId,
-        range: ryupy_base::TextRange,
-    ) {
-        let line = self.line_of(range.start().to_usize());
-        let stmt_id = self.body.stmts.alloc(Stmt {
-            kind: StmtKind::ClassDef(cls_id),
-            range,
-            line,
-        });
-        self.body.root.push(stmt_id);
-    }
 }

@@ -1,0 +1,43 @@
+name: PBS build tool input immutability
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/build-tools-immutable.yml
+      - tests/cpython/build_tools_immutable.py
+      - crates/ryupy-driver/src/cpython_build_tools.py
+      - crates/ryupy-driver/src/cpython_dependencies.rs
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  private-pip:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 准备两个真实 PBS 和唯一哈希锁定的 wheel
+        run: |
+          set -euo pipefail
+          uv python install 3.9.25 3.12.13
+          echo 'packaging==25.0 --hash=sha256:29572ef2b1f17581046b3a2227d5c611fb25ec70ca1ba8554b24b0e69331a484' >"$RUNNER_TEMP/pin.txt"
+          "$(uv python find --managed-python 3.9.25)" -IB -m pip --isolated --disable-pip-version-check \
+            download --no-deps --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/pin.txt" -d "$RUNNER_TEMP/wheels"
+      - name: 离线安装、真实导入、复用及去掉 -B 的反证
+        run: |
+          set -euo pipefail
+          for version in 3.9.25 3.12.13; do
+            py="$(uv python find --managed-python "$version")"
+            test "$("$py" -IBS -c 'import platform; print(platform.python_version())')" = "$version"
+            "$py" -IBS -c 'import sys, pathlib; print(sys.version, pathlib.Path(sys.prefix, "BUILD").read_text())'
+            python3 -IB tests/cpython/build_tools_immutable.py --python "$py" \
+              --wheel "$RUNNER_TEMP/wheels/packaging-25.0-py3-none-any.whl"
+          done

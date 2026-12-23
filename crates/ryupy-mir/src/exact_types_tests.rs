@@ -50,12 +50,20 @@ pub(super) fn sample() -> (Program, [BlockId; 3], [LocalId; 3]) {
     };
     let mut functions = Arena::default();
     let func = functions.alloc(Function {
+        core: Default::default(),
+        is_comprehension: false,
+        module_state: None,
+        instance_capabilities: Default::default(),
+        module_state_source: None,
         name: "exact".into(),
         codegen_name: "exact".into(),
         source_file: "exact.py".into(),
+        definition: None,
         params: vec![subject],
         ret: MirType::I64,
         body: Body {
+            direct_globals_contracts: Vec::new(),
+            source_handler_contracts: Vec::new(),
             locals,
             blocks,
             entry,
@@ -67,6 +75,7 @@ pub(super) fn sample() -> (Program, [BlockId; 3], [LocalId; 3]) {
         defaults_global: None,
         signature_global: None,
         env: None,
+        dynamic_origin: None,
     });
     (
         Program {
@@ -205,11 +214,11 @@ fn cold_program(opcode: Operand) -> Program {
 }
 #[test]
 fn cold_binary_opcode_must_be_supported_compile_time_constant() {
-    for code in [1, 12, 257, 268] {
+    for code in [1, 12, 13, 257, 268, 269] {
         let p = cold_program(Operand::Const(Constant::I64(code)));
         assert!(crate::validate::validate(&p).is_ok());
     }
-    for code in [-1, 0, 13, 256, 269, 1_i64 << 40] {
+    for code in [-1, 0, 14, 256, 270, 1_i64 << 40] {
         let p = cold_program(Operand::Const(Constant::I64(code)));
         assert!(
             crate::validate::validate(&p)

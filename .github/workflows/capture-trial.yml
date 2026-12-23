@@ -1,0 +1,110 @@
+# 只比较语义；B 有已知分配回退，不得据此晋升。
+name: 普通实例提前捕获隔离对照
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/capture-trial.yml
+      - tests/validation/capture_trial/**
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      BASE: a0ab06b05841118dc5d09f8ffb854aeb19b40201
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: trial
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: A
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: B
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/capture-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定产品与双参考解释器
+        run: |
+          set -euo pipefail
+          test "$(git -C trial rev-parse HEAD)" = "$GITHUB_SHA"
+          cd A
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = f30d8c119cbe8b0855dad77b4f5cad0341f7d5ab
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          for version in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$version" "$RUNNER_TEMP/$version"
+          done
+      - name: 旧站点数组重入反例和捕获对照
+        run: |
+          set -euo pipefail
+          d="$GITHUB_WORKSPACE/trial/tests/validation/capture_trial"
+          t="$RUNNER_TEMP/escape"
+          mkdir "$t"
+          cp "$d/Escape.cs" "$t/"
+          cat > "$t/Escape.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net10.0</TargetFramework>
+              <Nullable>enable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="$GITHUB_WORKSPACE/A/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cd "$t"
+          dotnet build -c Release --nologo
+          RYUPY_PIC=1 dotnet bin/Release/net10.0/Escape.dll | tee "$RUNNER_TEMP/escape.txt"
+      - name: 两次独立构建、JIT 和搬迁 OneFile；只诊断不晋升
+        run: |
+          set -euo pipefail
+          unset RYUPY_RUNTIME_DIR
+          d="$GITHUB_WORKSPACE/trial/tests/validation/capture_trial"
+          py="$RUNNER_TEMP/3.12.13/bin/python"
+          mkdir "$RUNNER_TEMP/order"
+          for lane in A B; do
+            cd "$GITHUB_WORKSPACE/$lane"
+            "$py" -IB "$d/overlay.py" setup "$lane"
+            cargo build --locked --release -p ryupy-cli
+            "$py" -IB "$d/diagnose.py" "$lane" "$RUNNER_TEMP/3.9.25/bin/python" "$RUNNER_TEMP/order/$lane"
+            "$py" -IB "$d/overlay.py" verify "$lane"
+          done
+          git -C ../trial diff --exit-code -- tests/validation/capture_order tests/validation/capture_trial
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: capture-trial-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/escape.txt
+            ${{ runner.temp }}/order/*/report.json
+            ${{ runner.temp }}/order/*/*/evidence/*.*
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,23 @@
+diff --git a/crates/ryupy-hir/src/function_definition.rs b/crates/ryupy-hir/src/function_definition.rs
+index 1202ee0..76a862e 100644
+--- a/crates/ryupy-hir/src/function_definition.rs
++++ b/crates/ryupy-hir/src/function_definition.rs
+@@ -148,7 +148,17 @@ impl<'a> Visitor<'a> for Collector<'_> {
+
+     fn visit_expr(&mut self, expr: &'a ast::Expr) {
+         if let Some(comprehension) = crate::comprehension_ast::Comprehension::from_expr(expr) {
+-            self.implicit.insert(comprehension.range);
++            // Validation projection only. Record the internal eager CIL method
++            // by its complete AST range, never a user-supplied name or line.
++            // This is not a claim that 3.12 exposes a frame for the helper.
++            if self.prefix.ends_with(".<locals>.")
++                && matches!(expr, ast::Expr::ListComp(c)
++                    if c.generators.len() == 1 && !c.generators[0].is_async)
++            {
++                self.record(comprehension.range, comprehension.range, comprehension.name());
++            } else {
++                self.implicit.insert(comprehension.range);
++            }
+         }
+         match expr {
+             ast::Expr::Lambda(lambda) => {

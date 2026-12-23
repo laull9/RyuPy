@@ -36,8 +36,30 @@ public class PyTypingTests
         var second = Assert.IsType<PyTuple>(Call("get_args", alias));
         Assert.IsType<PyList>(first.Items[0]);
         Assert.NotSame(first.Items[0], second.Items[0]);
-        Assert.Throws<PyNotImplementedError>(() => Alias("List", "Forward"));
+        Assert.Equal("typing.List[ForwardRef('Forward')]", PyRepr.Repr(Alias("List", "Forward")));
         Assert.Throws<PyTypeError>(() => Alias("Dict", PyType.Get("int")));
         Assert.Throws<PyTypeError>(() => PyOps.CallValue(Alias("List", PyType.Get("int")), [], [], []));
+    }
+
+    [Fact]
+    public void RawForwardKeysKeepWarmIdentityAndRejectColdRebindingAndEvaluation()
+    {
+        var attrs = PyTyping.CreateAttributes();
+        object? optional = Alias("Optional", "FreshAliasName");
+        var args = Assert.IsType<PyTuple>(Call("get_args", optional));
+        object? first = args.Items[0];
+        Assert.Equal("ForwardRef('FreshAliasName')", PyRepr.Repr(first));
+        Assert.Same(optional, Alias("Union", new PyTuple([first, PyType.Get("NoneType")])));
+        Assert.Throws<PyNotImplementedError>(() => PyObject.GetAttr(first, "_evaluate"));
+        Assert.Throws<PyNotImplementedError>(() => Alias("Tuple", "side_effect()"));
+        attrs.Add("ForwardRef", PyNone.Instance);
+        try
+        {
+            Assert.Same(optional, Alias("Optional", "FreshAliasName"));
+            Assert.Throws<PyNotImplementedError>(() => Alias("Optional", "DifferentColdName"));
+            Assert.Throws<PyNotImplementedError>(() => Alias("Callable", new PyTuple([new PyList(["OtherName"]), first])));
+            Assert.Same(first, Assert.IsType<PyTuple>(Call("get_args", Alias("List", first))).Items[0]);
+        }
+        finally { attrs.Remove("ForwardRef"); }
     }
 }

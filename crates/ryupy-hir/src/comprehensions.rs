@@ -81,6 +81,7 @@ impl crate::expr::ExprLowerCtx<'_> {
             self.diagnostics.push(
                 Diagnostic::error(Span::new(self.file, comp.range), "暂不支持异步推导式")
                     .with_code("E0100")
+                    .with_deferred_failure(ryupy_base::diagnostic::DeferredFailure::SupportBoundary)
                     .with_primary_label("不能把 async for 静默降级为同步迭代"),
             );
             return ExprKind::Missing;
@@ -101,9 +102,10 @@ impl crate::expr::ExprLowerCtx<'_> {
             return ExprKind::Missing;
         };
         let iter_value = self.lower_expr(&first.iter);
-        // 直接引用内建 iter，不受用户同名绑定影响；这对应 Python 的 GET_ITER。
+        // 外层 GET_ITER 必须留下内部游标。公开 iter() 会交还用户迭代器对象，
+        // 内层 for 再取一次迭代器时会重复调用用户 __iter__。
         let iter_fn = self.body.exprs.alloc(Expr {
-            kind: ExprKind::Builtin(Builtin::Dynamic("iter")),
+            kind: ExprKind::Builtin(Builtin::Dynamic(".__ryupy_getiter__")),
             range: first.iter.range(),
         });
         let iterator = self.body.exprs.alloc(Expr {

@@ -1,0 +1,119 @@
+# Pinned test-only scratch arm; no repository product changes.
+name: Legacy coroutine frame · native JIT
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/legacy-super-frame.yml
+      - tests/validation/legacy_super/**
+permissions:
+  contents: read
+jobs:
+  linux:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: 0d4f1318def0d1957ccb9b645fe4b13328dd5eef
+      JIT_BASE: c17de3213e30e25df022a5d2b461130d7cf5a832
+      TREE: eec9f23d367ab68b1355e0d4db9b25b6d7ce6aa3
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.13'
+          enable-cache: false
+      - name: Versioned CP references, stock refusal and native JIT trial
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/acm-evidence" "$RUNNER_TEMP/acm"
+          receipt="$RUNNER_TEMP/acm-evidence"
+          exec > >(tee "$receipt/driver.log") 2>&1
+          echo "workflow=$GITHUB_SHA base=$BASE"
+          owner="$GITHUB_WORKSPACE/tests/validation/legacy_super"
+          (cd "$owner"; sha256sum -c <<'EOF'
+          f74e654610d7337b79a9af35be91a8a147174173c6b986b8ef9b4dfc40e205bf  overlay.txt
+          6dec7ac033346882f86aa566b92fa0787edd58c85da33cecc6ef9840771e8bf9  pause.py
+          f29c08d1553e9aaeb1c586e4f0f2c1c804f827b974d356d85277a0bc073d8198  run.py
+          aec6487bc4c54ec93b0ea4033b8a073c531c1f98ef498d11a45445fcd7d24f06  direct.py
+          93e3e9c2e9149e18ab5a75cd1396e23d9e43001a05dd1cf37356e09b55589b4b  alias.py
+          54743aa1b8c869a310f3240f2f835ae169d823709e9bfe81b36de38adc6f4de2  shadow.py
+          ddc1d7f8ba5cd405641c9bac28093c305a1c7b76c7ac5af71ecacc84cbfa43ee  failure.py
+          3be9aba5aae8e2e035fe1c9fa4c9938912707875c56122ac66651e901652816f  module.py
+          0f72c6e63e39385b830a08b2e5cba2c75ab20cf7bffdd4845810aa74ec2896f8  generator.py
+          e139b2d01dd002bcf5fd4b7d8c7c829cdff2d169b0587c10638dcd13c2592983  cleanup.py
+          EOF
+          )
+          probe="$GITHUB_WORKSPACE/tests/validation/anyio_native_frontier"
+          case_dir="$GITHUB_WORKSPACE/tests/validation/dataclass_no_eq"
+          (cd "$case_dir"; sha256sum -c <<'EOF'
+          bbb907c0db7389c4c1c3d770be03906db6b0902f5022619c27324069d691e706  overlay.txt
+          81e9921ddaf8e4cb4b0cc8ba62fb2b1b5bdc97a824501cce8807d85018c2141e  root.txt
+          d64009c612d5ba603228f62de0efc87c0d8a4e666b69589adee7031523125993  verify.py
+          43244fb54e4dee0ce4fe3274b4206e5917f9877ac2d2dbbeb4c93b0d18e06d1a  frontier.py
+          b8b7bde5432d8ee272daf76f3cad0fc299484f62d6e71d2cede0cbbaa66e1f9c  hot.py
+          EOF
+          )
+          (cd "$probe"; sha256sum -c <<'EOF'
+          5d170d2010ff1616b1f96218ed153ae3cab289d3790197abe48da8ecdd1cf51a  narrow.py
+          a7ed8287a3dfeb7c45f89eba827e1b8bed48418570e402c95bee2daacf1d27dc  check.py
+          1c015fc7c3d7cd381e9edefc99919e858b51a8a7609e1445e3e0cdb0566c0238  probe.py
+          EOF
+          )
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "$JIT_BASE^{tree}")" = "$TREE"
+          git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
+          git merge-base --is-ancestor "$JIT_BASE" "$BASE"
+          git diff --exit-code "$JIT_BASE" "$BASE" -- runtime crates ':!crates/ryupy-driver/tests/class_if.rs'
+          sudo apt-get update
+          sudo apt-get install -y strace
+          work="$RUNNER_TEMP/acm"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$work"
+          uv venv --managed-python --python 3.12.13 "$work/cp12"
+          uv venv --managed-python --python 3.9.25 "$work/cp9"
+          cp12="$work/cp12/bin/python"
+          cp9="$work/cp9/bin/python"
+          sha256sum "$cp12" "$cp9"
+          unset RYUPY_RUNTIME_DIR
+          "$cp12" -IBS "$owner/run.py" reference "$receipt" "$work" "$cp9" "$cp12"
+          git worktree add --detach "$work/code" "$BASE"
+          cd "$work/code"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(dotnet --version)" = 10.0.404
+          test -z "$(git status --porcelain)"
+          rustc --version
+          for arm in stock trial; do
+            export CARGO_TARGET_DIR="$work/target-$arm"
+            features=native-coroutines
+            if [ "$arm" = trial ]; then
+              git apply --check --whitespace=error-all "$owner/overlay.txt"
+              git apply --whitespace=error-all "$owner/overlay.txt"
+              git diff --check
+              git diff --exit-code -- runtime
+              git diff --name-only | xargs sha256sum > "$receipt/trial-files.txt"
+              features=native-legacy-super
+            fi
+            echo "$arm $BASE features=$features"
+            cargo build --locked -p ryupy-cli --features "$features"
+            "$cp12" -IBS "$owner/run.py" "$arm" "$receipt" "$work"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: legacy-super-frame
+          path: ${{ runner.temp }}/acm-evidence
+          if-no-files-found: error
+          retention-days: 5

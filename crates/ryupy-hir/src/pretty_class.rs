@@ -11,6 +11,9 @@ pub(crate) fn dump_items(
 ) {
     for item in items {
         match &item.kind {
+            crate::hir::ClassItemKind::NestedClass(id) => {
+                writeln!(out, "{pad}    lexical class {}", module.classes[*id].name).unwrap();
+            }
             crate::hir::ClassItemKind::If {
                 test,
                 body: then_body,
@@ -24,6 +27,23 @@ pub(crate) fn dump_items(
             crate::hir::ClassItemKind::Annotation { name, value } => {
                 writeln!(out, "{pad}    {name}: {}", dump_expr(module, body, *value)).unwrap();
             }
+            crate::hir::ClassItemKind::EnumAuto { name, callee, .. } => {
+                writeln!(
+                    out,
+                    "{pad}    {name} = enum_auto({})",
+                    dump_expr(module, body, *callee)
+                )
+                .unwrap();
+            }
+            crate::hir::ClassItemKind::StoreDoc { target, value } => {
+                writeln!(
+                    out,
+                    "{pad}    {}.__doc__ = {}",
+                    dump_expr(module, body, *target),
+                    dump_expr(module, body, *value)
+                )
+                .unwrap();
+            }
             crate::hir::ClassItemKind::Attr { name, value } => {
                 writeln!(
                     out,
@@ -33,7 +53,9 @@ pub(crate) fn dump_items(
                 )
                 .unwrap();
             }
-            crate::hir::ClassItemKind::Method { func, decorators } => {
+            crate::hir::ClassItemKind::Method {
+                func, decorators, ..
+            } => {
                 let decorators: Vec<String> = decorators
                     .iter()
                     .map(|d| match d {

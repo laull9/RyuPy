@@ -1,0 +1,184 @@
+# Scratch 0d4 profile, independent comparison and pattern feature gates.
+name: Value match · strict original AnyIO frontier
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/value-match-frontier.yml
+      - tests/validation/value_match/**
+permissions:
+  contents: read
+jobs:
+  linux:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: 0d4f1318def0d1957ccb9b645fe4b13328dd5eef
+      JIT_BASE: c17de3213e30e25df022a5d2b461130d7cf5a832
+      TREE: eec9f23d367ab68b1355e0d4db9b25b6d7ce6aa3
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      RyuPyNativeAsyncGenerators: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.13'
+          enable-cache: false
+      - name: Versioned CP references and three native JIT arms
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/acm-evidence" "$RUNNER_TEMP/acm"
+          receipt="$RUNNER_TEMP/acm-evidence"
+          exec > >(tee "$receipt/driver.log") 2>&1
+          echo "workflow=$GITHUB_SHA base=$BASE"
+          lab="$GITHUB_WORKSPACE/tests/validation/value_match"
+          (cd "$lab"; sha256sum -c <<'EOF'
+          02f47e99cb9fe84ba11a11551d8b9a961694ca3e199c9a8ca2f7d83121a8bae2  expr.txt
+          e83a730ae0b38a8f935f074b2f9922197508fc9d4cdaff088baea4b7ce84fdeb  hir.txt
+          5013ad43390fad03753a9a489562a67302fc4ae03a81a5cf9bfdcb135cb35b97  cases.json
+          6658c95603037154fc8f57381d5559a23bc12796eab5be1a15972effb8a9172d  run.py
+          EOF
+          )
+          probe="$GITHUB_WORKSPACE/tests/validation/anyio_native_frontier"
+          case_dir="$GITHUB_WORKSPACE/tests/validation/dataclass_no_eq"
+          (cd "$case_dir"; sha256sum -c <<'EOF'
+          bbb907c0db7389c4c1c3d770be03906db6b0902f5022619c27324069d691e706  overlay.txt
+          81e9921ddaf8e4cb4b0cc8ba62fb2b1b5bdc97a824501cce8807d85018c2141e  root.txt
+          d64009c612d5ba603228f62de0efc87c0d8a4e666b69589adee7031523125993  verify.py
+          43244fb54e4dee0ce4fe3274b4206e5917f9877ac2d2dbbeb4c93b0d18e06d1a  frontier.py
+          b8b7bde5432d8ee272daf76f3cad0fc299484f62d6e71d2cede0cbbaa66e1f9c  hot.py
+          EOF
+          )
+          (cd "$probe"; sha256sum -c <<'EOF'
+          5d170d2010ff1616b1f96218ed153ae3cab289d3790197abe48da8ecdd1cf51a  narrow.py
+          a7ed8287a3dfeb7c45f89eba827e1b8bed48418570e402c95bee2daacf1d27dc  check.py
+          1c015fc7c3d7cd381e9edefc99919e858b51a8a7609e1445e3e0cdb0566c0238  probe.py
+          EOF
+          )
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "$JIT_BASE^{tree}")" = "$TREE"
+          git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
+          git merge-base --is-ancestor "$JIT_BASE" "$BASE"
+          git diff --exit-code "$JIT_BASE" "$BASE" -- runtime crates ':!crates/ryupy-driver/tests/class_if.rs'
+          gate="$GITHUB_WORKSPACE/tests/validation/native_async_context_aot/run.py"
+          echo "628fb4230dcb703f944bcaaf527cf4ca4954fc6b8292cdcdfc3880f8089da1fb  $gate" | sha256sum -c -
+          d="$GITHUB_WORKSPACE/tests/validation/native_async_context"
+          (cd "$d"; sha256sum -c <<'EOF'
+          08b78f1ef17093acf714e402f377f70de3377e2599fc2ab87d8bd6487aa5431a  adapter.txt
+          d5cc9a31e279ef5366c0a7d9479a072d3d9c78faa4de25e843cf77284dc27b76  reference.py
+          cd7ea2fa649c1a8d842eddc7783619b93e24a96ff75d6dfa27b83db3a4b409b0  run.py
+          EOF
+          )
+          sudo apt-get update
+          sudo apt-get install -y strace clang zlib1g-dev binutils
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP/acm"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/acm/cp9"
+          uv venv --managed-python --python 3.10.22 "$RUNNER_TEMP/acm/cp10"
+          cp10="$RUNNER_TEMP/acm/cp10/bin/python"
+          cp9="$RUNNER_TEMP/acm/cp9/bin/python"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/acm/cp12"
+          uv venv --managed-python --python 3.13.3 "$RUNNER_TEMP/acm/cp13"
+          cp12="$RUNNER_TEMP/acm/cp12/bin/python"
+          "$cp12" -IBS "$d/reference.py" "$cp12" "$RUNNER_TEMP/acm/cp13/bin/python" \
+            | tee "$RUNNER_TEMP/acm-evidence/reference.txt"
+          "$cp12" -IBS "$gate" --selftest
+          unset RYUPY_RUNTIME_DIR
+          cp13="$RUNNER_TEMP/acm/cp13/bin/python"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/acm/target-trial"
+          args=("$receipt" "$CARGO_TARGET_DIR" "$gate" "$cp12" "$cp13")
+          sha256sum "$cp9" "$cp10" "$cp12" "$cp13" "$gate" "$d/adapter.txt"
+          "$cp12" -IBS "$probe/probe.py" reference "${args[@]}"
+          "$cp12" -IBS "$lab/run.py" reference "$receipt" "$RUNNER_TEMP/acm" "$cp9" "$cp10" "$cp12" "$cp13"
+          status=0
+          for arm in baseline expr trial; do
+          cd "$GITHUB_WORKSPACE"
+          git worktree add --detach "$RUNNER_TEMP/acm/$arm" "$BASE"
+          cd "$RUNNER_TEMP/acm/$arm"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/acm/target-$arm"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(dotnet --version)" = 10.0.404
+          test -z "$(git status --porcelain)"
+          test "$(git hash-object runtime/RyuPy.Runtime/RyuPy.Runtime.csproj)" = 8c67df2531d7d64e5b67bc595889e35834059463
+          git apply --check --whitespace=error-all "$d/adapter.txt"
+          git apply --whitespace=error-all "$d/adapter.txt"
+          "$cp12" -IBS - <<'PY'
+          from pathlib import Path
+          p=Path('runtime/RyuPy.Runtime/RyuPy.Runtime.csproj')
+          s=p.read_bytes()
+          marker=next(l for l in s.splitlines(keepends=True) if b'$(RyuPyNativeAsyncGenerators)' in l)
+          assert s.count(marker)==1 and b'EXPERIMENTAL_ASYNC_CONTEXT' not in s
+          row=marker.replace(b'$(RyuPyNativeAsyncGenerators)',b'$(RyuPyExperimentalAsyncContext)').replace(b';NATIVE_ASYNC_GENERATORS',b';EXPERIMENTAL_ASYNC_CONTEXT')
+          # CI only: embedded PDB contains absolute worktree and cargo OUT_DIR paths.
+          # Isolate all three JIT arms identically. Do not normalize or relax DLL equality.
+          debug=b'<DebugType>embedded</DebugType>'
+          assert s.count(debug)==1
+          s=s.replace(debug,b'<DebugType>none</DebugType><DebugSymbols>false</DebugSymbols>')
+          p.write_bytes(s.replace(marker,marker+row,1))
+          PY
+          test "$(git diff --name-only)" = $'runtime/RyuPy.Runtime/PyContextManager.cs\nruntime/RyuPy.Runtime/RyuPy.Runtime.csproj'
+          test "$(git ls-files --others --exclude-standard)" = runtime/RyuPy.Runtime/PyAsyncGeneratorContext.cs
+          export RyuPyExperimentalAsyncContext=true
+          rustc --version
+          sha256sum runtime/RyuPy.Runtime/{PyAsyncGeneratorContext.cs,PyContextManager.cs,RyuPy.Runtime.csproj}
+          for p in "$case_dir/root.txt" "$case_dir/overlay.txt" "$lab/expr.txt" "$lab/hir.txt"; do
+            git apply --check --whitespace=error-all "$p"
+            git apply --whitespace=error-all "$p"
+          done
+          export NativeDataclassNoEq=true NativeRecordExpression=false
+          features=native-async-generators,native-dataclass-no-eq
+          if [ "$arm" != baseline ]; then export NativeRecordExpression=true; fi
+          if [ "$arm" = trial ]; then features="$features,native-value-match"; fi
+          echo "$arm $BASE NativeRecordExpression=$NativeRecordExpression features=$features"
+          git diff --check
+          { git diff --name-only; git ls-files --others --exclude-standard; } | sort -u | xargs sha256sum > "$receipt/$arm-files.txt"
+          if [ "$arm" != baseline ]; then cmp "$receipt/baseline-files.txt" "$receipt/$arm-files.txt"; fi
+          cargo build --locked -p ryupy-cli --features "$features"
+          "$cp12" -IBS "$d/run.py" "$d/reference.py" trial "$CARGO_TARGET_DIR" "$receipt/$arm"
+          image="$receipt/$arm/原样 搬迁/internal/RyuPy.Runtime.dll"
+          "$cp12" -IBS - "$image" > "$receipt/$arm-pe.json" <<'PY'
+          from pathlib import Path
+          import sys,struct,hashlib,json
+          data=Path(sys.argv[1]).read_bytes()
+          assert data[:2]==b'MZ' and b'MPDB' not in data and b'RSDS' not in data
+          # Fail closed on unexpected Roslyn PE32 layout. No hash masking.
+          u32=lambda pos:struct.unpack_from('<I',data,pos)[0]
+          pe=u32(60)
+          assert data[pe:pe+4]==b'PE\0\0' and data[pe+24:pe+26]==b'\x0b\x01'
+          section=pe+24+int.from_bytes(data[pe+20:pe+22],'little')
+          assert data[section:section+6]==b'.text\0'
+          bias=u32(section+12)-u32(section+20)
+          cli=u32(pe+24+96+14*8)-bias
+          assert u32(cli)==72
+          md=u32(cli+8)-bias
+          end=md+u32(cli+12)
+          assert 0<cli<cli+72<md<end<=len(data) and data[md:md+4]==b'BSJB'
+          sha=lambda buf:hashlib.sha256(buf).hexdigest()
+          print(json.dumps(dict(runtime=sha(data),code=sha(data[cli+72:md]),metadata=sha(data[md:end]),cli=cli,md=md,end=end)))
+          PY
+          sha256sum "$image" >> "$receipt/physical-runtime.txt"
+          rc=0
+          "$cp12" -IBS "$lab/run.py" "$arm" "$receipt" "$RUNNER_TEMP/acm" || rc=$?
+          echo "$arm gate_exit=$rc" | tee -a "$receipt/results.txt"
+          if [ "$rc" != 0 ]; then status=1; fi
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: value-match-frontier
+          path: ${{ runner.temp }}/acm-evidence
+          if-no-files-found: error
+          retention-days: 5

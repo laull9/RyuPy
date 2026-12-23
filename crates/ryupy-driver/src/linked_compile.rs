@@ -1,0 +1,485 @@
+//! 同一次模块闭图的编译与链接；默认AOT双索引和旧入口在同一流水线中分支。
+use super::*;
+
+pub(super) fn compile_linked_traced(
+    sess: &mut Session,
+    entry: &Path,
+    search_paths: &[PathBuf],
+    collect_manifest: bool,
+    resource_request: Option<&Path>,
+    aot_locations: bool,
+    trace: &stage_trace::StageTrace,
+) -> Result<(
+    ryupy_mir::LinkedProgram,
+    Vec<manifest::SourceSummary>,
+    Option<resources::ResourcePlan>,
+)> {
+    accumulator_options::validate(sess)?;
+    let distribution_payload = distribution_metadata::prepare(sess)?;
+    sess.module_environment_report.clear();
+    trace.mark("begin", "graph-load", "-");
+    let (mut sources, entry_index) =
+        modules::load_build_graph(sess, entry, search_paths, !aot_locations)?;
+    let roots: Vec<_> = std::iter::once(entry.parent().unwrap_or(Path::new(".")).to_path_buf())
+        .chain(search_paths.iter().cloned())
+        .collect();
+    #[cfg(target_os = "linux")]
+    let inventory = if aot_locations
+        && resource_request.is_none()
+        && !sess.fixed_binding_build
+        && sess.default_source_state.aot_request
+        && !sess.experimental_stock_module_namespaces
+        && default_aot::eligible(sess, true, false)
+    {
+        resources::sdist::discover(sess, &roots, &mut sources)?
+    } else {
+        resources::sdist::Inventory::default()
+    };
+    optional_sources::extend(
+        sess,
+        entry,
+        &roots,
+        &mut sources,
+        distribution_payload,
+        aot_locations,
+    )?;
+    let checked_imports = cil_import_plan::check(sess, &sources)?;
+    stock_module_namespaces::validate(sess, &sources)?;
+    stock_thin::validate(sess, &sources)?;
+    crate::source_probe::write(sess, entry, &roots, &sources)?;
+    // 加载函数返回不等于无语法诊断：沿用原有逐模块 stop_if_errors 边界。
+    trace.mark("end", "graph-load", "-");
+    let automatic = default_aot::needed(sess, &sources);
+    anyhow::ensure!(
+        !sess.native_aot_package || !automatic,
+        "显式包不能复用自动来源计划"
+    );
+    // 仅真正产生新默认域时排除旧trace准入；无需求None路径仍传原布尔。
+    // 翻译目录走静态载荷，不把新注册协议误计入 trace V1 的封闭入口。
+    let locale_requested = crate::native_locales::requested(&sources);
+    let trace_request = trace_product::graph(
+        sess,
+        sources[entry_index].parsed.file,
+        sources.len(),
+        entry_index,
+        resource_request.is_some() || automatic || locale_requested,
+    )?;
+    instance_modules::validate_selection(
+        sess,
+        &sources,
+        entry_index,
+        aot_locations,
+        resource_request.is_some(),
+        &roots,
+    )?;
+    let instance_star =
+        legacy_star::instance::validate(sess, &sources, entry_index, aot_locations)?;
+    let mut resource_plan = resource_request
+        .map(|path| resources::ResourcePlan::read(path, &sources))
+        .transpose()?;
+    #[cfg(target_os = "linux")]
+    if resource_plan.is_none() {
+        resource_plan = inventory.plan(&sources)?;
+    }
+    let selected = if automatic {
+        default_aot::selected(sess, &sources)?
+    } else {
+        Vec::new()
+    };
+    if automatic {
+        if let Some(plan) = resource_plan.as_mut() {
+            plan.add_automatic_locations(&sources)?;
+        } else {
+            resource_plan = Some(resources::ResourcePlan::automatic(&sources)?);
+        }
+    }
+    let validated_aot = if automatic {
+        instance_modules::validate_indices(
+            sess,
+            &sources,
+            entry_index,
+            resource_plan.as_ref(),
+            &selected,
+        )?
+    } else {
+        instance_modules::validate_aot(
+            sess,
+            &sources,
+            entry_index,
+            aot_locations,
+            resource_plan.as_ref(),
+        )?
+    };
+    let entry_file = sources[entry_index].parsed.file;
+    let native_exceptions: Vec<_> =
+        modules::native_exception_modules_for_build(entry, search_paths, &sources)
+            .into_iter()
+            .filter(|name| !cpython_provider::selected(sess, name))
+            .collect();
+    let mut units = Vec::new();
+    let mut trace_proofs = Vec::new();
+    let mut summaries = Vec::new();
+    let plans: Vec<_> = sources
+        .iter()
+        .enumerate()
+        .map(|(index, source)| {
+            module_environments::plan_validated(
+                sess,
+                source,
+                aot_locations,
+                index,
+                validated_aot.as_ref(),
+            )
+        })
+        .collect();
+    module_environments::record(sess, &sources, &plans);
+    let candidate_names = sources
+        .iter()
+        .filter(|source| source.candidate)
+        .map(|source| source.name.clone())
+        .collect();
+    let stars = instance_star.unwrap_or_else(|| legacy_star::plans(sess, &sources, &plans));
+    #[cfg(any(feature = "native-linked-diamond", feature = "native-declared-slots"))]
+    let mut linked_classes = if sess.cpython_provider.is_none()
+        && sess.cpython_provider_state.plan.is_none()
+        && !sess.experimental_stock_module_namespaces
+        && !sess.experimental_stock_thin_functions
+        && !sess.fixed_binding_build
+    {
+        // 不相干的 catalog/Instance 单元可存在，但不能成为普通用户类的证据。
+        // 只允许硬活动源码；每个成员在下方必须产生真实普通构造，不能由候选或 stub 补位。
+        ordinary_mi::linked_diamond::plan(sources.iter().zip(&plans).filter_map(
+            |(source, plan)| {
+                (source.hard
+                    && !source.candidate
+                    && source.catalog.is_none()
+                    && !plan.instance_globals()
+                    && matches!(
+                        source.kind,
+                        modules::SourceKind::ModuleFile | modules::SourceKind::Entry
+                    ))
+                .then_some(source)
+            },
+        ))
+    } else {
+        Default::default()
+    };
+    #[cfg(feature = "native-instance-factory")]
+    let mut registrations = Vec::new();
+    let mut mapping = vec![None; sources.len()];
+    if let Some(provider) = sess.cpython_provider_state.plan.as_mut() {
+        provider.delegation.compiled_sources.clear();
+    }
+    for (index, (module, plan)) in sources.iter().zip(plans).enumerate() {
+        if collect_manifest && !automatic {
+            summaries.push(manifest::SourceSummary::new(u32::try_from(index)?, module));
+        }
+        let is_delegated_entry = index == entry_index
+            && sess
+                .cpython_provider_state
+                .plan
+                .as_ref()
+                .is_some_and(|p| p.delegation.entry_script.is_some());
+        // 真正已选Instance的编译失败必须硬停，不能借soft候选吞掉AOT证明失败。
+        #[cfg(feature = "native-instance-factory")]
+        let direct = if automatic || is_delegated_entry || index == entry_index {
+            None
+        } else {
+            module_factory::admit(sess, module, &plan)
+        };
+        #[cfg(not(feature = "native-instance-factory"))]
+        let direct = None;
+        let compiled = if is_delegated_entry {
+            let (stub_parsed, _) = ryupy_syntax::parse(module.parsed.file, "");
+            let stub = modules::SourceModule {
+                candidate: module.candidate,
+                hard: module.hard,
+                catalog: None,
+                parse_diagnostics: Vec::new(),
+                kind: module.kind,
+                resource_discovery: None,
+                resolved_source_path: module.resolved_source_path.clone(),
+                name: module.name.clone(),
+                package: module.package.clone(),
+                file: module.file.clone(),
+                logical_source: module.logical_source.clone(),
+                parsed: stub_parsed,
+                text: String::new(),
+            };
+            Some(compile_module(
+                sess,
+                &stub,
+                &native_exceptions,
+                (&plan, &Default::default(), false, None),
+                trace,
+                trace_request,
+                sources.len() > 1,
+            )?)
+        } else {
+            let compile = |sess: &mut Session| {
+                compile_module(
+                    sess,
+                    module,
+                    &native_exceptions,
+                    (
+                        &plan,
+                        stars.for_module(&module.name),
+                        stars.package_key_guards(module),
+                        direct,
+                    ),
+                    trace,
+                    trace_request,
+                    sources.len() > 1,
+                )
+            };
+            if direct.is_some()
+                || sess.experimental_stock_module_namespaces
+                || (automatic && selected.contains(&index))
+            {
+                Some(compile(sess)?)
+            } else {
+                optional_sources::compile(sess, module, compile)?
+            }
+        };
+        let Some(CompiledModule {
+            lexical_dict_markers,
+            trace_proof,
+            mut program,
+            exports,
+            protected_exports,
+        }) = compiled
+        else {
+            continue;
+        };
+        if aot_locations && plan.instance_globals() && instance_modules::inspect_profile(sess) {
+            if let Err(errors) = ryupy_mir::inspect_instance_contract::validate(&program) {
+                sess.diagnostics.push(
+                    ryupy_base::Diagnostic::error(
+                        ryupy_base::Span::new(module.parsed.file, ryupy_base::TextRange::default()),
+                        format!("inspect Instance AOT后置证明失败：{}", errors.join("；")),
+                    )
+                    .with_code("E0100"),
+                );
+                stop_if_errors(sess)?;
+            }
+        }
+        #[cfg(any(feature = "native-linked-diamond", feature = "native-declared-slots"))]
+        if let Some(family) = linked_classes.remove(&module.name) {
+            anyhow::ensure!(trace_proof.is_none(), "普通类图不能借用 trace 构造");
+            ordinary_mi::linked_diamond::select(sess, module, &mut program, &family);
+            stop_if_errors(sess)?;
+        }
+        #[cfg(feature = "native-abc-views")]
+        if !plan.instance_globals()
+            && trace_proof.is_none()
+            && sess.cpython_provider.is_none()
+            && sess.cpython_provider_state.plan.is_none()
+            && native_exceptions.contains(&"collections.abc")
+        {
+            ordinary_mi::select_view_classes(module, &mut program);
+        }
+        if aot_locations {
+            if !plan.instance_globals()
+                && trace_proof.is_none()
+                && sess.cpython_provider.is_none()
+                && sess.cpython_provider_state.plan.is_none()
+            {
+                ordinary_mi::select_sibling_classes(module, &mut program);
+            }
+            ordinary_mi::reject_emitted_aot(
+                sess,
+                module,
+                &program,
+                !plan.instance_globals() && native_exceptions.contains(&"collections.abc"),
+                !plan.instance_globals() && lexical_dict_markers,
+            );
+            stop_if_errors(sess)?;
+        }
+        mapping[index] = Some(u32::try_from(units.len())?);
+        if collect_manifest && automatic {
+            summaries.push(manifest::SourceSummary::new(
+                u32::try_from(units.len())?,
+                module,
+            ));
+        }
+        ryupy_mir::source_provenance::require_program(&program)
+            .map_err(|errors| anyhow::anyhow!(errors.join("\n")))?;
+        if let Some(proof) = trace_proof {
+            trace_proofs.push(proof);
+        }
+        if is_delegated_entry {
+            sess.module_environment_report[index].compiled = false;
+            sess.module_environment_report[index].execution = "CPythonDelegatedEntry".into();
+            sess.module_environment_report[index].reason = "explicit-cpython-entry".into();
+        } else {
+            sess.module_environment_report[index].compiled = true;
+        }
+        let bundled_location = if !is_delegated_entry
+            && let Some(provider) = sess.cpython_provider_state.plan.as_mut()
+        {
+            let relative = bundled_sources::bundled_relative_path(
+                provider.delegation.bundle_data.layout_root(),
+                module,
+            )?;
+            provider.delegation.compiled_sources.push(
+                cpython_provider::delegation::DelegatedEntry {
+                    source: module.resolved_source_path.clone(),
+                    destination: relative.clone(),
+                },
+            );
+            Some(ryupy_mir::ModuleLocation::BundleRelative(format!(
+                "python/{relative}"
+            )))
+        } else {
+            None
+        };
+        // 显式资源元数据是源码锚点权威；provider仍保源码部署/审计，但不能覆盖该位置。
+        let location = if aot_locations
+            && (resource_request.is_some() || bundled_location.is_none())
+            && let Some(relative) = resource_plan
+                .as_ref()
+                .and_then(|plan| plan.module_location(index as u32))
+        {
+            ryupy_mir::ModuleLocation::ExecutableRelative(relative.to_owned())
+        } else if let Some(location) = bundled_location {
+            location
+        } else if !aot_locations {
+            ryupy_mir::ModuleLocation::SourceAbsolute(
+                module
+                    .resolved_source_path
+                    .to_str()
+                    .context("模块源码绝对路径必须可表示为 UTF-8")?
+                    .to_owned(),
+            )
+        } else {
+            ryupy_mir::ModuleLocation::LegacyDiagnostic
+        };
+        if let Some(validated) = &validated_aot {
+            validated.validate_location(sess, index, module, &location)?;
+        }
+        #[cfg(feature = "native-instance-factory")]
+        if let Some(site) = direct {
+            anyhow::ensure!(!automatic && !is_delegated_entry && index != entry_index);
+            let record = module_factory::Record::new(
+                site,
+                module,
+                units.len(),
+                plan.capabilities,
+                &location,
+                aot_locations,
+                resource_plan
+                    .as_ref()
+                    .and_then(|p| p.module_location(index as u32)),
+            )?;
+            record.check(
+                &program.functions[program.entry],
+                program.entry,
+                program.functions.iter(),
+                |id| ryupy_mir::source_provenance::for_function(&program.globals, id),
+            )?;
+            registrations.push(record);
+        }
+        units.push((
+            program,
+            ryupy_mir::UnitMeta {
+                instance_capabilities: plan.capabilities,
+                execution: plan.execution,
+                environment_reason: if is_delegated_entry {
+                    "explicit-cpython-entry".into()
+                } else {
+                    plan.reason.clone()
+                },
+                protected_exports,
+                name: module.name.clone(),
+                package: module.package.clone(),
+                file: module.file.clone(),
+                location,
+                file_backed_by_global: true,
+                is_package: module.kind == modules::SourceKind::Package,
+                exports,
+            },
+        ));
+    }
+    #[cfg(any(feature = "native-linked-diamond", feature = "native-declared-slots"))]
+    anyhow::ensure!(linked_classes.is_empty(), "普通类图中存在未发射的源码");
+    trace.mark("begin", "link", "-");
+    let emitted_entry = if automatic {
+        mapping[entry_index].context("入口不能延期")? as usize
+    } else {
+        entry_index
+    };
+    let mut linked = trace_product::link(sess, entry_file, units, emitted_entry, trace_proofs)?;
+    stars.link_publication(&mut linked)?;
+    linked.native_modules = native_module_requirements::freeze(sess, &sources, true);
+    linked.external_provider = sess
+        .cpython_provider_state
+        .plan
+        .as_ref()
+        .map(|_| cpython_provider::CONFIG.to_owned());
+    linked.native_locales = crate::native_locales::freeze(
+        sess.native_locales.as_deref(),
+        locale_requested,
+        &linked,
+        sess.fixed_binding_build,
+    )?;
+    linked.distribution_metadata = sess.default_source_state.plan.payload.clone();
+    linked.candidate_modules = candidate_names;
+    linked.optional_sources = if automatic {
+        let plan = resource_plan.as_mut().context("自动位置计划丢失")?;
+        let (payload, audit) = default_aot::finish(sess, &sources, &selected, mapping, plan)?;
+        plan.automatic = Some(audit);
+        sess.default_source_state.plan.generated_payload = Some(payload.clone());
+        Some(payload)
+    } else {
+        sess.default_source_state.plan.runtime_payload()?
+    };
+    linked.metadata_unavailable = sess.default_source_state.plan.metadata_unavailable.clone();
+    trace.mark("end", "link", "-");
+    trace.mark("begin", "export-check", "-");
+    check_linked_exports(sess, &linked, entry_file)?;
+    #[cfg(feature = "native-instance-factory")]
+    for record in &registrations {
+        record.linked(&linked)?;
+    }
+    if sess.native_aot_package {
+        let proof = validated_aot.as_ref().context("缺少显式包来源证明")?;
+        anyhow::ensure!(
+            linked.external_provider.is_none()
+                && linked.optional_sources.is_none()
+                && linked.candidate_modules.is_empty()
+                && linked.modules.iter().count() == sources.len(),
+            "单包封闭图改变"
+        );
+        for (index, ((_, m), src)) in linked.modules.iter().zip(&sources).enumerate() {
+            proof.validate_location(sess, index, src, &m.location)?;
+            let selected = proof.package_at(index, src);
+            anyhow::ensure!(
+                m.name == src.name
+                    && m.package == src.package
+                    && m.is_package == selected
+                    && m.instance_capabilities.package_globals == selected
+                    && (m.execution == ryupy_mir::ModuleExecutionKind::InstanceGlobals) == selected,
+                "链接后模块身份或执行域改变"
+            );
+        }
+    }
+    if sess.experimental_stock_module_namespaces {
+        // 实际完成的编译计划随provider产品保留；不靠运行期模块名猜测哪些模块用了权威字典。
+        let audit = serde_json::json!({"profile": "experimental-stock-module-namespaces",
+            "modules": sess.module_environment_report});
+        let provider = sess
+            .cpython_provider_state
+            .plan
+            .as_mut()
+            .context("权威模块字典provider丢失")?;
+        if provider.dependency_report.is_null() {
+            provider.dependency_report = serde_json::json!({});
+        }
+        provider.dependency_report["module_namespaces"] = audit;
+    }
+    if let Some(checked) = checked_imports {
+        checked.finish(sess, &sources, &linked)?;
+    }
+    trace.mark("end", "export-check", "-");
+    Ok((linked, summaries, resource_plan))
+}

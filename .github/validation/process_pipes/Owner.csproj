@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Owner</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Nullable>enable</Nullable>
+    <StartupObject>Owner</StartupObject>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <Optimize>true</Optimize>
+    <UseAppHost>true</UseAppHost>
+    <StartupHookSupport>false</StartupHookSupport>
+    <EnableDynamicLoading>false</EnableDynamicLoading>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IlcTreatWarningsAsErrors>true</IlcTreatWarningsAsErrors>
+    <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <StripSymbols>true</StripSymbols>
+  </PropertyGroup>
+  <Import Project="$(RuntimeDir)/RuntimeDependencies.props" />
+  <ItemGroup>
+    <Compile Include="Owner.cs" />
+    <Reference Include="Guest"><HintPath>$(GuestDir)/Guest.dll</HintPath></Reference>
+    <Reference Include="RyuPy.Runtime"><HintPath>$(RuntimeDir)/RyuPy.Runtime.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

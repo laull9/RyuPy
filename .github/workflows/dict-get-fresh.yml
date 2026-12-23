@@ -1,0 +1,65 @@
+# 全新空表首查：真实源码、双 CPython、原生 JIT 与独立搬迁。
+name: 字典 get 的哈希重入和错误次序
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/dict-get-fresh.yml
+      - tests/validation/dict_get/**
+      - runtime/RyuPy.Runtime/PyDict.cs
+      - runtime/RyuPy.Runtime.Tests/PyFreshDictGetTests.cs
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/dict_get-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定工具与公开运行时控制
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          for version in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$version" "$RUNNER_TEMP/$version"
+            test "$("$RUNNER_TEMP/$version/bin/python" -EBS -c 'import platform as p; print(p.python_implementation(),p.python_version())')" = "CPython $version"
+          done
+          PYTHON="$RUNNER_TEMP/3.12.13/bin/python" dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyFreshDictGet|FullyQualifiedName~PyOrdinaryHashSlot|FullyQualifiedName~PyDictItemMethod|FullyQualifiedName~PyKeyDispatch'
+          cargo build --locked --release -p ryupy-cli
+      - name: 原生 JIT 与删除输入后搬迁的单文件
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/3.12.13/bin/python" -B tests/validation/dict_get/check.py \
+            "$RUNNER_TEMP/3.9.25/bin/python" "$RUNNER_TEMP/dict_get"
+          git diff --exit-code -- tests/validation/dict_get
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: dict_get-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dict_get/evidence/*.*
+          retention-days: 5

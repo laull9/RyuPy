@@ -1,0 +1,79 @@
+# 只验收托管用户哈希槽与真实 CPython 整数的边界，不计入原始项目或 CIL 通过率。
+name: 外部整数作为用户哈希结果
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/foreign-hash-result.yml
+      - tests/validation/foreign_hash/**
+      - runtime/RyuPy.Runtime/PyHashResult.cs
+      - runtime/RyuPy.CPython/CPythonHash.cs
+      - runtime/RyuPy.CPython/Native.cs
+      - runtime/RyuPy.CPython/native/exact_scalar.h
+      - runtime/RyuPy.CPython.Tests/CPythonHashResultTests.cs
+      - tests/cpython/fixtures/bridge_fixture/hash_result.py
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/hash-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 同次真实哈希槽作参照，独立验证 shim 的错误状态
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          export RYUPY_CPYTHON_TEST_REPOSITORY=$GITHUB_WORKSPACE
+          logs=$RUNNER_TEMP/checks
+          mkdir -p "$logs"
+          dotnet test -c Release runtime/RyuPy.Runtime.Tests --filter 'FullyQualifiedName~PyHashResultTests' \
+            --results-directory "$logs" --logger 'trx;LogFileName=managed.trx'
+          dotnet build -c Release runtime/RyuPy.CPython.Tests
+          for version in 3.9.25 3.12.13; do
+            series=${version%.*}
+            out=$RUNNER_TEMP/$version
+            uv venv --managed-python --python "$version" "$out"
+            py=$out/bin/python
+            test "$("$py" -EBS -c 'import platform as p; print(p.python_implementation(),p.python_version())')" = "CPython $version"
+            home=$("$py" -EBS -c 'import sys; print(sys.base_prefix)')
+            sh runtime/RyuPy.CPython/native/build.sh "$home" "$out" "$series"
+            cc -Wall -Wextra -Werror -I"$home/include/python$series" tests/validation/foreign_hash/pending.c \
+                "$out/libryupy_cpython.so" "$home/lib/libpython$series.so.1.0" -Wl,-rpath,"$home/lib" -o "$out/verify"
+            PYTHONHOME="$home" PYTHONDONTWRITEBYTECODE=1 "$out/verify"
+            export RYUPY_CPYTHON_TEST_HOME=$home RYUPY_CPYTHON_TEST_SHIM=$out/libryupy_cpython.so RYUPY_CPYTHON_TEST_VERSION=$version
+            sha256sum "$RYUPY_CPYTHON_TEST_SHIM" >> "$logs/inputs.sha256"
+            dotnet test -c Release --no-build runtime/RyuPy.CPython.Tests --filter 'FullyQualifiedName~ManagedHash' \
+              --results-directory "$logs" --logger "trx;LogFileName=host-$version.trx"
+            "$py" -IBS - "$logs/managed.trx" "$logs/host-$version.trx" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          for path, minimum in zip(sys.argv[1:], [1, 5]):
+              results = ET.parse(path).findall(".//{*}UnitTestResult")
+              assert len(results) >= minimum and all(r.attrib["outcome"] == "Passed" for r in results), path
+          PY
+          done
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: foreign-hash-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/checks
+          retention-days: 5

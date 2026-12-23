@@ -7,7 +7,7 @@
 
 use la_arena::Arena;
 use rustc_hash::FxHashMap;
-use ryupy_base::{Diagnostic, FileId};
+use ryupy_base::{Diagnostic, FileId, Span};
 use ryupy_syntax::ast;
 
 use crate::hir::ModuleVarId;
@@ -70,8 +70,26 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
     if let FnSource::Def(def) = &source {
         crate::closures_decl::validate_declarations(file, def, diagnostics);
     }
-    let is_generator = match &source {
-        FnSource::Def(def) => crate::generator_scan::analyze(file, &def.body, diagnostics),
+    let is_comprehension = matches!(&source, FnSource::Comprehension(_));
+    let is_coroutine = matches!(&source, FnSource::Def(def) if def.is_async);
+    let contains_yield = match &source {
+        FnSource::Def(def) => {
+            let lexical_resume = cfg!(feature = "native-coroutines")
+                && is_coroutine
+                && global_scope.instance_globals
+                && !global_scope.provider_namespace
+                && (!def.parameters.posonlyargs.is_empty() || !def.parameters.args.is_empty())
+                && analysis.infos.get(&func_id).is_some_and(|info| {
+                    info.class_cell.is_some() && info.free.len() == 1 && info.cells.is_empty()
+                });
+            crate::generator_scan::analyze(
+                file,
+                &def.body,
+                diagnostics,
+                is_coroutine,
+                lexical_resume,
+            )
+        }
         FnSource::Comprehension(comp) => {
             let generator = comp.kind == crate::comprehension_ast::ComprehensionKind::Generator;
             crate::generator_scan::validate_expression(file, *comp, diagnostics);
@@ -81,11 +99,42 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
             crate::generator_scan::analyze_lambda(file, &lambda.body, diagnostics)
         }
     };
+    let is_async_generator = is_coroutine && contains_yield;
+    if is_async_generator
+        && (!cfg!(feature = "native-async-generators")
+            || global_scope.instance_globals
+            || global_scope.provider_namespace)
+    {
+        diagnostics.push(
+            Diagnostic::error(
+                Span::new(file, functions[func_id].range),
+                if global_scope.provider_namespace {
+                    "provider 异步函数含 yield：异步生成器尚未接入原生协程候选"
+                } else {
+                    "异步生成器尚未接入原生协程候选"
+                },
+            )
+            .with_code("E0100")
+            .with_deferred_failure(ryupy_base::diagnostic::DeferredFailure::SupportBoundary),
+        );
+    }
+    let is_generator = contains_yield || is_coroutine;
     let is_lambda = matches!(source, FnSource::Lambda(_));
     let info = analysis.infos.get(&func_id).cloned().unwrap_or_default();
     // 嵌套函数（def / lambda）的默认值不在 main 作用域求值：
     // 它们由 lower_nested_def 在外层作用域的 def 位置求值。
     let is_nested = analysis.nested_order.iter().any(|(id, _)| *id == func_id);
+    // 嵌套 async 的关闭态诊断由定义位置独占，避免重复改变原有支持边界计数。
+    if is_coroutine && !is_nested && !cfg!(feature = "native-coroutines") {
+        diagnostics.push(
+            Diagnostic::error(
+                Span::new(file, functions[func_id].range),
+                "原生协程需要显式 native-coroutines 编译特性",
+            )
+            .with_code("E0100")
+            .with_deferred_failure(ryupy_base::diagnostic::DeferredFailure::SupportBoundary),
+        );
+    }
 
     let mut body = Body::default();
     let mut func_scope = FunctionScope::default();
@@ -111,7 +160,13 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
 
     let docstring = match body_stmts.first() {
         Some(ast::Stmt::Expr(statement)) => match statement.value.as_ref() {
-            ast::Expr::StringLiteral(text) => Some(text.value.to_str().to_owned()),
+            ast::Expr::StringLiteral(text) => Some(
+                ryupy_syntax::string_codepoints(&text.value, &global_scope.source_text)
+                    .map_or_else(
+                        || crate::hir::FunctionDocstring::Text(text.value.to_str().into()),
+                        |points| crate::hir::FunctionDocstring::Unicode(points.into_boxed_slice()),
+                    ),
+            ),
             _ => None,
         },
         _ => None,
@@ -295,7 +350,36 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
     // 预扫描本作用域绑定的局部变量（赋值即局部；嵌套 def 名也是局部）。
     // `nonlocal` 声明的名字跳过：它们指向外层 cell，不是本函数的局部。
     if !is_lambda {
+        let mut owner_names = Vec::new();
         let mut bound: Vec<(Name, ryupy_base::TextRange)> = collect_function_bindings(body_stmts);
+        if !is_generator
+            && matches!(&source, FnSource::Def(def) if !def.is_async)
+            && !global_scope.instance_globals
+            && !global_scope.provider_namespace
+            && !global_scope.foreign_class_construction
+        {
+            for target in crate::named_local::candidates(body_stmts) {
+                if let Some(comp) = target.comprehension {
+                    if !func_scope.cells.contains(&target.name)
+                        || func_scope.nonlocals.contains(&target.name)
+                        || func_scope.is_global(&target.name)
+                    {
+                        continue;
+                    }
+                    if let Some(&id) = analysis.nested_funcs.get(&comp) {
+                        owner_names.push(target.name.clone());
+                        nested_defaults
+                            .outer_writes
+                            .entry(id)
+                            .or_default()
+                            .insert(target.range);
+                    }
+                } else {
+                    func_scope.named_candidates.insert(target.range);
+                }
+                bound.push((target.name, target.range));
+            }
+        }
         for name in crate::closures_find::collect_def_names(body_stmts) {
             bound.push((name.clone(), ryupy_base::TextRange::default()));
         }
@@ -314,6 +398,17 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
                 });
                 e.insert(local_id);
             }
+        }
+        for name in owner_names {
+            if let Some(&slot) = func_scope.locals.get(&name) {
+                body.eager_named_cells.push(slot);
+            }
+        }
+        if is_comprehension {
+            func_scope.outer_writes = nested_defaults
+                .outer_writes
+                .remove(&func_id)
+                .unwrap_or_default();
         }
     }
 
@@ -362,6 +457,30 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
         nested_defaults.annotations.insert(func_id, annotations);
     }
 
+    // 仅def提供直属导入候选；参数、cell/free及声明已全部登记完毕。
+    if let FnSource::Def(def) = &source {
+        func_scope.exception_imports = crate::function_exception_imports::collect(
+            def,
+            &global_scope.native_exception_modules,
+            &func_scope,
+        );
+    }
+
+    // 先按源码编译访问确定可见槽，避免降级合成的局部量泄露。
+    if !is_generator && info.cells.is_empty() && info.free.is_empty() {
+        body.function_locals = crate::function_locals::collect(&source, &body, &params);
+    }
+
+    // 同步生成器仅开放 Legacy 非嵌套 def 的纯快槽。动态槽经 LoadChecked 再写未绑定哨兵，
+    // 跨 yield 由既有两种生成器帧保存；不能由此开放捕获槽、实例或 provider 路径。
+    let generator_fast_delete = contains_yield
+        && matches!(&source, FnSource::Def(def) if !def.is_async)
+        && !is_nested
+        && !global_scope.instance_globals
+        && !global_scope.provider_namespace
+        && info.cells.is_empty()
+        && info.free.is_empty();
+
     // 降级函数体
     let mut lower_ctx = StmtLowerCtx {
         file,
@@ -371,6 +490,18 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
         module_vars,
         vars,
         module_scope: false,
+        lexical_owner: if matches!(&source, FnSource::Def(def) if def.is_async) {
+            crate::lexical_class_lower::Owner::Async
+        } else if is_generator {
+            crate::lexical_class_lower::Owner::Generator(None)
+        } else {
+            crate::lexical_class_lower::Owner::Ordinary
+        },
+        allow_cell_delete: !is_generator && !global_scope.instance_globals,
+        allow_local_delete: !is_generator
+            || generator_fast_delete
+            || (is_coroutine && cfg!(feature = "native-coroutines")),
+        direct_stmt_index: 0,
         package,
         classes,
         nested_funcs: &analysis.nested_funcs,
@@ -383,7 +514,20 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
     match source {
         FnSource::Comprehension(comp) => lower_ctx.lower_comprehension_body(comp),
         FnSource::Def(fn_def) => {
-            for stmt in &fn_def.body {
+            for (index, stmt) in fn_def.body.iter().enumerate() {
+                lower_ctx.direct_stmt_index = index;
+                if let crate::lexical_class_lower::Owner::Generator(candidate) =
+                    &mut lower_ctx.lexical_owner
+                {
+                    *candidate = match (fn_def.body.get(index.wrapping_sub(1)), stmt) {
+                        (Some(ast::Stmt::ImportFrom(from)), ast::Stmt::ClassDef(class))
+                            if !is_nested && from.level == 0 =>
+                        {
+                            Some(class.range)
+                        }
+                        _ => None,
+                    };
+                }
                 lower_ctx.lower_stmt_to_root(stmt);
             }
         }
@@ -400,8 +544,31 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
         }
     }
 
+    // 只检查当前函数arena；嵌套函数另有body，不能让子生成器误伤普通外层。
+    // 仅Legacy源码动态链复用MIR逻辑异常路由；实例来源合同仍不允许GeneratorFrame。
+    if is_generator {
+        for (_, handler) in body.handlers.iter() {
+            let legacy_dynamic = !global_scope.instance_globals
+                && handler.semantics == crate::HandlerSemantics::SourceDynamic;
+            if !global_scope.provider_namespace
+                && ((handler.type_expr.is_some() && !legacy_dynamic)
+                    || handler.semantics == crate::HandlerSemantics::InstanceNameDynamic)
+            {
+                diagnostics.push(
+                    Diagnostic::error(
+                        Span::new(file, handler.range),
+                        "生成器内动态 except 目标暂未支持",
+                    )
+                    .with_code("E0100"),
+                );
+            }
+        }
+    }
     functions[func_id].docstring = docstring;
+    functions[func_id].is_comprehension = is_comprehension;
     functions[func_id].is_generator = is_generator;
+    functions[func_id].is_coroutine = is_coroutine;
+    functions[func_id].is_async_generator = is_async_generator;
     functions[func_id].params = params;
     functions[func_id].ret = ret;
     functions[func_id].body = body;

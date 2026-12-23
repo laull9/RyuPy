@@ -1,0 +1,327 @@
+# 原冻结 JIT 二十项：A 为当前默认，B 仅替换运行时构建属性；不重跑计时与单文件。
+name: 码点坐标保留门（全运行时测试及原 JIT 二十项）
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/coordinate-preserve.yml
+      - tools/coordinate_preserve/linux.py
+      - tools/coordinate_preserve/jit_paths.py
+      - tools/coordinate_preserve/catalog_origins.py
+      - tools/coordinate_preserve/jit_catalog_trial.py
+permissions:
+  contents: read
+jobs:
+  preserve:
+    if: github.repository == 'laull9/RyuPy' && github.run_attempt == '1' && startsWith(github.event.head_commit.message, '[check:coordinate-preserve] ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/check-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定同一 SDK、CP、项目源和 projects 运行器
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code HEAD^ HEAD -- . ':(exclude)tools/coordinate_preserve/linux.py' ':(exclude).github/workflows/coordinate-preserve.yml'
+          test "$(git rev-parse HEAD:runtime)" = a0dad09dd5dbeb09e39f9f644c3a9b7fb9da2bd9
+          test "$(git rev-parse HEAD:crates)" = 7cd2d39c66887ee35cc727351f325d213a459ed7
+          test "$(git rev-parse HEAD:tests/projects)" = 76e4cfe166173968b5b984af597725b7fe38376b
+          t="$RUNNER_TEMP"; e="$t/evidence"
+          mkdir "$e"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          uv venv --managed-python --python "$(cat tests/pinned-python.txt)" "$t/cp"
+          p="$t/cp/bin/python"
+          { git rev-parse HEAD HEAD^{tree} HEAD:runtime HEAD:crates HEAD:tests/projects; dotnet --info; rustc -Vv; "$p" -VV; } > "$e/versions.txt"
+          "$p" -B tests/fetch_projects.py
+          "$p" -B tests/test_project_gate.py
+          cargo build --locked -p ryupy-e2e --bin projects
+          test -z "$(git status --porcelain)"
+          sha256sum target/debug/projects "$(readlink -f "$p")" "$DOTNET_INSTALL_DIR/dotnet" > "$e/tools.sha256"
+      - name: 同一测试集、独立 Runtime、同一默认 JIT 门；B 不是默认发行结果
+        run: |
+          set -euo pipefail
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          t="$RUNNER_TEMP"; e="$t/evidence"; p="$t/cp/bin/python"
+          for arm in A B; do
+            opts=(); enabled=false
+            if [[ "$arm" == B ]]; then opts+=(-p:ExperimentalTextCoordinates=true); enabled=true; fi
+            a="$t/runtime-$arm"
+            mkdir "$a"; ln -s "$GITHUB_WORKSPACE/tests" "$a/tests"
+            PYTHON="$p" RYUPY_COORDINATES_EXPECTED="$enabled" \
+              dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release -m:1 \
+              --artifacts-path "$a" "${opts[@]}" --logger "trx;LogFileName=$arm.trx" --results-directory "$e"
+            runtime="$a/bin/RyuPy.Runtime/release/RyuPy.Runtime.dll"
+            cmp "$runtime" "$a/bin/RyuPy.Runtime.Tests/release/RyuPy.Runtime.dll"
+            cp "$runtime" "$e/$arm.dll"
+            sha256sum -c "$e/tools.sha256"
+            test ! -e "$t/current"
+            PYTHON="$p" "$p" -B tests/run_projects_gate.py --gate preserve --runner target/debug/projects \
+              --python "$p" --runtime "$runtime" --output "$t/current"
+            mv "$t/current" "$e/$arm"
+          done
+          sha256sum -c "$e/tools.sha256"
+          "$p" -IBS tools/coordinate_preserve/linux.py "$e"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coordinate-preserve-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/evidence
+            !${{ runner.temp }}/evidence/*/*/native/*/jit-product/**
+            ${{ runner.temp }}/current/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # 只诊断独立 JIT PE 的真实差异；不重跑或修改二十项保留门。
+  jit-paths:
+    if: github.repository == 'laull9/RyuPy' && github.run_attempt == '1' && startsWith(github.event.head_commit.message, '[diagnose:coordinate-paths] ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/check-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 原 markdown_sample.py 双发射与同 PE 重放（不是保留门）
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code HEAD^ HEAD -- . ':(exclude)tools/coordinate_preserve/jit_paths.py' ':(exclude).github/workflows/coordinate-preserve.yml'
+          test "$(git rev-parse HEAD:runtime)" = a0dad09dd5dbeb09e39f9f644c3a9b7fb9da2bd9
+          test "$(git rev-parse HEAD:crates)" = 7cd2d39c66887ee35cc727351f325d213a459ed7
+          test "$(git rev-parse HEAD:tests/projects)" = 76e4cfe166173968b5b984af597725b7fe38376b
+          t="$RUNNER_TEMP"; e="$t/path-receipts"
+          mkdir "$e"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          uv venv --managed-python --python "$(cat tests/pinned-python.txt)" "$t/cp"
+          p="$t/cp/bin/python"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          cargo build --locked -p ryupy-e2e --bin projects
+          for arm in A B; do
+            opts=(); enabled=false
+            if [[ "$arm" == B ]]; then opts+=(-p:ExperimentalTextCoordinates=true); enabled=true; fi
+            a="$t/runtime-$arm"
+            PYTHON="$p" RYUPY_COORDINATES_EXPECTED="$enabled" \
+              dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release -m:1 \
+              --artifacts-path "$a" "${opts[@]}" --filter FullyQualifiedName~EncodedCodePointsAreDecodedBeforeProjection \
+              --logger "trx;LogFileName=$arm.trx" --results-directory "$t"
+            cmp "$a/bin/RyuPy.Runtime/release/RyuPy.Runtime.dll" "$a/bin/RyuPy.Runtime.Tests/release/RyuPy.Runtime.dll"
+          done
+          test -z "$(git status --porcelain)"
+          "$p" -IBS tools/coordinate_preserve/jit_paths.py
+          test -z "$(git status --porcelain)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coordinate-paths-${{ github.sha }}
+          path: ${{ runner.temp }}/path-receipts/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # 默认 JIT 公开路径；独立于保留门和 PE 分类，不改变任何源代码策略。
+  catalog-origins:
+    if: github.repository == 'laull9/RyuPy' && github.run_attempt == '1' && startsWith(github.event.head_commit.message, '[diagnose:catalog-origins] ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/check-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 原 Markdown 与同 catalog 独立观察入口；双 CP 校验字段关系
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code HEAD^ HEAD -- . ':(exclude)tools/coordinate_preserve/catalog_origins.py' ':(exclude).github/workflows/coordinate-preserve.yml'
+          test "$(git rev-parse HEAD:runtime)" = a0dad09dd5dbeb09e39f9f644c3a9b7fb9da2bd9
+          test "$(git rev-parse HEAD:crates)" = 7cd2d39c66887ee35cc727351f325d213a459ed7
+          test "$(git rev-parse HEAD:tools/batch_sites)" = 27c7521047ce10e4b620bbced686a63559e73b01
+          test "$(git rev-parse HEAD:tools/batch_body)" = c59baa63cc96beed8c63565e86bf97621c72eeb6
+          t="$RUNNER_TEMP"; e="$t/origin-receipts"
+          mkdir "$e"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          uv venv --managed-python --python "$(cat tests/pinned-python.txt)" "$t/cp"
+          p="$t/cp/bin/python"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          uv venv --managed-python --python 3.9.25 "$t/limit39"
+          cargo build --locked -p ryupy-cli
+          test -z "$(git status --porcelain)"
+          "$p" -IBS tools/coordinate_preserve/catalog_origins.py
+          test -z "$(git status --porcelain)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalog-origins-${{ github.sha }}
+          path: ${{ runner.temp }}/origin-receipts/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # 只在已核的旧提交归档中构建，不把候选安装到当前检出，也不改原三路判定。
+  catalog-trial:
+    if: github.repository == 'laull9/RyuPy' && github.run_attempt == '1' && startsWith(github.event.head_commit.message, '[diagnose:catalog-trial] ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          ref: 50351f0710f431dff9556f881acc649b6b121e88
+          path: target/catalog-pinned
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/check-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 核对 50351f07 归档与八个独立候选源文件
+        id: prepare
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code HEAD^ HEAD -- . ':(exclude)tools/coordinate_preserve/jit_catalog_trial.py' ':(exclude).github/workflows/coordinate-preserve.yml'
+          base="$GITHUB_WORKSPACE/target/catalog-pinned"
+          test "$(git -C "$base" rev-parse HEAD)" = 50351f0710f431dff9556f881acc649b6b121e88
+          test -z "$(git -C "$base" status --porcelain)"
+          t="$RUNNER_TEMP"; d="$t/catalog-archive"; e="$t/origin-receipts"
+          mkdir "$e" "$d"
+          git -C "$base" archive HEAD | tar -xf - -C "$d"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          uv venv --managed-python --python 3.12.13 "$t/cp"
+          uv venv --managed-python --python 3.9.25 "$t/limit39"
+          "$t/cp/bin/python" -IBS tools/coordinate_preserve/jit_catalog_trial.py "$d" "$base" "$e/source.json"
+          cd "$d"
+          test "$(dotnet --version)" = 10.0.403
+          rustc -Vv
+      - name: 先做目录 JIT 最新候选；双 CP、原 Markdown、同名未授权、迁移后的公开字段必须全过
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"; cd "$t/catalog-archive"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          cargo build --locked -p ryupy-cli
+          echo '4f74a494f1619ee0610a9257664b012e1d1375a446ff957e80697b69a906fe18  tools/coordinate_preserve/catalog_origins.py' | sha256sum -c -
+          "$t/cp/bin/python" -IBS tools/coordinate_preserve/catalog_origins.py
+      - name: 独立 Rust 签发与计划错配负例；最后才允许出现第二份编译缓存
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"; cd "$t/catalog-archive"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          name='default_source_tests::catalog_default_tests::catalog_jit_deployment_anchors_require_same_plan_and_issued_candidates'
+          cargo test --locked -p ryupy-driver --lib "$name" -- --exact --test-threads=1 --color never | tee "$t/rust-test.log"
+          grep -Fx "test $name ... ok" "$t/rust-test.log"
+          echo '{"passed":1,"case":"catalog_jit_deployment_anchors_require_same_plan_and_issued_candidates"}' > "$t/origin-receipts/rust.json"
+      - name: 运行时布局与原锚不一致的独立反证
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"; cd "$t/catalog-archive"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release -m:1 \
+            --artifacts-path "$t/rt" --filter FullyQualifiedName~PyApplicationLayoutTests \
+            --logger "trx;LogFileName=layout.trx" --results-directory "$t"
+          "$t/cp/bin/python" -IBS - "$t" <<'PY'
+          from pathlib import Path
+          import sys, xml.etree.ElementTree as ET, json
+          d = Path(sys.argv[1])
+          tests = ET.parse(d / "layout.trx").findall(".//{*}UnitTestResult")
+          assert len(tests) == 20 and all(t.attrib["outcome"] == "Passed" for t in tests)
+          for name in ("CatalogRelativePathCannotReplaceTheRegisteredMember", "JitCatalogRootNeverSearchesForAnotherInstallation"):
+              assert sum(t.attrib["testName"].endswith("." + name) for t in tests) == 1
+          (d / "origin-receipts/layout.json").write_text(json.dumps({"passed":len(tests)}))
+          PY
+          test -z "$(git -C "$GITHUB_WORKSPACE" status --porcelain)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalog-trial-${{ github.sha }}
+          path: ${{ runner.temp }}/origin-receipts/*.json
+          if-no-files-found: error
+          retention-days: 7

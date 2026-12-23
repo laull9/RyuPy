@@ -25,10 +25,73 @@ public sealed class PyIOBinary : PyIOStream
     /// <inheritdoc/>
     protected override object? ExtraAttribute(string name) => name switch
     {
+        "read1" when HasValue && !_raw && CanRead && _stream is MemoryStream => new PyBuiltinMethod(this, name,
+            static (receiver, _, args, names, _) => ((PyIOBinary)receiver).ReadOne(args, names)),
         "name" when _name is not null => _name,
         "mode" when _name is not null => _mode,
         _ => base.ExtraAttribute(name),
     };
+    // 只开放真实 BytesIO。CLR FileStream 会合并缓存尾部与新读，不能以一次
+    // Stream.Read 冒充 BufferedReader.read1；磁盘和原始文件仍走既有边界。
+    private object ReadOne(object?[] args, string[] names)
+    {
+        if (names.Length != 0)
+            throw ReadTypeError("BytesIO.read1() takes no keyword arguments");
+        if (args.Length > 1)
+            throw ReadTypeError($"read1 expected at most 1 argument, got {args.Length}");
+        // 参数错误和 __index__ 的副作用早于关闭检查；用户异常原样传播。
+        long size = args.Length == 0 ? -1 : ReadSize(args[0]);
+        if (Closed) throw ReadValueError("I/O operation on closed file.");
+        if (size == 0) return new PyBytes([]);
+        return PyIO.Guard(() =>
+        {
+            long remaining = Math.Max(0, _stream.Length - _stream.Position);
+            long wanted = size < 0 ? remaining : Math.Min(size, remaining);
+            if (wanted == 0) return new PyBytes([]);
+            var bytes = new byte[checked((int)wanted)];
+            int count = _stream.Read(bytes, 0, bytes.Length);
+            if ((uint)count > (uint)bytes.Length)
+                throw new IOException("invalid count from underlying binary read");
+            return new PyBytes(count == bytes.Length ? bytes : bytes[..count]);
+        })!;
+    }
+
+    private static long ReadSize(object? requested)
+    {
+        if (PyIO.IsNone(requested)) return -1;
+        object? integer = requested;
+        if (!PyInt.IsInt(integer))
+        {
+            if (!PyObject.TryMethod(requested, "__index__", [], out integer))
+                throw ReadTypeError($"argument should be integer or None, not '{PyRepr.TypeName(requested)}'");
+            if (integer is bool) PyWarnings.IndexReturnedStrictSubclass("bool");
+            if (!PyInt.IsInt(integer))
+                throw ReadTypeError($"__index__ returned non-int (type {PyRepr.TypeName(integer)})");
+        }
+        if (PyInt.TryI64(integer!, out long size)) return size;
+        var wide = PyInt.ToBigInteger(integer!);
+        if (wide < long.MinValue || wide > long.MaxValue)
+            throw ReadOverflowError($"cannot fit '{PyRepr.TypeName(requested)}' into an index-sized integer");
+        return (long)wide;
+    }
+
+    // Each cold producer allocates and throws its own concrete exception; it cannot rebind a caller's error.
+    private static PyTypeError ReadTypeError(string message)
+    {
+        if (PyTraceProduct.Enabled) throw PyTraceProduct.NativeFresh(new PyTypeError(message));
+        var error = new PyTypeError(message); PyTraceback.Attach(error); PyErrors.Prepare(error); throw error;
+    }
+    private static PyValueError ReadValueError(string message)
+    {
+        if (PyTraceProduct.Enabled) throw PyTraceProduct.NativeFresh(new PyValueError(message));
+        var error = new PyValueError(message); PyTraceback.Attach(error); PyErrors.Prepare(error); throw error;
+    }
+    private static PyOverflowError ReadOverflowError(string message)
+    {
+        if (PyTraceProduct.Enabled) throw PyTraceProduct.NativeFresh(new PyOverflowError(message));
+        var error = new PyOverflowError(message); PyTraceback.Attach(error); PyErrors.Prepare(error); throw error;
+    }
+
     /// <inheritdoc/>
     protected override object ReadCore(long size, bool line)
     {

@@ -1,0 +1,316 @@
+"""仅坐标映射开关 A/B：双 Python 原样输入 → 真实 Runtime 资格 → 双独立 AOT → 无探针计时。"""
+import itertools
+import os
+from pathlib import Path
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+
+if not __debug__:
+    raise SystemExit("必须启用断言")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "recipe_confirm"))
+from builds import OUT, REV, SEM, TEMP, WORK, md, pe_timestamp_equivalence, publish, s3, sha256, write_json
+from confirm import BATCH, CLEAN, DRIFT, REPEAT, SEEDS, blocks, trial, witness
+
+ORDERS = tuple("".join(p) for p in itertools.permutations("ABC")) * 2
+MODES = ("standalone", "onefile")
+CAP, BUDGET = 288, 900
+
+
+def runtime_path(arm, profile):
+    tag = profile if arm == "A" else profile + "-B"
+    return WORK / tag / "bin/RyuPy.Runtime/release" / s3.DLL
+
+
+def tested(arm, profile):
+    # 以刚执行的测试程序集和本轮 Runtime 的实际字节为准。不得复用另一路布局的产物。
+    rt = runtime_path(arm, profile)
+    tested_rt = rt.parents[2] / "RyuPy.Runtime.Tests/release" / s3.DLL
+    assert sha256(tested_rt) == sha256(rt)
+    trx = SEM / (arm + "-" + profile + ".trx")
+    tests = ET.parse(trx).findall(".//{*}UnitTestResult")
+    assert tests and all(row.get("outcome") == "Passed" for row in tests)
+    names = sorted(row.get("testName") for row in tests)
+    for guard in ("EncodedCodePointsAreDecodedBeforeProjection", "SplitSurrogateMetadataIsNeverCollapsedIntoAScalar",
+                  "WidthIsPythonCodepoints", "EqualUtf16DoesNotCollapseSeparateSurrogateCodePoints"):
+        assert any(guard in item for item in names), guard
+    return names
+
+
+def edge(entry, profiles):
+    # 同一输入的 CP 3.9.25、3.12.13 退出码与两路原始字节；单编一份 JIT 业务 PE，搬迁后交叉验证四个 Runtime。
+    proof = SEM / entry.stem
+    proof.mkdir()
+    with tempfile.TemporaryDirectory(dir=WORK) as folder:
+        cwd = Path(folder)
+        stage = cwd / "source"
+        stage.mkdir()
+        src = stage / entry.name
+        shutil.copyfile(entry, src)
+        rows = []
+        for key, python in (("cp39", TEMP / "limit39/bin/python"), ("cp312", Path(sys.executable))):
+            row = md.capture([python, "-IBS", src], b"", CLEAN, cwd)
+            assert row[0] == 0 and row[1] and not row[2]
+            (proof / (key + ".stdout")).write_bytes(row[1])
+            rows.append(row)
+        assert rows[0] == rows[1]
+        app = cwd / "移 位"
+        md.build(src, stage / "dist", profiles["A"]["out"].parent, os.environ, stage)
+        assert sha256(entry) == sha256(src)
+        (stage / "dist").rename(app)
+        shutil.rmtree(stage)
+        original = s3.freeze(app)
+        for arm, values in profiles.items():
+            for label, runtime in values.items():
+                current = s3.exchange(app, original, runtime)
+                env = dict(CLEAN, DOTNET_ROOT=os.environ["DOTNET_ROOT"])
+                record = md.capture([app / entry.stem], b"", env, cwd)
+                (proof / (arm + "-" + label + ".stdout")).write_bytes(record[1])
+                assert record == rows[0] and s3.freeze(app) == current, (arm, label, record[0], record[2][-500:])
+        return dict(source=sha256(entry), output=md.sha(rows[0][1]), pe=sha256(app / "internal" / (entry.stem + ".dll")))
+
+
+def qualify():
+    selftest()
+    write_json(OUT / "preflight.json", blocks.host())
+    cli = sha256(s3.CLI)
+    # 测试工程已由工作流移到副本外。重新核实源码仍是未施加任何 S3 overlay 的原样 A。
+    s3.overlay.verify(WORK / "stock", False)
+    profiles, hashes, names = {}, set(), []
+    for arm in "AB":
+        profiles[arm] = {}
+        for key in ("out", "codec"):
+            names.append(tested(arm, key))
+            rt = profiles[arm][key] = runtime_path(arm, key)
+            hashes.add(sha256(rt))
+    assert len(hashes) == 4 and all(n == names[0] for n in names)
+    edges = {}
+    for path in ("tests/projects/probes/unicode_coordinates.py", "tests/fixtures/str_subclass/regex_subject.py"):
+        edges[path] = edge(Path.cwd() / path, profiles)
+    batch = s3.stock_batch(WORK, SEM)
+    doc = s3.stock_markdown(WORK, SEM / "markdown")
+    for arm in "AB":
+        s3.qualify(arm, WORK, SEM, profiles[arm], batch, doc)
+        write_json(SEM / (arm + ".json"), dict(passed=True, coordinates=arm == "B", sealed_recipes=False,
+                   test_count=len(names[0]), runtimes={k: sha256(v) for k, v in profiles[arm].items()}))
+    assert cli == sha256(s3.CLI)
+    write_json(SEM / "inputs.json", dict(head=REV, cli=cli, edges=edges, trigger=os.environ["GITHUB_SHA"]))
+
+
+def prepare(case, dest, proof):
+    proof.mkdir()
+    dest.mkdir()
+    assert s3.run.revision("HEAD^{tree}") == "ddb72f3009c072cca8b33eaa9d4c8302ac427ea4"
+    cli = sha256(s3.CLI)
+    assert cli == s3.read(SEM / "inputs.json")["cli"]
+    batch = case == "batch"
+    profile = "out" if batch else "codec"
+    if batch:
+        src = WORK / "app"
+        entry = src / "batch_report.py"
+        paths = (WORK / "paths.txt").read_text().splitlines()
+        sources = {k: v[1] for k, v in s3.read(SEM / "batch.json")["sources"].items()}
+        expected, doc = (SEM / "cp/stdout").read_bytes(), None
+    else:
+        src = WORK / "md-src"
+        md.REPO = WORK / "md-input"
+        _, doc = md.md_source(src)
+        entry, paths = src / "markdown/__main__.py", ["-I", src]
+        receipt = s3.read(SEM / "markdown/receipt.json")
+        sources = {k: v[1] for k, v in receipt["source"].items()}
+        sources.update({k: v["sha256"] for k, v in receipt["catalog"].items()})
+        expected = (SEM / "markdown/off.html").read_bytes()
+    # 另留 CP 专用目录；编译器读取的原路径必须在实际执行前删除。
+    copied = dest / "oracle"
+    shutil.copytree(src, copied)
+    locations = [str(copied / Path(p).relative_to(src)) for p in paths[1::2]]
+    oracle = [Path(sys.executable), "-BS", copied / entry.relative_to(src)], os.pathsep.join(locations)
+    name = entry.stem
+    products, refs, hashes = {}, {}, {}
+    for arm in "AB":
+        runtime = runtime_path(arm, profile)
+        identity = s3.read(SEM / (arm + ".json"))
+        assert identity["passed"] and sha256(runtime) == identity["runtimes"][profile]
+        for mode in MODES:
+            moved = dest / (mode + " 独立 " + arm)
+            path = proof / (mode + "-" + arm)
+            worker = publish(entry, paths, arm, mode, runtime, sources, moved, path)
+            pe = path / (name + ".dll")
+            key = mode + "-" + arm
+            hashes[key] = pe_timestamp_equivalence(refs.setdefault(mode, pe.read_bytes()), pe.read_bytes())
+            products[mode, arm] = (moved / name, worker)
+        assert sha256(runtime) == identity["runtimes"][profile]
+    assert cli == sha256(s3.CLI) and blocks.files(copied) == blocks.files(src)
+    shutil.rmtree(src)
+    assert not src.exists()
+    write_json(proof / "inputs.json", dict(cli=cli, source_removed=str(src), pe=hashes, sources=sources))
+    return products, oracle, doc, expected
+
+
+def schedule(block):
+    # 每个三臂前缀镜像，去掉 C（同轮 CP）即 ABBA 或 BAAB。每半段覆盖六种排列。
+    order = ORDERS[block]
+    return (order + order[::-1]) * REPEAT
+
+
+def summary(raw, field):
+    assert len(raw) == 12
+    means, halves = [], []
+    for i, row in enumerate(raw):
+        assert row["order"] == schedule(i) and len(row["raw"]) == 6 * REPEAT
+        sides = []
+        for side in range(2):
+            values = {k: [v[field] for j, (a, v) in enumerate(zip(row["order"], row["raw"], strict=True))
+                          if a == k and (j % 6) // 3 == side] for k in "ACB"}
+            assert all(len(v) == REPEAT and all(type(x) is int and x > 0 for x in v) for v in values.values())
+            sides.append({k: statistics.mean(v) for k, v in values.items()})
+        halves.append(sides)
+        means.append({a: statistics.mean(t[a] for t in sides) for a in "ACB"})
+    median = statistics.median
+    bad = []
+    def check(key, ratio):
+        if not 1 / DRIFT <= ratio <= DRIFT:
+            bad.append(key)
+    for arm in "ACB":
+        check(arm, median(r[arm] for r in means[6:]) / median(r[arm] for r in means[:6]))
+    result = dict(median_ns={a: median(m[a] for m in means) for a in "ACB"})
+    left, right = "A", "B"
+    ratios = [m[right] / m[left] for m in means]
+    x, y = median(ratios[:6]), median(ratios[6:])
+    u, v = [median(h[j][right] / h[j][left] for i, h in enumerate(halves) for j in (0, 1)
+                   if (ORDERS[i][::1-2*j].index(left) < ORDERS[i][::1-2*j].index(right)) == direction)
+            for direction in (True, False)]
+    key = right + "_over_" + left
+    check(key + ":前后", y / x)
+    check(key + ":顺序", u / v)
+    result[key] = dict(paired=median(ratios), halves=[x, y], by_order=[u, v],
+                       both_orders_and_halves_lower=max(x, y, u, v) < 1)
+    return result, bad
+
+
+def checked(case, root, proof, report):
+    config = s3.read(OUT / "preflight.json")["config"]
+    assert config == blocks.host()["config"]
+    products, oracle, doc, expected = prepare(case, root, proof)
+    jobs = {}
+    for mode in MODES:
+        agents = jobs[mode] = {"C": (list(oracle[0]), "oracle", dict(CLEAN, PYTHONPATH=oracle[1], PYTHONHASHSEED="0"), None)}
+        for arm in "AB":
+            exe, inner = products[mode, arm]
+            env = CLEAN
+            agents[arm] = ([exe], mode, env, inner)
+        if doc is not None:
+            for cmd, *_ in agents.values():
+                cmd.extend([*md.FLAGS, "--file=" + md.OUTPUT])
+    subprocess.run(["dotnet", "build-server", "shutdown"], timeout=45, check=True)
+    originals = report["files"] = blocks.files(root)
+    report["oracle"] = dict(bytes=len(expected), sha256=md.sha(expected), python=sha256(Path(sys.executable)),
+                            stdin=md.sha(doc) if doc else SEEDS, stderr_bytes=0, exit=0)
+    report["observations"] = {}
+    for mode, agents in jobs.items():
+        for arm, job in agents.items():
+            key = mode + "-" + arm
+            obs = report["observations"][key] = {"argv": list(map(str, job[0]))}
+            if arm != "C":
+                dest = proof / key
+                dest.mkdir(exist_ok=True)
+                obs["mapped"] = witness(job, root, doc, expected, dest)
+            controls = trial(job, root, doc, expected, True)
+            if doc is None:
+                obs["rss"] = controls
+    assert blocks.files(root) == originals
+    blocks.publish(proof / "observed.json", report)
+    return jobs, doc, expected, originals, config
+
+
+def measure(root, proof, report, jobs, doc, expected, originals, config):
+    start = time.monotonic()
+    count = 0
+    results = report["samples"] = {k: [] for k in MODES}
+    for i in range(len(ORDERS)):
+        for mode in MODES[i % len(MODES):] + MODES[:i % len(MODES)]:
+            block = dict(order=schedule(i), raw=[], before=blocks.host())
+            results[mode].append(block)
+            for arm in block["order"]:
+                count += 1
+                assert count <= CAP and time.monotonic() - start < BUDGET
+                block["raw"].append(trial(jobs[mode][arm], root, doc, expected))
+            block["after"] = blocks.host()
+            blocks.check_block(block["before"], block["after"], config)
+    assert count == CAP and time.monotonic() - start <= BUDGET
+    assert blocks.files(root) == originals and sha256(s3.CLI) == s3.read(proof / "inputs.json")["cli"]
+    assert sha256(Path(sys.executable)) == report["oracle"]["python"]
+    subprocess.run(["git", "diff", "--exit-code", "HEAD"], check=True)
+    fields = ("process_ns",) if doc is not None else ("ready_ns", "batch_ns", "process_ns")
+    invalid, summaries = {}, {}
+    for mode in MODES:
+        summaries[mode] = {}
+        for key in fields:
+            result, failures = summary(results[mode], key)
+            summaries[mode][key] = result
+            if failures:
+                invalid[mode + "/" + key] = failures
+    return invalid, summaries
+
+
+def selftest():
+    assert BATCH == 64 and len(SEEDS) == 73 and len(ORDERS) == 12
+    assert CAP == sum(len(schedule(i)) for i in range(12)) * len(MODES)
+    for half in (ORDERS[:6], ORDERS[6:]):
+        assert sum(order.index("A") < order.index("B") for order in half) == 3
+    rows = [{"order": schedule(i), "raw": [{"t": {"A": 8, "B": 4, "C": 2}[k]}
+                                           for k in schedule(i)]} for i in range(12)]
+    good, bad = summary(rows, "t")
+    assert not bad and good["B_over_A"]["paired"] == .5
+    for row in rows[6:]:
+        for k, m in zip(row["order"], row["raw"], strict=True):
+            if k == "B":
+                m["t"] *= 2
+    assert "B" in summary(rows, "t")[1]
+    rows[-1]["raw"].pop()
+    try:
+        summary(rows, "t")
+    except AssertionError:
+        return
+    raise AssertionError("未拒绝缺失样本")
+
+
+def confirm():
+    # 双入口资格全部完成后才进入计时。两轮共用一个提交、同一台机器与同一固定 CLI。
+    reports, tasks, invalid, findings = {}, {}, {}, {}
+    try:
+        with tempfile.TemporaryDirectory(dir=TEMP) as t:
+            for case in ("batch", "markdown"):
+                report = reports[case] = dict(trigger=os.environ["GITHUB_SHA"], product=REV,
+                    run=os.environ["GITHUB_RUN_ID"], case=case, timing="invalid-no-result",
+                    promotion=False, diagnostic_only=True, summary=None)
+                args = Path(t) / case, OUT / case, report
+                tasks[case] = (*args, *checked(case, *args))
+            time.sleep(30)
+            for case, args in tasks.items():
+                invalid[case], findings[case] = measure(*args)
+                reports[case]["drift"] = invalid[case]
+            for root, _, record, _, _, _, original, _ in tasks.values():
+                assert blocks.files(root) == original and sha256(Path(sys.executable)) == record["oracle"]["python"]
+        if any(invalid.values()):
+            raise ValueError(invalid)
+        for case in tasks:
+            reports[case].update(timing="diagnostic-only", summary=findings[case])
+    finally:
+        write_json(OUT / "coordinate-results.json", reports)
+
+
+if __name__ == "__main__":
+    assert os.environ["GITHUB_RUN_ATTEMPT"] == "1" and s3.run.revision("HEAD") == REV
+    assert not any(k.startswith(("RYUPY_", "CPU_RECEIPT_", "LD_PRELOAD")) for k in os.environ)
+    assert sys.version_info[:3] == (3, 12, 13)
+    action, = sys.argv[1:]
+    if action == "qualify":
+        qualify()
+    else:
+        assert action == "confirm" and s3.read(SEM / "inputs.json")["trigger"] == os.environ["GITHUB_SHA"]
+        confirm()

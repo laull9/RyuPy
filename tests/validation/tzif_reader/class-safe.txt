@@ -1,0 +1,308 @@
+diff --git a/crates/ryupy-cli/Cargo.toml b/crates/ryupy-cli/Cargo.toml
+index 89517b5..27b125b 100644
+--- a/crates/ryupy-cli/Cargo.toml
++++ b/crates/ryupy-cli/Cargo.toml
+@@ -10,6 +10,7 @@ publish.workspace = true
+ # 只签发真实 module 直接派生布局，与编译期私名机制独立。
+ native-module-subclass = ["ryupy-driver/native-module-subclass"]
+ # 整数派生布局使用独立的冷发布入口，默认关闭。
++native-instance-class-read = ["ryupy-driver/native-instance-class-read"]
+ native-type-factory = ["ryupy-driver/native-type-factory"]
+ native-int-subclass = ["ryupy-driver/native-int-subclass"]
+ # 仅实验：保留空字段插槽模板的真实装饰器与子类回调。
+diff --git a/crates/ryupy-driver/Cargo.toml b/crates/ryupy-driver/Cargo.toml
+index 504ac2a..c1c7a7d 100644
+--- a/crates/ryupy-driver/Cargo.toml
++++ b/crates/ryupy-driver/Cargo.toml
+@@ -10,6 +10,7 @@ publish.workspace = true
+ # 只签发真实 module 直接派生布局，与编译期私名机制独立。
+ native-module-subclass = []
+ # 整数派生布局使用独立的冷发布入口，默认关闭。
++native-instance-class-read = ["ryupy-hir/native-instance-class-read"]
+ native-type-factory = ["ryupy-mir/native-type-factory", "ryupy-codegen-cil/native-type-factory"]
+ native-int-subclass = ["ryupy-mir/native-int-subclass", "ryupy-codegen-cil/native-int-subclass"]
+ # 仅实验：保留空字段插槽模板的真实装饰器与子类回调。
+diff --git a/crates/ryupy-driver/runtime_bundle_build.rs b/crates/ryupy-driver/runtime_bundle_build.rs
+index 8c71e43..078b9fd 100644
+--- a/crates/ryupy-driver/runtime_bundle_build.rs
++++ b/crates/ryupy-driver/runtime_bundle_build.rs
+@@ -83,6 +83,11 @@ pub(crate) fn build() {
+         ])
+         .arg(&artifacts)
+         .arg(records_diagnostics)
++        .arg(if cfg!(feature = "native-instance-class-read") {
++            "-p:NativeInstanceClassRead=true"
++        } else {
++            "-p:NativeInstanceClassRead=false"
++        })
+         .arg(if cfg!(feature = "native-type-factory") {
+             "-p:NativeTypeFactory=true"
+         } else {
+diff --git a/crates/ryupy-hir/Cargo.toml b/crates/ryupy-hir/Cargo.toml
+index 8c01c07..3b72a49 100644
+--- a/crates/ryupy-hir/Cargo.toml
++++ b/crates/ryupy-hir/Cargo.toml
+@@ -8,6 +8,7 @@ publish.workspace = true
+
+ [features]
+ # 整数派生布局使用独立的冷发布入口，默认关闭。
++native-instance-class-read = []
+ native-type-factory = []
+ native-int-subclass = []
+ native-class-private = []
+diff --git a/crates/ryupy-hir/src/instance_globals.rs b/crates/ryupy-hir/src/instance_globals.rs
+index e6b0cbb..8e62e14 100644
+--- a/crates/ryupy-hir/src/instance_globals.rs
++++ b/crates/ryupy-hir/src/instance_globals.rs
+@@ -38,6 +38,18 @@ pub(crate) fn validate_profile(
+             && !capabilities.provider_namespace
+             && !capabilities.entry_namespace
+             && !capabilities.direct_globals,
++        // Ordinary module JIT only. Neither the catalog preflight nor the
++        // provider, package owner, AOT or explicit globals paths opt in.
++        class_reads: cfg!(feature = "native-instance-class-read")
++            && ordinary
++            && capabilities.relative_from_import
++            && capabilities.ordinary_name_handlers
++            && !capabilities.direct_globals
++            && !capabilities.package_globals
++            && !capabilities.entry_namespace
++            && !capabilities.provider_namespace
++            && !capabilities.aot_class_guards,
++        class_receiver: None,
+         async_receiver: None,
+         ordinary_locals: ordinary
+             && capabilities.relative_from_import
+@@ -99,6 +111,8 @@ enum Handler {
+
+ struct Check<'s> {
+     direct: Option<crate::instance_factory::Site<'s>>,
++    class_reads: bool,
++    class_receiver: Option<(crate::Name, TextRange)>,
+     native_coroutines: bool,
+     async_receiver: Option<crate::Name>,
+     handler: Handler,
+@@ -175,6 +189,30 @@ impl<'a> Visitor<'a> for Check<'_> {
+         // 协程没有本候选证明的接收者合同，不能借同文件的类获得资格。
+         let coroutine_method = self.native_coroutines
+             && matches!(self.scope, crate::module_deletions::DeleteScope::Class);
++        // Only a positional receiver in the actual body of an ordinary method.
++        // Its current value is reloaded normally, never frozen as a class token.
++        let prior_class_receiver = match statement {
++            ast::Stmt::FunctionDef(def) if self.class_reads => {
++                let local = if !def.is_async
++                    && matches!(self.scope, crate::module_deletions::DeleteScope::Class)
++                {
++                    def.parameters
++                        .posonlyargs
++                        .iter()
++                        .chain(&def.parameters.args)
++                        .next()
++                        .zip(def.body.first())
++                        .map(|(arg, start)| {
++                            (crate::Name::from(arg.parameter.name.as_str()), start.range())
++                        })
++                } else {
++                    None
++                };
++                Some(std::mem::replace(&mut self.class_receiver, local))
++            }
++            ast::Stmt::ClassDef(_) if self.class_reads => Some(self.class_receiver.take()),
++            _ => None,
++        };
+         let previous_generator = self.generator;
+         let previous_receiver = match statement {
+             ast::Stmt::FunctionDef(def) => Some(std::mem::replace(
+@@ -284,6 +322,9 @@ impl<'a> Visitor<'a> for Check<'_> {
+         // 即使整个语句被拒绝，仍扫描所有子节点，统一报告隐藏的非法结构。
+         walk_stmt(self, statement);
+         self.generator = previous_generator;
++        if let Some(receiver) = prior_class_receiver {
++            self.class_receiver = receiver;
++        }
+         if let Some(receiver) = previous_receiver {
+             self.async_receiver = receiver;
+         }
+@@ -333,6 +374,17 @@ impl<'a> Visitor<'a> for Check<'_> {
+             // 这三个属性名没有专用 frame 协议，走已有的通用属性读写/调用即可。
+             // 不能把 re.compile 或任意对象的同名属性误当环境裸名；receiver 仍递归预检。
+             // 其它环境属性仍保守禁用，这是尚未验收的能力边界，不是裸名语义。
++            // This is ordinary LOAD_ATTR, not type(receiver) or lexical __class__.
++            // Keep the established property, shadow, descriptor and PIC paths.
++            ast::Expr::Attribute(attribute)
++                if attribute.attr.as_str() == "__class__"
++                    && !self.generator
++                    && matches!(attribute.ctx, ast::ExprContext::Load)
++                    && self.class_receiver.as_ref().is_some_and(|(name, first)| {
++                        attribute.range.start() >= first.start()
++                            && matches!(attribute.value.as_ref(), ast::Expr::Name(receiver)
++                                if receiver.id.as_str() == name.as_str())
++                    }) => {}
+             ast::Expr::Attribute(attribute) if attribute.attr.as_str() == "__class__" => {
+                 self.reject(
+                     attribute.attr.range(),
+@@ -347,7 +399,20 @@ impl<'a> Visitor<'a> for Check<'_> {
+             }
+             _ => {}
+         }
++        let nested = self.class_receiver.is_some()
++            && matches!(
++                expression,
++                ast::Expr::Lambda(_)
++                    | ast::Expr::ListComp(_)
++                    | ast::Expr::SetComp(_)
++                    | ast::Expr::DictComp(_)
++                    | ast::Expr::Generator(_)
++            );
++        let prior = nested.then(|| self.class_receiver.take());
+         walk_expr(self, expression);
++        if let Some(receiver) = prior {
++            self.class_receiver = receiver;
++        }
+     }
+
+     fn visit_except_handler(&mut self, handler: &'a ast::ExceptHandler) {
+diff --git a/runtime/RyuPy.Runtime/PyAttrGetter.cs b/runtime/RyuPy.Runtime/PyAttrGetter.cs
+index d42aa38..7b99115 100644
+--- a/runtime/RyuPy.Runtime/PyAttrGetter.cs
++++ b/runtime/RyuPy.Runtime/PyAttrGetter.cs
+@@ -114,6 +114,10 @@ internal sealed class PyAttrGetter : PyNativeObject, IPyNativeCallable
+         actual.RequireLexicalFactoryReady();
+         if (actual.TryLookup("__getattribute__", out _, out _))
+             throw Own(new PyNotImplementedError("operator.attrgetter does not support custom __getattribute__"));
++#if NATIVE_INSTANCE_CLASS_READ
++        // The primary path owns this lookup and its single __getattr__ fallback.
++        if (name == "__class__" && PyObject.OrdinaryClassRead(instance)) return PyObject.GetAttr(instance, name);
++#endif
+         if (!actual.TryLookup(name, out _, out object? raw))
+             return PyObject.GetAttr(instance, name);
+
+diff --git a/runtime/RyuPy.Runtime/PyObject.cs b/runtime/RyuPy.Runtime/PyObject.cs
+index 91328ed..927f825 100644
+--- a/runtime/RyuPy.Runtime/PyObject.cs
++++ b/runtime/RyuPy.Runtime/PyObject.cs
+@@ -431,6 +431,63 @@ public static partial class PyObject
+             && string.Equals(value.GetType().Name, cls.Name, StringComparison.Ordinal),
+     };
+
++#if NATIVE_INSTANCE_CLASS_READ
++    internal static bool OrdinaryClassRead(PyInstance obj) =>
++        obj.GetType() == typeof(PyInstance) && obj.ForeignInstance is null
++        && obj.Class.IsCompletedOrdinaryLexicalBase && !obj.Class.HasForeignHierarchy
++        && PyProvider.Current is null && PyForeignClassBridge.Current is null;
++
++    // Do not reduce obj.__class__ to type(obj): a user override is an
++    // ordinary class entry. Never expose the descriptor as the read result.
++    private static bool TryReadClassOverride(PyInstance receiver, out object? result)
++    {
++        var cls = receiver.Class;
++        const string key = "__class__";
++        if (!cls.TryLookup(key, out var owner, out var raw))
++        {
++            result = cls;
++            return true;
++        }
++        result = null;
++        try
++        {
++            if (raw is PyProperty property)
++            {
++                PyTypingGenericProtocols.GuardDescriptorRead(cls, raw);
++                if (property.Getter is null)
++                    throw InstanceAttributeError(receiver, $"property '{key}' of '{cls.Name}' object has no getter");
++                result = InvokeBound(property.Getter, owner, receiver, [], [], []);
++                return true;
++            }
++            if (raw is not PyInstance descriptor)
++            {
++                if (raw is IPyNativeDescriptor or PyNativeObject)
++                    throw new PyNotImplementedError("native __class__ descriptor override");
++                return false;
++            }
++            if (!OrdinaryClassRead(descriptor))
++                throw new PyNotImplementedError("non-ordinary __class__ descriptor override");
++            descriptor.Class.RequireLexicalFactoryReady();
++            if (!descriptor.Class.TryLookup("__get__", out var defining, out var method))
++                return false;
++            bool data = descriptor.Class.TryLookup("__set__", out _, out _)
++                || descriptor.Class.TryLookup("__delete__", out _, out _);
++            if (!data && receiver.TryOwnAttribute(key, out result)) return true;
++            PyTypingGenericProtocols.GuardDescriptorRead(cls, raw);
++            descriptor.Class.GuardInheritedGenericProtocol("__get__");
++            if (method is not PyFunction)
++                throw new PyNotImplementedError("__class__ override needs an ordinary __get__ function");
++            result = InvokeBound(method, defining, descriptor, [receiver, cls], [], []);
++            return true;
++        }
++        catch (PyAttributeError)
++        {
++            if (TryMethod(receiver, "__getattr__", [key], out result)) return true;
++            throw;
++        }
++    }
++#endif
++
+     /// <summary>读取实例属性。</summary>
+     private static object? GetInstanceAttr(PyInstance instance, string name)
+     {
+@@ -443,6 +500,12 @@ public static partial class PyObject
+         if (PyDictLayout.TryInstanceMetadata(instance, name, out object? dictValue)) return dictValue;
+         if (PyEnum.TryGetMemberAttr(instance, name, out object? enumValue)) return enumValue;
+         // 未被用户类项遮蔽的根__class__是数据描述符，压过同名实例字段；None也是有效覆盖。
++#if NATIVE_INSTANCE_CLASS_READ
++        if (name == "__class__" && OrdinaryClassRead(instance))
++        {
++            if (TryReadClassOverride(instance, out var result)) return result;
++        }
++#endif
+         if (name == "__class__" && !instance.Class.TryLookup(name, out _, out _)) return instance.Class;
+         // 未知数据描述符在实例字段之前消费；普通非数据描述符延后到类链绑定处。
+         if (instance.Class.IsTypingGenericFamily && instance.Class.TryLookup(name, out _, out object? candidate))
+diff --git a/runtime/RyuPy.Runtime/PyObjectInstanceWrites.cs b/runtime/RyuPy.Runtime/PyObjectInstanceWrites.cs
+index 69271fa..ac86a0a 100644
+--- a/runtime/RyuPy.Runtime/PyObjectInstanceWrites.cs
++++ b/runtime/RyuPy.Runtime/PyObjectInstanceWrites.cs
+@@ -45,6 +45,13 @@ public static partial class PyObject
+             InvokeBound(property.Setter, owner, instance, [value], [], []);
+             return;
+         }
++#if NATIVE_INSTANCE_CLASS_READ
++        // A dynamic setattr or object.__setattr__ must not bypass the read-only
++        // profile by silently creating a __class__ field. The existing property
++        // protocol above and foreign or native-backed layouts are unchanged.
++        if (name == "__class__" && OrdinaryClassRead(instance))
++            throw new PyNotImplementedError("ordinary instance __class__ mutation is not supported");
++#endif
+         if (instance.Class.HasSlotLayout)
+         {
+             if (instance.Class.TryLookup(name, out _, out object? fixedRaw) && fixedRaw is PyInstanceSlotDescriptor fixedSlot) fixedSlot.Write(instance, value);
+diff --git a/runtime/RyuPy.Runtime/PyPicAttrs.cs b/runtime/RyuPy.Runtime/PyPicAttrs.cs
+index 25c6304..8fcbf13 100644
+--- a/runtime/RyuPy.Runtime/PyPicAttrs.cs
++++ b/runtime/RyuPy.Runtime/PyPicAttrs.cs
+@@ -94,6 +94,13 @@ public static partial class PyPic
+     {
+         PyClass cls = instance.Class;
+         var entry = new AttrEntry { Valid = 1, Class = cls, ClassVersion = classVersion };
++#if NATIVE_INSTANCE_CLASS_READ
++        // Neither a user getter nor its fallback is a cached plain value.
++        if (name == "__class__" && PyObject.OrdinaryClassRead(instance)
++            && cls.TryLookup(name, out _, out var item)
++            && item is PyInstance or PyProperty or IPyNativeDescriptor or PyNativeObject)
++            return;
++#endif
+         if (name == "__class__" && !cls.TryLookup(name, out _, out _))
+         {
+             // 复用现有类值命中分支；不增加热路分支，类链变化沿用全局版本失效。
+diff --git a/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj b/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
+index 8c67df2..62d8fe3 100644
+--- a/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
++++ b/runtime/RyuPy.Runtime/RyuPy.Runtime.csproj
+@@ -4,6 +4,7 @@
+     <!-- 与 crates/ryupy-codegen-cil/src/runtimeconfig.rs 的 TARGET_FRAMEWORK_MAJOR 保持一致 -->
+     <TargetFramework>net10.0</TargetFramework>
+     <DefineConstants Condition="'$(RyuPyNativeTextAbi)' == 'true'">$(DefineConstants);RYUPY_NATIVE_TEXT_ABI</DefineConstants>
++    <DefineConstants Condition="'$(NativeInstanceClassRead)' == 'true'">$(DefineConstants);NATIVE_INSTANCE_CLASS_READ</DefineConstants>
+     <DefineConstants Condition="'$(NativeTypeFactory)' == 'true'">$(DefineConstants);NATIVE_TYPE_FACTORY</DefineConstants>
+     <DefineConstants Condition="'$(NativeModuleSubclass)' == 'true'">$(DefineConstants);NATIVE_MODULE_SUBCLASS</DefineConstants>
+     <!-- 符号随同一DLL字节交付，NativeAOT无需回读共享obj目录的外部PDB。 -->

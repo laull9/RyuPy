@@ -4,9 +4,9 @@ use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
-struct Temp(PathBuf);
+pub(super) struct Temp(pub(super) PathBuf);
 impl Temp {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = std::env::temp_dir().join(format!(
             "ryupy-stage-{}-{}",
             std::process::id(),
@@ -20,7 +20,7 @@ impl Temp {
         fs::create_dir_all(&path).unwrap();
         path
     }
-    fn source(&self, folder: &str, name: &str, logical: &str) -> SourceModule {
+    pub(super) fn source(&self, folder: &str, name: &str, logical: &str) -> SourceModule {
         let directory = self.dir(folder);
         let path = directory.join(format!("{name}.py"));
         fs::write(&path, "pass\n").unwrap();
@@ -30,7 +30,11 @@ impl Temp {
         source.logical_source = logical.to_owned();
         source
     }
-    fn plan(&self, sources: &[SourceModule], entries: serde_json::Value) -> Result<ResourcePlan> {
+    pub(super) fn plan(
+        &self,
+        sources: &[SourceModule],
+        entries: serde_json::Value,
+    ) -> Result<ResourcePlan> {
         let request = self.0.join("request.json");
         fs::write(
             &request,
@@ -39,7 +43,7 @@ impl Temp {
         .unwrap();
         ResourcePlan::read(&request, sources)
     }
-    fn owned(&self) -> PathBuf {
+    pub(super) fn owned(&self) -> PathBuf {
         self.dir("owned")
     }
     fn publish(&self) -> PathBuf {
@@ -53,7 +57,7 @@ impl Drop for Temp {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
-fn request(name: &str, files: &[&str]) -> serde_json::Value {
+pub(super) fn request(name: &str, files: &[&str]) -> serde_json::Value {
     serde_json::json!([{"module":name,"files":files}])
 }
 fn assert_sentinel(root: &Path) {
@@ -182,7 +186,21 @@ fn tampered_staging_is_rejected_instead_of_refreezing_source() {
         1,
         "one actual frozen resource must be retained under owned root"
     );
-    fs::write(&snapshots[0], b"tampered").unwrap();
+    // 发布核验依赖长度与修改时间；粗粒度时钟下需等到元数据真正变化。
+    let before = fs::metadata(&snapshots[0]).unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        fs::write(&snapshots[0], b"tampered").unwrap();
+        let after = fs::metadata(&snapshots[0]).unwrap();
+        if after.len() != before.len() || after.modified().unwrap() != before.modified().unwrap() {
+            break;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "篡改后文件系统时间戳仍未变化"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     let publish = temp.publish();
     assert!(staged.publish(&publish).is_err());
     assert_sentinel(&publish);
@@ -461,4 +479,31 @@ fn source_changed_after_compilation_is_rejected_for_length_and_content() {
             "changed compiled text must not enter resource binding: {replacement:?}"
         );
     }
+}
+
+#[test]
+fn automatic_locations_accept_a_larger_graph_without_enlarging_resource_requests() {
+    let temp = Temp::new();
+    let sources: Vec<_> = (0..=DEFAULT_LOCATION_LIMIT)
+        .map(|id| {
+            let name = format!("mod{id}");
+            temp.source("src", &name, &format!("modules/{name}.py"))
+        })
+        .collect();
+    let valid = &sources[..DEFAULT_LOCATION_LIMIT];
+    let plan = ResourcePlan::automatic(valid).unwrap();
+    assert_eq!(plan.locations.len(), DEFAULT_LOCATION_LIMIT);
+    assert_eq!(
+        plan.module_location(281),
+        Some("_internal/resources/v1/modules/mod281.py")
+    );
+    assert_eq!(plan.module_location(512), None);
+    assert!(plan.claims.is_empty());
+    let error = ResourcePlan::automatic(&sources).err().unwrap();
+    assert!(error.to_string().contains("默认AOT位置超过512项"));
+
+    let modules: Vec<_> = (0..257)
+        .map(|id| serde_json::json!({"module":format!("mod{id}"),"files":[]}))
+        .collect();
+    assert!(temp.plan(valid, serde_json::json!(modules)).is_err());
 }

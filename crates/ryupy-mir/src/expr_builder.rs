@@ -9,7 +9,7 @@
 //!
 //! **动态路径**（M2.1）：
 //! - 所有值都是装箱的 `object`：字面量先 `Box`，运算交给 `PyOps`；
-//! - 比较返回 CIL `bool`，真值判定走 `PyOps.Truthy`；
+//! - 富比较保留原始对象，条件位置的真值判定走 `PyOps.Truthy`；
 //! - 动态值流入静态槽位时插入 `Unbox`（`PyCast.*`），底层类型不符抛 Python `TypeError`；
 //! - `and` / `or` 仍用基本块短路，但返回的是**操作数本身**。
 //!
@@ -18,8 +18,8 @@
 use la_arena::Arena;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryupy_base::{Diagnostic, Span};
-use ryupy_hir::{Builtin, ExprId, ExprKind, LocalId as HirLocalId, Module};
-use ryupy_ty::{ModuleTypes, Ty, TypeckResults, type_ref_to_ty};
+use ryupy_hir::{ExprId, ExprKind, LocalId as HirLocalId, Module};
+use ryupy_ty::{Ty, TypeckResults, type_ref_to_ty};
 
 use crate::build::ty_to_mir;
 use crate::mir::{
@@ -28,11 +28,16 @@ use crate::mir::{
 };
 
 pub struct ExprBuilder<'a> {
+    pub direct_globals_contracts: &'a mut Vec<crate::DirectGlobalsContract>,
+    pub(crate) trace_exception_abi: bool,
+    pub trace_expressions: Option<&'a mut Vec<crate::trace_lowering::ExpressionOrigin>>,
+    pub module_state: Option<MirLocalId>,
     pub hir: &'a Module,
-    pub types: &'a ModuleTypes,
+    pub(crate) types: crate::core_types::CoreTypes<'a>,
     pub fn_map: &'a FxHashMap<ryupy_hir::FuncId, FnId>,
     pub fn_globals: &'a FxHashMap<ryupy_hir::FuncId, crate::mir::GlobalId>,
     pub fn_defaults: &'a FxHashMap<ryupy_hir::FuncId, Option<crate::mir::GlobalId>>,
+    pub fn_sources: &'a FxHashMap<ryupy_hir::FuncId, crate::mir::GlobalId>,
     /// HIR 类 → 类对象静态槽位（普通类与 dataclass 类对象都从这里读取）。
     pub class_globals: &'a FxHashMap<ryupy_hir::ClassId, crate::mir::GlobalId>,
     /// HIR 模块变量 → 静态槽位。
@@ -43,13 +48,21 @@ pub struct ExprBuilder<'a> {
     pub current_hir_fn: ryupy_hir::FuncId,
     /// 闭包环境形参（M3.0）：`Free` 读取时从这里取外层 cell。
     pub env: Option<MirLocalId>,
+    pub(crate) eager_delete_slots: &'a [usize],
+    /// 每次函数调用独有的懒分配locals字典槽。
+    pub function_locals_cache: &'a mut Option<MirLocalId>,
     /// 类体读取只查当前类的原始命名空间，不绑定描述符。
     pub class_namespace: Option<Operand>,
+    pub lexical_namespace: bool,
+    /// 类体创建函数时，显式捕获本次定义的隐式 cell，不读取类 namespace。
+    pub class_cell: Option<(ryupy_hir::ClassId, Operand)>,
+    pub lexical_cell_stack: Vec<(ryupy_hir::ClassId, Operand)>,
     pub locals: &'a mut Arena<LocalDecl>,
     pub blocks: &'a mut Arena<BasicBlock>,
     pub current_bb: &'a mut crate::mir::BlockId,
     pub local_map: &'a FxHashMap<HirLocalId, MirLocalId>,
     pub assigned_locals: &'a mut FxHashSet<HirLocalId>,
+    pub checked_read_slots: &'a FxHashSet<HirLocalId>,
     pub reported_unbound: &'a mut FxHashSet<HirLocalId>,
     pub diagnostics: &'a mut Vec<Diagnostic>,
 }
@@ -86,73 +99,6 @@ impl<'a> ExprBuilder<'a> {
         }
     }
 
-    /// 构造嵌套函数的闭包环境：按被创建函数的 `free` 顺序取 cell。
-    ///
-    /// 每个名字要么是当前函数的 cell 局部（直接引用槽位），要么是当前函数
-    /// 自己的 free 变量（从 env 里取出对应 cell，向上透传）。
-    pub(crate) fn build_closure_env(&mut self, nested_fn: ryupy_hir::FuncId) -> Vec<Operand> {
-        let free: Vec<ryupy_hir::Name> = self.hir.functions[nested_fn].closure.free.clone();
-        let own_cells = self.hir.functions[self.current_hir_fn]
-            .closure
-            .cells
-            .clone();
-        let own_free = self.hir.functions[self.current_hir_fn].closure.free.clone();
-
-        let mut ops = Vec::with_capacity(free.len());
-        for name in &free {
-            if own_cells.contains(name) {
-                // 当前函数的 cell 局部：直接引用槽位（槽位里就是 object[1]）。
-                let hir_local = self.hir.functions[self.current_hir_fn]
-                    .body
-                    .locals
-                    .iter()
-                    .find(|(_, l)| l.name == *name)
-                    .map(|(id, _)| id);
-                match hir_local.and_then(|id| self.local_map.get(&id)) {
-                    Some(&mir_local) => ops.push(Operand::Local(mir_local)),
-                    None => ops.push(self.missing_cell_operand(name)),
-                }
-            } else if let Some(idx) = own_free.iter().position(|n| n == name) {
-                // 向上透传：从当前函数的 env 里取出外层 cell。
-                let env = self.env_operand();
-                let cell = self.alloc_temp(MirType::Dynamic);
-                self.push_stmt(Statement::Assign {
-                    dest: cell,
-                    value: Rvalue::Call {
-                        callee: Callee::Runtime(RuntimeFn::ArrayGet),
-                        args: vec![env, Operand::Const(Constant::I64(idx as i64))],
-                    },
-                });
-                ops.push(Operand::Local(cell));
-            } else {
-                ops.push(self.missing_cell_operand(name));
-            }
-        }
-        ops
-    }
-
-    /// free 名字解析失败（理论上不可达）：报内部诊断并放 None 占位。
-    fn missing_cell_operand(&mut self, name: &ryupy_hir::Name) -> Operand {
-        let range = self.hir.functions[self.current_hir_fn].range;
-        self.diagnostics.push(
-            Diagnostic::error(
-                ryupy_base::Span::new(self.hir.file, range),
-                format!("内部错误：闭包环境缺少 cell `{name}`"),
-            )
-            .with_code("E0101")
-            .with_primary_label("free 变量分析与 MIR 构建不一致"),
-        );
-        let none = self.alloc_temp(MirType::Dynamic);
-        self.push_stmt(Statement::Assign {
-            dest: none,
-            value: Rvalue::Call {
-                callee: Callee::Runtime(RuntimeFn::DynNone),
-                args: Vec::new(),
-            },
-        });
-        Operand::Local(none)
-    }
-
     /// 当前函数的类型旁表；动态函数没有记录，所有查询都返回 `Dynamic`。
     fn body(&self) -> Option<&'a TypeckResults> {
         self.types.body(self.current_hir_fn)
@@ -167,9 +113,43 @@ impl<'a> ExprBuilder<'a> {
     }
 
     pub fn build_expr(&mut self, expr_id: ExprId) -> Operand {
+        // 标记随当前叶进入实际执行的块，绝不在分支前预写未求值的右侧位置。
+        let function = &self.hir.functions[self.current_hir_fn];
+        let position = if function.is_generator || function.is_comprehension {
+            None
+        } else {
+            function.body.condition_lines.get(&expr_id).copied()
+        };
+        if let Some((line, _)) = position {
+            self.push_stmt(Statement::Line(line));
+        }
+        let result = self.build_expr_inner(expr_id);
+        if let Some(origins) = self.trace_expressions.as_deref_mut() {
+            origins.push(crate::trace_lowering::ExpressionOrigin {
+                expression: expr_id,
+                block: *self.current_bb,
+                source_statement_cursor: self.blocks[*self.current_bb].stmts.len(),
+                result: result.clone(),
+            });
+        }
+        // 求值失败不会执行恢复；成功则在真值转换之前回到原语句，不污染后续传播。
+        if let Some((_, header)) = position {
+            self.push_stmt(Statement::Line(header));
+        }
+        result
+    }
+
+    fn build_expr_inner(&mut self, expr_id: ExprId) -> Operand {
+        if let Some(value) = self.private_comp_capacity(expr_id) {
+            return value;
+        }
         let hir_body = &self.hir.functions[self.current_hir_fn].body;
         let expr = &hir_body.exprs[expr_id];
         match &expr.kind {
+            ExprKind::PackageKeyGuard { slot, negated } => {
+                self.build_package_key_guard(*slot, *negated)
+            }
+            ExprKind::ModuleMetadata(module, name) => self.build_module_metadata(module, name),
             ExprKind::ModuleFile(name) => {
                 let dest = self.alloc_temp(MirType::Str);
                 self.push_stmt(Statement::Assign {
@@ -188,52 +168,48 @@ impl<'a> ExprBuilder<'a> {
             ExprKind::Literal(lit) => self.build_literal(lit),
             ExprKind::Yield(value) => self.build_yield_expr(*value),
             ExprKind::YieldFrom(value) => self.build_yield_from(*value),
-            ExprKind::ModuleVar(var) => {
-                let gid = self.module_vars[var];
-                let global_ty = self.globals[gid].ty.clone();
-                let op = Operand::Global(gid);
-                // 动态槽位可能是「已解绑」哨兵（`except E as e` 结束后）；
-                // 读取时按 CPython 抛 NameError。
-                if global_ty == MirType::Dynamic {
-                    let name = self.hir.vars[*var].name.as_str().to_owned();
-                    let dest = self.alloc_temp(MirType::Dynamic);
-                    self.push_stmt(Statement::Assign {
-                        dest,
-                        value: Rvalue::Call {
-                            callee: Callee::Runtime(RuntimeFn::LoadName),
-                            args: vec![op, Operand::Const(Constant::Str(name))],
-                        },
-                    });
-                    return Operand::Local(dest);
-                }
-                if let Some(&flag) = self.module_bound_flags.get(&gid) {
-                    let name = self.hir.vars[*var].name.as_str().to_owned();
-                    self.push_stmt(Statement::Eval(Rvalue::Call {
-                        callee: Callee::Runtime(RuntimeFn::CheckGlobalBound),
-                        args: vec![Operand::Global(flag), Operand::Const(Constant::Str(name))],
-                    }));
-                }
-                // 立即冻结本次读取；后续实参/子表达式的调用可改变同一模块槽。
-                let frozen = self.alloc_temp(global_ty.clone());
-                self.push_stmt(Statement::Assign {
-                    dest: frozen,
-                    value: Rvalue::Use(op),
+            ExprKind::Await { value, context } => self.build_await(*value, *context),
+            ExprKind::ExceptionTraceback(value) => self.build_exception_traceback(*value),
+            ExprKind::AsyncIteration { value, op } => self.build_async_iteration(*value, *op),
+            ExprKind::ModuleVar(var) => self.build_module_name(*var),
+            ExprKind::NamedModule { slot, value } => {
+                let rhs = self.build_expr(*value);
+                let dest = self.module_vars[slot];
+                debug_assert!(
+                    self.module_state.is_none()
+                        && self.is_dynamic_context()
+                        && self.globals[dest].ty == MirType::Dynamic
+                );
+                self.push_stmt(Statement::SetGlobal {
+                    dest,
+                    value: rhs.clone(),
                 });
-                let op = Operand::Local(frozen);
-                // 动态函数里的静态模块变量要装箱。
-                if self.types.is_dynamic(self.current_hir_fn) {
-                    let dest = self.alloc_temp(MirType::Dynamic);
-                    self.push_stmt(Statement::Assign {
-                        dest,
-                        value: Rvalue::Box {
-                            value: op,
-                            from: global_ty,
-                        },
-                    });
-                    Operand::Local(dest)
-                } else {
-                    op
-                }
+                rhs
+            }
+            ExprKind::NamedOuter { free, value } => {
+                let rhs = self.build_expr(*value);
+                let env = self.env_operand();
+                let cell = self.runtime_call(
+                    RuntimeFn::ArrayGet,
+                    vec![env, Operand::Const(Constant::I64(*free as i64))],
+                    MirType::Dynamic,
+                );
+                self.push_stmt(Statement::Eval(Rvalue::Call {
+                    callee: Callee::Runtime(RuntimeFn::CellSet),
+                    args: vec![cell, rhs.clone()],
+                }));
+                rhs
+            }
+            ExprKind::NamedLocal { target, value } => {
+                let rhs = self.build_expr(*value);
+                let dest = self.local_map[target];
+                debug_assert!(self.is_dynamic_context() && !self.locals[dest].is_cell);
+                self.push_stmt(Statement::Assign {
+                    dest,
+                    value: Rvalue::Use(rhs.clone()),
+                });
+                // 不把条件性的赋值传播成必定已绑定。
+                rhs
             }
             ExprKind::Local(loc) => {
                 let mir_local = self.local_map[loc];
@@ -254,7 +230,9 @@ impl<'a> ExprBuilder<'a> {
                 // - 动态槽位无法用 CLR 默认值区分「未赋值」与「值为 0/None」，
                 //   所以对「可能未赋值」的读取插入运行时检查，抛 UnboundLocalError；
                 // - 静态槽位（i64/f64）没有额外表示空间，仍作为编译期错误报出。
-                if !self.assigned_locals.contains(loc) {
+                // 生成器恢复、throw、close 可跳过后续重绑，不能将直线末尾的已赋值事实
+                // 外推到回边、handler 或 finally。DELETE_FAST 和赋值表达式的目标均在读点取值并检查。
+                if !self.assigned_locals.contains(loc) || self.checked_read_slots.contains(loc) {
                     let var_name = hir_body.locals[*loc].name.to_string();
                     // 只有动态函数才走运行时检查：静态函数的槽位是 i64/f64，
                     // 类型旁表认为它是静态类型，插入动态检查会让后续运算错误地走动态路径。
@@ -293,6 +271,9 @@ impl<'a> ExprBuilder<'a> {
             } => self.build_binary(*op, *lhs, *rhs, *inplace, expr_id),
             ExprKind::Unary { op, operand } => self.build_unary(*op, *operand, expr_id),
             ExprKind::Compare { op, lhs, rhs } => self.build_compare(*op, *lhs, *rhs, expr_id),
+            ExprKind::CompareChain { operands, ops } => {
+                self.build_compare_chain(operands, ops, expr_id)
+            }
             ExprKind::BoolOp { op, lhs, rhs } => self.build_bool_op(*op, *lhs, *rhs, expr_id),
             ExprKind::IfExp { cond, then_, else_ } => {
                 self.build_if_exp(*cond, *then_, *else_, expr_id)
@@ -301,8 +282,21 @@ impl<'a> ExprBuilder<'a> {
             ExprKind::PreparedCall { callee, args } => {
                 self.build_prepared_call(*callee, args, expr_id)
             }
+            ExprKind::ContextMethod { base, name } => {
+                let receiver = self.build_expr(*base);
+                let receiver = self.coerce(receiver, &self.ty_of(*base), &MirType::Dynamic);
+                let dest = self.alloc_temp(MirType::Dynamic);
+                self.push_stmt(Statement::Assign {
+                    dest,
+                    value: Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::ContextMethod),
+                        args: vec![receiver, Operand::Const(Constant::Str(name.to_string()))],
+                    },
+                });
+                Operand::Local(dest)
+            }
             ExprKind::Attribute { base, name } => {
-                let base_op = self.build_expr(*base);
+                let base_op = self.build_attribute_base(*base);
                 let base_ty = self.ty_of(*base);
                 // 静态字段访问要求操作数是局部变量（codegen 从这里读字段类型）；
                 // 模块变量是静态槽位，先搬到临时局部。
@@ -361,6 +355,7 @@ impl<'a> ExprBuilder<'a> {
                 Operand::Local(dest)
             }
             ExprKind::Dict(pairs) => self.build_dict_literal(pairs, expr_id),
+            ExprKind::DictUnpack(items) => self.build_dict_unpack(items, expr_id),
             ExprKind::Subscript { base, index } => {
                 let base_op = self.build_expr(*base);
                 let index_op = self.build_expr(*index);
@@ -393,11 +388,20 @@ impl<'a> ExprBuilder<'a> {
                 Operand::Local(dest)
             }
             // 内建构造名作为值（`isinstance(x, int)`、`f = str`）：构造类型对象
+            ExprKind::ClassCellRead(class) => self.build_lexical_cell_read(*class, expr.range),
+            ExprKind::ClassFreeLocal(local) => self.build_class_free_local(*local, expr.range),
             ExprKind::ClassLookup { name, fallback } => {
                 self.build_class_lookup(name.as_str(), *fallback)
             }
             ExprKind::ClassLocal(name) => self.runtime_call(
-                RuntimeFn::ClassNamespaceGet,
+                if cfg!(feature = "native-type-factory")
+                    && self.lexical_namespace
+                    && self.current_hir_fn == self.hir.main
+                {
+                    RuntimeFn::LexicalNamespaceGet
+                } else {
+                    RuntimeFn::ClassNamespaceGet
+                },
                 vec![
                     self.class_namespace
                         .clone()
@@ -413,6 +417,19 @@ impl<'a> ExprBuilder<'a> {
                 let name = self.hir.functions[self.current_hir_fn].closure.free[*idx]
                     .as_str()
                     .to_owned();
+                // PEP 709：急切推导中的同帧局部即使内部借用 Env，仍是本地读取。
+                if self.eager_delete_slots.contains(idx) {
+                    let cell = self.runtime_call(
+                        RuntimeFn::ArrayGet,
+                        vec![env, Operand::Const(Constant::I64(*idx as i64))],
+                        MirType::Dynamic,
+                    );
+                    return self.runtime_call(
+                        RuntimeFn::CellGet,
+                        vec![cell, Operand::Const(Constant::Str(name))],
+                        MirType::Dynamic,
+                    );
+                }
                 self.runtime_call(
                     RuntimeFn::CellGetFree,
                     vec![
@@ -434,21 +451,40 @@ impl<'a> ExprBuilder<'a> {
                         let ty = self.ty_of(expr);
                         let op = self.build_expr(expr);
                         let boxed = self.coerce(op, &ty, &MirType::Dynamic);
-                        defaults.push(boxed);
+                        let saved = self.alloc_temp(MirType::Dynamic);
+                        self.push_stmt(Statement::Assign {
+                            dest: saved,
+                            value: Rvalue::Use(boxed),
+                        });
+                        defaults.push(Operand::Local(saved));
                     } else {
                         // 占位：binder 只按 HasDefault 读取对应下标。
                         defaults.push(Operand::Const(Constant::Null));
                     }
                 }
+                let module = self.capture_function_module();
+                // PEP709急切推导式继承执行frame，不按普通def重读已重绑的__builtins__。
+                let target = &self.hir.functions[*func_id];
+                let instance_context = if (self.hir.info.instance_capabilities.provider_namespace
+                    || self.hir.info.instance_capabilities.package_globals)
+                    && target.is_comprehension
+                    && !target.is_generator
+                {
+                    self.module_state.map(Operand::Local)
+                } else {
+                    self.capture_definition_context()
+                };
                 let dest = self.alloc_temp(MirType::Dynamic);
                 self.push_stmt(Statement::Assign {
                     dest,
                     value: Rvalue::MakeFunction {
+                        instance_context,
                         func: self.fn_map[func_id],
                         env,
                         defaults,
                     },
                 });
+                self.install_function_module(Operand::Local(dest), module);
                 Operand::Local(dest)
             }
             // 函数名作为值：加载模块静态字段里的 PyFunction 对象
@@ -467,15 +503,17 @@ impl<'a> ExprBuilder<'a> {
         }
     }
 
-    /// f-string：逐段格式化成字符串，再用 `StrConcat` 拼接。
+    /// f-string：按原顺序逐段格式化；一次拼接最多三个已生成字符串。
     ///
     /// 动态函数里结果是装箱的 `object`（与 `str()` 的处理一致），否则是一个 `Str` 临时量。
     fn build_fstring(&mut self, parts: &[ryupy_hir::FStringPart]) -> Operand {
         use ryupy_hir::FStringPart;
 
-        let mut acc: Option<Operand> = None;
+        // 只延后纯字符串拼接；保留每个字段、规格及转换的求值位置和异常顺序。
+        let mut pieces = Vec::with_capacity(3);
         for part in parts {
             let piece = match part {
+                FStringPart::Unicode(points) => Operand::Const(Constant::Unicode(points.to_vec())),
                 FStringPart::Literal(text) => {
                     Operand::Const(Constant::Str(text.as_ref().to_owned()))
                 }
@@ -487,25 +525,43 @@ impl<'a> ExprBuilder<'a> {
                     let op = self.build_expr(*value);
                     let ty = self.ty_of(*value);
                     let boxed = self.coerce(op, &ty, &MirType::Dynamic);
+                    // Python先求值主体，再求规格，最后执行conversion与__format__。
+                    let specification = match spec {
+                        None => Operand::Const(Constant::Str(String::new())),
+                        Some(ryupy_hir::FStringSpec::Literal(text)) => {
+                            Operand::Const(Constant::Str(text.to_string()))
+                        }
+                        Some(ryupy_hir::FStringSpec::Dynamic(expr)) => {
+                            let value = self.build_expr(*expr);
+                            let ty = self.ty_of(*expr);
+                            self.coerce(value, &ty, &MirType::Str)
+                        }
+                    };
                     self.runtime_call(
                         RuntimeFn::FormatValue,
                         vec![
                             boxed,
-                            Operand::Const(Constant::Str(spec.as_deref().unwrap_or("").to_owned())),
+                            specification,
                             Operand::Const(Constant::I64(*conversion as i64)),
                         ],
                         MirType::Str,
                     )
                 }
             };
-            acc = Some(match acc {
-                None => piece,
-                Some(previous) => {
-                    self.call_runtime_binary(RuntimeFn::StrConcat, previous, piece, MirType::Str)
-                }
-            });
+            pieces.push(piece);
+            if pieces.len() == 3 {
+                let joined = self.runtime_call(RuntimeFn::StrConcat3, pieces, MirType::Str);
+                pieces = Vec::with_capacity(3);
+                pieces.push(joined);
+            }
         }
-        let result = acc.unwrap_or(Operand::Const(Constant::Str(String::new())));
+        let result = if pieces.len() == 2 {
+            self.runtime_call(RuntimeFn::StrConcat, pieces, MirType::Str)
+        } else {
+            pieces
+                .pop()
+                .unwrap_or(Operand::Const(Constant::Str(String::new())))
+        };
         if self.is_dynamic_context() {
             let dest = self.alloc_temp(MirType::Dynamic);
             self.push_stmt(Statement::Assign {
@@ -516,46 +572,6 @@ impl<'a> ExprBuilder<'a> {
         } else {
             result
         }
-    }
-
-    /// 内建名字作为**值**使用时的结果。
-    ///
-    /// 构造函数（`int` / `str` / `list` …）在 Python 里是类型对象，`isinstance`
-    /// 和赋值都依赖它。真正调用走 `build_call`，不会到这里。
-    fn build_builtin_value(&mut self, builtin: Builtin, _expression: ExprId) -> Operand {
-        let name = match builtin {
-            // 异常类作为值：`isinstance(e, Exception)` / `raise E` 等。
-            Builtin::Exception(type_name) => type_name,
-            Builtin::Int => "int",
-            Builtin::Float => "float",
-            Builtin::Str => "str",
-            Builtin::Type => "type",
-            Builtin::Dynamic("object") => "object",
-            Builtin::Dynamic("list") => "list",
-            Builtin::Dynamic("tuple") => "tuple",
-            Builtin::Dynamic("dict") => "dict",
-            Builtin::Dynamic("set") => "set",
-            Builtin::Dynamic("frozenset") => "frozenset",
-            Builtin::Dynamic("bytes") => "bytes",
-            Builtin::Dynamic("bytearray") => "bytearray",
-            Builtin::Dynamic("bool") => "bool",
-            Builtin::Print => return self.builtin_function_value("print"),
-            Builtin::Abs => return self.builtin_function_value("abs"),
-            Builtin::Dynamic(name) => return self.builtin_function_value(name),
-        };
-        self.runtime_call(
-            RuntimeFn::TypeObject,
-            vec![Operand::Const(Constant::Str(name.to_owned()))],
-            MirType::Dynamic,
-        )
-    }
-
-    fn builtin_function_value(&mut self, name: &str) -> Operand {
-        self.runtime_call(
-            RuntimeFn::BuiltinFunction,
-            vec![Operand::Const(Constant::Str(name.to_owned()))],
-            MirType::Dynamic,
-        )
     }
 
     /// 生成一次带数组实参的运行时调用。

@@ -1,0 +1,132 @@
+name: Legacy bound equality · value and hash (qualification only)
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths: [.github/workflows/legacy-wrapper-eq.yml, 'tests/validation/legacy_wrapper_eq/**']
+permissions:
+  contents: read
+jobs:
+  linux:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      BASE: 0d4f1318def0d1957ccb9b645fe4b13328dd5eef
+      CARRIER: 70afa12c042b2abe1b4cacd8288e49e2d2e8a065
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Isolated JIT discriminant then two actual native distributions
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/legacy-eq"
+          d="$RUNNER_TEMP/eq-results"
+          mkdir "$w" "$d" "$w/lab"
+          exec > >(tee "$d/driver.log") 2>&1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$BASE" "$CARRIER"
+          git merge-base --is-ancestor "$CARRIER" "$GITHUB_SHA"
+          echo "workflow=$GITHUB_SHA base=$BASE carrier=$CARRIER"
+          lab="$w/lab"
+          git show "$CARRIER:tests/validation/dataclass_no_eq/root.txt" > "$lab/root.txt"
+          git show "$CARRIER:tests/validation/dataclass_no_eq/verify.py" > "$lab/verify.py"
+          git show "$CARRIER:tests/validation/native_async_context_aot/run.py" > "$lab/run.py"
+          for f in super.txt cases.py; do
+            git show "$CARRIER:tests/validation/legacy_root_eq/$f" > "$lab/$f"
+          done
+          cp tests/validation/legacy_wrapper_eq/{wrapper.txt,additional.py,qualify.py} "$lab/"
+          (cd "$lab"; sha256sum -c <<'EOF'
+          81e9921ddaf8e4cb4b0cc8ba62fb2b1b5bdc97a824501cce8807d85018c2141e  root.txt
+          d64009c612d5ba603228f62de0efc87c0d8a4e666b69589adee7031523125993  verify.py
+          628fb4230dcb703f944bcaaf527cf4ca4954fc6b8292cdcdfc3880f8089da1fb  run.py
+          f5177cc5e385f29448ff8aa8068c6657e1f885e28a86373cd5e6481adeecd0ea  super.txt
+          99cfe875b538e0c42d3e403b779cf5598f59bc408856e805953469a46a4a564b  cases.py
+          9eecf1ffd08c57b336ea9cf8de62280f9f3f3a486c7143646a630be7309717cb  qualify.py
+          3e61dcb40a24efae24b7ff83573a8297bc2cc946be1ceb217a4d8ad70dc7c25d  additional.py
+          e4b03ab1f55373b2feb3dc5dd31025f7d270bf7046e48a96dad447e8274bb8a5  wrapper.txt
+          EOF
+          )
+          sudo apt-get update
+          sudo apt-get install -y strace clang zlib1g-dev binutils
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$w"
+          uv venv --managed-python --python 3.9.25 "$w/cp9"
+          uv venv --managed-python --python 3.12.13 "$w/cp12"
+          cp9="$w/cp9/bin/python"
+          cp12="$w/cp12/bin/python"
+          unset RYUPY_RUNTIME_DIR RyuPyExperimentalAsyncContext RyuPyNativeAsyncGenerators NativeDataclassNoEq
+          sha256sum "$cp9" "$cp12" "$lab"/*
+          "$cp12" -IBS "$lab/run.py" --selftest
+          gate=("$cp12" -IBS "$lab/qualify.py" "$lab" "$d" "$w/target-old" "$w/target-corrected" "$cp9" "$cp12")
+          "${gate[@]}" reference
+          rustc --version
+          for arm in old corrected; do
+            cd "$GITHUB_WORKSPACE"
+            git worktree add --detach "$w/$arm" "$BASE"
+            cd "$w/$arm"
+            test "$(git rev-parse HEAD)" = "$BASE"
+            test -z "$(git status --porcelain)"
+            test "$(dotnet --version)" = 10.0.404
+            git rev-parse HEAD^{tree}
+            export CARGO_TARGET_DIR="$w/target-$arm"
+            git apply --check --whitespace=error-all "$lab/root.txt"
+            git apply --whitespace=error-all "$lab/root.txt"
+            git apply --check --whitespace=error-all "$lab/super.txt"
+            git apply --whitespace=error-all "$lab/super.txt"
+            # Baseline already includes the class-receiver fix; only wrapper.txt varies.
+            base=a64413e1e3bab03d31434537d92aff88a7ff4ce2
+            blob=0a38993e1ab01e8652b90607e7ad86aaeb61164c
+            hash=ae47629d18f7b1f236a441e83f37affb8cd67a80
+            files=$'runtime/RyuPy.Runtime/PyBaseObjectMethods.cs\nruntime/RyuPy.Runtime/PyOrdinaryClassFinalize.cs'
+            if [ "$arm" = corrected ]; then
+              git apply --check --whitespace=error-all "$lab/wrapper.txt"
+              git apply --whitespace=error-all "$lab/wrapper.txt"
+              base=fc9f3f04226bfdd6387f7f3eaffb8f174ca8045c
+              blob=971f782b5d7b3ddd006a3bb928bbf3350ae38cf5
+              hash=7d0c265e461c4cfe6c08eaaf028304a4b7cf4784
+              files=$'runtime/RyuPy.Runtime/PyBaseObjectMethods.cs\nruntime/RyuPy.Runtime/PyHash.cs\nruntime/RyuPy.Runtime/PyOrdinaryClassFinalize.cs'
+            fi
+            check_sources() {
+              git diff --check
+              test "$(git diff --name-only)" = "$files"
+              test -z "$(git ls-files --others --exclude-standard)"
+              test "$(git hash-object runtime/RyuPy.Runtime/PyBaseObjectMethods.cs)" = "$base"
+              test "$(git hash-object runtime/RyuPy.Runtime/PyOrdinaryClassFinalize.cs)" = "$blob"
+              test "$(git hash-object runtime/RyuPy.Runtime/PyHash.cs)" = "$hash"
+            }
+            check_sources
+            git diff --name-only | xargs sha256sum | tee "$d/$arm-files.txt"
+            cargo build --locked -p ryupy-cli
+            check_sources
+          done
+          "${gate[@]}" jit
+          a=0; b=0
+          "${gate[@]}" standalone || a=$?
+          "${gate[@]}" onefile || b=$?
+          echo "standalone=$a onefile=$b frozen20=not-run promotion=false" | tee "$d/result.txt"
+          test "$a" = 0 && test "$b" = 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: legacy-wrapper-eq
+          path: |
+            ${{ runner.temp }}/eq-results
+            !${{ runner.temp }}/eq-results/trial/**
+            !${{ runner.temp }}/eq-results/*/原样 搬迁/**
+          if-no-files-found: error
+          retention-days: 5

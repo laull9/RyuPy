@@ -70,7 +70,7 @@ public sealed class PyMap : PyToolIterator
             {
                 // 用户适配器的 bool 路径会永久缓存耗尽并丢终值；map 与 yield from
                 // 一样必须保留真实 next，允许非规范但可恢复的用户游标继续执行。
-                arguments[i] = ReadNext(_iterators[i]);
+                arguments[i] = ReadItem(_iterators[i]);
             }
             _current = PyOps.CallValue(_function, arguments, [], []);
             return true;
@@ -80,18 +80,6 @@ public sealed class PyMap : PyToolIterator
             Array.Clear(arguments);
             _active = wasActive;
         }
-    }
-
-    private static object? ReadNext(IPyIterator iterator)
-    {
-        if (iterator is PyGenerator generator) return generator.Next(null, false);
-        if (iterator is PyMap map) return map.Next();
-        if (iterator is PyInstanceIterator user)
-        {
-            if (PyObject.TryMethod(user.Instance, "__next__", [], out object? value)) return value;
-            throw new PyTypeError("object is not an iterator");
-        }
-        return iterator.MoveNext() ? iterator.Current() : throw new PyStopIteration();
     }
 
     /// <inheritdoc />

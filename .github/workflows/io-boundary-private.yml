@@ -1,0 +1,124 @@
+# 仅在 b714 冻结临时副本执行，不对仓库运行时注册。
+name: 文本流根层 A/B（已知不兼容对照）
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/io-boundary-private.yml
+      - tests/validation/io_boundary/**
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 115
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      BASE: b7142671ee05f8dff7812799f0bf9a29b33eae80
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: frozen
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/boundary-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: A 未变，B 仅在冻结临时副本应用
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          t=$RUNNER_TEMP
+          q=$GITHUB_WORKSPACE/tests/validation/io_boundary
+          test "$(git -C frozen rev-parse HEAD)" = "$BASE"
+          test "$(git -C frozen rev-parse HEAD:runtime)" = b793ae98d28ef21ec33efcadd9103d7a67f37bbc
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          mkdir "$t"/{A,B,logs}
+          for arm in A B; do
+            git -C frozen archive HEAD | tar x -C "$t/$arm"
+            dst=$t/$arm/tests/validation/io_boundary
+            mkdir -p "$dst"
+            cp "$q"/{Program.cs,Probe.csproj} "$dst"
+          done
+          sha256sum "$q"/*.{cs,csproj,txt,patch,py} > "$t/logs/inputs.sha256"
+          echo "f94a79fbafa00109ab039b5a80959874ca98267193dfaf5d3fd7523c3d08b4fc  $q/isolated.patch" | sha256sum -c -
+          cd "$t/B"
+          git init -q
+          git add -f -- runtime
+          test "$(git write-tree --prefix=runtime/)" = b793ae98d28ef21ec33efcadd9103d7a67f37bbc
+          git apply --index --whitespace=error-all --unidiff-zero "$q/isolated.patch"
+          test "$(git write-tree --prefix=runtime/)" = f14830eff9d2f4fff5b6980eea9abf7546fccecb
+          test "$(dotnet --version)" = 10.0.403
+      - name: 两版 CPython 和原始生命周期参照
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          q=$GITHUB_WORKSPACE/tests/validation/io_boundary
+          cd "$t/A"
+          for version in 3.12.13 3.9.25; do
+            uv venv --managed-python --python "$version" "$t/$version"
+            py=$t/$version/bin/python
+            test "$("$py" -V)" = "Python $version"
+            "$py" -EBS "$q/reference.py" > "$t/logs/$version.txt"
+            cmp "$q/cpython.txt" "$t/logs/$version.txt"
+            if test "$version" = 3.12.13; then "$py" -B tests/projects/probes/compare_text.py fetch; fi
+            "$py" -EBS tests/projects/probes/run_click_text_lifecycle.py "$t/store/_dist/click-8.1.7.tar.gz" > "$t/logs/life-$version.txt"
+          done
+          cmp "$t/logs/life-3.9.25.txt" "$t/logs/life-3.12.13.txt"
+      - name: A 和 B 仍有已知差异，禁止判为兼容
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          q=$GITHUB_WORKSPACE/tests/validation/io_boundary
+          for arm in A B; do
+            cd "$t/$arm"
+            dotnet build tests/validation/io_boundary/Probe.csproj -c Release
+            dotnet tests/validation/io_boundary/bin/Release/net10.0/Probe.dll "$arm" > "$t/logs/$arm.txt"
+          done
+          cmp "$q/frozen-clr.txt" "$t/logs/A.txt"
+          cmp "$q/private-clr.txt" "$t/logs/B.txt"
+          if cmp -s "$q/cpython.txt" "$t/logs/B.txt"; then exit 1; fi
+          printf '%s\n' 'A=absent; B=private partial; NOT compatible' >> "$GITHUB_STEP_SUMMARY"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyTextStream|FullyQualifiedName~PyStandardStream'
+      - name: A 原版命令必须保留特殊基类拒绝
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/A"
+          cargo build --locked --release -p ryupy-cli
+          "$RUNNER_TEMP/3.12.13/bin/python" -B tests/projects/probes/compare_text.py A | tee "$RUNNER_TEMP/logs/unsupported.log"
+      - name: B 仅对照共同物理祖先子集，JIT 与搬迁单文件
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          cd "$t/B"
+          sha256sum -c "$t/logs/inputs.sha256"
+          cargo build --locked --release -p ryupy-cli
+          "$t/3.12.13/bin/python" -B "$GITHUB_WORKSPACE/tests/validation/io_boundary/hosted.py" "$t/3.9.25/bin/python" "$t/selected"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: io-boundary-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/logs/*.*
+            ${{ runner.temp }}/logs/A/*.*
+            ${{ runner.temp }}/logs/A/onefile/evidence/*.*
+            ${{ runner.temp }}/selected/*/evidence/*.*
+          retention-days: 5

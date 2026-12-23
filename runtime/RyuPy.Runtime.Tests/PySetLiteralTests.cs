@@ -112,6 +112,31 @@ public class PySetLiteralTests
         Assert.True(target.Contains(3L));
     }
 
+    // 冻结集的查询不能重放集合元素的用户哈希，也不能把一般迭代器提前物化。
+    [Fact]
+    public void FrozenDisjointRespectsHashAndIteratorBoundaries()
+    {
+        var log = new List<string>();
+        object key = Key("first", log);
+        var frozen = new PyFrozenSet([key]);
+        var other = new PySet([0L, 1L]);
+        log.Clear();
+        Assert.Throws<PyNotImplementedError>(() => PyOps.CallMethod(frozen, "isdisjoint", [other], [], []));
+        Assert.Equal(false, PyOps.CallMethod(frozen, "isdisjoint", [frozen], [], []));
+        Assert.Empty(log);
+
+        var bad = Key("bad", log, fail: true);
+        var source = new LoggingIterator([bad, 2L], log);
+        Assert.Throws<PyValueError>(() => PyOps.CallMethod(new PyFrozenSet([]), "isdisjoint", [source], [], []));
+        Assert.Equal(new[] { "next:0", "hash:bad" }, log);
+        log.Clear();
+        var first = new LoggingIterator([true], log, failAtEnd: true);
+        Assert.Equal(false, PyPic.CallMethod1(3969, new PyFrozenSet([1L]), "isdisjoint", first));
+        Assert.Equal(new[] { "next:0" }, log);
+        var tail = new LoggingIterator([false], log, failAtEnd: true);
+        Assert.Throws<PyValueError>(() => PyOps.CallValue(PyObject.GetAttr(frozen, "isdisjoint"), [tail], [], []));
+    }
+
     private static object Key(string name, List<string> log, bool fail = false)
     {
         var cls = (PyClass)PyOps.MakeClass("Key", [], null);

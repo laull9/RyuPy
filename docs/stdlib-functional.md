@@ -42,6 +42,12 @@
 
 沿用 M3.3 元数据边界：原始函数具备 `__name__`、`__doc__`、`__annotations__` 与用户属性字典；尚未由编译器提供的完整 `__qualname__`、`__module__`、类型参数元数据不能通过 wraps 凭空补齐。用户显式提供的同名属性可以按上述协议复制。
 
+### cached_property
+
+- 普通原生类只对类体最终自有的 `cached_property` 命名；不同名称复用同一描述符报 `TypeError`。类后赋值不自动补名。类读取返回描述符，支持 `func`、`attrname`、可写 `__doc__`、显式 `__get__` 和字符串 `__set_name__`。
+- 普通类声明该描述符后，其实例与派生实例复用现有真实字典布局；普通数组布局的属性快速路径不再适用于此族。非数据描述符让位于同名实例字段。仅成功的调用把结果（含 None）写入调用前捕获的实例字典；覆盖、删除、字典别名和替换均可见。不加跨实例锁，不保证并发首次访问只执行一次。
+- 无字典的空 slots 实例在调用前报 `TypeError`。不支持给已冻结的普通数组布局事后补建缓存字典、特殊布局、任意自定义描述符、手工修改 `func` 或 `attrname`；非空用户 slots 沿用原限制。配套测试：`PyCachedPropertyTests.cs`、`stdlib/functools_cached_property.py`。
+
 ### lru_cache
 
 支持 `@lru_cache`、`@lru_cache()`、`@lru_cache(maxsize=128, typed=False)`，也可先调用返回装饰器再应用于目标函数。
@@ -74,7 +80,7 @@
 - `cache_clear()` 删除所有条目并将 hits/misses 归零。
 - `cache_parameters()` 每次返回新 dict；修改返回字典不改变缓存配置。bool maxsize 在参数字典中保留 bool，在 cache_info 中显示规范整数容量。
 - 使用 update_wrapper 规则复制可用元数据；`__wrapped__` 可直接调用以绕过缓存。用户属性字典可变，普通方法属性可被显式用户属性遮蔽。
-- 不包含 `cached_property`、`cache` 别名、`singledispatch`、`cmp_to_key` 等未列 API，也未实现缓存对象序列化或任意自定义描述符协议。
+- 不包含 `cache` 别名、`singledispatch`、`cmp_to_key` 等未列 API，也未实现缓存对象序列化或任意自定义描述符协议。
 
 #### 缓存成本与重入
 
@@ -115,3 +121,10 @@
 - `PyContextManagerTests.cs`：产出次数、异常身份、PEP479、装饰器重建、非法 yield 后清理、异常上下文与外层恢复。
 - `m3_6_functools.py`、`m3_6_lru_cache.py`、`m3_6_contextmanager.py`、`m3_6_context_exception_state.py`：先 pending，再执行 CPython 基线和真实差分。
 - 原始综合 `m3_6_tools.py` 的转正依赖同里程碑的 collections/itertools 等，不因单个子模块通过而提前改变期望。
+
+
+## itertools.zip_longest（本地验收通过，未发布）
+
+构造先验证fillvalue再左到右取iter；next逐槽立即取值，耗尽槽永久填同一fill对象，最后活跃槽耗尽结束，不返回全fill行。其它输入错误原样传播且整个zip永久结束，不回滚已消费元素。每行新tuple/局部数组，不全量缓存，也不承诺CP引用计数复用的分配成本相同。
+
+局部普通实例支持类型槽/property与缺iter时getitem，清理槽取得错误后的fallback与真正方法正文异常分开；不更改全PyIter。真实type/iter身份及模块重绑不影响已有对象，fillvalue反射/pickle、用户派生与任意自定义descriptor未完整支持，正例保pending。内部/公共与StopIteration必要ABI前置累计25项及3应用CP/JIT已过，保Z2首失败与修后复验，正常完整门禁1019C#/228CP/202e2e+30原ignored已过，详见[ADR0079](adr/0079-zip-longest.md)。

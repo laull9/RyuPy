@@ -8,6 +8,36 @@ use rustc_hash::FxHashMap;
 use ryupy_base::{Diagnostic, FileId, Ranged, Span};
 use ryupy_syntax::ast;
 
+/// 写文档时属性访问可以抛错；须与装饰类一样等类体成功才发布公开绑定。
+/// 这里只预留槽，实际准入和名字的必定绑定仍由 lower_items 源序检查。
+pub(crate) fn has_doc_store(statements: &[ast::Stmt]) -> bool {
+    statements.iter().any(|stmt| match stmt {
+        ast::Stmt::Assign(assign) => matches!(assign.targets.as_slice(),
+            [ast::Expr::Attribute(attr)] if attr.attr.as_str() == "__doc__"),
+        ast::Stmt::If(branch) => {
+            has_doc_store(&branch.body)
+                || branch
+                    .elif_else_clauses
+                    .iter()
+                    .any(|clause| has_doc_store(&clause.body))
+        }
+        _ => false,
+    })
+}
+
+/// 只接受当前命名空间已明确写入的名字，不猜测继承、全局回退或名称改写。
+fn doc_owner<'a>(expr: &'a ast::Expr, names: &ClassScope) -> Option<&'a ast::Expr> {
+    if let ast::Expr::Attribute(attr) = expr
+        && attr.attr.as_str() == "__doc__"
+        && let ast::Expr::Name(owner) = attr.value.as_ref()
+        && !owner.id.as_str().starts_with("__")
+        && names.definite(&Name::from(owner.id.as_str()))
+    {
+        return Some(&attr.value);
+    }
+    None
+}
+
 /// 只穿过类体 if，方法体与嵌套类不是同一个命名空间。
 pub(crate) fn methods(statements: &[ast::Stmt]) -> Vec<&ast::StmtFunctionDef> {
     let mut result = Vec::new();
@@ -43,6 +73,7 @@ pub(crate) fn has_annotations(statements: &[ast::Stmt]) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_items(
     statements: &[ast::Stmt],
+    classes: &la_arena::Arena<crate::Class>,
     class_names: &mut ClassScope,
     file: FileId,
     globals: &GlobalScope,
@@ -128,6 +159,7 @@ pub(crate) fn lower_items(
                     let mut branch_scope = entry.clone();
                     let items = lower_items(
                         statements,
+                        classes,
                         &mut branch_scope,
                         file,
                         globals,
@@ -176,15 +208,76 @@ pub(crate) fn lower_items(
                 }
                 body.extend(tail);
             }
+            ast::Stmt::ClassDef(class) => {
+                let scope = crate::scope::FunctionScope::default();
+                let mut context = crate::expr::ExprLowerCtx {
+                    class_names: Some(class_names),
+                    allow_yield: false,
+                    file,
+                    global_scope: globals,
+                    func_scope: &scope,
+                    module_vars,
+                    nested_funcs,
+                    nested_defaults,
+                    body: main_body,
+                    diagnostics: diags,
+                };
+                if let Some(id) = crate::lexical_class_lower::lower_definition(
+                    class,
+                    classes,
+                    &mut context,
+                    crate::LexicalBinding::Namespace(Name::from(class.name.as_str())),
+                ) {
+                    body.push(ClassItem {
+                        kind: ClassItemKind::NestedClass(id),
+                        range: class.range,
+                    });
+                    class_names.insert(Name::from(class.name.as_str()));
+                }
+            }
             ast::Stmt::Pass(_) => {}
             ast::Stmt::Assign(assign) => {
-                // 只支持 `name = value` 的类属性；其它目标（属性 / 下标 / 解包）暂缓。
+                // 除已绑定对象间文档复制外，限制为单一名字写入。
                 if assign.targets.len() != 1 {
                     diags.push(unsupported_class_statement(
                         file,
                         assign.range(),
                         "链式赋值",
                     ));
+                    continue;
+                }
+                if !special
+                    && !globals.provider_namespace
+                    && class_names.legacy_class_body
+                    && !class_names.prepared_namespace
+                    && matches!(
+                        base,
+                        None | Some(
+                            ClassBase::User(_) | ClassBase::Runtime(_) | ClassBase::Expr(_)
+                        )
+                    )
+                    && let Some(owner) = doc_owner(&assign.targets[0], class_names)
+                    && doc_owner(&assign.value, class_names).is_some()
+                {
+                    let mut lower = |expr: &ast::Expr| {
+                        lower_class_expr(
+                            Some(class_names),
+                            file,
+                            globals,
+                            module_vars,
+                            nested_funcs,
+                            nested_defaults,
+                            main_body,
+                            diags,
+                            expr,
+                        )
+                    };
+                    let value = lower(&assign.value);
+                    let target = lower(owner);
+                    body.push(ClassItem {
+                        kind: ClassItemKind::StoreDoc { target, value },
+                        range: assign.range(),
+                    });
                     continue;
                 }
                 let ast::Expr::Name(target) = &assign.targets[0] else {
@@ -195,6 +288,10 @@ pub(crate) fn lower_items(
                     ));
                     continue;
                 };
+                let (rhs, line) = match (&*assign.value, class_names.enum_auto.get(&assign.range)) {
+                    (ast::Expr::Call(call), Some(&line)) => (&*call.func, Some(line)),
+                    (expr, _) => (expr, None),
+                };
                 let value = lower_class_expr(
                     Some(class_names),
                     file,
@@ -204,12 +301,18 @@ pub(crate) fn lower_items(
                     nested_defaults,
                     main_body,
                     diags,
-                    &assign.value,
+                    rhs,
                 );
+                let name = Name::from(target.id.as_str());
                 body.push(ClassItem {
-                    kind: ClassItemKind::Attr {
-                        name: Name::from(target.id.as_str()),
-                        value,
+                    kind: if let Some(line) = line {
+                        ClassItemKind::EnumAuto {
+                            name,
+                            callee: value,
+                            line,
+                        }
+                    } else {
+                        ClassItemKind::Attr { name, value }
                     },
                     range: assign.range(),
                 });
@@ -314,6 +417,8 @@ pub(crate) fn lower_items(
                 );
                 body.push(ClassItem {
                     kind: ClassItemKind::Method {
+                        binding: (slot.name.as_str() != fn_def.name.as_str())
+                            .then(|| slot.name.clone()),
                         func: slot.func,
                         decorators,
                     },
@@ -321,7 +426,7 @@ pub(crate) fn lower_items(
                 });
             }
             ast::Stmt::Expr(expr_stmt) => {
-                // 普通类沿用既有docstring路径；TypedDict由私有壳保留元数据。
+                // 外层首docstring已单独降低；这里字符串只是无副作用Expr。TypedDict保原协议。
                 if matches!(&*expr_stmt.value, ast::Expr::StringLiteral(_))
                     && !matches!(base, Some(ClassBase::TypedDict { .. }))
                 {
@@ -365,7 +470,9 @@ pub(crate) fn lower_items(
                 }
             }
             ast::Stmt::FunctionDef(def) => {
-                class_names.insert(Name::from(def.name.as_str()));
+                if let Some(slot) = method_map.get(&def.range) {
+                    class_names.insert(slot.name.clone());
+                }
             }
             _ => {}
         }

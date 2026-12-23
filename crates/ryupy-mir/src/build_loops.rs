@@ -3,7 +3,7 @@
 //! 单独成文件的原因：计数循环的构建代码量最大（正负步长、动态边界拆箱、
 //! 常量步长的正负比较方向），放在 `build.rs` 里会让主构建流程难以阅读。
 //!
-//! 两条路径：
+//! 数值计数循环保留两条路径；通用伴生体另走build_generic_range的值迭代协议：
 //! - 静态函数：`range` 的三个操作数是 i64，循环变量也是 i64，直接用 CIL 比较指令；
 //! - 动态函数：边界先拆箱成 i64（`PyCast`），循环变量在每轮开头装箱写进用户变量，
 //!   这样既保留计数循环的快路径，又让循环体里的 `i` 是动态值。
@@ -13,6 +13,7 @@ use ryupy_hir::{Binding, ExprId, StmtId};
 use ryupy_ty::Ty;
 
 use crate::build::FunctionBuilder;
+use crate::build_range_step::CountedStepCheck;
 use crate::mir::{
     BinOp, Callee, Constant, MirType, Operand, RuntimeFn, Rvalue, Statement, Terminator, UnaryOp,
 };
@@ -34,6 +35,17 @@ impl FunctionBuilder<'_> {
         let source = self
             .expr_builder()
             .coerce(iter_op, &iter_ty, &MirType::Dynamic);
+        self.build_for_each_value(var, source, body, orelse);
+    }
+
+    /// 已求值的可迭代对象共用同一循环CFG；通用range也通过此处，不重放边界表达式。
+    pub(crate) fn build_for_each_value(
+        &mut self,
+        var: Binding,
+        source: Operand,
+        body: &[StmtId],
+        orelse: &[StmtId],
+    ) {
         let iterator = self.alloc_temp(MirType::Dynamic);
         self.push_stmt(Statement::Assign {
             dest: iterator,
@@ -121,6 +133,7 @@ impl FunctionBuilder<'_> {
             Some(s) => self.expr_builder().build_expr(s),
             None => Operand::Const(Constant::I64(1)),
         };
+        let counted_step = step_op.clone();
         let start_ty = self.expr_builder().ty_of(start);
         let stop_ty = self.expr_builder().ty_of(stop);
         let step_ty = step
@@ -165,6 +178,12 @@ impl FunctionBuilder<'_> {
             dest: step_local,
             value: Rvalue::Use(step_i),
         });
+
+        let guard = self.prepare_counted_range_step(
+            &counted_step,
+            step_local,
+            CountedStepCheck::AlreadyChecked,
+        );
 
         let cond_bb = self.new_block();
         let body_bb = self.new_block();
@@ -265,15 +284,7 @@ impl FunctionBuilder<'_> {
 
         // 步长块
         self.current_bb = step_bb;
-        self.push_stmt(Statement::Assign {
-            dest: counter,
-            value: Rvalue::Binary {
-                op: BinOp::Add,
-                lhs: Operand::Local(counter),
-                rhs: Operand::Local(step_local),
-            },
-        });
-        self.terminate_current(Terminator::Goto(cond_bb));
+        self.emit_counted_range_step(guard, counter, step_local, cond_bb, else_bb);
 
         self.current_bb = else_bb;
         for &stmt in orelse {
@@ -294,6 +305,10 @@ impl FunctionBuilder<'_> {
         body: &[StmtId],
         orelse: &[StmtId],
     ) {
+        if self.types.generic.is_some() {
+            self.build_for_range_generic(var, start, stop, step, body, orelse);
+            return;
+        }
         if self.types.is_dynamic(self.current_hir_fn) {
             self.build_for_range_dynamic(var, start, stop, step, body, orelse);
             return;
@@ -342,6 +357,8 @@ impl FunctionBuilder<'_> {
             dest: step_local,
             value: Rvalue::Use(step_op.clone()),
         });
+
+        let guard = self.prepare_counted_range_step(&step_op, step_local, CountedStepCheck::Static);
 
         // 2. 基本块创建
         let cond_bb = self.new_block();
@@ -467,15 +484,7 @@ impl FunctionBuilder<'_> {
 
         // 5. 步长递增块 (step_bb)
         self.current_bb = step_bb;
-        self.push_stmt(Statement::Assign {
-            dest: counter,
-            value: Rvalue::Binary {
-                op: BinOp::Add,
-                lhs: Operand::Local(counter),
-                rhs: Operand::Local(step_local),
-            },
-        });
-        self.terminate_current(Terminator::Goto(cond_bb));
+        self.emit_counted_range_step(guard, counter, step_local, cond_bb, else_bb);
 
         // 6. else 体：迭代耗尽是唯一入口；break 直接跳 exit 跳过它
         self.current_bb = else_bb;

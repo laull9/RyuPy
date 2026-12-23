@@ -1,0 +1,88 @@
+name: DuckDB x64 PBS strip comparison
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/duckdb-strip-b714.yml
+      - scripts/duckdb_strip_debug.py
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: submitted
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: frozen
+          ref: b7142671ee05f8dff7812799f0bf9a29b33eae80
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定两臂共同的项目、工具链与依赖
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen rev-parse HEAD^{tree})" = 859a59841f2726a92db8901abf050b4272573ef8
+          mkdir evidence
+          git -C frozen rev-parse HEAD HEAD^{tree} >evidence/inputs.txt
+          sha256sum submitted/scripts/duckdb_strip_debug.py >>evidence/inputs.txt
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/duck"
+          uv pip install --only-binary=:all: --python "$RUNNER_TEMP/duck/bin/python" duckdb==1.4.4 Jinja2==3.1.6 MarkupSafe==3.0.3 packaging==25.0
+          echo "XDG_CACHE_HOME=$RUNNER_TEMP/duck-cache" >>"$GITHUB_ENV"
+      - name: 预热受控 PBS 发行缓存
+        working-directory: frozen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          "$RUNNER_TEMP/duck/bin/python" -IBS -X utf8
+          tests/cpython/ci_prepare_portable.py --version 3.9.25 --build 20251031
+      - name: 构建唯一 Release CLI
+        working-directory: frozen
+        run: |
+          cargo build --locked --release -p ryupy-cli
+          sha256sum target/release/ryupy >>../evidence/inputs.txt
+          (dotnet --version; rustc -vV; objcopy --version; patchelf --version) >>../evidence/inputs.txt
+      - name: 原版报表两形态搬迁、负例、调试信息及交错配对
+        working-directory: frozen
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          python3 -IB -u ../submitted/scripts/duckdb_strip_debug.py --repo "$PWD" \
+            --ryupy "$PWD/target/release/ryupy" --python "$RUNNER_TEMP/duck/bin/python" \
+            --output ../evidence/report.json 2>&1 | tee ../evidence/comparison.log
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: duckdb-strip-linux-x64-b714
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 7

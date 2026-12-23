@@ -1,0 +1,146 @@
+# Opt-in file-level proof only. Does not qualify the NetworkX package, provider or performance.
+name: Native ABC class graph — locked coreviews file
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-abc-views.yml
+      - tests/aot/ordinary_mi/abc_views.md
+      - tests/aot/ordinary_mi/coreviews_entry.py
+      - tests/aot/ordinary_mi/view_gate.py
+      - tests/aot/ordinary_mi/views.py
+      - tests/projects/compiled_class_graph.py
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      SDIST_SHA256: 0c127d8b2f4865f59ae9cb8aafcd60b5c70f3241ebd66f7defad7c4ab90126c9
+      GATE: tests/aot/ordinary_mi/view_gate.py
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/abc-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Freeze entry, source archive and CPython reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          e="$RUNNER_TEMP/abc-evidence"
+          mkdir "$e"
+          cp="$RUNNER_TEMP/cp/bin/python"
+          src="$RUNNER_TEMP/networkx-3.3.tar.gz"
+          echo "E=$e" >> "$GITHUB_ENV"
+          echo "CP=$cp" >> "$GITHUB_ENV"
+          echo "ARCHIVE=$src" >> "$GITHUB_ENV"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
+          curl --fail --silent --show-error --retry 3 --proto '=https' \
+            'https://files.pythonhosted.org/packages/04/e6/b164f94c869d6b2c605b5128b7b0cfe912795a87fc90e78533920001f3ec/networkx-3.3.tar.gz' -o "$src"
+          echo "$SDIST_SHA256  $src" | sha256sum --check
+          {
+            git rev-parse HEAD 'HEAD^{tree}'
+            rustc -Vv
+            dotnet --version
+            "$cp" -IBS -c 'import sys; print(sys.version); assert sys.implementation.name == "cpython"'
+            sha256sum "$cp" "$src" Cargo.lock "$GATE" tests/aot/ordinary_mi/{coreviews_entry,views}.py \
+              tests/projects/compiled_class_graph.py tests/projects/lock.tsv
+          } | tee "$e/inputs.txt"
+          "$cp" -IBS "$GATE" "$src" --mode cp --evidence "$e/cp" 2>&1 | tee "$e/cp.log"
+      - name: Build both CLIs and the diagnostic-only runtime from this commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset RYUPY_RUNTIME_DIR
+          {
+            cargo build --locked -p ryupy-cli
+            cp target/debug/ryupy "$RUNNER_TEMP/disabled"
+            cargo test --locked -p ryupy-driver --lib native_sequence_abc
+            cargo build --locked -p ryupy-cli --features native-abc-views
+            cp target/debug/ryupy "$RUNNER_TEMP/enabled"
+            cargo test --locked -p ryupy-driver --features native-abc-views --lib native_abc_views
+            cargo test --locked -p ryupy-codegen-cil --features native-abc-views --lib lexical_class_factory_references_have_exact_clr_signatures
+            dotnet test runtime/RyuPy.Runtime.Tests -c Release -p:CilEntryProbe=true \
+              --filter 'FullyQualifiedName~PyNativeViewClassTests|FullyQualifiedName~PyNativeClassPublicationTests|FullyQualifiedName~CilEntryProbeTests|FullyQualifiedName~PyRuntimeDerivedClassTests|FullyQualifiedName~PySiblingDiamondTests|FullyQualifiedName~PyOrdinaryMiTests|FullyQualifiedName~PyAbcFamilyTests|FullyQualifiedName~PyForeignClassBridgeTests'
+          } 2>&1 | tee "$E/build.log"
+          rt="$GITHUB_WORKSPACE/runtime/RyuPy.Runtime/bin/Release/net10.0"
+          echo "RYUPY_RUNTIME_DIR=$rt" >> "$GITHUB_ENV"
+          sha256sum "$RUNNER_TEMP"/{enabled,disabled} "$rt/RyuPy.Runtime.dll" | tee -a "$E/inputs.txt"
+          if cmp -s "$RUNNER_TEMP/enabled" "$RUNNER_TEMP/disabled"; then exit 1; fi
+      - name: Same-input feature-off rejection and real JIT methods
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$CP" -IBS "$GATE" "$ARCHIVE" --mode jit --cli "$RUNNER_TEMP/enabled" \
+            --disabled-cli "$RUNNER_TEMP/disabled" --evidence "$E/jit" 2>&1 | tee "$E/jit.log"
+      - name: Original-source PE, relocated standalone and OneFile, independent glibc traces
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$CP" -IBS "$GATE" "$ARCHIVE" --mode onefile --cli "$RUNNER_TEMP/enabled" \
+            --check-loader --evidence "$E/onefile" 2>&1 | tee "$E/onefile.log"
+          git diff --exit-code
+      - name: Reject omitted or misattributed method evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$CP" -IBS - <<'PY' 2>&1 | tee "$E/negative.log"
+          import json, os, runpy
+          from pathlib import Path
+          compare = runpy.run_path("tests/projects/compiled_class_graph.py")["compare"]
+          base = Path(os.environ["E"])
+          for stem in ("views", "coreviews_entry"):
+              cp = base / "cp" / stem
+              ref = json.loads((cp / "reference.json").read_bytes())
+              for mode in ("jit", "onefile"):
+                  src = base / mode / stem
+                  assert (src / "verified.stdout").read_bytes() == (cp / "verified.stdout").read_bytes()
+                  assert (src / "verified.stderr").read_bytes() == (cp / "verified.stderr").read_bytes()
+                  events = [json.loads(row) for row in (src / "entries.jsonl").read_bytes().splitlines()]
+                  compare(ref, events)
+                  key = ref["cp_witnesses"][0]
+                  index = next(i for i, row in enumerate(events)
+                               if row["module"] == key["module"] and row["qualname"] == key["qualname"])
+                  without = events[:index] + events[index+1:]
+                  for mutation in (without, without + [dict(events[index], first_line=0)]):
+                      try:
+                          compare(ref, mutation)
+                      except ValueError:
+                          continue
+                      raise RuntimeError("accepted invalid witness")
+                  print(stem, mode, "rejected both mutations")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-abc-file-only-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/abc-evidence
+          if-no-files-found: error
+          retention-days: 10

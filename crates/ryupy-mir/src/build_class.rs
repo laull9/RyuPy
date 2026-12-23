@@ -15,20 +15,56 @@
 //! 运行时通过委托创建它，从而保持 CLR 与 Python 继承树同构（`except ValueError`
 //! 才能直接映射成类型化 catch）。
 
+#[cfg(feature = "native-type-factory")]
+#[path = "build_owned_type.rs"]
+mod build_owned_type;
+
 use ryupy_hir::{ClassBase, ClassItemKind};
 
 use crate::build::FunctionBuilder;
 use crate::mir::{Callee, Constant, MirType, Operand, RuntimeFn, Rvalue, Statement};
 
+// 普通文件模块实例能力；没有单独的显式/目录来源位，按完整能力收窄，不猜模块名。
+// 特别保留显式 AOT、provider、入口、包和旧默认实例的原有拒绝域。
+pub(crate) fn permits_subclass_cell(caps: ryupy_base::InstanceCapabilities) -> bool {
+    caps.ordinary_name_handlers
+        && caps.relative_from_import
+        && !caps.aot_class_guards
+        && !caps.package_globals
+        && !caps.provider_namespace
+        && !caps.entry_namespace
+}
+
 impl FunctionBuilder<'_> {
     /// 构建一条 `class` 语句。
     pub(crate) fn build_class_def(&mut self, cls_id: ryupy_hir::ClassId) {
-        let Some(&class_global) = self.hir_class_globals.get(&cls_id) else {
+        if self.hir.classes[cls_id].lexical.is_some() {
+            self.build_lexical_class_def(cls_id);
             return;
-        };
+        }
+        #[cfg(feature = "native-type-factory")]
+        if self.hir.classes[cls_id].owned_type {
+            self.build_owned_type(cls_id);
+            return;
+        }
+        let class_global = self.hir_class_globals.get(&cls_id).copied();
         let cls = &self.hir.classes[cls_id];
         let name = cls.name.as_str().to_owned();
         let base = cls.base;
+        let mi_bases = cls.ordinary_mi_bases.clone();
+        let ordinary_mi = mi_bases.is_some();
+        let deferred_runtime_base = cls.deferred_runtime_base;
+        #[cfg(feature = "native-int-subclass")]
+        let int_layout = cls.int_subclass
+            && deferred_runtime_base
+            && !cls.has_class_cell
+            && matches!(base, Some(ClassBase::Runtime(expr)) if matches!(
+                self.hir.functions[self.current_hir_fn].body.exprs[expr].kind,
+                ryupy_hir::ExprKind::Builtin(ryupy_hir::Builtin::Int)
+            ));
+        // 冷发布合同不代表实际布局：动态单基由独立运行时入口保留旧单继承能力。
+        let template = cls.dataclass_template.clone();
+        let deferred_publication = ordinary_mi || deferred_runtime_base || template.is_some();
         let is_exception = cls.is_exception;
         let items = cls.body.clone();
         let mir_cls = self.class_map[&cls_id];
@@ -46,37 +82,54 @@ impl FunctionBuilder<'_> {
             vec![]
         };
         let decorators = self.prepare_decorators(&decorators);
+        // LOAD_BUILD_CLASS先于类体MAKE_FUNCTION，二者都先于bases副作用。
+        if let Some(state) = self.module_state {
+            self.push_stmt(Statement::Eval(Rvalue::Call {
+                callee: Callee::Runtime(RuntimeFn::InstanceClassGuard),
+                args: vec![Operand::Local(state)],
+            }));
+        }
+        let class_context = self.expr_builder().capture_definition_context();
 
         // 1. 基类表达式先于类体求值（与 CPython 的 `__build_class__` 顺序一致）。
-        let bases = match base {
-            Some(ClassBase::User(base_id)) => match self.hir_class_globals.get(&base_id) {
-                Some(global) => vec![Operand::Global(*global)],
+        let bases = if let Some(expressions) = mi_bases {
+            expressions
+                .into_iter()
+                .map(|expr| self.freeze_expression(expr))
+                .collect()
+        } else {
+            match base {
+                Some(ClassBase::User(base_id)) => match self.hir_class_globals.get(&base_id) {
+                    Some(global) => vec![Operand::Global(*global)],
+                    None => Vec::new(),
+                },
+                Some(ClassBase::Builtin(type_name)) => {
+                    let type_object = self.expr_builder().runtime_call(
+                        RuntimeFn::TypeObject,
+                        vec![Operand::Const(Constant::Str(type_name.to_owned()))],
+                        MirType::Dynamic,
+                    );
+                    vec![type_object]
+                }
+                Some(
+                    ClassBase::Expr(expr)
+                    | ClassBase::Native { value: expr, .. }
+                    | ClassBase::TypedDict { value: expr, .. },
+                ) => {
+                    vec![self.freeze_expression(expr)]
+                }
+                #[cfg(feature = "native-int-subclass")]
+                Some(ClassBase::Runtime(expr)) if int_layout => vec![self.freeze_expression(expr)],
+                Some(ClassBase::Runtime(expr)) => {
+                    let value = self.freeze_expression(expr);
+                    vec![self.expr_builder().runtime_call(
+                        RuntimeFn::ValidateOrdinaryBase,
+                        vec![value],
+                        MirType::Dynamic,
+                    )]
+                }
                 None => Vec::new(),
-            },
-            Some(ClassBase::Builtin(type_name)) => {
-                let type_object = self.expr_builder().runtime_call(
-                    RuntimeFn::TypeObject,
-                    vec![Operand::Const(Constant::Str(type_name.to_owned()))],
-                    MirType::Dynamic,
-                );
-                vec![type_object]
             }
-            Some(
-                ClassBase::Expr(expr)
-                | ClassBase::Native { value: expr, .. }
-                | ClassBase::TypedDict { value: expr, .. },
-            ) => {
-                vec![self.freeze_expression(expr)]
-            }
-            Some(ClassBase::Runtime(expr)) => {
-                let value = self.freeze_expression(expr);
-                vec![self.expr_builder().runtime_call(
-                    RuntimeFn::ValidateOrdinaryBase,
-                    vec![value],
-                    MirType::Dynamic,
-                )]
-            }
-            None => Vec::new(),
         };
 
         // 2. 创建类对象。异常类的 factory 由 `__init_class_factories` 提前写入静态槽位。
@@ -89,7 +142,43 @@ impl FunctionBuilder<'_> {
             Operand::Const(Constant::Null)
         };
         let dest = self.alloc_temp(MirType::Dynamic);
-        let (constructor, args) = if let Some(ClassBase::TypedDict { total, .. }) = base {
+        let single_base = bases.len() == 1;
+        let (constructor, args) = if let Some(plan) = template {
+            (
+                RuntimeFn::PrepareSiblingClass,
+                vec![
+                    Operand::Const(Constant::Str(name)),
+                    Operand::Array(bases),
+                    Operand::Const(Constant::Str(format!("@template:{plan}"))),
+                ],
+            )
+        } else if ordinary_mi {
+            (
+                RuntimeFn::PrepareOrdinaryMiClass,
+                vec![Operand::Const(Constant::Str(name)), Operand::Array(bases)],
+            )
+        } else if deferred_runtime_base {
+            let prepare = RuntimeFn::PrepareRuntimeDerivedClass;
+            #[cfg(feature = "native-int-subclass")]
+            let prepare = if int_layout {
+                RuntimeFn::PrepareIntSubclass
+            } else {
+                prepare
+            };
+            (
+                prepare,
+                vec![Operand::Const(Constant::Str(name)), Operand::Array(bases)],
+            )
+        } else if let Some(context) = &class_context {
+            (
+                RuntimeFn::InstanceMakeClass,
+                vec![
+                    context.clone(),
+                    Operand::Const(Constant::Str(name)),
+                    Operand::Array(bases),
+                ],
+            )
+        } else if let Some(ClassBase::TypedDict { total, .. }) = base {
             (
                 RuntimeFn::TypedDictBegin,
                 vec![
@@ -120,13 +209,32 @@ impl FunctionBuilder<'_> {
                 args,
             },
         });
-        self.push_stmt(Statement::SetGlobal {
-            dest: class_global,
-            value: Operand::Local(dest),
-        });
+        if let Some(global) = class_global.filter(|_| !deferred_publication) {
+            self.push_stmt(Statement::SetGlobal {
+                dest: global,
+                value: Operand::Local(dest),
+            });
+        }
         let class_object = Operand::Local(dest);
+        let class_cell = self.begin_class_cell(cls_id, dest);
+        let cleanup = (self.hir.info.foreign_class_construction
+            && !is_exception
+            && enum_members.is_none()
+            && !matches!(base, Some(ClassBase::TypedDict { .. })))
+        .then(|| self.begin_class_cleanup());
+        if let Some(cell) = class_cell {
+            self.lexical_cell_stack.push((cls_id, Operand::Local(cell)));
+        }
 
+        let previous_state = self.module_state;
+        if let Some(Operand::Local(context)) = class_context {
+            self.module_state = Some(context);
+        }
         let previous_namespace = self.class_namespace.replace(class_object.clone());
+        let previous_cell = std::mem::replace(
+            &mut self.class_cell,
+            class_cell.map(|cell| (cls_id, Operand::Local(cell))),
+        );
         if cls.has_annotations {
             let annotations =
                 self.expr_builder()
@@ -143,6 +251,11 @@ impl FunctionBuilder<'_> {
             matches!(base, Some(ClassBase::TypedDict { .. })),
         );
         self.class_namespace = previous_namespace;
+        self.class_cell = previous_cell;
+        if class_cell.is_some() {
+            self.lexical_cell_stack.pop();
+        }
+        self.module_state = previous_state;
         // 类体最终namespace完成后才处理隐式new绑定；类decorator仍在其后。
         // 专用Enum/TypedDict/异常构造协议不走普通类终结；dataclass装饰前仍普通。
         if !is_exception
@@ -154,9 +267,43 @@ impl FunctionBuilder<'_> {
                 args: vec![class_object.clone()],
             }));
         }
+        // 类体和普通类终结均成功后才填入原类；任何 class decorator 都在此之后。
+        // 新显式AOT域无cell也核真实hook；旧cell不重复，不制造假cell。
+        // 只有真实模块实例、单基、带 cell 的定义才进入新 ABI；旧无 cell 守卫不变。
+        let subclass_cell = constructor == RuntimeFn::InstanceMakeClass
+            && single_base
+            && class_cell.is_some()
+            && permits_subclass_cell(self.hir.info.instance_capabilities);
+        if !subclass_cell
+            && (deferred_publication
+                || class_cell.is_some()
+                || self.hir.info.instance_capabilities.aot_class_guards)
+        {
+            self.push_stmt(Statement::Eval(Rvalue::Call {
+                callee: Callee::Runtime(RuntimeFn::InstanceClassCellGuard),
+                args: vec![class_object.clone()],
+            }));
+        }
+        if deferred_publication && let Some(global) = class_global {
+            self.push_stmt(Statement::SetGlobal {
+                dest: global,
+                value: class_object.clone(),
+            });
+        }
+        if let Some(cell) = class_cell {
+            self.push_stmt(Statement::Eval(Rvalue::Call {
+                callee: Callee::Runtime(if subclass_cell {
+                    RuntimeFn::InstanceFinishSubclassCell
+                } else {
+                    RuntimeFn::CellSet
+                }),
+                args: vec![Operand::Local(cell), class_object.clone()],
+            }));
+        }
         if !conditional
             && !matches!(base, Some(ClassBase::TypedDict { .. }))
             && !self.hir.classes[cls_id].declared_fields.is_empty()
+            && !self.hir.info.instance_capabilities.provider_namespace
         {
             self.push_stmt(Statement::Eval(Rvalue::Call {
                 callee: Callee::Runtime(RuntimeFn::DeclareDataclass),
@@ -194,16 +341,30 @@ impl FunctionBuilder<'_> {
             class_object
         };
         let value = self.apply_decorators(class_object, decorators, frozen);
+        // 记录实际发布接点，不用函数Return猜类创建成功；异常路径仍可带空cell逃逸。
+        if let (Some(cell), Operand::Local(published)) = (class_cell, &value)
+            && let Some((_, plan)) = self
+                .class_cells
+                .iter_mut()
+                .find(|(_, plan)| plan.cell == cell)
+        {
+            plan.completion = self.current_bb;
+            plan.published_class = *published;
+        }
         if let Some(binding) = decorated_binding {
-            self.push_stmt(Statement::SetGlobal {
-                dest: self.module_vars[&binding],
+            self.store_binding(
+                ryupy_hir::Binding::ModuleVar(binding),
                 value,
-            });
+                &MirType::Dynamic,
+            );
+        }
+        if let Some(cleanup) = cleanup {
+            self.end_class_cleanup(cleanup, Operand::Local(dest));
         }
     }
 
     /// 类体 if 不创建作用域，只把实际分支接入当前方法的普通 CFG。
-    fn build_class_items(
+    pub(crate) fn build_class_items(
         &mut self,
         items: &[ryupy_hir::ClassItem],
         class_object: Operand,
@@ -211,6 +372,7 @@ impl FunctionBuilder<'_> {
     ) {
         for (index, item) in items.iter().cloned().enumerate() {
             match item.kind {
+                ClassItemKind::NestedClass(class) => self.build_class_def(class),
                 ClassItemKind::If { test, body, orelse } => {
                     let raw = self.expr_builder().build_expr(test);
                     let ty = self.expr_builder().ty_of(test);
@@ -233,8 +395,13 @@ impl FunctionBuilder<'_> {
                 }
                 ClassItemKind::Annotation { name, value } => {
                     let value = self.freeze_expression(value);
+                    let getter = if self.lexical_namespace {
+                        RuntimeFn::LexicalNamespaceGet
+                    } else {
+                        RuntimeFn::ClassNamespaceGet
+                    };
                     let mapping = self.expr_builder().runtime_call(
-                        RuntimeFn::ClassNamespaceGet,
+                        getter,
                         vec![
                             class_object.clone(),
                             Operand::Const(Constant::Str("__annotations__".into())),
@@ -250,6 +417,29 @@ impl FunctionBuilder<'_> {
                         ],
                     }));
                 }
+                ClassItemKind::EnumAuto { name, callee, line } => {
+                    self.emit_line(line);
+                    let target = self.freeze_expression(callee);
+                    let value = self.expr_builder().runtime_call(
+                        RuntimeFn::EnumAuto,
+                        vec![class_object.clone(), target],
+                        MirType::Dynamic,
+                    );
+                    self.emit_set_attr(class_object.clone(), name.as_str(), value);
+                }
+                ClassItemKind::StoreDoc { target, value } => {
+                    // 先完整求右值；目标从当前类体取原对象，不能触发类级描述符绑定。
+                    let doc = self.freeze_expression(value);
+                    let receiver = self.expr_builder().build_expr(target);
+                    self.push_stmt(Statement::Eval(Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::SetAttr),
+                        args: vec![
+                            receiver,
+                            Operand::Const(Constant::Str("__doc__".to_owned())),
+                            doc,
+                        ],
+                    }));
+                }
                 ClassItemKind::Attr { name, value } => {
                     let raw = self.expr_builder().build_expr(value);
                     let ty = self.expr_builder().ty_of(value);
@@ -262,22 +452,30 @@ impl FunctionBuilder<'_> {
                         self.emit_set_attr(class_object.clone(), "__doc__", value);
                     }
                 }
-                ClassItemKind::Method { func, decorators } => {
+                ClassItemKind::Method {
+                    binding,
+                    func,
+                    decorators,
+                } => {
                     // 装饰器先求值，再求默认值/创建原始函数，最后逆序应用。
                     let prepared = self.prepare_decorators(&decorators);
                     let value = self.create_function(func);
                     let value = self.apply_decorators(value, prepared, false);
-                    let method_name = self.hir.functions[func].name.as_str().to_owned();
-                    self.emit_set_attr(class_object.clone(), &method_name, value);
+                    let key = binding.unwrap_or_else(|| self.hir.functions[func].name.clone());
+                    self.emit_set_attr(class_object.clone(), key.as_str(), value);
                 }
             }
         }
     }
 
     /// 写类属性。属性值是动态值（普通类对象 / 方法 / 修饰器结果）。
-    fn emit_set_attr(&mut self, obj: Operand, name: &str, value: Operand) {
+    pub(crate) fn emit_set_attr(&mut self, obj: Operand, name: &str, value: Operand) {
         self.push_stmt(Statement::Eval(Rvalue::Call {
-            callee: Callee::Runtime(RuntimeFn::SetAttr),
+            callee: Callee::Runtime(if self.lexical_namespace {
+                RuntimeFn::LexicalNamespaceSet
+            } else {
+                RuntimeFn::SetAttr
+            }),
             args: vec![obj, Operand::Const(Constant::Str(name.to_owned())), value],
         }));
     }

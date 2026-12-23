@@ -12,7 +12,14 @@
 mod annotation_format;
 mod annotation_stmts;
 mod assign_target;
+mod async_for;
+#[cfg(test)]
+mod async_for_tests;
 mod aug_assign;
+mod await_context;
+mod expr_types;
+mod fstring;
+pub use await_context::AwaitContext;
 mod chain_assign;
 pub mod class;
 mod class_bases;
@@ -22,32 +29,60 @@ mod closures_decl;
 mod closures_find;
 mod closures_lower;
 mod closures_walk;
+mod comparisons;
 mod comprehension_ast;
 mod comprehensions;
 mod control_flow;
+mod debug_constant;
 mod decorators;
 mod definition_metadata;
 mod enum_class;
 mod exception_imports;
+mod exception_targets;
+mod handler_semantics;
+pub use handler_semantics::HandlerSemantics;
 pub mod expr;
+mod function_definition;
+mod function_exception_imports;
+pub use function_definition::DefinitionInfo;
+#[cfg(test)]
+mod function_definition_tests;
 mod future_imports;
 mod generator_scan;
 mod hir;
 pub mod imports;
+mod legacy_package_guard;
+pub mod legacy_star;
+mod lexical_class_lower;
+mod lexical_class_registry;
+mod lexical_private;
 pub mod lower;
 mod lower_fn;
+mod lower_stmt_helpers;
+mod named_local;
+mod named_module;
+#[cfg(feature = "native-class-private")]
+mod private_names;
+pub use lexical_class_lower::LexicalBinding;
+pub use lexical_class_registry::LexicalClassDefinition;
+#[cfg(test)]
+mod lexical_private_tests;
 mod lower_stmts;
+mod module_definition_bindings;
+mod module_deletions;
+pub use module_deletions::uses_deleted_builtin_fallback;
 mod module_definitions;
 mod module_vars;
 mod native_bases;
 pub mod operator;
 pub mod pretty;
 mod scope;
+mod source_lines;
 mod typed_dict;
 mod with;
 
 pub use hir::*;
-pub use lower::{lower_module, lower_module_with_native_exceptions};
+pub use lower::{lower_module, lower_module_with_native_exceptions, lower_module_with_stars};
 
 #[cfg(test)]
 mod lower_tests;
@@ -66,12 +101,21 @@ mod annotation_tests;
 
 mod sequence_target;
 
+mod abc_bases;
+mod linked_diamond;
+mod ordinary_mi;
+pub use linked_diamond::{declared_slot_candidates, linked_ordinary_candidates};
+mod sibling_diamond;
+pub use ordinary_mi::{aot_abc_candidates, native_view_candidates};
+pub use sibling_diamond::aot_sibling_candidates;
 mod runtime_bases;
 
 mod unresolved_globals;
 
 mod imports_lower;
 
+#[cfg(test)]
+mod function_exception_import_tests;
 #[cfg(test)]
 mod function_import_tests;
 
@@ -91,3 +135,66 @@ mod flag_tests;
 
 #[cfg(test)]
 mod module_location_tests;
+
+#[cfg(test)]
+mod string_class_publication_tests;
+
+#[cfg(test)]
+mod module_function_binding_tests;
+
+#[cfg(test)]
+mod dynamic_except_tests;
+
+mod function_locals;
+
+#[cfg(test)]
+mod function_locals_tests;
+
+#[cfg(test)]
+mod instance_globals_tests;
+
+mod instance_aot;
+mod instance_aot_lambda;
+#[cfg(test)]
+mod instance_aot_tests;
+#[doc(hidden)]
+pub mod instance_factory;
+mod instance_globals;
+mod provider_namespace;
+pub use provider_namespace::{provider_namespace_capabilities, validate_provider_namespace_aot};
+mod stock_entry;
+mod stock_thin;
+pub use instance_aot::{
+    validate_instance_aot, validate_instance_aot_direct_globals,
+    validate_instance_aot_inspect_profile, validate_instance_factory_aot,
+};
+pub use stock_entry::{stock_entry_capabilities, stock_entry_supported};
+mod ordinary_dynamic;
+pub use ordinary_dynamic::{
+    OrdinaryDynamicEligibility, has_defined_functions, instance_ast_supported,
+    ordinary_dynamic_eligibility,
+};
+#[cfg(test)]
+mod ordinary_dynamic_tests;
+
+#[cfg(test)]
+mod module_delete_tests;
+
+#[cfg(test)]
+mod class_cell_tests;
+#[cfg(test)]
+mod lexical_super_tests;
+
+#[cfg(test)]
+mod lexical_class_tests;
+
+#[cfg(test)]
+mod lexical_class_boundary_tests;
+
+#[cfg(test)]
+mod direct_globals_tests;
+
+mod direct_globals;
+
+#[cfg(test)]
+mod coroutine_tests;

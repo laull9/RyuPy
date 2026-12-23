@@ -1,0 +1,88 @@
+name: Explicit instance function local annotations
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/local-name-annotations.yml
+      - tests/validation/local_name_annotations/**
+      - crates/ryupy-hir/src/annotation*.rs
+      - crates/ryupy-hir/src/instance_globals.rs
+      - crates/ryupy-hir/src/instance_aot.rs
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.ref == 'refs/heads/wip/real-project-aot-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 本次编译器、运行时和输入来源
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          E="$RUNNER_TEMP/local-ann-evidence"
+          mkdir "$E"
+          echo "E=$E" >> "$GITHUB_ENV"
+          echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/ann-sdk" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/ann-target" >> "$GITHUB_ENV"
+          {
+            git rev-parse HEAD 'HEAD^{tree}'
+            sha256sum Cargo.lock tests/validation/local_name_annotations/*.py
+          } | tee "$E/versions.txt"
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 双 CPython 和完整 HIR
+        run: |
+          set -euo pipefail
+          test "$(dotnet --version)" = 10.0.404
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/older"
+          { dotnet --version; rustc -Vv; cargo -V; } | tee "$E/tools.txt"
+          cargo test --locked -p ryupy-hir --lib -- --format pretty 2>&1 | tee "$E/hir.log"
+          test "$(grep -Ec '^test annotation_tests::ordinary_annotation_[a-z_]+ \.\.\. ok$' "$E/hir.log")" = 4
+      - name: 未改动 CLI，默认与显式 JIT，真实 OneFile 脱离项目双轮重放
+        run: |
+          set -euo pipefail
+          cargo build --locked -p ryupy-cli --bin ryupy
+          sha256sum "$CARGO_TARGET_DIR/debug/ryupy" | tee "$E/compiler.txt"
+          "$RUNNER_TEMP/cp/bin/python" -IBS -u tests/validation/local_name_annotations/check.py \
+            --python "$RUNNER_TEMP/cp/bin/python" --older "$RUNNER_TEMP/older/bin/python" \
+            --evidence "$E/runs" --ryupy "$CARGO_TARGET_DIR/debug/ryupy" 2>&1 | tee "$E/compare.log"
+          git diff --exit-code HEAD
+      - name: Rust 格式检查
+        run: cargo fmt --all --check
+      - name: HIR Clippy
+        run: cargo clippy --locked -p ryupy-hir --lib --tests -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: local-name-annotations-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/local-ann-evidence
+          if-no-files-found: error
+          retention-days: 5

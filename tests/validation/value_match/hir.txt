@@ -1,0 +1,193 @@
+diff --git a/crates/ryupy-hir/Cargo.toml b/crates/ryupy-hir/Cargo.toml
+--- a/crates/ryupy-hir/Cargo.toml
++++ b/crates/ryupy-hir/Cargo.toml
+@@ -19,6 +19,8 @@
+ native-instance-factory = ["native-coroutines"]
+ native-coroutines = []
+
++native-value-match = []
++
+ [dependencies]
+ ryupy-base.workspace = true
+ ryupy-syntax.workspace = true
+diff --git a/crates/ryupy-driver/Cargo.toml b/crates/ryupy-driver/Cargo.toml
+--- a/crates/ryupy-driver/Cargo.toml
++++ b/crates/ryupy-driver/Cargo.toml
+@@ -45,6 +45,8 @@
+ # 仅编译期试验：静态同源无闭包转发函数的身份替换。
+ native-forward = ["ryupy-codegen-cil/native-forward", "ryupy-hir/native-forward"]
+
++native-value-match = ["ryupy-hir/native-value-match"]
++
+ [dependencies]
+ # 仅构建期文件身份；Windows 同目标仍只放行同一已验证 lexical 记录。
+ same-file = "1.0.6"
+diff --git a/crates/ryupy-cli/Cargo.toml b/crates/ryupy-cli/Cargo.toml
+--- a/crates/ryupy-cli/Cargo.toml
++++ b/crates/ryupy-cli/Cargo.toml
+@@ -43,6 +43,8 @@
+ # 仅编译期试验：静态同源无闭包转发函数的身份替换。
+ native-forward = ["ryupy-driver/native-forward"]
+
++native-value-match = ["ryupy-driver/native-value-match"]
++
+ [dependencies]
+ ryupy-driver.workspace = true
+ ryupy-base.workspace = true
+diff --git a/crates/ryupy-hir/src/lower_stmts.rs b/crates/ryupy-hir/src/lower_stmts.rs
+--- a/crates/ryupy-hir/src/lower_stmts.rs
++++ b/crates/ryupy-hir/src/lower_stmts.rs
+@@ -13,6 +13,10 @@
+
+ use crate::hir::{AssignTarget, Binding, Expr, ExprKind, Name, Stmt, StmtId, StmtKind};
+ use crate::lower::StmtLowerCtx;
++
++#[cfg(feature = "native-value-match")]
++#[path = "value_match.rs"]
++mod value_match;
+
+ impl StmtLowerCtx<'_> {
+     pub(crate) fn lower_stmt_to_root(&mut self, stmt: &ast::Stmt) {
+@@ -446,6 +450,8 @@
+             }
+             ast::Stmt::Try(try_stmt) => return Some(self.lower_try(try_stmt)),
+             ast::Stmt::With(with_stmt) => return self.lower_with(with_stmt),
++            #[cfg(feature = "native-value-match")]
++            ast::Stmt::Match(m) => return self.lower_value_match(m),
+             ast::Stmt::If(if_stmt) => return Some(self.lower_if(if_stmt)),
+             ast::Stmt::While(while_stmt) => {
+                 let cond = self.lower_expr(&while_stmt.test);
+diff --git a/crates/ryupy-hir/src/value_match.rs b/crates/ryupy-hir/src/value_match.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/ryupy-hir/src/value_match.rs
+@@ -0,0 +1,129 @@
++//! Opt-in, capture-free match statements. No module or class namespace writes.
++use crate::hir::{
++    AssignTarget, CmpOp, Expr, ExprKind, Literal, Local, Name, Stmt, StmtId, StmtKind, TypeRef,
++};
++use crate::lower::StmtLowerCtx;
++use ryupy_base::{Diagnostic, Ranged, Span};
++use ryupy_syntax::ast;
++use ryupy_syntax::ast::visitor::{Visitor, walk_expr};
++
++// Until scope/import discovery supports every case suite, accept only synchronous
++// expressions and one terminal action. In particular don't lose a walrus binding.
++struct Shape(bool);
++
++impl<'a> Visitor<'a> for Shape {
++    fn visit_expr(&mut self, expr: &'a ast::Expr) {
++        match expr {
++            ast::Expr::Yield(_) | ast::Expr::YieldFrom(_) | ast::Expr::Await(_)
++            | ast::Expr::Named(_) | ast::Expr::Lambda(_) | ast::Expr::Generator(_)
++            | ast::Expr::ListComp(_) | ast::Expr::SetComp(_) | ast::Expr::DictComp(_) => {
++                self.0 = false;
++            }
++            _ => walk_expr(self, expr),
++        }
++    }
++}
++
++fn dotted(pattern: &ast::Pattern) -> Option<&ast::Expr> {
++    let ast::Pattern::MatchValue(value) = pattern else { return None };
++    let expr = value.value.as_ref();
++    let ast::Expr::Attribute(attr) = expr else { return None };
++    let mut base = attr.value.as_ref();
++    while let ast::Expr::Attribute(next) = base {
++        base = next.value.as_ref();
++    }
++    matches!(base, ast::Expr::Name(_)).then_some(expr)
++}
++
++// Empty list is the final wildcard. Bound depth of the generated If/IfExp tree.
++fn values(pattern: &ast::Pattern, last: bool) -> Option<Vec<&ast::Expr>> {
++    match pattern {
++        ast::Pattern::MatchAs(p) if last && p.name.is_none() && p.pattern.is_none() => Some(vec![]),
++        ast::Pattern::MatchOr(p) if (2..=16).contains(&p.patterns.len()) => {
++            p.patterns.iter().map(dotted).collect()
++        }
++        _ => Some(vec![dotted(pattern)?]),
++    }
++}
++
++impl StmtLowerCtx<'_> {
++    pub(super) fn lower_value_match(&mut self, stmt: &ast::StmtMatch) -> Option<StmtId> {
++        let mut shape = Shape(!self.module_scope && !self.global_scope.provider_namespace
++            && !self.global_scope.foreign_class_construction && (1..=32).contains(&stmt.cases.len()));
++        shape.visit_expr(&stmt.subject);
++        let mut plan = Vec::new();
++        for (i, arm) in stmt.cases.iter().enumerate() {
++            let patterns = values(&arm.pattern, i + 1 == stmt.cases.len());
++            if arm.guard.is_some() || patterns.is_none()
++                || !matches!(arm.body.as_slice(), [ast::Stmt::Return(_) | ast::Stmt::Raise(_) | ast::Stmt::Pass(_)])
++            {
++                shape.0 = false;
++                break;
++            }
++            shape.visit_stmt(&arm.body[0]);
++            plan.push((arm, patterns?));
++        }
++        if !shape.0 {
++            self.diagnostics.push(Diagnostic::error(Span::new(self.file, stmt.range),
++                "unsupported match: expected function-local dotted values, no guard or capture, return/raise/pass")
++                .with_code("E0100"));
++            return None;
++        }
++
++        // Like chain assignment: a real Runtime local, never a Python binding.
++        let subject = self.lower_expr(&stmt.subject);
++        let index = self.body.locals.len();
++        let saved = self.body.locals.alloc(Local {
++            name: Name::from(format!("__match${index}").as_str()),
++            annotation: Some(TypeRef::Runtime),
++            is_param: false,
++            range: stmt.subject.range(),
++        });
++        let line = self.line_of(stmt.range.start().to_usize());
++        let init = self.body.stmts.alloc(Stmt {
++            kind: StmtKind::Assign { target: AssignTarget::Local(saved), value: subject },
++            range: stmt.range,
++            line,
++        });
++        let mut arms = Vec::new();
++        for (arm, patterns) in plan {
++            let range = arm.pattern.range();
++            let mut tests = Vec::new();
++            for expr in patterns {
++                let lhs = self.body.exprs.alloc(Expr { kind: ExprKind::Local(saved), range: expr.range() });
++                let rhs = self.lower_expr(expr);
++                tests.push(self.body.exprs.alloc(Expr {
++                    kind: ExprKind::Compare { op: CmpOp::Eq, lhs, rhs },
++                    range: expr.range(),
++                }));
++            }
++            // Lower a | b to True if (subject == a) else (subject == b).
++            // A value-preserving 'or' could re-test a user's truthy rich result.
++            let cond = tests.into_iter().rev().reduce(|else_, cond| {
++                let then_ = self.body.exprs.alloc(Expr { kind: ExprKind::Literal(Literal::Bool(true)), range });
++                self.body.exprs.alloc(Expr { kind: ExprKind::IfExp { cond, then_, else_ }, range })
++            });
++            arms.push((range, cond, self.lower_suite(&arm.body)));
++        }
++        let mut tail = Vec::new();
++        for (range, test, then_) in arms.into_iter().rev() {
++            let Some(cond) = test else {
++                tail = then_;
++                continue;
++            };
++            let line = self.line_of(range.start().to_usize());
++            tail = vec![self.body.stmts.alloc(Stmt {
++                kind: StmtKind::If { cond, then_, else_: tail },
++                range,
++                line,
++            })];
++        }
++        tail.insert(0, init);
++        let cond = self.body.exprs.alloc(Expr { kind: ExprKind::Literal(Literal::Bool(true)), range: stmt.range });
++        Some(self.body.stmts.alloc(Stmt {
++            kind: StmtKind::If { cond, then_: tail, else_: vec![] },
++            range: stmt.range,
++            line,
++        }))
++    }
++}

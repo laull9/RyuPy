@@ -1,0 +1,110 @@
+# 实验分支上的冻结旧新对照；不在共享 runner 强制速度提升。
+name: NativeAOT receiver guard paired trial
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/native-aot-receiver-pair.yml
+      - tests/perf/aot_pair_evidence.py
+      - tests/perf/list-product/test_verify.py
+permissions:
+  contents: read
+jobs:
+  records:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: 隔离固定 SDK
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/records-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: cp
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: Freeze both CLIs; patch only the disposable B worktree
+        env:
+          CP: ${{ steps.cp.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(dotnet --version)" = 10.0.403
+          "$CP" -IB -c 'import sys; assert sys.version_info[:3] == (3, 12, 13)'
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils
+          out="$RUNNER_TEMP/receiver"
+          mkdir "$out"
+          a="$RUNNER_TEMP/arm-a"
+          b="$RUNNER_TEMP/arm-b"
+          git worktree add --detach "$a" "$GITHUB_SHA"
+          git worktree add --detach "$b" "$GITHUB_SHA"
+          f=runtime/RyuPy.Runtime/PyPicAttrs.cs
+          echo "34fecdda601e933d7c1b3ad6c599d2ce64ee16a8d261d85148d74b74a09e828f  $b/$f" | sha256sum -c -
+          sed -i '59s/PyLexicalClassGuard.Receiver(obj)/instance.Class.RequireLexicalFactoryReady()/;158s/PyLexicalClassGuard.Receiver(obj)/instance.Class.RequireLexicalFactoryReady()/' "$b/$f"
+          echo "b15f40d9b8e3066c3ef21a2f438cb6261bceecd7e8fe822a6b87e84cfe8adfcf  $b/$f" | sha256sum -c -
+          git -C "$b" diff --check
+          git -C "$b" diff > "$out/private.patch"
+          git -C "$a" apply --check "$out/private.patch"
+          unset RYUPY_RUNTIME_DIR
+          for arm in a b; do
+            target="$RUNNER_TEMP/target-$arm"
+            CARGO_TARGET_DIR="$target" cargo build --manifest-path "$RUNNER_TEMP/arm-$arm/Cargo.toml" --locked --release -p ryupy-cli
+            cp "$target/release/ryupy" "$RUNNER_TEMP/receiver-$arm"
+          done
+          if cmp -s "$RUNNER_TEMP/receiver-a" "$RUNNER_TEMP/receiver-b"; then exit 1; fi
+          echo "$GITHUB_SHA" > "$out/revision"
+          echo "4827c7745ff004a2d21d55c44db13a792d6ecfb986857acf4efc2873ae2b75bd  tests/benchmarks/records.py" | sha256sum -c -
+          echo "395a60e5bcab371a9b8c59ff1deffadd29d7d2eea36d8cc41486e5a50f646ab8  tests/benchmarks/attrs.py" | sha256sum -c -
+          export PYTHONHASHSEED=0
+          for name in records attrs; do
+            "$CP" -B "tests/benchmarks/$name.py" > "$out/$name.stdout" 2> "$out/$name.stderr"
+            test ! -s "$out/$name.stderr"
+          done
+          echo "60e4cff2d7dbcbf30355ddac331fa0e98c021047bbcc2d23135bad7af5512fde  $out/records.stdout" | sha256sum -c -
+          echo "c7b59997c937d919375ea6cdc90ab4fcdbf6da7985e9e433e736d39f8a256ed7  $out/attrs.stdout" | sha256sum -c -
+          sha256sum "$a/$f" "$b/$f" "$RUNNER_TEMP/receiver-a" "$RUNNER_TEMP/receiver-b" "$CP" tests/benchmarks/{records,attrs}.py "$out"/*.stdout > "$out/sha256"
+      - name: CP vs NativeAOT, matched output, relocation, separate statistics
+        env:
+          CP: ${{ steps.cp.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/receiver"
+          "$CP" -B tests/perf/list-product/test_verify.py
+          "$CP" -IB tests/perf/aot_hotspot_pair.py \
+            --old "$RUNNER_TEMP/receiver-a" --new "$RUNNER_TEMP/receiver-b" --python "$CP" \
+            --output "$out/pair.json" --only records,attrs --balanced-order --runs 30 \
+            --manifest-evidence "$out/manifests" --cleanup-completed
+          "$CP" - "$out/pair.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, statistics, sys
+          rows = json.load(open(sys.argv[1], encoding="utf-8"))["rows"]
+          assert sorted(row["name"] for row in rows) == ["attrs", "records"]
+          print("Shared host; 30 matched samples per case. No speed threshold.")
+          for row in rows:
+              a, b = (row["samples"][k] for k in ("A", "B"))
+              for key in ("ms", "rss"):
+                  ratios = [y[key] / x[key] for x, y in zip(a, b, strict=True)]
+                  assert len(ratios) == 30
+                  print(f"- {row['name']} {key}: median B/A {statistics.median(ratios):.4f}, {sum(x < 1 for x in ratios)}/30 lower.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: receiver-pair-${{ github.sha }}
+          path: ${{ runner.temp }}/receiver/
+          if-no-files-found: error
+          retention-days: 14

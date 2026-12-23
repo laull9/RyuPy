@@ -1,0 +1,138 @@
+# 仅本次 WIP 复核。父树之外只允许新增这一份工作流；两个模式独立出证，不合计。
+name: Frozen 20 projects paired revision
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths: [.github/workflows/frozen-projects-recheck.yml]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [jit, onefile]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      BASE: 918deb4bcb2fd3495d92f0ed53ee36f415b4dc1c
+      TREE: c546cfd51d8b446073cf195cdc10284b61101c34
+      MODE: ${{ matrix.mode }}
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: 核对唯一父提交、完整树及唯一新增路径
+        run: |
+          set -euo pipefail
+          wf=.github/workflows/frozen-projects-recheck.yml
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git diff-tree -r --name-status --no-renames --no-commit-id "$BASE" HEAD)" = "$(printf 'A\t%s' "$wf")"
+          test "$(git write-tree)" = "$(git rev-parse 'HEAD^{tree}')"
+          test -z "$(git status --porcelain)"
+          test ! -e target && test ! -e third_party/projects || exit 1
+          test ! -e runtime/RyuPy.Runtime/bin && test ! -e runtime/RyuPy.Runtime/obj || exit 1
+          mkdir "$RUNNER_TEMP/audit"
+          {
+            git show -s --format='HEAD %H %T' HEAD
+            git show -s --format='BASE %H %T' "$BASE"
+            git diff-tree --no-commit-id -r "$BASE" HEAD
+            sha256sum "$wf" tests/projects/{manifest.tsv,lock.tsv,protected.json} tests/projects/entries/*.py
+          } | tee "$RUNNER_TEMP/audit/revision.txt"
+          echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/projects-dotnet" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 现场抓取锁定归档，拒绝清单和源码差异
+        run: |
+          set -euo pipefail
+          if test "$MODE" = onefile; then
+            sudo apt-get update
+            sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          fi
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
+          p="$RUNNER_TEMP/cp/bin/python"
+          test "$("$p" -IBS -c 'import platform as p; print(p.python_implementation(),p.python_version())')" = 'CPython 3.12.13'
+          "$p" -B tests/fetch_projects.py
+          test -z "$(git status --porcelain)"
+          sha256sum third_party/projects/_dist/* > "$RUNNER_TEMP/audit/archives.txt"
+          echo "PYTHON=$p" >> "$GITHUB_ENV"
+      - name: 原默认 JIT 保留门
+        if: matrix.mode == 'jit'
+        run: |
+          set -euo pipefail
+          "$PYTHON" -B tests/test_project_gate.py
+          make projects-preserve CARGO_FEATURE_ARGS=--locked PYTHON="$PYTHON" PROJECTS_OUTPUT="$RUNNER_TEMP/results"
+      - name: 原 NativeAOT 单文件门，删除构建输入再独立搬迁
+        if: matrix.mode == 'onefile'
+        run: |
+          set -euo pipefail
+          "$PYTHON" -B tests/test_projects_onefile.py
+          cargo build --locked --release -p ryupy-cli
+          "$PYTHON" -B tests/run_projects_onefile.py --cli target/release/ryupy --output "$RUNNER_TEMP/results"
+      - name: 核验同一 HEAD 和完整二十项，分模式打印状态
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          sha256sum -c "$RUNNER_TEMP/audit/archives.txt"
+          cd "$RUNNER_TEMP/results"
+          "$PYTHON" -IBS - <<'PY'
+          import json, os
+          from collections import Counter
+          from pathlib import Path
+          load = lambda path: json.loads(Path(path).read_bytes())
+          ids = load(Path(os.environ['GITHUB_WORKSPACE']) / 'tests/projects/protected.json')['project_ids']
+          run, summary = load('run.json'), load('summary.json')
+          mode = 'default-jit' if os.environ['MODE'] == 'jit' else 'native-aot-onefile'
+          assert run['mode'] == summary['mode'] == mode and summary['valid']
+          if mode == 'default-jit':
+              assert run['completed'] and summary['preserve_pass'] and not run['candidate']['status']
+              assert run['candidate']['head'] == os.environ['GITHUB_SHA']
+              rows = load('matrix.json')
+          else:
+              assert run['head'] == os.environ['GITHUB_SHA']
+              rows = summary['results']
+          assert summary['cp_passed'] == summary['denominator'] == len(rows) == len(set(ids)) == 20
+          assert set(ids) == {r['id'] for r in rows}
+          counts = Counter(r['status'] for r in rows)
+          assert counts == summary['counts'] and counts['native'] == summary['native']
+          print(mode, dict(counts), [r['id'] for r in rows if r['status'] != 'native'])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frozen-20-${{ matrix.mode }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/audit/*.txt
+            ${{ runner.temp }}/results/*.json
+            ${{ runner.temp }}/results/python-version.*
+            ${{ runner.temp }}/results/*/cp.*
+            ${{ runner.temp }}/results/*/runner.*
+            ${{ runner.temp }}/results/*/native/projects.jsonl
+            ${{ runner.temp }}/results/*/native/*/compile.*.txt
+            ${{ runner.temp }}/results/*/native/*/*.stdout
+            ${{ runner.temp }}/results/*/native/*/*.stderr
+            ${{ runner.temp }}/results/*/evidence/*
+          if-no-files-found: error
+          retention-days: 7

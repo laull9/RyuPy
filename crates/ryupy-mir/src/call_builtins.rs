@@ -17,23 +17,43 @@ impl ExprBuilder<'_> {
         args: &[CallArg],
         call_ty: &Ty,
     ) -> Operand {
-        let has_keyword = args
-            .iter()
-            .any(|arg| matches!(arg, CallArg::Keyword(..) | CallArg::DoubleStarred(_)));
         match builtin {
             Builtin::Print => self.call_builtin_by_name("print", args),
+            Builtin::Dynamic("locals") if self.supports_function_locals() => {
+                self.build_function_locals(args)
+            }
+            // 只消费既有受限导入器：先读真实绑定，再按普通 callable 顺序求值和绑定。
+            Builtin::Dynamic("__import__") => {
+                let callable = self.default_builtin_value("__import__");
+                self.call_value(callable, args)
+            }
+            // 推导式外层 GET_ITER：返回内部游标，避免内层 for 再次调用用户 __iter__。
+            Builtin::Dynamic(".__ryupy_getiter__") if matches!(args, [CallArg::Positional(_)]) => {
+                let expr = args[0].expr();
+                let arg_op = self.build_expr(expr);
+                let arg_ty = self.ty_of(expr);
+                let op = self.coerce(arg_op, &arg_ty, &MirType::Dynamic);
+                self.runtime_call(RuntimeFn::IterStart, vec![op], MirType::Dynamic)
+            }
             Builtin::Dynamic(name) => self.call_builtin_by_name(name, args),
             // 只有固定单位置数值转换可用快路；其它形态必须求完所有实参再绑定。
             Builtin::Int if matches!(args, [CallArg::Positional(_)]) => {
                 self.build_numeric_conversion(args, call_ty, true)
             }
-            Builtin::Float if !has_keyword => self.build_numeric_conversion(args, call_ty, false),
+            Builtin::Float if matches!(args, [CallArg::Positional(_)]) => {
+                self.build_numeric_conversion(args, call_ty, false)
+            }
             Builtin::Abs if matches!(args, [CallArg::Positional(_)]) => self.build_abs(args),
-            Builtin::Str if !has_keyword => {
-                let Some(arg) = args.first() else {
-                    return Operand::Const(Constant::Str(String::new()));
-                };
-                let expr = arg.expr();
+            Builtin::Str
+                if matches!(args, [CallArg::Positional(expr)] if matches!(
+                    self.ty_of(*expr), Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::None
+                ) || matches!(
+                    self.hir.functions[self.current_hir_fn].body.exprs[*expr].kind,
+                    ryupy_hir::ExprKind::Literal(_)
+                )) =>
+            {
+                // 精确旁表或不可覆写的字面量才用string返回ABI；不扩变量/Unary推断。
+                let expr = args[0].expr();
                 let arg_op = self.build_expr(expr);
                 let arg_ty = self.ty_of(expr);
                 let op = self.coerce(arg_op, &arg_ty, &MirType::Dynamic);
@@ -53,16 +73,62 @@ impl ExprBuilder<'_> {
                 Operand::Local(dest)
             }
             Builtin::Str => self.call_builtin_by_name("str", args),
-            Builtin::Type => {
-                let Some(arg) = args.first() else {
-                    return self.none_value();
+            // 只有精确单位置参数才能走查询快路。其余形态（含无参）交真实绑定，
+            // 逐项冻结参数；不能吞掉后续求值、异常或误把 *iterable 当成被查询对象。
+            Builtin::Type if !matches!(args, [CallArg::Positional(_)]) => {
+                let (positional, names, values) = if Self::interleaved_keywords(args) {
+                    let target = self.runtime_call(
+                        RuntimeFn::TypeObject,
+                        vec![Operand::Const(Constant::Str("type".to_owned()))],
+                        MirType::Dynamic,
+                    );
+                    self.callable_arrays(&target, args, None, true)
+                } else {
+                    self.build_type_call_arrays(args)
                 };
-                let expr = arg.expr();
+                self.runtime_call(
+                    RuntimeFn::DynBuiltin,
+                    vec![
+                        Operand::Const(Constant::Str("type".to_owned())),
+                        Operand::Array(positional),
+                        Operand::Array(names),
+                        Operand::Array(values),
+                    ],
+                    MirType::Dynamic,
+                )
+            }
+            Builtin::Type => {
+                let expr = args[0].expr();
                 let arg_op = self.build_expr(expr);
                 let arg_ty = self.ty_of(expr);
                 let op = self.coerce(arg_op, &arg_ty, &MirType::Dynamic);
                 self.runtime_call(RuntimeFn::DynType, vec![op], MirType::Dynamic)
             }
+            Builtin::Exception("KeyError") => {
+                // 先读当前真实callee，再完整求实参；回调重绑仅影响下次调用。
+                let callable = self.default_builtin_value("KeyError");
+                self.call_value(callable, args)
+            }
+            Builtin::Exception("SyntaxError") => {
+                // 新族也必须完整求值位置/关键字参数，不借旧MakeException吞掉定位参数。
+                let callable = self.default_builtin_value("SyntaxError");
+                self.call_value(callable, args)
+            }
+            Builtin::Exception("StopAsyncIteration") => {
+                let callable = self.default_builtin_value("StopAsyncIteration");
+                self.call_value(callable, args)
+            }
+            // 与保存别名的既有类型对象走同一调用 ABI。先取得目标，再完整求值，
+            // 保留对象身份、空参数与显式 None 的区别；不能降成单个消息字符串。
+            Builtin::Exception(name) if !self.trace_exception_abi => {
+                let callable = self.runtime_call(
+                    RuntimeFn::TypeObject,
+                    vec![Operand::Const(Constant::Str(name.to_owned()))],
+                    MirType::Dynamic,
+                );
+                self.call_value(callable, args)
+            }
+            // 仅旧 trace 域使用经其专有 HIR 能力证明的消息 ABI。
             Builtin::Exception(name) => {
                 let mut args_ops = vec![Operand::Const(Constant::Str(name.to_owned()))];
                 if let Some(arg) = args.first() {

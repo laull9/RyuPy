@@ -1,0 +1,67 @@
+#if NATIVE_BUILTIN_SPEC
+// 仅无 provider 的真正共享 builtins 字典。没有 finder、loader 执行权或默认导入。
+namespace RyuPy.Runtime;
+internal static class PyBuiltinMetadata
+{
+    // 不依赖可写模块名、spec 或用户 getter。登记委托只在原生启动链签发。
+    internal static readonly PyModuleGet Reader = Read;
+
+    // 访问登记委托不触发字典初始化；严格宿主继续独立使用 Create()。
+    internal static class Native
+    {
+        static Native() { }
+        internal static readonly PyDict Values = Make();
+    }
+
+    private static PyDict Make()
+    {
+        var values = PyModuleBuiltins.Create();
+        var loader = new PyClass("BuiltinImporter") { NativeDefinitionModule = "_frozen_importlib" };
+        loader.SetAttr("__module__", "_frozen_importlib");
+        PyOps.FinalizeOrdinaryClass(loader);
+
+        // 冷启动规格先于用户钩子。只初始化真实槽，不调用可能已被用户改写的构造器或 setter。
+        var spec = new PyInstance(PyModuleSpec.Type);
+        void Field(string key, object value) => spec.SetSlot(spec.Class.GetOrAddInstanceSlot(key), value);
+        Field("name", "builtins");
+        Field("loader", loader);
+        Field("origin", "built-in");
+        Field("loader_state", PyNone.Instance);
+        Field("submodule_search_locations", PyNone.Instance);
+        Field("_uninitialized_submodules", new PyList([]));
+        Field("_set_fileattr", false);
+        Field("_cached", PyNone.Instance);
+        values.Set("__package__", "");
+        values.Set("__loader__", loader);
+        values.Set("__spec__", spec);
+        return values;
+    }
+
+    internal static bool Metadata(string name) => name is "__spec__" or "__loader__" or "__package__";
+    private static object? Read(string key)
+    {
+        // 静态内建目前不全走真实字典；暂不新增 builtins.__dict__ 公开入口。
+        if (key == "__dict__" && PyProvider.Current is null) throw Missing(key);
+        if (PyModuleBuiltins.Default.TryGet(key, out var value)) return value;
+        if (PyModuleBuiltins.IsUnsupported(key))
+            throw new PyNotImplementedError($"builtin '{key}' is not implemented");
+        throw Missing(key);
+    }
+
+    internal static void Set(PyModule module, string key, object? value)
+    {
+        if (!module.SharedBuiltins || !Metadata(key))
+            throw new PyNotImplementedError("rebinding the builtins module is not supported");
+        Native.Values.Set(key, value);
+    }
+
+    internal static void Delete(string key)
+    {
+        if (!Metadata(key)) throw new PyNotImplementedError("module attribute deletion requires global-slot synchronization");
+        if (!Native.Values.DeleteIfPresent(key)) throw Missing(key);
+    }
+
+    private static PyAttributeError Missing(string key) =>
+        new($"module 'builtins' has no attribute '{key}'");
+}
+#endif

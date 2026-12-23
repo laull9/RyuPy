@@ -3,7 +3,7 @@
 //! 动态值表示见 ADR-0010：静态槽位 ↔ 装箱 `object` 之间的转换全部经过
 //! [`coerce`](super::ExprBuilder::coerce)，保证身份规则（True / 小整数）一致。
 
-use ryupy_hir::Literal;
+use ryupy_hir::{Builtin, ExprId, Literal};
 use ryupy_ty::Ty;
 
 use crate::build::ty_to_mir;
@@ -11,6 +11,64 @@ use crate::expr_builder::ExprBuilder;
 use crate::mir::{Callee, Constant, MirType, Operand, RuntimeFn, Rvalue, Statement};
 
 impl<'a> ExprBuilder<'a> {
+    /// 默认域内建名称的真实冷读取；实例模块与源码遮蔽不经过这个入口。
+    pub(crate) fn default_builtin_value(&mut self, name: &str) -> Operand {
+        self.runtime_call(
+            RuntimeFn::LoadDefaultBuiltin,
+            vec![Operand::Const(Constant::Str(name.to_owned()))],
+            MirType::Dynamic,
+        )
+    }
+
+    /// 内建名字作为**值**使用时的结果。
+    ///
+    /// 构造函数（`int` / `str` / `list` …）在 Python 里是类型对象，`isinstance`
+    /// 和赋值都依赖它。真正调用走 `build_call`，不会到这里。
+    pub(crate) fn build_builtin_value(&mut self, builtin: Builtin, _expression: ExprId) -> Operand {
+        let name = match builtin {
+            // 本切仅迁移KeyError，保保存别名的真实绑定；不扩大其它异常的构造合同。
+            Builtin::Exception("KeyError") => return self.default_builtin_value("KeyError"),
+            Builtin::Exception("SyntaxError") => return self.default_builtin_value("SyntaxError"),
+            Builtin::Exception("StopAsyncIteration") => {
+                return self.default_builtin_value("StopAsyncIteration");
+            }
+            // 异常类作为值：`isinstance(e, Exception)` / `raise E` 等。
+            Builtin::Exception(type_name) => type_name,
+            Builtin::Int => "int",
+            Builtin::Float => "float",
+            Builtin::Str => "str",
+            Builtin::Type => "type",
+            Builtin::Dynamic("__import__") => return self.default_builtin_value("__import__"),
+            Builtin::Dynamic("object") => "object",
+            Builtin::Dynamic("list") => "list",
+            Builtin::Dynamic("tuple") => "tuple",
+            Builtin::Dynamic("complex") => "complex",
+            Builtin::Dynamic("dict") => "dict",
+            Builtin::Dynamic("set") => "set",
+            Builtin::Dynamic("frozenset") => "frozenset",
+            Builtin::Dynamic("bytes") => "bytes",
+            Builtin::Dynamic("bytearray") => "bytearray",
+            Builtin::Dynamic("slice") => "slice",
+            Builtin::Dynamic("bool") => "bool",
+            Builtin::Print => return self.builtin_function_value("print"),
+            Builtin::Abs => return self.builtin_function_value("abs"),
+            Builtin::Dynamic(name) => return self.builtin_function_value(name),
+        };
+        self.runtime_call(
+            RuntimeFn::TypeObject,
+            vec![Operand::Const(Constant::Str(name.to_owned()))],
+            MirType::Dynamic,
+        )
+    }
+
+    fn builtin_function_value(&mut self, name: &str) -> Operand {
+        self.runtime_call(
+            RuntimeFn::BuiltinFunction,
+            vec![Operand::Const(Constant::Str(name.to_owned()))],
+            MirType::Dynamic,
+        )
+    }
+
     pub(crate) fn build_literal(&mut self, lit: &Literal) -> Operand {
         match lit {
             Literal::Int(v) => {
@@ -51,6 +109,14 @@ impl<'a> ExprBuilder<'a> {
                     Operand::Const(Constant::Str(s.to_string()))
                 }
             }
+            Literal::Unicode(points) => {
+                let value = Constant::Unicode(points.to_vec());
+                if self.is_dynamic_context() {
+                    self.boxed_const(value)
+                } else {
+                    Operand::Const(value)
+                }
+            }
             Literal::None => {
                 // None 在所有路径上都用运行时的 None 单例（装箱 object）表示：
                 // 静态路径没有 `Unit` 值，占位 0 会把 `print(None)` 写成 0，
@@ -80,7 +146,7 @@ impl<'a> ExprBuilder<'a> {
             Constant::BigInt(_) => MirType::Dynamic,
             Constant::F64(_) => MirType::F64,
             Constant::Bool(_) => MirType::Bool,
-            Constant::Str(_) => MirType::Str,
+            Constant::Str(_) | Constant::Unicode(_) => MirType::Str,
             Constant::None | Constant::Null => {
                 return self.runtime_call(RuntimeFn::DynNone, Vec::new(), MirType::Dynamic);
             }
@@ -175,7 +241,7 @@ impl<'a> ExprBuilder<'a> {
                 crate::mir::Constant::I64(_) => MirType::I64,
                 crate::mir::Constant::F64(_) => MirType::F64,
                 crate::mir::Constant::Bool(_) => MirType::Bool,
-                crate::mir::Constant::Str(_) => MirType::Str,
+                crate::mir::Constant::Str(_) | Constant::Unicode(_) => MirType::Str,
                 crate::mir::Constant::Null | crate::mir::Constant::None => MirType::Dynamic,
                 crate::mir::Constant::BigInt(_) => MirType::Dynamic,
             }),

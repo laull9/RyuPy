@@ -140,6 +140,30 @@ pub(crate) fn has_runtime_class_decorators(
     !class.decorator_list.is_empty()
 }
 
+/// slots 需要运行时工厂返回新类，不能降为只携带 frozen 位的原地转换。
+/// 保留静态标志用于继承与重复装饰守卫，只有精确的布尔选项切换调用路径。
+fn literal_slots_factory(expression: &ast::Expr) -> bool {
+    let ast::Expr::Call(call) = expression else {
+        return false;
+    };
+    let mut slots = false;
+    let mut seen = FxHashSet::default();
+    for keyword in &call.arguments.keywords {
+        let (Some(name), ast::Expr::BooleanLiteral(value)) = (&keyword.arg, &keyword.value) else {
+            return false;
+        };
+        if !seen.insert(name.as_str()) {
+            return false;
+        }
+        match name.as_str() {
+            "slots" => slots = value.value,
+            "frozen" | "init" | "eq" | "kw_only" | "match_args" => {}
+            _ => return false,
+        }
+    }
+    slots && call.arguments.args.is_empty()
+}
+
 /// dataclass仍走专用字段转换，但在混合链中保留其准确位置。
 pub(crate) fn dataclass_flags(
     class: &ast::StmtClassDef,
@@ -164,19 +188,20 @@ pub(crate) fn dataclass_flags(
         }
         present = true;
         if let ast::Expr::Call(call) = &decorator.expression {
-            let supported = call.arguments.args.is_empty()
-                && call.arguments.keywords.iter().all(|keyword| {
-                    keyword
-                        .arg
-                        .as_ref()
-                        .is_some_and(|name| name.as_str() == "frozen")
-                        && matches!(keyword.value, ast::Expr::BooleanLiteral(_))
-                });
+            let supported = literal_slots_factory(&decorator.expression)
+                || call.arguments.args.is_empty()
+                    && call.arguments.keywords.iter().all(|keyword| {
+                        keyword
+                            .arg
+                            .as_ref()
+                            .is_some_and(|name| name.as_str() == "frozen")
+                            && matches!(keyword.value, ast::Expr::BooleanLiteral(_))
+                    });
             if !supported {
                 diagnostics.push(
                     Diagnostic::error(
                         Span::new(file, call.range()),
-                        "dataclass 当前仅支持无参数或 frozen=True/False 字面量",
+                        "dataclass 仅支持无参数、frozen 布尔字面量或 slots=True 及有限布尔选项",
                     )
                     .with_code("E0100"),
                 );
@@ -213,11 +238,18 @@ pub(crate) fn lower_list(
         .iter()
         .map(|decorator| {
             let expression = &decorator.expression;
-            if class && globals.dataclass_markers.contains(&expression.range()) {
+            if class
+                && globals.dataclass_markers.contains(&expression.range())
+                && !literal_slots_factory(expression)
+            {
                 return Decorator::Dataclass;
             }
             // 仅真正的内建名字走既有描述符快路径；同名用户绑定必须正常求值。
-            if !class && let ast::Expr::Name(name) = expression {
+            if !globals.instance_globals
+                && !class_names.is_some_and(|scope| scope.prepared_namespace)
+                && !class
+                && let ast::Expr::Name(name) = expression
+            {
                 let name = Name::from(name.id.as_str());
                 if !globals.names.contains_key(&name)
                     && !module_vars.contains_key(&name)
@@ -258,6 +290,11 @@ mod tests {
         crate::lower_module(
             &parsed,
             &crate::ModuleInfo {
+                stock_thin_functions: false,
+                foreign_class_construction: false,
+                introspection_profile: false,
+                instance_capabilities: Default::default(),
+                instance_globals: false,
                 resolve_file_at_runtime: false,
                 name: "__main__".into(),
                 package: String::new(),
@@ -331,9 +368,31 @@ class Value:
     }
 
     #[test]
+    fn slots_uses_real_factory_without_losing_dataclass_guards() {
+        let source = "from dataclasses import dataclass as record\n@record(slots=True, kw_only=True, frozen=True)\nclass Value:\n    x: int\n";
+        let (module, diagnostics) = lower(source);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let cls = module.classes.iter().next().unwrap().1;
+        assert!(cls.is_dataclass && cls.decorated_binding.is_some());
+        assert!(matches!(cls.decorators.as_slice(), [Decorator::Expr(_)]));
+        let (_, inherited) = lower(&format!("{source}class Child(Value):\n    pass\n"));
+        assert!(
+            inherited
+                .iter()
+                .any(|d| d.code == Some("E0100") && d.message.contains("dataclass"))
+        );
+    }
+
+    #[test]
     fn unsupported_dataclass_options_are_diagnostics_not_ignored() {
         for decorators in [
             "@dataclass(order=True)",
+            "@dataclass(slots=bool(1))",
+            "@dataclass(slots=False, init=False)",
+            "@dataclass(slots=True, order=True)",
+            "@dataclass(slots=True, kw_only=1)",
+            "@dataclass(slots=True, **{})",
+            "@dataclass(slots=True)\n@dataclass",
             "@dataclass(frozen=bool(1))",
             "@dataclass(1)",
             "@dataclass\n@dataclass(frozen=True)",

@@ -1,0 +1,97 @@
+name: One-shot blocked coordinates confirmation
+on:
+  push:
+    branches: [wip/real-project-aot-20261212]
+    paths:
+      - .github/workflows/coordinates-blocks.yml
+      - tools/coordinates_blocks/**
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.run_attempt == '1' && startsWith(github.event.head_commit.message, '[profile:coordinates-blocks] ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: 设置独立 SDK 位置
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/onefile-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定 SDK、解释器与上游归档
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python "$(cat tests/pinned-python.txt)" "$RUNNER_TEMP/cp"
+          [[ "$(git log -1 --format=%s)" == "[profile:coordinates-blocks] "* ]]
+          "$RUNNER_TEMP/cp/bin/python" -B tools/coordinates_blocks/test_blocks.py
+          "$RUNNER_TEMP/cp/bin/python" -B tools/coordinates_blocks/blocks.py \
+            --preflight "$RUNNER_TEMP/blocked-preflight.json"
+          "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py
+          "$RUNNER_TEMP/cp/bin/python" -B tests/test_projects_onefile.py
+          "$RUNNER_TEMP/cp/bin/python" -B tests/test_project_cost.py
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo build --locked --release -p ryupy-cli
+      - name: Frozen compatibility and original CP outputs
+        run: |
+          "$RUNNER_TEMP/cp/bin/python" -B tests/run_projects_onefile.py \
+            --cli target/release/ryupy --output "$RUNNER_TEMP/onefile-evidence"
+      - name: One confirmation only, two runtime builds
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          export PYTHON="$t/cp/bin/python" PYTHONDONTWRITEBYTECODE=1
+          for arm in A B; do
+            # --artifacts-path 在仓库外；测试从 AppContext.BaseDirectory 向上找预言输入。
+            mkdir -p "$t/runtime-$arm"
+            ln -s "$GITHUB_WORKSPACE/tests" "$t/runtime-$arm/tests"
+            enabled=false
+            if [[ $arm == B ]]; then enabled=true; fi
+            export RYUPY_COORDINATES_EXPECTED="$enabled"
+            dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release \
+              --artifacts-path "$t/runtime-$arm" -p:ExperimentalTextCoordinates="$enabled" \
+              --filter 'FullyQualifiedName~PyText|FullyQualifiedName~PyRegex|FullyQualifiedName~PyUnicode' \
+              --logger "trx;LogFileName=coordinates-$arm.trx" --results-directory "$t/coordinates-tests"
+            grep -F 'EncodedCodePointsAreDecodedBeforeProjection' "$t/coordinates-tests/coordinates-$arm.trx"
+            cmp "$t/runtime-$arm/bin/RyuPy.Runtime.Tests/release/RyuPy.Runtime.dll" \
+                "$t/runtime-$arm/bin/RyuPy.Runtime/release/RyuPy.Runtime.dll"
+          done
+          unset RYUPY_COORDINATES_EXPECTED
+          "$t/cp/bin/python" -B tools/coordinates_blocks/blocks.py target/release/ryupy \
+            "$t/runtime-A/bin/RyuPy.Runtime/release" "$t/runtime-B/bin/RyuPy.Runtime/release" \
+            "$t/coordinate-evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coordinates-blocks-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/blocked-preflight.json
+            ${{ runner.temp }}/coordinate-evidence/*.json
+            ${{ runner.temp }}/coordinate-evidence/*/evidence/*
+            ${{ runner.temp }}/coordinates-tests/coordinates-*.trx
+            ${{ runner.temp }}/onefile-evidence/*.json
+            ${{ runner.temp }}/onefile-evidence/*/evidence/*
+          if-no-files-found: warn
+          retention-days: 14

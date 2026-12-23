@@ -1,0 +1,210 @@
+// 离线生成的副本才含本站点账；记录真实固定位置参数 fallback，绝不代替原有调用。
+#if !BATCH_SITE_DIAG || !BATCH_BODY_DIAG || !EXPERIMENTAL_TEXT_COORDINATES
+#error test build only
+#endif
+using System;
+using System.IO;
+using System.Text.Json;
+
+namespace RyuPy.Runtime;
+
+internal static partial class BatchProbe
+{
+    internal static int SiteRows => request;
+    internal static int ParseRow => Busy && ParseActive ? request : -1;
+}
+
+internal static class SiteProbe
+{
+    private static readonly string? Target = Environment.GetEnvironmentVariable("RYUPY_SITE_TRACE");
+    private static readonly bool Main = Environment.GetEnvironmentVariable("RYUPY_SITE_SCOPE") == "main";
+    private static readonly int Thread = Environment.CurrentManagedThreadId;
+    private static string? error;
+    private static long baseline, allocated;
+    private static int starts, stops;
+    private const int Capacity = 1024;
+    private struct Site
+    {
+        internal int Id, Definition, Line, Arity;
+        internal string Owner, Method, Shape;
+    }
+    private struct Bucket { internal int Count, Failed, Unpaired; internal long Read, Bind; }
+    private struct Pending
+    {
+        internal object? Receiver;
+        internal object?[] Args;
+        internal PyFunction? Callable;
+        internal int Index, State;
+        internal long Read, Bind;
+    }
+    private static readonly Site[] Sites = new Site[Capacity];
+    private static readonly Bucket[] Ledger = new Bucket[73 * Capacity];
+    private static readonly int[] Unknown = new int[73], Excluded = new int[73], Seen = new int[73];
+    private static readonly int[] Instance = new int[73];
+    private static int used;
+    private static Pending pending;
+
+    static SiteProbe()
+    {
+        if (Target is not null) AppDomain.CurrentDomain.ProcessExit += (_, _) => Dump();
+    }
+
+    private static bool Valid()
+    {
+        if (Thread != Environment.CurrentManagedThreadId) error = "foreign thread";
+        return error is null;
+    }
+
+    internal static void Push(int depth, object? origin)
+    {
+        if (Target is null || !Main || depth != 1 || !Valid()) return;
+        if (origin is not ModuleExecutionSource { Source.InitialName: "__main__" } || ++starts != 1)
+        { error = "no unique compiled root"; return; }
+        baseline = GC.GetAllocatedBytesForCurrentThread();
+    }
+
+    internal static void Pop(int kept)
+    {
+        if (Target is null || !Main || kept != 0 || !Valid()) return;
+        allocated = GC.GetAllocatedBytesForCurrentThread() - baseline;
+        if (++stops != 1 || starts != 1) error = "bad root exit";
+    }
+
+    // 只接受 sealed 文本域，拒绝 bytes、scanner、星号、子类与可触发用户转换的值。
+    private static string? Shape(object? obj, string name, object?[] a)
+    {
+        if (obj is PyRegexPattern { BytePattern: null, ScannerPlan: null } &&
+            name is "match" or "search" or "fullmatch" or "findall" or "finditer" &&
+            a.Length >= 1 && a[0] is string)
+            return a.Length switch { 1 => "str", 2 when a[1] is long => "str,i64",
+                3 when a[1] is long && a[2] is long => "str,i64,i64", _ => null };
+        if (obj is PyRegexMatch { SiteOnlyText: true } && name is "end" or "span" or "start" or "group")
+            return a.Length switch { 0 => "-", 1 when a[0] is long => "i64",
+                1 when a[0] is string => "str", _ => null };
+        return null;
+    }
+
+    internal static bool Begin(int id, object? obj, string name, object?[] args)
+    {
+        if (Target is null || !Valid() || obj is not (PyRegexPattern or PyRegexMatch)) return false;
+        int row = Main ? (starts == 1 && stops == 0 ? 0 : -1) : BatchProbe.ParseRow;
+        if (row < 0) return false;
+        if (row >= 73 || pending.State != 0) { error = "overlap"; return false; }
+        Seen[row]++;
+        string? shape = Shape(obj, name, args);
+        if (shape is null) { Excluded[row]++; return false; }
+        var caller = PyTraceback.CallerSource(1);
+        // InstanceGlobals 不进入 Legacy 签名账；单列候选次数，不用文件/模块名补归属。
+        if (caller.Code is { IsInstance: true }) { Instance[row]++; return false; }
+        int d = PyFunctionDefinition.FrameId(caller.Origin, caller.Frame.File);
+        if (id < 0 || d == 0 || caller.Frame.Line <= 0)
+        { Unknown[row]++; return false; }
+        string owner = obj is PyRegexPattern ? "PyRegexPattern" : "PyRegexMatch";
+        int i = 0;
+        for (; i < used; i++)
+        {
+            ref var s = ref Sites[i];
+            if (s.Id == id && s.Definition == d && s.Line == caller.Frame.Line &&
+                s.Owner == owner && s.Method == name && s.Shape == shape) break;
+        }
+        if (i == Capacity) { error = "site capacity"; return false; }
+        if (i == used) Sites[used++] = new Site { Id = id, Definition = d, Line = caller.Frame.Line,
+            Owner = owner, Method = name, Shape = shape, Arity = args.Length };
+        pending = new Pending { Receiver = obj, Args = args, Index = row * Capacity + i, State = 1 };
+        return true;
+    }
+
+    internal static long BeforeRead(object? obj, object?[] args, string[] keys)
+    {
+        if (pending.State != 1 || !Valid() || !ReferenceEquals(pending.Receiver, obj) ||
+            !ReferenceEquals(pending.Args, args) || keys.Length != 0) return -1;
+        pending.State = 2;
+        return GC.GetAllocatedBytesForCurrentThread();
+    }
+
+    internal static void AfterRead(long token, object? attr)
+    {
+        if (token < 0) return;
+        pending.Read = GC.GetAllocatedBytesForCurrentThread() - token;
+        if (attr is not PyFunction f || pending.State != 2) return;
+        pending.Callable = f;
+        pending.State = 3;
+    }
+
+    internal static long BeforeBind(PySignature sig, object?[] args, string[] keys, object?[] defaults)
+    {
+        if (pending.State != 3 || !Valid() || !ReferenceEquals(pending.Callable!.Signature, sig)
+            || !ReferenceEquals(pending.Callable.Defaults, defaults)
+            || !ReferenceEquals(pending.Args, args) || keys.Length != 0) return -1;
+        pending.State = 4;
+        return GC.GetAllocatedBytesForCurrentThread();
+    }
+
+    internal static void AfterBind(long token, bool fault)
+    {
+        if (token < 0 || fault) return;
+        pending.Bind = GC.GetAllocatedBytesForCurrentThread() - token;
+        pending.State = 5;
+    }
+
+    internal static void End(bool success)
+    {
+        ref var b = ref Ledger[pending.Index];
+        if (!success) b.Failed++;
+        else if (pending.State != 5) b.Unpaired++;
+        else { b.Count++; b.Read += pending.Read; b.Bind += pending.Bind; }
+        pending = default;
+    }
+
+    private static void Dump()
+    {
+        try
+        {
+            using var file = new FileStream(Target!, FileMode.CreateNew);
+            using var w = new Utf8JsonWriter(file);
+            w.WriteStartObject();
+            w.WriteString("error", pending.State != 0 ? "unclosed" : error);
+            w.WriteString("nonce", Environment.GetEnvironmentVariable("RYUPY_BATCH_NONCE"));
+            w.WriteNumber("pid", Environment.ProcessId);
+            w.WriteNumber("starts", starts);
+            w.WriteNumber("stops", stops);
+            w.WriteNumber("main_bytes", allocated);
+            w.WriteStartArray("rows");
+            for (int row = 0; row < (Main ? 1 : BatchProbe.SiteRows); row++)
+            {
+                w.WriteStartObject();
+                w.WriteNumber("seen", Seen[row]);
+                w.WriteNumber("unknown", Unknown[row]);
+                w.WriteNumber("instance_excluded", Instance[row]);
+                w.WriteNumber("excluded", Excluded[row]);
+                w.WriteStartArray("sites");
+                for (int i = 0; i < used; i++)
+                {
+                    ref var b = ref Ledger[row * Capacity + i];
+                    if (b.Count + b.Failed + b.Unpaired == 0) continue;
+                    ref var s = ref Sites[i];
+                    w.WriteStartArray();
+                    w.WriteNumberValue(s.Id);
+                    w.WriteNumberValue(s.Definition);
+                    w.WriteNumberValue(s.Line);
+                    w.WriteStringValue(s.Owner);
+                    w.WriteStringValue(s.Method);
+                    w.WriteStringValue(s.Shape);
+                    w.WriteNumberValue(s.Arity);
+                    w.WriteNumberValue(b.Count);
+                    w.WriteNumberValue(b.Read);
+                    w.WriteNumberValue(b.Bind);
+                    w.WriteNumberValue(b.Failed);
+                    w.WriteNumberValue(b.Unpaired);
+                    w.WriteEndArray();
+                }
+                w.WriteEndArray();
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            if (Main) BatchProbe.DumpDefinitions(w);
+            w.WriteEndObject();
+        }
+        catch (Exception) { /* 缺件由离线验收拒绝 */ }
+    }
+}
