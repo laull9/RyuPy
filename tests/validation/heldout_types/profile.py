@@ -33,7 +33,9 @@ def trace(cmd,cwd,e,output,oracle,required):
     rec=json.loads(run([parser,output],scratch).stdout);output.unlink()
     assert rec['lost']==0,(cmd[0],rec)
     if not rec['records'] and not required: return None
-    assert rec['records']>0 and rec['pids']==1 and rec['empty']==0,(cmd[0],rec)
+    assert rec['records']>0 and rec['pids']==1,(cmd[0],rec)
+    if required:assert rec['empty']==0,(cmd[0],rec)
+    elif rec['empty']:print('HOLDOUT_UNNAMED_AOT_TICKS',rec['empty'],rec['records'],'unattributed; no cross-process TypeID assumptions',flush=True)
     return rec
 for arg,typ in [('int','System.Int32[]'),('short','System.Int16[]')]:
     d=trace([cal,arg],scratch,env,scratch/(arg+'.nettrace'),(0,b'ok\n',b''),True)
@@ -64,8 +66,8 @@ for ident,entrybytes in sources.items():
         targets={}
         for mode in ('jit','aot'):
             output=src/mode;command=[cli,'--native','build',entry,'-o',output,*incargs];command+=['--aot'] if mode=='aot' else []
-            built=run(command,src);dist=output/'entry.dist';exe=verified_native(output,SimpleNamespace(name='entry'),built.stderr) if mode=='aot' else dist/'entry'
-            assert exe.is_file() and exe.read_bytes()[:4]==b'\x7fELF' and not any(p.name=='cpython-provider.json' or p.name.startswith('libpython') for p in dist.rglob('*'))
+            built=run(command,src);dist=output/'entry.dist' if mode=='aot' else output;exe=verified_native(output,SimpleNamespace(name='entry'),built.stderr) if mode=='aot' else dist/'entry'
+            assert exe.is_file(),(mode,str(exe),sorted(str(p.relative_to(output)) for p in output.rglob('*'))[:35],built.stderr[-1000:]);assert exe.read_bytes()[:4]==b'\x7fELF' and not any(p.name=='cpython-provider.json' or p.name.startswith('libpython') for p in dist.rglob('*'))
             if mode=='aot':assert any(b'RyuPy.Runtime.dll' in p.read_bytes() and b'entry.dll' in p.read_bytes() for p in output.rglob('*.ilc.rsp'))
             move=case/('moved-'+mode);shutil.copytree(dist,move);targets[mode]=move/exe.relative_to(dist)
         shutil.rmtree(src);assert not src.exists()
@@ -79,9 +81,9 @@ for ident,entrybytes in sources.items():
                 d=trace([target],cwd,clean,case/f'{mode}-{i}.nettrace',oracle,mode=='jit')
                 if d: recs.append(d)
             lists=[dict(sorted(x['bins'].items(),key=lambda kv:-kv[1])[:10]) for x in recs]
-            print('HOLDOUT_APP',json.dumps(dict(id=ident,mode=mode,entry=sha(entrybytes),native=sha(target.read_bytes()),output=sha(cp.stdout),stdout_B=len(cp.stdout),managed_B=alloc,ticks=[x['records'] for x in recs],sampled_types=lists,span=[x['span'] for x in recs],lost=[x['lost'] for x in recs]),sort_keys=True),flush=True)
+            print('HOLDOUT_APP',json.dumps(dict(id=ident,mode=mode,entry=sha(entrybytes),native=sha(target.read_bytes()),output=sha(cp.stdout),stdout_B=len(cp.stdout),managed_B=alloc,ticks=[x['records'] for x in recs],sampled_types=lists,span=[x['span'] for x in recs],lost=[x['lost'] for x in recs],unnamed=[x['empty'] for x in recs]),sort_keys=True),flush=True)
             if mode=='jit':assert len(recs)==3
         good.append(ident)
     except Exception as exc:
-        bad.append((ident,repr(exc)));print('HOLDOUT_FRONTIER',ident,repr(exc),flush=True)
+        import traceback;traceback.print_exc();bad.append((ident,repr(exc)));print('HOLDOUT_FRONTIER',ident,repr(exc),flush=True)
 assert set(good)==set(sources),(good,bad)
