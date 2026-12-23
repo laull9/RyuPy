@@ -41,6 +41,8 @@ pub(crate) struct ModuleEnvironmentPlan<'a> {
     pub automatic: bool,
     // 不写进可序列化审计报告。其他调用方能构造“没有凭据”，不能造出通过位置验证的来源。
     pub(crate) definition_issuer: Option<RegisteredFileDefinitionIssuer<'a>>,
+    // 独立冷公开cell资格；不会借新实例环境签发类域函数。
+    pub(crate) nested_closure_source: Option<NestedClosureSource<'a>>,
     pub reason: String,
 }
 /// 仅关联本次闭图的原始位置与解析文件；不是 Python 函数对象或运行时执行凭据。
@@ -60,6 +62,20 @@ impl std::fmt::Debug for RegisteredFileDefinitionIssuer<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct NestedClosureSource<'a> {
+    index: usize,
+    source: &'a SourceModule,
+}
+impl std::fmt::Debug for NestedClosureSource<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("NestedClosureSource")
+            .field(&self.index)
+            .field(&self.source.parsed.file)
+            .finish()
+    }
+}
+
 impl ModuleEnvironmentPlan<'_> {
     pub(crate) fn proves_file_definition(&self, index: usize, source: &SourceModule) -> bool {
         self.automatic
@@ -67,6 +83,14 @@ impl ModuleEnvironmentPlan<'_> {
             && self
                 .definition_issuer
                 .is_some_and(|owner| owner.index == index && std::ptr::eq(owner.source, source))
+    }
+    pub(crate) fn proves_owned_closure_source(&self, source: &SourceModule) -> bool {
+        self.automatic
+            && self.instance_globals()
+            && self.capabilities.direct_globals
+            && self
+                .nested_closure_source
+                .is_some_and(|proof| std::ptr::eq(proof.source, source))
     }
     pub fn instance_globals(&self) -> bool {
         self.execution == ModuleExecutionKind::InstanceGlobals
@@ -180,6 +204,7 @@ pub(crate) fn plan_validated<'a>(
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: false,
             definition_issuer: None,
+            nested_closure_source: None,
             reason: "experimental-stock-module-namespaces".into(),
         };
     }
@@ -189,6 +214,7 @@ pub(crate) fn plan_validated<'a>(
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: false,
             definition_issuer: None,
+            nested_closure_source: None,
             reason: "experimental-stock-thin-functions".into(),
         };
     }
@@ -202,6 +228,7 @@ pub(crate) fn plan_validated<'a>(
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: true,
             definition_issuer: None,
+            nested_closure_source: None,
             reason: "stock-entry-live-namespace-no-owned-callables".into(),
         };
     }
@@ -234,6 +261,11 @@ pub(crate) fn plan_validated<'a>(
             } else {
                 None
             },
+            nested_closure_source: matches!(
+                automatic_owner,
+                AutomaticOwner::NestedDirectGlobals(_)
+            )
+            .then_some(NestedClosureSource { index, source }),
             reason: if matches!(automatic_owner, AutomaticOwner::NestedDirectGlobals(_)) {
                 "ordinary-nested-direct-globals"
             } else if matches!(automatic_owner, AutomaticOwner::ReflectedNamespace(_)) {
@@ -310,6 +342,7 @@ pub(crate) fn plan_validated<'a>(
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: false,
             definition_issuer: None,
+            nested_closure_source: None,
             reason: if star_child {
                 "explicit-instance-star-source"
             } else {
@@ -344,6 +377,7 @@ pub(crate) fn plan_validated<'a>(
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: true,
             definition_issuer: None,
+            nested_closure_source: None,
             reason: "compiler-catalog-authenticated-source".into(),
         };
     }
@@ -369,6 +403,7 @@ pub(crate) fn plan_validated<'a>(
                     execution: ModuleExecutionKind::InstanceGlobals,
                     automatic: true,
                     definition_issuer: None,
+                    nested_closure_source: None,
                     reason: format!("ordinary-dynamic-pilot:{functions}-functions"),
                 };
             }
@@ -380,6 +415,7 @@ pub(crate) fn plan_validated<'a>(
         execution: ModuleExecutionKind::LegacySingleton,
         automatic: false,
         definition_issuer: None,
+        nested_closure_source: None,
         reason,
     }
 }

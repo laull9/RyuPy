@@ -47,6 +47,7 @@ pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String
     }
     crate::validate_generic_cores::validate(&program.functions, &program.globals, &mut errors);
     crate::source_provenance::validate_linked(program, &mut errors);
+    crate::owned_closure_contract::validate_linked(program, &mut errors);
     crate::source_handler_contract::validate_functions(&program.functions, &mut errors);
     crate::direct_globals_contract::validate_functions(&program.functions, &mut errors);
     let anchors: rustc_hash::FxHashSet<_> = program

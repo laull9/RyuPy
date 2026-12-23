@@ -139,6 +139,8 @@ mod tests {
                 AutomaticOwner::NestedDirectGlobals(ticket),
             );
             assert_eq!(plan.instance_globals(), want);
+            assert_eq!(plan.proves_owned_closure_source(source), want);
+            assert!(!plan.proves_owned_closure_source(&other[i]));
             assert!(!plan.proves_file_definition(index, source));
         }
         let explicit = Session {

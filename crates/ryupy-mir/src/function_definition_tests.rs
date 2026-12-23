@@ -26,6 +26,7 @@ fn program() -> Program {
             lexical_qualname: "Owner.factory.<locals>.child".into(),
             firstlineno: 37,
             closure_names: None,
+            owned_closure_names: None,
             introspection_kind: None,
         }),
         name: "child".into(),
@@ -84,6 +85,7 @@ fn function_definition_link_preserves_python_source_without_prefix() {
             lexical_qualname: "Owner.factory.<locals>.child".into(),
             firstlineno: 37,
             closure_names: None,
+            owned_closure_names: None,
             introspection_kind: None,
         }
     );
@@ -204,4 +206,20 @@ fn ordinary_closure_receipt_matches_real_env_order_and_refuses_permutation() {
 }
 fn with_no_errors(errors: &[ryupy_base::Diagnostic]) {
     assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn instance_cell_layout_cannot_be_borrowed_by_legacy_or_unsourced_definition() {
+    let mut program = program();
+    program.functions[program.entry]
+        .definition
+        .as_mut()
+        .unwrap()
+        .owned_closure_names = Some(Vec::new());
+    assert!(
+        crate::validate::validate(&program)
+            .unwrap_err()
+            .iter()
+            .any(|e| e.contains("实例公开cell"))
+    );
 }

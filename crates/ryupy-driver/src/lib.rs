@@ -203,6 +203,9 @@ fn compile_module(
         native_script,
     );
     hir.native_fromlist_targets = fromlist.clone();
+    if plan.proves_owned_closure_source(module) {
+        ryupy_hir::mark_owned_closure_sites(&mut hir);
+    }
     sess.diagnostics.extend(diags);
     stop_if_errors(sess)?;
     if let Some(sites) = package_captures {

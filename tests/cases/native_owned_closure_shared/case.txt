@@ -1,0 +1,2 @@
+# 实际普通闭包共享cell、空槽与模块执行代；原Legacy对照不变。
+entry = entry.py

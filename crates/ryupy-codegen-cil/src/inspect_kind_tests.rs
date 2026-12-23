@@ -32,6 +32,7 @@ fn inspect_kind_registers_actual_new_function_and_leaves_original_on_stack() {
             lexical_qualname: "public".into(),
             firstlineno: 1,
             closure_names: None,
+            owned_closure_names: None,
             introspection_kind: kind,
         });
         let target = program.functions.alloc(function);

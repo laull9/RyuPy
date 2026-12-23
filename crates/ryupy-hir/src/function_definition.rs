@@ -13,6 +13,46 @@ use crate::hir::{Function, FunctionKind, Name};
 pub struct DefinitionInfo {
     pub lexical_qualname: String,
     pub firstlineno: u32,
+    // 只由真实普通嵌套源码计划在实际FuncId上签发，不从名字/范围另行猜测。
+    owned_closure_site: bool,
+}
+
+impl DefinitionInfo {
+    pub fn owns_closure_layout(&self) -> bool {
+        self.owned_closure_site
+    }
+}
+
+/// driver已核真实闭图及该文件的独立嵌套直接globals票据；逐实际用户定义冻结冷cell资格。
+pub fn mark_owned_closure_sites(module: &mut crate::Module) {
+    let info = &module.info;
+    let caps = info.instance_capabilities;
+    if !info.instance_globals
+        || !caps.direct_globals
+        || caps.package_globals
+        || caps.entry_namespace
+        || caps.provider_namespace
+        || info.foreign_class_construction
+        || info.stock_thin_functions
+        || info.introspection_profile
+        || info.name == "__main__"
+        || info.name.contains('.')
+        || !module.classes.is_empty()
+    {
+        return;
+    }
+    for (_, function) in module.functions.iter_mut() {
+        if matches!(function.kind, FunctionKind::User | FunctionKind::Nested)
+            && !function.is_comprehension
+            && !function.is_generator
+            && !function.is_coroutine
+            && !function.is_async_generator
+            && function.closure.class_cell.is_none()
+            && let Some(definition) = function.definition.as_mut()
+        {
+            definition.owned_closure_site = true;
+        }
+    }
 }
 
 /// 独立只读 AST 扫描不改变现有默认值/注解/装饰器的求值及闭包分析顺序。
@@ -89,6 +129,7 @@ impl Collector<'_> {
                 DefinitionInfo {
                     lexical_qualname: qualname.clone(),
                     firstlineno: firstlineno as u32,
+                    owned_closure_site: false,
                 },
             )
             .is_some()

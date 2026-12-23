@@ -263,6 +263,16 @@ pub(crate) fn build_program_cores(
                             .map(|n| n.as_str().to_owned())
                             .collect()
                     }),
+                    owned_closure_names: (!trace_product && info.owns_closure_layout()).then(
+                        || {
+                            hir_fn
+                                .closure
+                                .free
+                                .iter()
+                                .map(|n| n.as_str().to_owned())
+                                .collect()
+                        },
+                    ),
                     introspection_kind: hir.info.introspection_profile.then_some(
                         if hir_fn.is_async_generator {
                             crate::PythonFunctionKind::AsyncGenerator

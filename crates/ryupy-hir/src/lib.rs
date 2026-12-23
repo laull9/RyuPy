@@ -45,7 +45,7 @@ pub use handler_semantics::HandlerSemantics;
 pub mod expr;
 mod function_definition;
 mod function_exception_imports;
-pub use function_definition::DefinitionInfo;
+pub use function_definition::{DefinitionInfo, mark_owned_closure_sites};
 #[cfg(test)]
 mod function_definition_tests;
 mod future_imports;

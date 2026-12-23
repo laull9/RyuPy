@@ -9,6 +9,8 @@ pub struct DefinitionInfo {
     pub forward_code: u8,
     /// 真实普通函数的 HIR 捕获顺序。None 不授予公开cell，Some空表是无闭包的证明。
     pub closure_names: Option<Vec<String>>,
+    /// 已核真实普通实例定义的单独公开cell布局；空表也是证明。
+    pub owned_closure_names: Option<Vec<String>>,
     /// 显式profile才携带；每个实际canonical def在构造后冷登记。
     pub introspection_kind: Option<PythonFunctionKind>,
 }
@@ -82,4 +84,5 @@ pub(crate) fn validate(program: &crate::Program, errors: &mut Vec<String>) {
             }
         }
     }
+    crate::owned_closure_contract::validate_program(program, errors);
 }

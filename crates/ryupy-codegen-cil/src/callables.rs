@@ -356,6 +356,27 @@ pub(crate) fn emit_init_functions(
                     emit_string_array(&mut ins, names.iter().cloned(), &string_type);
                     ins.push(Instruction::call(refs.function_objects.closure_layout));
                 }
+                if let Some(names) = func
+                    .definition
+                    .as_ref()
+                    .and_then(|d| d.owned_closure_names.as_ref())
+                {
+                    let owned = refs
+                        .owned_functions
+                        .as_ref()
+                        .and_then(|r| r.closure.as_ref())
+                        .expect("已验证实例公开cell ABI");
+                    ins.push(Instruction::LoadStaticField {
+                        volatile: false,
+                        param0: signature_field.into(),
+                    });
+                    ins.push(Instruction::LoadStaticField {
+                        volatile: false,
+                        param0: refs.global_fields[&source].into(),
+                    });
+                    emit_string_array(&mut ins, names.iter().cloned(), &string_type);
+                    ins.push(Instruction::call(owned.layout));
+                }
                 #[cfg(feature = "native-forward")]
                 if let Some(definition) = &func.definition
                     && definition.forward_code != 0
