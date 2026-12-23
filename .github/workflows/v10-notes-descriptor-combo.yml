@@ -1,0 +1,55 @@
+# 仅 v10 精确产品上的组合测试，不调整产品、版本或默认授权。
+name: Verify v10 notes and descriptors together
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/v102-notes-descriptor-combo-20261223-v1]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/v102-notes-descriptor-combo-20261223-v1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/v10-combo-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 真实v10组合、PE及删源单文件
+        shell: bash
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = e82854dd24b0008a2f5b5d4ba881cdd0cbdfa612
+          test "$(git rev-parse 'HEAD^1^{tree}')" = ad4b11f06fbdccf78c5ee5da59b90d65c7ba8f6b
+          test "$(git diff --name-only HEAD^ HEAD | wc -l)" = 4
+          test -z "$(git diff --name-only HEAD^ HEAD | grep -vE '^tests/aot/v10_notes_descriptor_combo/(main|guard|gate)\.py$|^\.github/workflows/v10-notes-descriptor-combo\.yml$' || true)"
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          cargo build --locked -p ryupy-cli --target-dir "$t/target"
+          "$t/3.12.13/bin/python" -IBS tests/aot/v10_notes_descriptor_combo/gate.py "$t/target/debug/ryupy" "$t/3.9.25/bin/python" "$t/receipts"
+          echo V10_EXCEPTION_NOTES_DESCRIPTOR_COMBO_ACCEPTED
