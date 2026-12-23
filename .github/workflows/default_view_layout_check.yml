@@ -1,0 +1,94 @@
+name: 默认结构布局 · 双 CP 与搬迁 OneFile
+on:
+  push:
+    branches: [wip/main-c3-20261223-view-layout-confirm]
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      BASE: 76c88c0b87e68c2a585910f4c41e4453d7bf7889
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: Pin isolated SDK location
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/nx-sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 核实完整原包和默认编译器
+        shell: bash
+        run: |
+          set -euo pipefail
+          gate="$GITHUB_WORKSPACE/tests/validation/nx_abc_main_gate.py"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "32a7d24f37a11dcb86bce11b7a72ae46fd47ea48"
+          root="$RUNNER_TEMP/nx-observe"
+          mkdir "$root"
+          git worktree add --detach "$root/base" "$BASE"
+          cd "$root/base"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test -z "$(git status --porcelain)"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$root"
+          test "$(dotnet --version)" = 10.0.404
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$root/cp"
+          uv venv --managed-python --python 3.9.25 "$root/cp39"
+          test "$("$root/cp39/bin/python" -V)" = "Python 3.9.25"
+          archive="$root/networkx-3.3.tar.gz"
+          curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -o "$archive" \
+            https://files.pythonhosted.org/packages/04/e6/b164f94c869d6b2c605b5128b7b0cfe912795a87fc90e78533920001f3ec/networkx-3.3.tar.gz
+          echo "0c127d8b2f4865f59ae9cb8aafcd60b5c70f3241ebd66f7defad7c4ab90126c9  $archive" | sha256sum -c -
+          unset RYUPY_RUNTIME_DIR
+          export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+          export PYTHON="$root/cp/bin/python" RYUPY_FOREACH_PYTHON="$root/cp/bin/python"
+          export IO_FEED="$root/feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          "$root/cp/bin/python" -ISB "$gate" "$PWD" "$archive" "$root/results"
+          export CARGO_TARGET_DIR="$root/results/cargo-target"
+          cargo fmt --all --check
+          cargo test --locked -p ryupy-hir --lib aot_view_layout | tee "$root/results/hir-layout.tests"
+          grep -Eq 'test result: ok. [1-9][0-9]* passed' "$root/results/hir-layout.tests"
+          for filter in aot_view_layout native_sequence_abc_keeps_unknown; do
+            cargo test --locked -p ryupy-driver --lib "$filter" | tee "$root/results/$filter.tests"
+            grep -Eq 'test result: ok. [1-9][0-9]* passed' "$root/results/$filter.tests"
+          done
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyNativeViewClassTests|FullyQualifiedName~PyNativeClassPublicationTests' | tee "$root/results/runtime.tests"
+          grep -Eq 'Passed:[[:space:]]+[1-9][0-9]*' "$root/results/runtime.tests"
+          rt=("$CARGO_TARGET_DIR"/debug/build/ryupy-driver-*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll)
+          test "${#rt[@]}" -eq 1 && test -f "${rt[0]}"
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          "$PYTHON" -IBS "$GITHUB_WORKSPACE/tests/validation/default_view_layout_gate.py" "$PWD" "$root" "${rt[0]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: main-native-view-layout
+          path: |
+            ${{ runner.temp }}/nx-observe/results/summary.json
+            ${{ runner.temp }}/nx-observe/results/cp_import_order.json
+            ${{ runner.temp }}/nx-observe/results/*.jsonl
+            ${{ runner.temp }}/nx-observe/results/*.tests
+            ${{ runner.temp }}/nx-observe/results/independent/*
+            ${{ runner.temp }}/nx-observe/results/*/evidence/*
+          if-no-files-found: error
+          retention-days: 5
