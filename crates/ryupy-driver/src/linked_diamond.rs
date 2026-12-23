@@ -2,10 +2,10 @@
 use std::collections::BTreeMap;
 #[path = "linked_descriptors.rs"]
 mod linked_descriptors;
-#[path = "linked_package_transits.rs"]
-pub(crate) mod transits;
 #[path = "linked_qualified.rs"]
 pub(crate) mod qualified;
+#[path = "linked_package_transits.rs"]
+pub(crate) mod transits;
 pub(crate) use linked_descriptors::mark_descriptors;
 #[path = "linked_function_sites.rs"]
 pub(crate) mod functions;
