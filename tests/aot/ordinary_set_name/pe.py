@@ -24,16 +24,34 @@ def main():
     assert len(hits)==1,hits
     m,index=hits[0];il=m["IL"];call=il[index]
     assert call["CallArgs"]==1 and call["CallReturns"] is False
-    def local(ins):
+    def slot(ins,prefix):
         op=ins["Op"]
-        if op.startswith("ldloc.") and op[-1].isdigit():return int(op[-1])
-        return ins["Arg"] if op in ("ldloc","ldloc.s") else None
+        if op.startswith(prefix+".") and op[-1].isdigit():return int(op[-1])
+        return ins["Arg"] if op in (prefix,prefix+".s") else None
+    def local(ins):return slot(ins,"ldloc")
     owner=local(il[index-1]);assert owner is not None
-    public=[(j,i) for j,i in enumerate(il) if i["Op"]=="stsfld" and re.search(r"__mv\d+_Owner:",str(i["Arg"]))]
-    assert len(public)==1 and public[0][0]>index,public
-    internal=[(j,i) for j,i in enumerate(il) if j>index and i["Op"]=="stsfld"
+    stores=[(j,i) for j,i in enumerate(il) if i["Op"]=="stsfld" and re.search(r"__mv\d+_Owner:",str(i["Arg"]))]
+    # 源程序无旧Owner值。编译器在入口先写一个未绑定哨兵，此非类发布。
+    # 反追实际栈生产者：只接受权威 Unbound() 的直接结果或无分支间隔的最近局部写。
+    before=[(j,i) for j,i in stores if j<index]
+    public=[(j,i) for j,i in stores if j>index]
+    assert len(before)==len(public)==1 and before[0][1]["Arg"]==public[0][1]["Arg"],stores
+    prior=before[0][0]
+    producer=il[prior-1]
+    if local(producer) is not None:
+        initlocal=local(producer)
+        writes=[j for j,i in enumerate(il[:prior]) if slot(i,"stloc")==initlocal]
+        assert writes and writes[-1]>0,(producer,il[:prior])
+        start=writes[-1]
+        assert not any(i["Op"].startswith(("br","leave","switch")) for i in il[start:prior]),il[start:prior]
+        producer=il[start-1]
+    assert producer["Op"]=="call" and "PyErrors::Unbound[" in str(producer["Arg"]) and producer["CallArgs"]==0 and producer["CallReturns"] is True,(producer,il[max(0,prior-12):prior+1])
+    print("公开槽的唯一前置写源于真实 Unbound()，IL",producer["Offset"],"->",before[0][1]["Offset"])
+    internal=[(j,i) for j,i in enumerate(il) if index<j<public[0][0] and i["Op"]=="stsfld"
               and "__class_" in str(i["Arg"]) and local(il[j-1])==owner]
-    assert internal and all(i["Arg"] not in [x["Arg"] for x in il[:index] if x["Op"]=="stsfld"] for _,i in internal),internal
-    assert any(i["Op"]=="call" and "PyOps::SetAttr[" in str(i["Arg"]) for i in il[:index])
+    assert len(internal)==1 and all(i["Arg"] not in [x["Arg"] for x in il[:index] if x["Op"]=="stsfld"] for _,i in internal),internal
+    pubsource=il[public[0][0]-1]
+    assert local(pubsource)==owner or (pubsource["Op"]=="ldsfld" and pubsource["Arg"]==internal[0][1]["Arg"]),pubsource
+    assert any(i["Op"]=="call" and any(f"{owner}::SetAttr[" in str(i["Arg"]) for owner in ("PyOps","PyPic")) for i in il[:index])
     print("实际 PE：owner local",owner,"callback",call["Offset"],"internal",internal[0][1]["Offset"],"public",public[0][1]["Offset"],"严格后置；默认和字面量类 PE 物理不变")
 if __name__=="__main__":main()
