@@ -1,0 +1,26 @@
+name: Strict locked wheel archive parser contract
+on:
+  push:
+    branches: [wip/main-perf-20261223-wheel-archive-contract]
+permissions:
+  contents: read
+jobs:
+  parser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.85.1'
+      - name: Compile safe parser at its minimum Rust
+        working-directory: tests/validation/strict_wheel_preflight
+        run: |
+          cargo build --release
+          cargo tree --edges normal
+          cat Cargo.lock
+      - name: Original locked wheels and benign negative controls
+        working-directory: tests/validation/strict_wheel_preflight
+        run: python3 gate.py
