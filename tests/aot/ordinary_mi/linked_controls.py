@@ -105,7 +105,20 @@ if __name__ == "__main__":
         "entry": "import source_a\nimport decoy\nsource_a.Row = decoy.Row\n" + ENTRY}, cli, evidence, REFUSAL)
     one("rebind-root", GRAPH | {"decoy": "class Record: pass\n",
         "entry": "import source_a, source_b, source_root, decoy\nsource_root.Record = decoy.Record\n" + ENTRY},
-        cli, evidence, REFUSAL)
+        cli, evidence)
+    # 保存的普通基引用不随导出槽变化；在 from 之前替换的不同对象仍由上面的 rebind 拒绝。
+    for case, public, binding in (("captured-arm", "source_a.Row", "First"),
+                                  ("captured-ancestor", "source_root.Record", "Original")):
+        prefix, definition = JOIN.split("class Sheet", 1)
+        captured = (prefix + "from source_root import Record as Original\n"
+                    + "import source_a, source_root, decoy\n"
+                    + f"saved = {binding}\n{public} = decoy.Row\n"
+                    + f"print({binding} is saved, {public} is saved)\n"
+                    + "class Sheet" + definition
+                    + "print(Sheet.__mro__ == (Sheet, Second, First, Original, object))\n")
+        one(case, GRAPH | {"decoy": "class Row: pass\n", "source_join": captured,
+                           "entry": "from source_join import Sheet\nprint(Sheet().signature())\n"},
+            cli, evidence)
     retry = GRAPH | {"state": "fail = True\nsaved = None\n", "source_root": FAIL_FIRST}
     one("retry", retry | {"entry": RETRY + ENTRY}, cli, evidence)
     one("stale", retry | {"entry": RETRY + "source_root.Record = state.saved\n" + ENTRY}, cli, evidence, REFUSAL)
