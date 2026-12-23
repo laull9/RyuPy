@@ -46,7 +46,7 @@ impl VerifiedPackages {
 }
 
 /// 实际星号来源与接收者必须保持 Legacy；纯祖先可由同图身份单独证明。
-fn protected(sources: &[SourceModule]) -> BTreeSet<String> {
+pub(super) fn protected(sources: &[SourceModule]) -> BTreeSet<String> {
     let mut protected = BTreeSet::new();
     for src in sources {
         for (_, target) in ryupy_hir::legacy_star::edges(&src.parsed, &src.package) {

@@ -31,6 +31,7 @@ mod dump;
 pub use dump::dump;
 mod default_aot;
 mod default_package_globals;
+mod escaping_initialization;
 mod legacy_star;
 mod linked_compile;
 mod native_locales;
