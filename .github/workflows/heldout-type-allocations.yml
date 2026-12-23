@@ -1,4 +1,4 @@
-name: Calibrate and sample typed allocations in end-to-end native apps
+name: Measure staged text and regex allocations on same public inputs
 on:
   push:
     branches: [wip/main-perf-20261223-holdout-object-profile]
@@ -15,7 +15,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 3467c364d6c8ac95401cde2a50c7626f25a19406
+          ref: 434f4fdf3aa44dc5404795ce6f23f3025005c701
+          fetch-depth: 2
           path: stock
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -38,7 +39,7 @@ jobs:
         working-directory: stock
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 3467c364d6c8ac95401cde2a50c7626f25a19406
+          test "$(git rev-parse HEAD)" = 434f4fdf3aa44dc5404795ce6f23f3025005c701
           sudo apt-get update
           sudo apt-get install -y clang zlib1g-dev patchelf binutils
           dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$GITHUB_WORKSPACE"
@@ -47,6 +48,6 @@ jobs:
           "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py
           make runtime
           cargo build --locked --release -p ryupy-cli
-      - name: 类型校准及项目真实数据；不采 CPU、不改权限、不计时
+      - name: 完整原始输入；精确区域计数，不收样本或耗时
         working-directory: stock
-        run: '"$RUNNER_TEMP/cp/bin/python" -B ../harness/tests/validation/heldout_types/profile.py'
+        run: '"$RUNNER_TEMP/cp/bin/python" -B ../harness/tests/validation/heldout_types/attribute.py'
