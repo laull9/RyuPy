@@ -162,10 +162,10 @@ impl ExprLowerCtx<'_> {
         let ast::Expr::Name(callee) = &*call.func else {
             return None;
         };
-        if self.global_scope.module_top_sites.contains(&call.range)
+        if self.global_scope.module_top_sites.contains(&call.range())
             && let [ast::Expr::StringLiteral(lit)] = &*call.arguments.args
         {
-            let at = call.range;
+            let at = call.range();
             let current = self.lower_name(callee);
             let target = self.body.exprs.alloc(Expr {
                 kind: current,

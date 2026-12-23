@@ -1,6 +1,6 @@
 //! 顶层无显式字典的 exec：仅源码模块直属表达式语句，不按同名子函数、默认值或类体猜测。
 use rustc_hash::FxHashSet;
-use ryupy_base::TextRange;
+use ryupy_base::{Ranged, TextRange};
 use ryupy_syntax::{ParsedModule, ast};
 
 pub fn has_module_top_exec(parsed: &ParsedModule) -> bool {
@@ -23,7 +23,7 @@ pub(crate) fn sites(body: &[ast::Stmt], enabled: bool) -> FxHashSet<TextRange> {
                 && text.is_ascii()
                 && text.len() <= 16384
                 && !text.contains(['\r', '\0']))
-            .then_some(c.range)
+            .then_some(c.range())
         })
         .collect()
 }
