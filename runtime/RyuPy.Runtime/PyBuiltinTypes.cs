@@ -254,7 +254,7 @@ public static partial class PyOps
     }
 
     // 本族真实普通实例只由类型链的调用槽决定；实例同名字段不改变 callable。
-    private static bool IsCallable(object? value) => value is PyInstance instance && (instance.Class.IsTypingIoFamily || instance.Class.IsTypingGenericFamily)
+    private static bool IsCallable(object? value) => value is PyInstance instance && (PyLocalCallSlot.Owns(instance) || instance.Class.IsTypingIoFamily || instance.Class.IsTypingGenericFamily)
         ? instance.Class.TryLookup("__call__", out _, out _) : value is PyType type
         && (IsBuiltinConstructor(type.Name) || ReferenceEquals(type, PyModuleIdentity.Root) || PyExceptionTypes.IsKnown(type.Name) || PyOptParseExceptions.IsType(type.Name) || type.Name is "JSONDecodeError" or "GetoptError" or "BadZipFile" or "error" or "UnsupportedOperation" or "ellipsis" or "NoneType" or "_TypedDictMeta") || value is
         IPyNativeCallable or PyFunction or PyBuiltinFunction or PyBuiltinMethod or PyNativeType or PyClass or PyBoundMethod or PyStaticMethod or PyClassMethod

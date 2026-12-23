@@ -12,7 +12,7 @@ sys.path.insert(0, str(HERE.parents[1]))
 from aot.bound_method_value.gate import native, package
 
 
-def main():
+def run_cases(here, cases, compare):
     parser = argparse.ArgumentParser()
     for name in ("cp39", "cli", "evidence", "archive"):
         parser.add_argument("--" + name, type=lambda value: Path(value).resolve(), required=True)
@@ -23,13 +23,13 @@ def main():
     env = {k: os.environ[k] for k in ("PATH", "HOME", "DOTNET_ROOT", "TMPDIR") if k in os.environ}
     env.update(LC_ALL="C.UTF-8", NO_COLOR="1")
 
-    for case in ("main", "consumer"):
+    for case in cases(o.stock):
         proof = o.evidence / case / "evidence"
         proof.mkdir(parents=True)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "main.py"
-            shutil.copyfile(HERE / (case + ".py"), source)
+            shutil.copyfile(here / (case + ".py"), source)
             if case == "consumer":
                 package(o.archive, root)
             runner = "import runpy,sys; sys.path.insert(0,sys.argv[1]); runpy.run_path(sys.argv[2],run_name='__main__')"
@@ -45,21 +45,10 @@ def main():
                 assert not row["failure"] and row["exit"] == 0 and not err, (case, arm, row, err)
                 return out
 
-            # 不把已知错误输出当成新的 oracle：同轮要求旧版启用 PIC 才失败，且失败原因可辨认。
-            def assert_red(out):
-                if case == "main":
-                    assert b"[('server', 7), ('b', 7), ('a', 7), ('b', 7)]" in out
-                    assert b"property ['x', 'x', 'x', 'y', 'y', 'y'] [1]" in out
-                else:
-                    assert b"query [1, 'wrong-owner', 'wrong-owner', 'wrong-owner']" in out
-                assert out != a.stdout
-
             cli_out = invoke("cli", [o.cli, "run", source], root, env)
             off = invoke("pic0", [o.cli, "--native", "run", source], root, dict(env, RYUPY_PIC="0"))
             on = invoke("pic1", [o.cli, "--native", "run", source], root, dict(env, RYUPY_PIC="1"))
-            assert off == a.stdout
-            if o.stock: assert_red(on)
-            else: assert on == a.stdout
+            compare(case, o.stock, a.stdout, off, on)
             assert cli_out == on
 
             result = native.run_process([o.cli, "--native", "build", source, "-o", root / "PE"], root, env,
@@ -77,9 +66,20 @@ def main():
             assert one is not None, (case, build)
             row, streams = native.relocate(one, root, proof)
             assert not row["failure"] and row["exit"] == 0 and streams == (on, b""), (case, row, streams)
-            print(case, "双 CP/PIC0 对齐；CLI/PIC1/实际 PE/删源 OneFile",
-                  "复现缓存错绑" if o.stock else "对齐", len(on), "字节", flush=True)
+            print(case, "双 CP/双 PIC/CLI/实际 PE/删源 OneFile",
+                  "验证旧边界" if o.stock else "对齐", len(on), "字节", flush=True)
+
+
+def compare_cache(case, stock, expected, off, on):
+    assert off == expected
+    if not stock:
+        assert on == expected
+    elif case == "main":
+        assert on != expected and b"[('server', 7), ('b', 7), ('a', 7), ('b', 7)]" in on
+        assert b"property ['x', 'x', 'x', 'y', 'y', 'y'] [1]" in on
+    else:
+        assert on != expected and b"query [1, 'wrong-owner', 'wrong-owner', 'wrong-owner']" in on
 
 
 if __name__ == "__main__":
-    main()
+    run_cases(HERE, lambda _: ("main", "consumer"), compare_cache)
