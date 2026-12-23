@@ -82,7 +82,8 @@ public static class PyIO
         {
             if (append) stream.Seek(0, SeekOrigin.End);
             return binary ? new PyIOBinary(stream, read, write, path, mode, append, buffering == 0)
-                : new PyIOTextFile(stream, codec, encoding, newline, read, write, path, mode, append, buffering == 1);
+                : new PyIOTextFile(stream, codec, encoding, newline, read, write, path, mode, append, buffering == 1,
+                    decodeIntoSpan: (codec.CodePage is 65001 or 20127 or 28591) && codec.DecoderFallback is DecoderExceptionFallback);
         }
         catch
         {
