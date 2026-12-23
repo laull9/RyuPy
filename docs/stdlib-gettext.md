@@ -32,9 +32,16 @@ CIL 传递生成程序的真实类型 token 及常量，跨产品覆盖或延迟
 
 ## 覆盖与边界
 
-- 只有 `gettext`、`dgettext`、`ngettext`、`dngettext`、`pgettext`、`dpgettext`、
+- 冻结 GNU 目录接口只有 `gettext`、`dgettext`、`ngettext`、`dngettext`、`pgettext`、`dpgettext`、
   `npgettext`、`dnpgettext` 的字符串消息、整数计数。默认域不提供修改操作。
-  动态安装、`find`、`translation`、可变 `bindtextdomain`、自定义类等不注册。
+  动态安装、`find`、`translation`、`GNUTranslations`、可变 `bindtextdomain` 不注册。
+- 独立无目录基础类 `NullTranslations` 由同一真实 owner 注册为 PyClass，直接构造独立实例，
+  支持 `_parse` 的原版无操作行为（不读取 fp）、四个消息查询、`add_fallback`、`info` 和 `charset`。
+  基础类消息及计数保留原始对象与 `n == 1` 的真实用户槽；每实例元数据和 fallback 可独立读写，
+  后备查询按真实字段/真值/第二次读取及方法绑定执行，不自动查找目录或将其伪装为 GNU 译本。
+  未认证的用户派生、完整类/函数反射、`install` 与旧 CP3.9 专有 charset/字节接口不开放。
+  本地递归深度达到既有真实帧预算时抛 RecursionError；为防未受认证 CLR 深栈，128 层本地调用
+  独立明确拒绝，不声称 CPython 的精确递归阈值。
 - 每次查找按 `os.environ` 中 LANGUAGE、LC_ALL、LC_MESSAGES、LANG 首个非空值选择，
   冒号分隔；展开并去重，遇 C 停止。目录按完整产品 ID 缓存，调用不共享可变后备链。
   缺翻译走后备链，最后返回原文或按 `n == 1` 选择原单复数。空译文不当作缺失。
@@ -48,3 +55,4 @@ CIL 传递生成程序的真实类型 token 及常量，跨产品覆盖或延迟
 在 Linux 用固定解释器执行
 `python -IS tests/validation/gettext_native.py /path/to/ryupy` 做真实 JIT 搬迁差分。
 原版 Click、NativeAOT、各平台发布是独立验收，不从此测试推断。
+

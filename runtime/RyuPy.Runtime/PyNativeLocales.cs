@@ -49,6 +49,8 @@ public static class PyNativeLocales
                     }
                 }
             }
+            // 无目录基础类也须由真实产品owner签发；不扩大或绕开冻结GNU目录合同。
+            functions["NullTranslations"] = PyNullTranslations.Build();
             PyModules.RegisterNative("gettext", functions);
             inventory = payload;
             owner = productOwner;
