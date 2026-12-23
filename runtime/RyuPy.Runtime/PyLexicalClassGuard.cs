@@ -24,6 +24,9 @@ public sealed partial class PyClass
         if (!IsLexicalFactoryFamily || _lexicalFinalizing || _lexicalValidatedVersion == GlobalVersion) return;
         // 失败不记有效版本；删除域外项后，下一消费可重新证明支持。
         PyLexicalClassFactory.ValidateFamily(this);
+        // 仅真实已提交的反射字典族在原版本失效冷路重查可变普通父。命中旧版本和未选类的热路不变。
+        if (_linkedReflectedDictionaryProtected && !VerifyReflectedDictionaryOnlyLayout())
+            throw new PyNotImplementedError("linked reflected dictionary layout no longer matches actual parent protocol");
         _lexicalValidatedVersion = GlobalVersion;
     }
 }
