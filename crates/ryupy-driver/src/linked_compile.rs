@@ -442,10 +442,8 @@ pub(super) fn compile_linked_traced(
     linked.candidate_modules = candidate_names;
     linked.optional_sources = if automatic {
         let plan = resource_plan.as_mut().context("自动位置计划丢失")?;
-        let (payload, mut audit) = default_aot::finish(sess, &sources, &selected, mapping, plan)?;
-        if hard_active {
-            audit.manifest["mode"] = "closed_hard_package_locations".into();
-        }
+        let (payload, audit) =
+            default_aot::finish(sess, &sources, &selected, mapping, plan, hard_active)?;
         plan.automatic = Some(audit);
         sess.default_source_state.plan.generated_payload = Some(payload.clone());
         Some(payload)

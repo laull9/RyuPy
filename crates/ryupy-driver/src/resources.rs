@@ -246,7 +246,8 @@ pub(crate) fn extend_manifest(bytes: &[u8], staged: &StagedResources) -> Result<
     value["scope"]["declared_resources_complete"] = staged.declared.into();
     if let Some(audit) = &staged.automatic {
         value["default_source_plan"] = audit.manifest.clone();
-        value["scope"]["automatic_module_locations_complete"] = true.into();
+        value["scope"]["automatic_module_locations_complete"] =
+            (staged.locations.len() == audit.source_to_emitted.iter().flatten().count()).into();
     }
     let mut output = serde_json::to_vec_pretty(&value)?;
     output.push(b'\n');

@@ -1,7 +1,7 @@
 //! 为单一真实搜索根的完整硬源图试验已有默认 Kind2 位置协议。不能认证时保留原计划。
 use crate::modules::{SourceKind, SourceModule};
 use crate::{ModuleEnvironmentPolicy, Session, resources};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 // 与可选来源域分开：绝不附带候选/目录发现、显式资源权限，也不为静态分析新增导入。
@@ -15,6 +15,13 @@ pub(super) fn plan(
         || !crate::default_aot::eligible(sess, true, false)
         || sess.module_environment_policy != ModuleEnvironmentPolicy::CatalogOnly
         || sess.cpython_provider_state.plan.is_some()
+        || sess.native_aot_package
+        || sess.bundle_data.is_some()
+        || sess.native_locales.is_some()
+        || sess.cpython_native_components.is_some()
+        || sess.experimental_package_globals
+        || sess.experimental_instance_star_source.is_some()
+        || sess.experimental_instance_star_plan.is_some()
         || sess.fixed_binding_build
         || sess.experimental_stock_module_namespaces
         || sess.experimental_stock_thin_functions
@@ -54,7 +61,21 @@ pub(super) fn plan(
     if by_name.len() != sources.len() {
         return None;
     }
-    let mut pair = false;
+    // 已知字面原生登记相撞时只作否决，绝不用缺少这条报告事实发布运行时权限。
+    // 真正任一侧失配时，既有 DefaultSourcePair 仍按实际注册对象拒绝。
+    let registry: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/runtime_registry.rs"));
+    let native_roots: BTreeSet<_> = registry
+        .iter()
+        .map(|(name, _)| name.split('.').next().unwrap())
+        .collect();
+    let families: BTreeSet<_> = sources
+        .iter()
+        .filter_map(|s| s.name.split_once('.').map(|p| p.0))
+        .filter(|name| !native_roots.contains(*name))
+        .collect();
+    if families.is_empty() {
+        return None;
+    }
     for (i, s) in sources.iter().enumerate() {
         let path = &s.resolved_source_path;
         if !path.is_absolute()
@@ -97,17 +118,22 @@ pub(super) fn plan(
             if actual.resolved_source_path != expected {
                 return None;
             }
-            if prefix.contains('.') {
-                pair = true;
-            }
             dir.push(leaf);
         }
     }
-    if !pair {
-        return None;
-    }
+
     // 使用现成、受预算限制的安全可部署逻辑路径；实际 stage 会重新打开并逐字节核对编译时来源。
-    resources::ResourcePlan::automatic(sources).ok()
+    let mut plan = resources::ResourcePlan::automatic(sources).ok()?;
+    plan.locations.retain(|item| {
+        item.module_name != "__main__"
+            && families.contains(item.module_name.split('.').next().unwrap())
+    });
+    plan.selected = plan
+        .locations
+        .iter()
+        .map(|l| l.module_id as usize)
+        .collect();
+    Some(plan)
 }
 // 每个实际目录只扫描一次，避免深图每条边重复枚举目录。不可读/不可表示的目录不签发。
 #[derive(Default)]
@@ -172,14 +198,18 @@ mod tests {
         let roots = [entry.parent().unwrap().to_path_buf()];
         let selected = plan(&s, &sources, &roots, index).unwrap();
         for (i, source) in sources.iter().enumerate() {
-            assert!(
-                selected
-                    .module_location(i as u32)
-                    .unwrap()
-                    .ends_with(&source.logical_source)
-            );
+            if source.name == "grove" || source.name.starts_with("grove.") {
+                assert!(
+                    selected
+                        .module_location(i as u32)
+                        .unwrap()
+                        .ends_with(&source.logical_source)
+                );
+            } else {
+                assert!(selected.module_location(i as u32).is_none());
+            }
         }
-        // 全图选入时无关普通模块与入口的元数据也会改变；不把它说成只有包改变。
+        // 入口与无关普通文件不应变成有来源的模块。
         assert!(sources.iter().any(|x| x.name == "spare"));
         assert!(sources.iter().any(|x| x.name == "__main__"));
         assert!(plan(&s, &sources, &[roots[0].clone(), roots[0].clone()], index).is_none());
