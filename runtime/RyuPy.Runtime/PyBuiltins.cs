@@ -72,6 +72,7 @@ public static partial class PyOps
         "all" => BuiltinAnyAll("all", args, kwNames),
         "round" => BuiltinRound(args, kwNames),
         "range" => BuiltinRange(args, kwNames),
+        "method" => PyExplicitMethod.Construct(args, kwNames),
         "hash" => WithKeywords(name, args, kwNames, () => (long)PyHash.Of(Single(name, args))),
         "repr" => WithKeywords(name, args, kwNames, () => PyRepr.ReprObject(Single(name, args))),
         "str" => PyStringConstructor.Invoke(args, kwNames, kwValues),

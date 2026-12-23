@@ -126,7 +126,7 @@ public static partial class PyOps
     /// <summary>作为值传递的受支持内建构造器；dataclass工厂等不能把list类型误判为不可调用。</summary>
     internal static bool IsBuiltinConstructor(string name) => name is
         "int" or "float" or "complex" or "str" or "bool" or "list" or "tuple" or "dict" or "set" or "frozenset"
-        or "bytes" or "bytearray" or "slice" or "type" or "object";
+        or "bytes" or "bytearray" or "slice" or "type" or "object" or "method";
 
     // 固定一参快速调用仍允许公共helper收到内部star标记，必须回原展开路径。
     internal static bool IsStarredArgument(object? value) => value is StarredArg;
