@@ -150,10 +150,10 @@ fn onefile_native_process() -> Result<()> {
 }
 
 #[test]
-fn onefile_compression_default_does_not_pass_pack_arguments() {
+fn onefile_compression_streams_both_profiles_without_changing_default() {
     assert_eq!(Compression::default(), Compression::Optimal);
-    assert!(Compression::Optimal.pack_args().is_empty());
-    assert_eq!(Compression::Balanced.pack_args(), &["--", "balanced"]);
+    assert_eq!(Compression::Optimal.pack_args(), &["--stdin"]);
+    assert_eq!(Compression::Balanced.pack_args(), &["--stdin", "balanced"]);
     assert_eq!(
         Compression::Balanced.validate().is_ok(),
         cfg!(all(
