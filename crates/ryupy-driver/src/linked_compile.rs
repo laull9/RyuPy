@@ -50,11 +50,13 @@ pub(super) fn compile_linked_traced(
     // 加载函数返回不等于无语法诊断：沿用原有逐模块 stop_if_errors 边界。
     trace.mark("end", "graph-load", "-");
     // 一次闭图只扫描一次。JIT/AOT 共用完整语法资格，AOT 另须确认部署位置。
+    let packages = default_package_globals::select(sess, &sources, &roots);
     let direct_globals: Vec<_> = sources
         .iter()
         .enumerate()
         .filter_map(|(i, source)| {
-            module_environments::direct_globals_candidate(sess, source).then_some(i)
+            (packages.contains(&i) || module_environments::direct_globals_candidate(sess, source))
+                .then_some(i)
         })
         .collect();
     let needs_glob_locations = aot_locations && !direct_globals.is_empty();

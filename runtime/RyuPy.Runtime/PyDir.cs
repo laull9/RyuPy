@@ -12,6 +12,10 @@ public static class PyDir
         if (names.Length != 0) throw new PyTypeError("dir() takes no keyword arguments");
         if (args.Length == 0) throw new PyNotImplementedError("dir() without an object is not supported");
         if (args.Length != 1) throw new PyTypeError($"dir expected at most 1 argument, got {args.Length}");
+        // 模块钩子是当前模块字典里的无绑定函数，不从用户实例类型上找。
+        if (args[0] is PyModule module && PyModuleInstances.TryNativePackageGlobals(module, out var globals))
+            return globals.TryGet("__dir__", out var hook)
+                ? Sort(PyOps.CallValue(hook, [], [], [])) : Sort(new PyList(globals.Keys));
         if (args[0] is PyInstance { ForeignInstance: { } foreignInstance })
             return Sort(PyForeignClassBridge.Dir(foreignInstance));
         if (args[0] is PyClass { ForeignClass: { } foreignClass })
