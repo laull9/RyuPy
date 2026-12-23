@@ -23,6 +23,7 @@ struct DagNode {
     class: bool,
 }
 pub(super) struct Pair {
+    ancestor_search: bool,
     occupied: Option<Vec<String>>,
     lineage: Vec<usize>,
     native_sites: BTreeMap<(usize, usize), String>,
@@ -47,6 +48,7 @@ impl Pair {
             || s.experimental_origin_native_names.is_some()
             || s.experimental_origin_lineage.is_some()
             || s.experimental_origin_registry.is_some()
+            || s.experimental_origin_parents.is_some()
         {
             #[cfg(all(feature = "native-qualified-origins", target_os = "linux"))]
             return qualified::check(s, sources, roots, _packages).map(Some);
@@ -167,6 +169,7 @@ impl Pair {
                 &mut endpoints,
             )?;
             return Ok(Some(Self {
+                ancestor_search: false,
                 occupied: None,
                 lineage: vec![],
                 native_sites: Default::default(),
@@ -235,6 +238,7 @@ impl Pair {
             }
             ensure!(count == nodes.len(), "拒绝循环 DAG");
             return Ok(Some(Self {
+                ancestor_search: false,
                 occupied: None,
                 lineage: vec![],
                 native_sites: Default::default(),
@@ -265,6 +269,7 @@ impl Pair {
                 .map(|n| ids.get(n).copied().context("源码站点缺少来源"))
                 .collect::<Result<Vec<_>>>()?;
             return Ok(Some(Self {
+                ancestor_search: false,
                 occupied: None,
                 lineage: vec![],
                 native_sites: Default::default(),
@@ -296,6 +301,7 @@ impl Pair {
             leaves.insert(child.to_owned(), site);
         }
         Ok(Some(Self {
+            ancestor_search: false,
             occupied: None,
             lineage: vec![],
             native_sites: Default::default(),
@@ -330,6 +336,7 @@ impl Pair {
         if let Some(dag) = &self.dag {
             p.package_star_dag = Some(Box::new(ryupy_mir::PackageStarDag {
                 root: id(self.owner)?,
+                ancestor_search: self.ancestor_search,
                 registry_occupancy: self.occupied.clone(),
                 structural_ancestors: self.lineage.iter().map(|i| id(*i)).collect::<Result<_>>()?,
                 native_sites: self

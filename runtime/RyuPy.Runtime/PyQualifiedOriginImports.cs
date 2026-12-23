@@ -53,8 +53,8 @@ public static partial class PyModuleInstances
                     Write(alias,v,new(new(v is null?null:new(v),null,null,key),authority,generation));
                 }
             }else if(src is null)throw RefuseStar("missing source identity");
-            else if(row.SelfChildren is {} children){
-                ImportQualifiedSelf(a,src,dest,step,children,Write);
+            else if(row.ActiveChildren is {} children){
+                ImportQualifiedFromActive(a,src,dest,step,children,Write);
             }else if(step.Parent){
                 var parent=a.Outer;
                 while(parent is not null && !ReferenceEquals(parent.Node,src))parent=parent.Outer;
@@ -86,7 +86,7 @@ public static partial class PyModuleInstances
             }
             a.Next++;
             void Write(string key,object? value,OriginPublication receipt){
-                if(!dest.TryGet(key,out var old) || (row.SelfChildren is not null && !ReferenceEquals(old,value) && IsPinnedQualifiedMember(old)) || NeedsStarWrite(old,value))dest.Set(key,value);
+                if(!dest.TryGet(key,out var old) || (row.ActiveChildren is not null && !ReferenceEquals(old,value) && IsPinnedQualifiedMember(old)) || NeedsStarWrite(old,value))dest.Set(key,value);
                 if(a.Node.Watched?.Contains(key)==true)a.Writes[key]=receipt;
             }
         }catch{a.Poison=true;throw;}finally{a.Busy=false;}

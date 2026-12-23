@@ -60,6 +60,8 @@ pub struct PackageStarGraph {
 /// 凭本次硬源实体签发，每个接收方有独立顺序，类能力亦以源证据冻结。
 #[derive(Debug)]
 pub struct PackageStarDag {
+    /// 仅带此冷链接资格才允许祖先的直接子文件发现；普通父读仍只接受先前发布。
+    pub ancestor_search: bool,
     /// 所选来源根中可竞争的模块名；只有此显式闭域才允许真正的 native 子模块或别名。
     pub registry_occupancy: Option<Vec<String>>,
     /// 最外层至选定根的父包：只具有原普通包注册，不具任何动态星号角色。

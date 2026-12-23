@@ -17,7 +17,7 @@ public static partial class PyModuleInstances
         internal OriginSite[] Sites=[];
     }
     private sealed record OriginSite(string Target,OriginNode? Source,MixedStep Step,PyModules.INativeNames? Native){
-        internal OriginNode[]? SelfChildren;
+        internal OriginNode?[]? ActiveChildren;
     }
     private sealed record OriginPublication(MixedPublication Proof,PyModules.INativeNames? Native=null,WeakReference<PyModule>? Instance=null);
     private sealed class OriginFrame(OriginNode node,PyModuleExecutionContext context,OriginFrame? outer)
@@ -39,7 +39,7 @@ public static partial class PyModuleInstances
 
     /// <summary>另一个显式入口接受带标记的原生逐键请求；旧来源模式始终拒绝该记录。</summary>
     public static void BindQualifiedNativeNames(string root,string tape)=>BindOriginsCore(root,tape,true);
-    private static void BindOriginsCore(string root,string tape,bool allowNative,PyCompiledModuleCode[]? lineage=null,bool catalog=false)
+    private static void BindOriginsCore(string root,string tape,bool allowNative,PyCompiledModuleCode[]? lineage=null,bool catalog=false,bool ancestorSearch=false)
     {
         if(PyProvider.Current is not null || (lineage is null ? root.Contains('.') || !Ident(root) : !root.Contains('.')) || root=="__main__" || tape.Length>1024*1024)
             throw RefuseStar("invalid qualified origin root");
@@ -88,8 +88,10 @@ public static partial class PyModuleInstances
                 if(step.Parent && (!source.Code.IsPackage || (name!=parts[0] && !name.StartsWith(parts[0]+".",StringComparison.Ordinal))))throw RefuseStar("not an active structural ancestor");
                 if(step.Parent){source.Watched??=new(StringComparer.Ordinal);foreach(var (key,_) in step.Names)source.Watched.Add(key);}
                 var site=new OriginSite(parts[0],source,step,null);node.Sites[i]=site;
-                if(step.Parent && ReferenceEquals(source,node)){
-                    site.SelfChildren=Array.ConvertAll(step.Names,p=>nodes.TryGetValue(name+"."+p.Item1,out var child)?child:throw RefuseStar("self fromlist requires each direct hard source"));
+                if(step.Parent && (ReferenceEquals(source,node) || ancestorSearch)){
+                    var choices=Array.ConvertAll(step.Names,p=>nodes.TryGetValue(source.Code.Name+"."+p.Item1,out var child)?child:null);
+                    if(ReferenceEquals(source,node) && Array.Exists(choices,c=>c is null))throw RefuseStar("self fromlist requires each direct hard source");
+                    if(Array.Exists(choices,c=>c is not null))site.ActiveChildren=choices;
                 }
             }
         }

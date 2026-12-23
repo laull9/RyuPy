@@ -14,13 +14,15 @@ pub(super) fn check(
         .or(s.experimental_origin_native_names.as_ref())
         .or(s.experimental_origin_lineage.as_ref())
         .or(s.experimental_origin_registry.as_ref())
+        .or(s.experimental_origin_parents.as_ref())
         .context("无认证根")?;
     ensure!(
         [
             &s.experimental_qualified_origins,
             &s.experimental_origin_native_names,
             &s.experimental_origin_lineage,
-            &s.experimental_origin_registry
+            &s.experimental_origin_registry,
+            &s.experimental_origin_parents
         ]
         .into_iter()
         .filter(|v| v.is_some())
@@ -71,7 +73,8 @@ pub(super) fn check(
             && record.text == entry.text,
         "入口文件来源不唯一"
     );
-    let registry = s.experimental_origin_registry.is_some();
+    let ancestor_search = s.experimental_origin_parents.is_some();
+    let registry = s.experimental_origin_registry.is_some() || ancestor_search;
     let structural = s.experimental_origin_lineage.is_some() || (registry && name.contains('.'));
     if structural {
         // 在访问子树正文或根外来源以前，即要求每一级已通过原普通包合同，而不是用子树资格补签。
@@ -186,13 +189,18 @@ pub(super) fn check(
         );
     }
     ensure!(
-        !registry || native_sites.values().any(|t| t.contains('.')),
+        !registry || ancestor_search || native_sites.values().any(|t| t.contains('.')),
         "没有可证明的 dotted 原生命名站点"
     );
     let owner = proof.root;
     let endpoints = dag.keys().copied().filter(|i| *i != owner).collect();
     Ok(Pair {
-        occupied: proof.occupied,
+        ancestor_search,
+        occupied: if native_sites.values().any(|s| s.contains('.')) {
+            proof.occupied
+        } else {
+            None
+        },
         lineage: proof.lineage,
         native_sites,
         qualified_packages: packages,
@@ -270,6 +278,54 @@ mod tests {
                         .unwrap()
                         .1;
                     tags[0] = MixedFrom::Named(tags[0].names().to_vec());
+                }
+            }
+            assert!(
+                ryupy_mir::validate::validate_linked_exports(&p).is_err(),
+                "{damage}"
+            );
+        }
+    }
+    #[test]
+    fn active_parent_fromlists_need_separate_owner_direct_child_and_new_mode() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/native_star_parent_children/entry.py")
+            .canonicalize()
+            .unwrap();
+        for damage in ["old_mode", "child", "candidate", "path", "owner"] {
+            let mut s = Session {
+                experimental_origin_parents: Some("plaza".into()),
+                ..Default::default()
+            };
+            let (mut p, _, _) = crate::compile_linked(&mut s, &path, &[], false, None).unwrap();
+            ryupy_mir::validate::validate_linked_exports(&p).unwrap();
+            let child = p
+                .modules
+                .iter()
+                .find(|(_, m)| m.name == "plaza.first")
+                .unwrap()
+                .0;
+            let reader = p
+                .modules
+                .iter()
+                .find(|(_, m)| m.name == "plaza.hall.reader")
+                .unwrap()
+                .0;
+            let g = p.package_star_dag.as_mut().unwrap();
+            match damage {
+                "old_mode" => g.ancestor_search = false,
+                "child" => g.nodes.retain(|(id, _, _)| *id != child),
+                "candidate" => p.candidate_modules.push("plaza.first".into()),
+                "path" => {
+                    p.modules[child].location =
+                        ryupy_mir::ModuleLocation::SourceAbsolute("/other/first.py".into())
+                }
+                _ => {
+                    g.nodes
+                        .iter_mut()
+                        .find(|(id, _, _)| *id == reader)
+                        .unwrap()
+                        .1[0] = reader
                 }
             }
             assert!(

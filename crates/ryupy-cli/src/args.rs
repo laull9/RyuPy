@@ -87,6 +87,9 @@ pub(super) struct Cli {
     /// 实际登记的包搜索目录及纯别名，不推广任意 dotted 名。
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_origin_registry: Option<String>,
+    /// 在实际处于初始化的祖先中，逐名字选择已发布属性或已核实的直接硬源。
+    #[arg(long, global = true, hide = true)]
+    pub(super) experimental_origin_parents: Option<String>,
     /// 显式普通Instance的直接globals冷路；不支持推导式或间接builtin调用
     #[arg(long, global = true, hide = true)]
     pub(super) instance_direct_globals: bool,
@@ -278,6 +281,7 @@ impl Cli {
             &self.experimental_origin_native_names,
             &self.experimental_origin_lineage,
             &self.experimental_origin_registry,
+            &self.experimental_origin_parents,
         ]
         .into_iter()
         .filter(|v| v.is_some())

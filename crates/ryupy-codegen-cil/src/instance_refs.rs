@@ -144,7 +144,9 @@ pub(crate) fn for_program(
             }
             if program.package_star_dag.as_ref().is_some_and(|g|g.mixed.is_some()){
                 let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime}); let t:MethodType=BaseType::class(t).into();
-                if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && g.registry_occupancy.is_some()){
+                if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && g.ancestor_search){
+                    refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindQualifiedParentSearch(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));
+                } else if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && g.registry_occupancy.is_some()){
                     refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindQualifiedRegistry(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));
                 }else if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && !g.structural_ancestors.is_empty()){
                     refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindQualifiedLineage(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));

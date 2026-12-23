@@ -45,7 +45,7 @@ pub(crate) struct Site {
     pub(crate) target: Target,
     pub(crate) names: Vec<(String, String)>,
     // 自包 fromlist 的真实直接文件子项；顺序与重复保留。
-    children: Vec<usize>,
+    children: Vec<Option<usize>>,
 }
 /// 输出只含编译期来源与递归加载轨迹；没有执行凭证，不用于启用导入。
 #[derive(Debug, Serialize)]
@@ -182,6 +182,7 @@ pub(crate) fn collect(
     ensure!(r.kind == SourceKind::Package, "需要根包");
     let mut pending = vec![owner];
     let mut disk_names = None;
+    let mut dir_entries = BTreeMap::new();
     let mut modules = BTreeMap::new();
     while let Some(i) = pending.pop() {
         if modules.contains_key(&i) {
@@ -251,19 +252,32 @@ pub(crate) fn collect(
                 Target::NativeRequest(target)
             };
             let mut children = Vec::new();
-            if matches!(resolved,Target::Source(j) if j==i)
-                && m.kind == SourceKind::Package
+            if let Target::Source(up) = resolved
+                && sources[up].kind == SourceKind::Package
+                && (up == i
+                    || (sess.experimental_origin_parents.is_some()
+                        && m.name.starts_with(&(sources[up].name.clone() + "."))))
                 && raw.is_none()
-                && f.level == 1
+                && f.level > 0
                 && f.names.iter().all(|n| n.name.as_str() != "*")
             {
-                let entries = crate::default_package_globals::child_directory(
-                    m.resolved_source_path.parent().context("无包目录")?,
-                )
-                .context("自包目录扫描不完整")?;
+                let parent = &sources[up];
+                let dir = parent.resolved_source_path.parent().context("无包目录")?;
+                let entries = match dir_entries.entry(up) {
+                    std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(e) => e.insert(
+                        crate::default_package_globals::child_directory(dir)
+                            .context("包目录扫描不完整")?,
+                    ),
+                };
                 for alias in &f.names {
                     let key = alias.name.as_str();
-                    let full = format!("{}.{}", m.name, key);
+                    let full = format!("{}.{}", parent.name, key);
+                    if up != i && !names.contains_key(full.as_str()) {
+                        // 没有真实编译来源的键至多作为已发布属性读取；绝不推导文件或放行发现。
+                        children.push(None);
+                        continue;
+                    }
                     let (j, child) = get(&full)
                         .with_context(|| format!("自包 fromlist 无唯一已编译硬源：{full}"))?;
                     let spelling = if child.kind == SourceKind::Package {
@@ -275,13 +289,8 @@ pub(crate) fn collect(
                     // 不用后缀推断正授权：真实 .py 或包身份已经由 get/one 独立核验。
                     let stub = format!("{key}.pyi");
                     let harmless = entries.contains(&stub)
-                        && std::fs::symlink_metadata(
-                            m.resolved_source_path
-                                .parent()
-                                .context("无包目录")?
-                                .join(&stub),
-                        )
-                        .is_ok_and(|meta| meta.is_file());
+                        && std::fs::symlink_metadata(dir.join(&stub))
+                            .is_ok_and(|meta| meta.is_file());
                     let mut alternatives = entries
                         .iter()
                         .filter(|v| v.split('.').next() == Some(key) && !(harmless && **v == stub));
@@ -290,7 +299,7 @@ pub(crate) fn collect(
                         "自包子项有其他运行时搜索候选：{full}"
                     );
                     pending.push(j);
-                    children.push(j);
+                    children.push(Some(j));
                 }
             }
             let aliases = f

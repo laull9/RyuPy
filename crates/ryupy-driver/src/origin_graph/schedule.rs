@@ -56,20 +56,33 @@ impl Walk<'_> {
                     continue;
                 }
             };
-            if !site.children.is_empty() {
+            if site.children.iter().any(Option::is_some) {
                 ensure!(
-                    id == target
-                        && self.graph[&id].is_package
+                    self.state.get(&target) == Some(&1)
+                        && self.graph[&target].is_package
                         && site.names.len() == site.children.len(),
-                    "自包站点与真实子项不一致"
+                    "包 fromlist 没有真实活跃来源"
                 );
-                for (j, (key, _)) in site.children.iter().zip(&site.names) {
-                    ensure!(
-                        self.graph[j].parent == Some(id)
-                            && self.graph[j].name == format!("{}.{}", self.graph[&id].name, key),
-                        "子项身份不符"
-                    );
-                    self.load(*j, depth + 1)?;
+                for (child, (key, _)) in site.children.iter().zip(&site.names) {
+                    if let Some(j) = child {
+                        ensure!(
+                            self.graph[j].parent == Some(target)
+                                && self.graph[j].name
+                                    == format!("{}.{}", self.graph[&target].name, key),
+                            "子项身份不符"
+                        );
+                        self.load(*j, depth + 1)?;
+                    } else {
+                        ensure!(
+                            self.starred.contains(&target)
+                                || self
+                                    .bound
+                                    .get(&target)
+                                    .is_some_and(|keys| keys.contains(key)),
+                            "包 fromlist 既无先行发布也无真实直接硬源：{}.{key}",
+                            self.graph[&target].name
+                        );
+                    }
                 }
             } else if self.state.get(&target) == Some(&1) {
                 let mut anc = self.graph[&id].parent;

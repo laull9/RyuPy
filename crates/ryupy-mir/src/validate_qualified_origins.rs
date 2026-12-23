@@ -284,6 +284,7 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
         rows: &'a BTreeMap<ModuleId, Vec<QualifiedTarget<'a>>>,
         tags: &'a BTreeMap<ModuleId, &'a Vec<MixedFrom>>,
         parents: &'a BTreeMap<ModuleId, Option<ModuleId>>,
+        ancestor_search: bool,
         children: &'a BTreeMap<(ModuleId, String), ModuleId>,
         states: BTreeMap<ModuleId, u8>,
         starred: BTreeSet<ModuleId>,
@@ -312,15 +313,19 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
                     let QualifiedTarget::Source(t) = target else {
                         return None;
                     };
-                    if t == id {
-                        for (key, _) in k.names() {
-                            self.load(*self.children.get(&(id, key.clone()))?, depth + 1)?;
-                        }
-                    } else if self.states.get(&t) != Some(&1)
-                        || (!self.starred.contains(&t)
-                            && !k.names().iter().all(|(n, _)| self.pubs[&t].contains(n)))
-                    {
+                    if self.states.get(&t) != Some(&1) {
                         return None;
+                    }
+                    for (key, _) in k.names() {
+                        if (t == id || self.ancestor_search)
+                            && let Some(child) = self.children.get(&(t, key.clone()))
+                        {
+                            self.load(*child, depth + 1)?;
+                        } else if t == id
+                            || (!self.starred.contains(&t) && !self.pubs[&t].contains(key))
+                        {
+                            return None;
+                        }
                     }
                 } else if let QualifiedTarget::Source(t) = target {
                     self.load(t, depth + 1)?;
@@ -340,6 +345,7 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
         rows: &all_sites,
         tags: &tags,
         parents: &parents,
+        ancestor_search: g.ancestor_search,
         children: &children,
         states: Default::default(),
         pubs: Default::default(),
