@@ -1,0 +1,119 @@
+name: N 个真实星号站点 · 重用模块 · 独立 OneFile / 完整主门
+on:
+  push:
+    branches: [wip/main-package-star-graph-20261223-ci1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    env:
+      PRODUCT: b1c8cebc855bb1183423d35c6aa4a3442760af7e
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/pair-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定两项独立产品依赖，仅运行精确试点源树
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse $PRODUCT^1)" = 79f7112bc4eae9cec2e4e97fa6d57773b99d5274
+          test "$(git rev-parse $PRODUCT^^1)" = 68951382b8bdbc768898faa2e1e7991917c65faf
+          test "$(git rev-parse $PRODUCT~3)" = 083d4c555ed68ace133d8540488dd55dd9b3b218
+          test "$(git rev-parse $PRODUCT^{tree})" = cace0b359698307e2c07518db569ba1d3cee5d1c
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/main-package-star-graph.yml"
+          git worktree add --detach "$t/fixed" "$PRODUCT"
+          echo "DOTNET_ROOT=$DOTNET_INSTALL_DIR" >> "$GITHUB_ENV"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$t"
+          uv venv --managed-python --python 3.12.13 "$t/cp312"
+          uv venv --managed-python --python 3.9.25 "$t/cp39"
+      - name: 双 CPython、真实 JIT 与两个独立删源搬迁的 OneFile
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          cd "$t/fixed"
+          test "$(dotnet --version)" = 10.0.403
+          cargo build --locked -p ryupy-cli --features native-ordinary-star
+          "$t/cp312/bin/python" -IBS tests/validation/instance_star/package_pair_gate.py target/debug/ryupy "$t/cp39/bin/python" "$t/cp312/bin/python" --onefile --graph
+          "$t/cp312/bin/python" -IBS tests/validation/instance_star/package_pair_gate.py target/debug/ryupy "$t/cp39/bin/python" "$t/cp312/bin/python" --chain
+          "$t/cp312/bin/python" -IBS tests/validation/instance_star/package_pair_gate.py target/debug/ryupy "$t/cp39/bin/python" "$t/cp312/bin/python"
+          "$t/cp312/bin/python" -IBS tests/validation/instance_star/ordinary_pair_gate.py target/debug/ryupy "$t/cp39/bin/python" "$t/cp312/bin/python"
+          "$t/cp312/bin/python" -BS tests/e2e/phase2/m2_7_star_chain.py >"$t/legacy-cp"
+          target/debug/ryupy --native run tests/e2e/phase2/m2_7_star_chain.py >"$t/legacy-got"
+          cmp "$t/legacy-cp" "$t/legacy-got"
+      - name: 原锁定项目、双 CPython、默认与显式图拒绝（不是包通过）
+        run: |
+          set -euxo pipefail
+          t=$RUNNER_TEMP
+          cd "$t/fixed"
+          "$t/cp312/bin/python" - "$t" <<'PY'
+          from pathlib import Path, PurePosixPath
+          import io,hashlib,subprocess,sys,tarfile,urllib.request
+          root=Path(sys.argv[1]); checkout=Path.cwd()
+          def source(name,scope,target,single=False):
+              row,=[line.split("\t") for line in (checkout/"tests/projects/lock.tsv").read_text().splitlines() if line.startswith(name+"\t")]
+              raw=urllib.request.urlopen(row[4],timeout=60).read()
+              assert hashlib.sha256(raw).hexdigest()==row[3]
+              with tarfile.open(fileobj=io.BytesIO(raw),mode="r:gz") as archive:
+                  picked=[m for m in archive if m.isfile() and (m.name.endswith("/"+scope+"/__init__.py") if not single else m.name.endswith("/"+scope))]
+                  assert len(picked)==1,[x.name for x in picked]
+                  anchor=PurePosixPath(picked[0].name).parent
+                  for m in archive.getmembers():
+                      if not m.isfile():continue
+                      path=PurePosixPath(m.name)
+                      if single and m!=picked[0]:continue
+                      if not path.is_relative_to(anchor):continue
+                      tail=path.relative_to(anchor)
+                      assert not path.is_absolute() and ".." not in tail.parts
+                      out=(target/tail if single else target/scope/tail);out.parent.mkdir(parents=True,exist_ok=True)
+                      out.write_bytes(archive.extractfile(m).read())
+              print("APPLY_UNTOUCHED",name,row[3],flush=True)
+          def run(argv,cwd):
+              p=subprocess.run(list(map(str,argv)),cwd=cwd,timeout=160,capture_output=True)
+              return p.returncode,p.stdout,p.stderr
+          for key,scope,edges in [("pyparsing","pyparsing","pyparsing.util,pyparsing.exceptions"),("dateutil","dateutil","dateutil.tz.tz,dateutil.tz._common")]:
+              target=root/("project-"+key);target.mkdir()
+              source("python-dateutil" if key=="dateutil" else key,scope,target)
+              if key=="dateutil":source("six","six.py",target,single=True)
+              entry=target/"entry.py";entry.write_bytes((checkout/"tests/projects/entries"/(key+"_sample.py")).read_bytes())
+              a,b=[run([root/ver/"bin/python","-BS",entry],target) for ver in ("cp39","cp312")]
+              assert a==b and a[0]==0 and a[1] and not a[2],(a,b)
+              cli=checkout/"target/debug/ryupy"
+              old=run([cli,"--native","run",entry],target); request=run([cli,"--native","--experimental-package-star-graph",("pyparsing" if key=="pyparsing" else "dateutil.tz"),"run",entry],target)
+              assert old[0]!=0 and not old[1] and b"E0100" in old[2],old
+              assert request[0]!=0 and not request[1],request
+              print("PUBLIC_PROJECT_NOT_ACCEPTED",key,hashlib.sha256(a[1]).hexdigest(),old[2].decode().splitlines()[:2],request[2].decode().splitlines()[-1],flush=True)
+          PY
+
+      - name: 显式图的 driver 测试与全仓 make check
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/fixed"
+          export PYTHON="$RUNNER_TEMP/cp312/bin/python"
+          cargo test --locked -p ryupy-driver --features native-ordinary-star --lib
+          cargo clippy --locked -p ryupy-cli --features native-ordinary-star --all-targets -- -D warnings
+          make check PYTHON="$PYTHON"
