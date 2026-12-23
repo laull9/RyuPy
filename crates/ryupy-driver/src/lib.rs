@@ -56,6 +56,8 @@ mod manifest_sdk;
 pub mod modules;
 mod native_binding;
 mod native_binding_manifest;
+#[cfg(all(feature = "native-ordinary-star", target_os = "linux"))]
+pub mod origin_graph;
 pub mod python_selection;
 mod resources;
 pub mod runtime;

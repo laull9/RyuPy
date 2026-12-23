@@ -1,0 +1,218 @@
+//! 冷链接的物理源与路径证明。仅计算直接 from 站点的结构轨迹，不能据此发射或执行代码。
+//! 未分析的模块正文可能改变全局对象、引发异常或执行别的导入；运行期仍须独立签收实际代码与身份。
+use crate::{
+    Session,
+    modules::{self, SourceKind, SourceModule},
+};
+use anyhow::{Context, Result, ensure};
+use ryupy_syntax::ast;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    os::unix::fs::MetadataExt,
+    path::Path,
+};
+
+mod schedule;
+#[cfg(test)]
+mod tests;
+
+#[derive(Debug, Serialize)]
+struct Origin {
+    name: String,
+    package: String,
+    logical_source: String,
+    file_id: u32,
+    sha256: String,
+    is_package: bool,
+    // 由真正的 __init__.py 解析所得，绝非从路径文字假定对象已经存在。
+    parent: Option<usize>,
+    sites: Vec<Site>,
+}
+#[derive(Debug, Serialize)]
+struct Site {
+    statement: usize,
+    bytes: [usize; 2],
+    level: u32,
+    raw: Option<String>,
+    target: usize,
+    names: Vec<(String, String)>,
+}
+/// 输出只含编译期来源与递归加载轨迹；没有执行凭证，不用于启用导入。
+#[derive(Debug, Serialize)]
+pub struct Origins {
+    module_effects_verified: bool,
+    runtime_verified: bool,
+    root: usize,
+    // 键只在本次真实 resolved SourceModule 图内有效，不是可序列化的代码句柄。
+    modules: BTreeMap<usize, Origin>,
+    path_events: Vec<schedule::Event>,
+}
+
+fn one<'a>(
+    sources: &'a [SourceModule],
+    names: &BTreeMap<&str, usize>,
+    root: &Path,
+    name: &str,
+    s: &Session,
+) -> Result<(usize, &'a SourceModule)> {
+    let i = *names.get(name).context("来源不在实际硬模块图内")?;
+    let m = &sources[i];
+    ensure!(
+        m.kind != SourceKind::Entry
+            && m.hard
+            && !m.candidate
+            && m.resource_discovery.is_none()
+            && m.catalog.is_none()
+            && m.parse_diagnostics.is_empty(),
+        "来源域未证明：{name}"
+    );
+    let mut suffix = std::path::PathBuf::from(name.replace('.', "/"));
+    if m.kind == SourceKind::Package {
+        suffix.push("__init__.py")
+    } else {
+        suffix.set_extension("py");
+    }
+    let actual = &m.resolved_source_path;
+    let (resolved, kind) =
+        modules::resolve_in(&[root.to_owned()], name).context("实际分支不存在")?;
+    let record = s.sources.get(m.parsed.file);
+    ensure!(
+        actual == &resolved
+            && kind == m.kind
+            && *actual == root.join(&suffix)
+            && *actual == actual.canonicalize()?
+            && name == m.name
+            && m.package == modules::module_package(name, actual)
+            && m.logical_source == format!("modules/{}", suffix.display())
+            && actual.to_str() == Some(record.name.as_str()),
+        "来源路径或角色不一致：{name}"
+    );
+    let metadata = std::fs::symlink_metadata(actual)?;
+    ensure!(
+        metadata.is_file()
+            && metadata.nlink() == 1
+            && std::fs::read(actual)? == m.text.as_bytes()
+            && record.text == m.text,
+        "来源内容或文件身份不一致：{name}"
+    );
+    let (fresh, errors) = s.parse_python(m.parsed.file, &m.text)?;
+    ensure!(
+        errors.is_empty() && fresh.module == m.parsed.module,
+        "语法树不属于所选文件：{name}"
+    );
+    Ok((i, m))
+}
+
+/// 从实际项目入口重新加载编译器模块图，严格验证给定根包内每个涉及的源及其真实父包。
+/// 目前只描述顶层直接 from；其它语句原样留给未来的初始化器 MIR 效果证明，不将其视作无副作用。
+pub fn inspect(entry: &Path, root_name: &str) -> Result<Origins> {
+    ensure!(
+        !root_name.is_empty() && !root_name.contains(['.', '/', '\\']),
+        "需要顶层包名"
+    );
+    let entry = std::path::absolute(entry)?;
+    let root = entry.parent().context("缺少入口目录")?;
+    ensure!(entry == entry.canonicalize()?, "入口不是原始源路径");
+    let mut sess = Session::default();
+    let (sources, entry_idx) = modules::load_build_graph(&mut sess, &entry, &[], true)?;
+    ensure!(
+        entry_idx == 0 && !sess.diagnostics.has_errors(),
+        "加载模块图失败：{}",
+        sess.render_diagnostics(false)
+    );
+    collect(&sources, &sess, root, root_name)
+}
+fn collect(
+    sources: &[SourceModule],
+    sess: &Session,
+    root: &Path,
+    root_name: &str,
+) -> Result<Origins> {
+    let mut names = BTreeMap::new();
+    let mut file_ids = BTreeSet::new();
+    let mut paths = BTreeSet::new();
+    for (i, m) in sources.iter().enumerate() {
+        ensure!(
+            names.insert(m.name.as_str(), i).is_none()
+                && file_ids.insert(m.parsed.file)
+                && paths.insert(&m.resolved_source_path),
+            "源模块或文件 ID 不唯一"
+        );
+    }
+    let (owner, r) = one(sources, &names, root, root_name, sess)?;
+    ensure!(r.kind == SourceKind::Package, "需要根包");
+    let mut pending = vec![owner];
+    let mut modules = BTreeMap::new();
+    while let Some(i) = pending.pop() {
+        if modules.contains_key(&i) {
+            continue;
+        }
+        ensure!(modules.len() < 1024, "超出来源图预算");
+        let (_, m) = one(sources, &names, root, &sources[i].name, sess)?;
+        let parent = if let Some((p, _)) = m.name.rsplit_once('.') {
+            let (j, parent) = one(sources, &names, root, p, sess)?;
+            ensure!(parent.kind == SourceKind::Package, "祖先不是普通源码包");
+            pending.push(j);
+            Some(j)
+        } else {
+            None
+        };
+        let mut sites = Vec::new();
+        for (statement, stmt) in m.parsed.module.body.iter().enumerate() {
+            let ast::Stmt::ImportFrom(f) = stmt else {
+                continue;
+            };
+            let raw = f.module.as_ref().map(|n| n.as_str());
+            let target = ryupy_hir::imports::absolute_module(raw, f.level, &m.package)
+                .context("相对导入越过根")?;
+            ensure!(
+                target.split('.').next() == Some(root_name),
+                "站点引用根外源：{target}"
+            );
+            let (j, _) = one(sources, &names, root, &target, sess)?;
+            pending.push(j);
+            let aliases = f
+                .names
+                .iter()
+                .map(|a| {
+                    let n = a.name.as_str();
+                    (
+                        n.to_owned(),
+                        a.asname.as_ref().map_or(n, |n| n.as_str()).to_owned(),
+                    )
+                })
+                .collect();
+            sites.push(Site {
+                statement,
+                bytes: [f.range.start().to_usize(), f.range.end().to_usize()],
+                level: f.level,
+                raw: raw.map(str::to_owned),
+                target: j,
+                names: aliases,
+            });
+        }
+        modules.insert(
+            i,
+            Origin {
+                name: m.name.clone(),
+                package: m.package.clone(),
+                logical_source: m.logical_source.clone(),
+                file_id: m.parsed.file.into_raw().into_u32(),
+                is_package: m.kind == SourceKind::Package,
+                sha256: format!("{:x}", Sha256::digest(m.text.as_bytes())),
+                parent,
+                sites,
+            },
+        );
+    }
+    let path_events = schedule::build(owner, &modules)?;
+    Ok(Origins {
+        module_effects_verified: false,
+        runtime_verified: false,
+        root: owner,
+        modules,
+        path_events,
+    })
+}

@@ -1,0 +1,86 @@
+//! 对已解析源码图做冷加载顺序检查；完整包路径必须先完成祖先，父包可在此期间先加载目标。
+//! 活跃父包读取只记录已执行过的明确命名发布。缓存、当前对象和值必须由真实运行期再次核验。
+use super::*;
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) enum Event {
+    Enter(usize),
+    Cached(usize),
+    CompletedByAncestor(usize),
+    Site(usize, usize),
+    ReadActive(usize, usize, Vec<String>),
+    Exit(usize),
+}
+struct Walk<'a> {
+    graph: &'a BTreeMap<usize, Origin>,
+    state: BTreeMap<usize, u8>,
+    bound: BTreeMap<usize, BTreeSet<String>>,
+    events: Vec<Event>,
+}
+impl Walk<'_> {
+    fn load(&mut self, id: usize, depth: usize) -> Result<()> {
+        ensure!(depth < 64 && self.events.len() < 8192, "超出来源路径预算");
+        match self.state.get(&id) {
+            Some(2) => {
+                self.events.push(Event::Cached(id));
+                return Ok(());
+            }
+            Some(_) => anyhow::bail!("未证明的环：{}", self.graph[&id].name),
+            None => {}
+        }
+        if let Some(p) = self.graph[&id].parent {
+            // 结构性祖先搜索允许当前初始化中的包；显式来源边仍不能因此接受一般环。
+            if !self.state.contains_key(&p) {
+                self.load(p, depth + 1)?;
+            }
+            if self.state.get(&id) == Some(&2) {
+                self.events.push(Event::CompletedByAncestor(id));
+                return Ok(());
+            }
+        }
+        self.state.insert(id, 1);
+        self.events.push(Event::Enter(id));
+        for (ordinal, site) in self.graph[&id].sites.iter().enumerate() {
+            self.events.push(Event::Site(id, ordinal));
+            let target = site.target;
+            if self.state.get(&target) == Some(&1) {
+                let mut anc = self.graph[&id].parent;
+                while anc.is_some() && anc != Some(target) {
+                    anc = anc.and_then(|a| self.graph[&a].parent);
+                }
+                ensure!(
+                    anc == Some(target)
+                        && self.graph[&target].is_package
+                        && site.names.iter().all(|(key, _)| key != "*"
+                            && self.bound.get(&target).is_some_and(|d| d.contains(key))),
+                    "活跃祖先尚无明确的先行命名发布，或为普通回边"
+                );
+                self.events.push(Event::ReadActive(
+                    id,
+                    target,
+                    site.names.iter().map(|v| v.0.clone()).collect(),
+                ));
+            } else {
+                self.load(target, depth + 1)?;
+            }
+            for (key, alias) in &site.names {
+                if key != "*" {
+                    self.bound.entry(id).or_default().insert(alias.clone());
+                }
+            }
+        }
+        self.events.push(Event::Exit(id));
+        self.state.insert(id, 2);
+        Ok(())
+    }
+}
+pub(super) fn build(root: usize, g: &BTreeMap<usize, Origin>) -> Result<Vec<Event>> {
+    let mut s = Walk {
+        graph: g,
+        state: BTreeMap::new(),
+        bound: BTreeMap::new(),
+        events: Vec::new(),
+    };
+    s.load(root, 0)?;
+    ensure!(s.state.len() == g.len(), "存在脱离实际起点的来源");
+    Ok(s.events)
+}
