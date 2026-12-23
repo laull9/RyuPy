@@ -102,7 +102,7 @@ public static partial class PyOps
         PyDictInstance => expected is "dict" or "object",
         PyStringInstance => expected is "str" or "object",
         PyInstance instance => expected == "object"
-            || string.Equals(instance.Class.Name, expected, StringComparison.Ordinal),
+            || (string.Equals(instance.Class.Name, expected, StringComparison.Ordinal) && expected != "method"),
         _ => string.Equals(PyRepr.TypeName(value), expected, StringComparison.Ordinal),
     };
 

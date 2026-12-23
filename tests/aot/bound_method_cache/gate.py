@@ -48,7 +48,7 @@ def run_cases(here, cases, compare):
             cli_out = invoke("cli", [o.cli, "run", source], root, env)
             off = invoke("pic0", [o.cli, "--native", "run", source], root, dict(env, RYUPY_PIC="0"))
             on = invoke("pic1", [o.cli, "--native", "run", source], root, dict(env, RYUPY_PIC="1"))
-            compare(case, o.stock, a.stdout, off, on)
+            verdict = compare(case, o.stock, a.stdout, off, on)
             assert cli_out == on
 
             result = native.run_process([o.cli, "--native", "build", source, "-o", root / "PE"], root, env,
@@ -67,7 +67,7 @@ def run_cases(here, cases, compare):
             row, streams = native.relocate(one, root, proof)
             assert not row["failure"] and row["exit"] == 0 and streams == (on, b""), (case, row, streams)
             print(case, "双 CP/双 PIC/CLI/实际 PE/删源 OneFile",
-                  "验证旧边界" if o.stock else "对齐", len(on), "字节", flush=True)
+                  verdict or ("验证旧边界" if o.stock else "对齐"), len(on), "字节", flush=True)
 
 
 def compare_cache(case, stock, expected, off, on):
