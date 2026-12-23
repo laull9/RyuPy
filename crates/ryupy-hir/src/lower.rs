@@ -27,6 +27,8 @@ use crate::scope::{FunctionScope, GlobalScope, Resolution};
 
 #[path = "lower_context.rs"]
 mod context;
+#[path = "script_package.rs"]
+mod script_package;
 pub(crate) use context::{StmtLowerCtx, lower_default_expr};
 #[path = "lower_entry.rs"]
 mod entry;
@@ -50,6 +52,39 @@ pub fn lower_with_factory(
     leaves: &crate::legacy_star::Leaves,
     package_key_guards: bool,
 ) -> (Module, Vec<Diagnostic>) {
+    lower_with_file_role(
+        direct,
+        #[cfg(feature = "native-forward")]
+        forward_sites,
+        parsed,
+        info,
+        source,
+        native_exceptions,
+        leaves,
+        package_key_guards,
+        false,
+    )
+}
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn lower_with_file_role(
+    direct: Option<crate::instance_factory::Site<'_>>,
+    #[cfg(feature = "native-forward")] forward_sites: Option<ForwardSites>,
+    parsed: &ParsedModule,
+    info: &ModuleInfo,
+    source: &str,
+    native_exceptions: &[&str],
+    leaves: &crate::legacy_star::Leaves,
+    package_key_guards: bool,
+    native_script: bool,
+) -> (Module, Vec<Diagnostic>) {
+    let script_package = native_script
+        && !info.instance_globals
+        && !info.foreign_class_construction
+        && info.name == "__main__"
+        && info.package.is_empty()
+        && script_package::demanded(parsed);
     #[cfg(feature = "native-forward")]
     let needs_forward_sites = forward_sites.is_some();
     if let Some(rejected) =
@@ -116,6 +151,11 @@ pub fn lower_with_factory(
     // 模块级变量与导入绑定（M2.7）：见 module_vars.rs。
     let (mut vars, mut module_var_ids) =
         crate::module_vars::collect_module_vars(parsed, info, &global_scope.deleted_names);
+    if script_package {
+        let var = module_var_ids[&Name::from("__package__")];
+        // 外部属性赋值也可替换该键，不能把空值/字符串固化成静态类型。
+        vars[var].annotation = Some(crate::TypeRef::Runtime);
+    }
     crate::legacy_star::register(
         parsed,
         info,
@@ -460,7 +500,7 @@ pub fn lower_with_factory(
         line_starts: &line_starts,
     };
     // `__name__` / `__package__` / `__file__` 在模块代码执行前写入。
-    main_lower_ctx.emit_special_module_vars(info, parsed.module.range);
+    main_lower_ctx.emit_special_module_vars(info, parsed.module.range, script_package);
     if (global_scope.postponed_annotations || global_scope.provider_namespace)
         && crate::annotation_stmts::has_module_annotations(&parsed.module.body)
     {

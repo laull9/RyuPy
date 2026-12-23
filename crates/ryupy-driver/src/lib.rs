@@ -173,7 +173,15 @@ fn compile_module(
         .map(|bank| bank.sites(module, &info))
         .transpose()?
         .flatten();
-    let (mut hir, diags) = ryupy_hir::lower::lower_with_factory(
+    // 仅由真实文件入口的图角色签发；不改变显式/外来/固定绑定/trace能力。
+    let native_script = module.kind == modules::SourceKind::Entry
+        && module.hard
+        && !module.candidate
+        && module.catalog.is_none()
+        && module.parse_diagnostics.is_empty()
+        && module.logical_source == format!("entry/{}", module.file)
+        && module_environments::default_direct_allowed(sess);
+    let (mut hir, diags) = ryupy_hir::lower::lower_with_file_role(
         direct,
         #[cfg(feature = "native-forward")]
         sites,
@@ -183,6 +191,7 @@ fn compile_module(
         native_exceptions,
         leaves,
         package_key_guards,
+        native_script,
     );
     hir.native_fromlist_targets = fromlist.clone();
     sess.diagnostics.extend(diags);
