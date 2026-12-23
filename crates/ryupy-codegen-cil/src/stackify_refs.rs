@@ -28,10 +28,7 @@ pub struct RuntimeRefs {
     pub(crate) trace_product: Option<crate::trace_product_refs::TraceProductRefs>,
     pub(crate) deletions: Option<crate::module_deletion_refs::DeletionRefs>,
     pub(crate) owned_functions: Option<crate::owned_function_refs::OwnedFunctionRefs>,
-    pub(crate) class_cell_guard: Option<MethodRefIndex>,
-    pub(crate) linked_descriptor: Option<MethodRefIndex>,
-    pub(crate) linked_value: Option<MethodRefIndex>,
-    pub(crate) finish_subclass_cell: Option<MethodRefIndex>,
+    pub(crate) class_cells: crate::class_cell_refs::ClassCells,
     pub(crate) zero_call_frame: Option<MethodRefIndex>,
     pub(crate) instances: Option<crate::instance_refs::InstanceRefs>,
     pub(crate) vectors: Option<crate::vector_refs::VectorRefs>,
@@ -265,12 +262,14 @@ pub(crate) fn runtime_method(callee: RuntimeFn, refs: &RuntimeRefs) -> MethodRef
         RuntimeFn::PrepareRuntimeDerivedClass => refs.classes.prepare_runtime_derived,
         RuntimeFn::SetAttr => refs.set_attr,
         RuntimeFn::DelAttr => refs.del_attr,
-        RuntimeFn::CaptureLinkedNamespaceValue => {
-            refs.linked_value.expect("ordinary class namespace read")
-        }
-        RuntimeFn::CaptureLinkedDescriptor => {
-            refs.linked_descriptor.expect("runtime descriptor capture")
-        }
+        RuntimeFn::CaptureLinkedNamespaceValue => refs
+            .class_cells
+            .value
+            .expect("ordinary class namespace read"),
+        RuntimeFn::CaptureLinkedDescriptor => refs
+            .class_cells
+            .descriptor
+            .expect("runtime descriptor capture"),
         RuntimeFn::Decorate => refs.decorate,
         other => unreachable!("{other:?} 不是容器调用"),
     }
