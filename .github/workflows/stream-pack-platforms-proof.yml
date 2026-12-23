@@ -1,45 +1,30 @@
-# Windows 错误归因：不修改原始测试和产品，分别检出 main、候选并与无外壳真机对照。
-name: Attribute Windows OneFile fixture
+# 只验收独立测试提交；生产文件与精确流式提交完全相同。
+name: Check portable OneFile process oracle
 on:
   push:
     branches: [wip/main-perf-20261223-stream-platforms-v2]
 permissions:
   contents: read
 jobs:
-  compare:
+  check:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arm: main
-            product: f6a7c36ac3e10e6d30ab3719e22656e4348bea1a
-          - arm: stream
-            product: e674b20a7b2d587909583af6896379bdc37720a9
-    runs-on: windows-2022
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     env:
       RUSTUP_TOOLCHAIN: '1.99.1'
       MSBUILDDISABLENODEREUSE: '1'
       DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
       UseSharedCompilation: 'false'
-      PYTHONUTF8: '1'
-      PYTHONIOENCODING: utf-8
-      ARM: ${{ matrix.arm }}
-      PRODUCT: ${{ matrix.product }}
+      PRODUCT: 05bf3d9bc26a8e1ab55155348abb0636c7858919
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: 05bf3d9bc26a8e1ab55155348abb0636c7858919
           persist-credentials: false
-      - name: 挂出只读测量脚本，不把测试载体当产品
-        shell: pwsh
-        run: |
-          Copy-Item tests/validation/windows_stream_scope.py "$env:RUNNER_TEMP/scope.py"
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ matrix.product }}
-          persist-credentials: false
-      - name: 构建路径
+      - if: runner.os == 'Windows'
         shell: pwsh
         run: |
           "CARGO_HOME=D:\c" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
@@ -51,18 +36,25 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.403'
-      - uses: ilammy/msvc-dev-cmd@v1
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - name: 同一目录、相同输入与精确 stdout、退出码和四个清理后的提取目录
+      - name: 四个删除源文件后的进程与裸进程对照
         shell: pwsh
         run: |
-          $linker=(Get-Command link.exe -ErrorAction Stop).Source
-          if ($linker -notmatch 'VC\\Tools\\MSVC') { throw "错误的链接器: $linker" }
-          $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker
+          if ((git rev-parse HEAD) -ne $env:PRODUCT) { throw "产品提交不符" }
+          if ($IsWindows) {
+            $linker=(Get-Command link.exe -ErrorAction Stop).Source
+            if ($linker -notmatch 'VC\\Tools\\MSVC') { throw "错误链接器: $linker" }
+            $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker
+          }
           dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o (Split-Path -Parent $env:GITHUB_WORKSPACE)
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o $env:RUNNER_TEMP
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B "$env:RUNNER_TEMP/scope.py"
-          exit $LASTEXITCODE
+          $out = cargo test --locked --release -p ryupy-driver --lib onefile::tests::onefile_native_process -- --exact --ignored --nocapture
+          $rc=$LASTEXITCODE
+          $out | Out-Host
+          if ($rc -ne 0) { exit $rc }
+          if (($out -join "`n") -notmatch '1 passed; 0 failed; 0 ignored') { throw "实际测试未执行" }
