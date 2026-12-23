@@ -46,6 +46,7 @@ mod lexical_super_tests;
 mod literals;
 mod locals_refs;
 mod modules;
+mod native_fromlist_refs;
 mod origin_refs;
 mod owned_function_refs;
 mod provider_refs;

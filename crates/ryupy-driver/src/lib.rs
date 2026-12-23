@@ -30,6 +30,8 @@ pub fn runtime_licenses() -> &'static str {
 mod dump;
 pub use dump::dump;
 mod default_aot;
+mod default_package_globals;
+mod escaping_initialization;
 mod legacy_star;
 mod linked_compile;
 mod native_locales;
@@ -155,7 +157,7 @@ fn compile_module(
     (plan, leaves, package_key_guards, direct, linked, functions): CompileModuleInputs<'_>,
     trace: &stage_trace::StageTrace,
     trace_request: trace_product::Request,
-    generic_defaults: bool,
+    (generic_defaults, fromlist): (bool, &ryupy_hir::NativeFromListTargets),
 ) -> Result<CompiledModule> {
     let info = ryupy_hir::ModuleInfo {
         stock_thin_functions: sess.experimental_stock_thin_functions,
@@ -187,6 +189,7 @@ fn compile_module(
         leaves,
         package_key_guards,
     );
+    hir.native_fromlist_targets = fromlist.clone();
     sess.diagnostics.extend(diags);
     stop_if_errors(sess)?;
     if let Some(family) = linked {

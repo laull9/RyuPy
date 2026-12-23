@@ -13,7 +13,7 @@ pub fn validate_instance_aot_direct_globals(
     parsed: &ParsedModule,
     direct_globals: bool,
 ) -> Vec<Diagnostic> {
-    validate_profile(parsed, direct_globals, false, None)
+    validate_profile(parsed, direct_globals, false, None, false)
 }
 
 /// 显式inspect provider只放开急切注解语法；driver随后必须验证真实Dynamic ABI与context无逃逸。
@@ -21,7 +21,7 @@ pub fn validate_instance_aot_inspect_profile(
     parsed: &ParsedModule,
     direct_globals: bool,
 ) -> Vec<Diagnostic> {
-    validate_profile(parsed, direct_globals, true, None)
+    validate_profile(parsed, direct_globals, true, None, false)
 }
 
 #[doc(hidden)]
@@ -29,7 +29,12 @@ pub fn validate_instance_factory_aot(
     parsed: &ParsedModule,
     site: crate::instance_factory::Site<'_>,
 ) -> Vec<Diagnostic> {
-    validate_profile(parsed, false, false, Some(site))
+    validate_profile(parsed, false, false, Some(site), false)
+}
+
+/// 默认包允许急切推导式继承定义点环境，不借用 provider 或普通实例的类放行门。
+pub fn validate_package_aot_direct_globals(parsed: &ParsedModule) -> Vec<Diagnostic> {
+    validate_profile(parsed, true, false, None, true)
 }
 
 fn validate_profile(
@@ -37,16 +42,17 @@ fn validate_profile(
     direct_globals: bool,
     introspection_profile: bool,
     direct: Option<crate::instance_factory::Site<'_>>,
+    package_globals: bool,
 ) -> Vec<Diagnostic> {
     let mut errors = crate::instance_globals::validate_profile(
         &parsed.module.body,
         parsed.file,
         ryupy_base::InstanceCapabilities {
             stable_star: Default::default(),
-            package_globals: false,
+            package_globals,
             provider_namespace: false,
             entry_namespace: false,
-            aot_class_guards: true,
+            aot_class_guards: !package_globals,
             direct_globals,
             ordinary_name_handlers: true,
             relative_from_import: true,

@@ -1,6 +1,34 @@
 //! 中性固定ABI的统一入口；分域签名留在专属模块，避免验证器继续堆叠并复制匹配表。
 use crate::{Constant, MirType, Operand, RuntimeFn};
 pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirType)> {
+    if runtime == RuntimeFn::PrepareNativeFromList {
+        return Some((
+            &[MirType::Str, MirType::Dynamic, MirType::Dynamic],
+            MirType::Dynamic,
+        ));
+    }
+    if runtime == RuntimeFn::FrozenRelativeFromList {
+        return Some((
+            &[
+                MirType::Dynamic,
+                MirType::Str,
+                MirType::I64,
+                MirType::Dynamic,
+                MirType::Str,
+                MirType::Dynamic,
+            ],
+            MirType::Dynamic,
+        ));
+    }
+    if runtime == RuntimeFn::ReadFrozenRelative {
+        return Some((
+            &[MirType::Dynamic, MirType::Dynamic, MirType::Str],
+            MirType::Dynamic,
+        ));
+    }
+    if runtime == RuntimeFn::ReadNativeFromList {
+        return Some((&[MirType::Dynamic, MirType::Str], MirType::Dynamic));
+    }
     if runtime == RuntimeFn::WithCause {
         return Some((&[MirType::Dynamic, MirType::Dynamic], MirType::Dynamic));
     }
@@ -74,6 +102,39 @@ pub(crate) fn valid_values(runtime: RuntimeFn, args: &[Operand]) -> bool {
     if runtime == RuntimeFn::PrepareIntSubclass {
         return matches!(args, [Operand::Const(Constant::Str(name)), Operand::Array(bases)]
             if !name.is_empty() && matches!(bases.as_slice(), [Operand::Local(_)]));
+    }
+    if matches!(
+        runtime,
+        RuntimeFn::PrepareNativeFromList | RuntimeFn::FrozenRelativeFromList
+    ) {
+        let frozen = match (runtime, args) {
+            (
+                RuntimeFn::PrepareNativeFromList,
+                [
+                    Operand::Const(Constant::Str(t)),
+                    Operand::Array(names),
+                    Operand::Array(absent),
+                ],
+            ) if !t.is_empty() => Some((names, absent)),
+            (
+                RuntimeFn::FrozenRelativeFromList,
+                [
+                    Operand::Local(_),
+                    Operand::Const(Constant::Str(_)),
+                    Operand::Const(Constant::I64(1..)),
+                    Operand::Array(names),
+                    Operand::Const(Constant::Str(t)),
+                    Operand::Array(absent),
+                ],
+            ) if !t.is_empty() => Some((names, absent)),
+            _ => None,
+        };
+        return frozen.is_some_and(|(names,absent)| !names.is_empty()
+            && names.iter().all(|n| matches!(n,Operand::Const(Constant::Str(name)) if !name.is_empty() && name != "*"))
+            && absent.iter().all(|s| matches!(s, Operand::Const(Constant::Str(a)) if names.iter().any(|n| matches!(n,Operand::Const(Constant::Str(b)) if a==b)))));
+    }
+    if runtime == RuntimeFn::ReadNativeFromList {
+        return matches!(args,[Operand::Local(_),Operand::Const(Constant::Str(name))] if !name.is_empty() && name != "*");
     }
     if runtime == RuntimeFn::PackageKeyGuard {
         return matches!(args, [Operand::Const(Constant::Str(owner)), Operand::Const(Constant::Str(key)), Operand::Const(Constant::Bool(_))]

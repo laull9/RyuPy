@@ -88,9 +88,27 @@ pub struct LinkedClassSites {
     pub values: rustc_hash::FxHashMap<TextRange, Name>,
 }
 
+/// 没有真实实例包的构建不创建集合；多单元仅共享一份不可变目标索引。
+#[derive(Debug)]
+pub struct NativePackageChildren {
+    /// 当前源包目录一次完整扫描所得的第一段文件名；None 表示没有任何缺失证明。
+    pub occupied: Option<std::collections::BTreeSet<String>>,
+}
+impl NativePackageChildren {
+    pub fn proves_absent(&self, name: &str) -> bool {
+        self.occupied
+            .as_ref()
+            .is_some_and(|entries| !entries.contains(name))
+    }
+}
+pub type NativeFromListTargets =
+    Option<std::sync::Arc<std::collections::BTreeMap<String, NativePackageChildren>>>;
+
 #[derive(Debug)]
 pub struct Module {
     pub linked_class_sites: LinkedClassSites,
+    /// 同图可选入两阶段命名导入的原生包目标；未选中的模块不改变既有调用成本。
+    pub native_fromlist_targets: NativeFromListTargets,
     /// 经认证的纯导入包：显式导入与子模块挂接共用模块 setter，保留首次发布顺序。
     pub legacy_facade: bool,
     /// 被静态模块异常 handler 使用的稳定导入别名；外部重绑定明确拒绝。

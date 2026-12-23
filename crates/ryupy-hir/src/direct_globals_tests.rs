@@ -108,3 +108,40 @@ fn direct_globals_preserves_old_plain_generator_and_legacy_comprehension_boundar
         );
     }
 }
+
+#[test]
+fn automatic_direct_globals_requires_an_unshadowed_call_and_common_aot_abi() {
+    for (source, wanted) in [
+        ("def f(k):\n    return globals()[k]\n", true),
+        ("def f(globals):\n    return globals()\n", false),
+        ("def f():\n    return obj.globals()\n", false),
+        ("def f():\n    return 'globals()'\n", false),
+        ("def f():\n    return globals(7)\n", false),
+        ("def f():\n    return globals\n", false),
+        ("def f():\n    return list(x for x in globals())\n", false),
+        ("def f():\n    yield globals()\n", false),
+        (
+            "from m import foo as globals\ndef f():\n    return globals()\n",
+            false,
+        ),
+        (
+            "def globals():\n    return 9\ndef f():\n    return globals()\n",
+            false,
+        ),
+        (
+            "def f():\n    d = globals()\n    globals = 1\n    return d\n",
+            false,
+        ),
+        ("def f(k: str) -> int:\n    return globals()[k]\n", false),
+    ] {
+        let mut db = ryupy_base::SourceDb::default();
+        let file = db.add("isolated.py", source);
+        let (parsed, errors) = ryupy_syntax::parse(file, source);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            crate::ordinary_direct_globals_required(&parsed),
+            wanted,
+            "{source}"
+        );
+    }
+}

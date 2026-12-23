@@ -351,9 +351,7 @@ pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs,
     let import_module = res.push_method_reference(
         method_ref! { static @py_module_type @py_modules_type::Import(string) },
     );
-    let import_attr = res.push_method_reference(
-        method_ref! { static object @py_modules_type::ImportAttr(string, string) },
-    );
+    let fromlist = crate::native_fromlist_refs::NamedImportRefs::new(res, &py_modules_type);
     let module_run_main =
         res.push_method_reference(method_ref! { static void @py_modules_type::RunMain() });
     let module_same_name = res.push_method_reference(
@@ -557,7 +555,7 @@ pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs,
         py_function_get_defaults,
         py_function_get_env,
         import_module,
-        import_attr,
+        fromlist,
         import_star: res.push_method_reference(method_ref! { static void @py_modules_type::ImportStar(string, string, string, bool, object[]) }),
         module_register,
         module_metadata,

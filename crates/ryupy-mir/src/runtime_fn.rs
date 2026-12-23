@@ -476,6 +476,11 @@ pub enum RuntimeFn {
     ModuleMetadata,
     /// `PyModules.ImportAttr(string, string) -> object`：`from m import name` 的取值。
     ImportAttr,
+    /// 名称表在捕获的源包上全部预处理后方可写入调用者。
+    PrepareNativeFromList,
+    ReadNativeFromList,
+    FrozenRelativeFromList,
+    ReadFrozenRelative,
     /// 在已运行的目标模块上，校验导出形状后逐项活读写回。
     ImportStar,
     OpenFacade,

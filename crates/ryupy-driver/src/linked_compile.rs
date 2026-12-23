@@ -49,6 +49,20 @@ pub(super) fn compile_linked_traced(
     crate::source_probe::write(sess, entry, &roots, &sources)?;
     // 加载函数返回不等于无语法诊断：沿用原有逐模块 stop_if_errors 边界。
     trace.mark("end", "graph-load", "-");
+    // 一次闭图只扫描一次。JIT/AOT 共用完整语法资格，AOT 另须确认部署位置。
+    let packages = default_package_globals::select(sess, &sources, &roots);
+    let escaped = escaping_initialization::select(sess, &sources, &roots);
+    let cycles = escaping_initialization::select_cycles(sess, &sources, &roots);
+    let direct_globals: Vec<_> = sources
+        .iter()
+        .enumerate()
+        .filter_map(|(i, source)| {
+            (packages.contains(&i) || module_environments::direct_globals_candidate(sess, source))
+                .then_some(i)
+        })
+        .collect();
+    let needs_glob_locations =
+        aot_locations && (!direct_globals.is_empty() || !escaped.is_empty() || !cycles.is_empty());
     let automatic = default_aot::needed(sess, &sources);
     anyhow::ensure!(
         !sess.native_aot_package || !automatic,
@@ -62,7 +76,7 @@ pub(super) fn compile_linked_traced(
         sources[entry_index].parsed.file,
         sources.len(),
         entry_index,
-        resource_request.is_some() || automatic || locale_requested,
+        resource_request.is_some() || automatic || needs_glob_locations || locale_requested,
     )?;
     instance_modules::validate_selection(
         sess,
@@ -81,25 +95,35 @@ pub(super) fn compile_linked_traced(
     if resource_plan.is_none() {
         resource_plan = inventory.plan(&sources)?;
     }
-    let selected = if automatic {
+    let mut selected = if automatic {
         default_aot::selected(sess, &sources)?
     } else {
         Vec::new()
     };
-    if automatic {
+    if needs_glob_locations {
+        selected.extend_from_slice(&direct_globals);
+        selected.extend(
+            escaped
+                .union(&cycles)
+                .filter(|i| !direct_globals.contains(i))
+                .copied(),
+        );
+    }
+    if automatic || needs_glob_locations {
         if let Some(plan) = resource_plan.as_mut() {
             plan.add_automatic_locations(&sources)?;
         } else {
             resource_plan = Some(resources::ResourcePlan::automatic(&sources)?);
         }
     }
-    let validated_aot = if automatic {
+    let validated_aot = if automatic || needs_glob_locations {
         instance_modules::validate_indices(
             sess,
             &sources,
             entry_index,
             resource_plan.as_ref(),
             &selected,
+            &direct_globals,
         )?
     } else {
         instance_modules::validate_aot(
@@ -129,16 +153,27 @@ pub(super) fn compile_linked_traced(
                 aot_locations,
                 index,
                 validated_aot.as_ref(),
+                if direct_globals.contains(&index) {
+                    module_environments::AutomaticOwner::DirectGlobals
+                } else if escaped.contains(&index) {
+                    module_environments::AutomaticOwner::EscapedExecution
+                } else if cycles.contains(&index) {
+                    module_environments::AutomaticOwner::CyclicExecution
+                } else {
+                    module_environments::AutomaticOwner::None
+                },
             )
         })
         .collect();
+    let fromlist = packages.fromlist(&sources);
     module_environments::record(sess, &sources, &plans);
     let candidate_names = sources
         .iter()
         .filter(|source| source.candidate)
         .map(|source| source.name.clone())
         .collect();
-    let stars = instance_star.unwrap_or_else(|| legacy_star::plans(sess, &sources, &plans));
+    let stars =
+        instance_star.unwrap_or_else(|| legacy_star::plans(sess, &sources, &plans, &packages));
     let mut linked_classes = if (aot_locations
         || cfg!(any(
             feature = "native-linked-diamond",
@@ -220,7 +255,7 @@ pub(super) fn compile_linked_traced(
                 (&plan, &Default::default(), false, None, None, None),
                 trace,
                 trace_request,
-                sources.len() > 1,
+                (sources.len() > 1, &fromlist),
             )?)
         } else {
             let compile = |sess: &mut Session| {
@@ -238,7 +273,7 @@ pub(super) fn compile_linked_traced(
                     ),
                     trace,
                     trace_request,
-                    sources.len() > 1,
+                    (sources.len() > 1, &fromlist),
                 )
             };
             if direct.is_some()
