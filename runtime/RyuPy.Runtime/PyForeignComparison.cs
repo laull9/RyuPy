@@ -18,6 +18,7 @@ public static partial class PyOps
         if (a is PyInstance { ForeignInstance: { } leftDerived }) return leftDerived.RichCompare(op, b, false);
         if (b is IPyForeignObject right) return right.RichCompare(op, a, true);
         if (b is PyInstance { ForeignInstance: { } rightDerived }) return rightDerived.RichCompare(op, a, true);
+        if (a is PyCell leftCell && b is PyCell rightCell) return leftCell.Compare(op,rightCell);
         if (PyOrdinaryRichComparison.TryCompare(op, a, b, out object? result)) return result!;
         return BoxBool(Compare(op, a, b));
     }

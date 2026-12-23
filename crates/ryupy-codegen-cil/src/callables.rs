@@ -343,6 +343,19 @@ pub(crate) fn emit_init_functions(
                 ins.push(Instruction::call(
                     refs.function_objects.definition_with_source,
                 ));
+                // 只消费实际源码注册和当前签名。非用户恢复/专用forward代码不能借用旧cell证明。
+                if let Some(definition) = &func.definition
+                    && definition.forward_code == 0
+                    && let Some(names) = &definition.closure_names
+                    && !names.is_empty()
+                {
+                    ins.push(Instruction::LoadStaticField {
+                        volatile: false,
+                        param0: signature_field.into(),
+                    });
+                    emit_string_array(&mut ins, names.iter().cloned(), &string_type);
+                    ins.push(Instruction::call(refs.function_objects.closure_layout));
+                }
                 #[cfg(feature = "native-forward")]
                 if let Some(definition) = &func.definition
                     && definition.forward_code != 0

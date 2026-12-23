@@ -6,6 +6,7 @@ pub(crate) struct FunctionRefs {
     pub metadata: MethodRefIndex,
     pub definition: MethodRefIndex,
     pub definition_with_source: MethodRefIndex,
+    pub closure_layout: MethodRefIndex,
     #[cfg(feature = "native-forward")]
     pub forward_signature: MethodRefIndex,
     pub introspection_kind: MethodRefIndex,
@@ -37,6 +38,7 @@ impl FunctionRefs {
             builtin: res.push_method_reference(method_ref! { static object @ops::BuiltinFunction(string) }),
             definition: res.push_method_reference(method_ref! { static void @ops::FunctionDefinition(object, string, long) }),
             definition_with_source: res.push_method_reference(method_ref! { static void @ops::FunctionDefinitionWithSource(object, string, long, object) }),
+            closure_layout: res.push_method_reference(method_ref! { static void @ops::FunctionClosureLayout(object, string[]) }),
             #[cfg(feature = "native-forward")]
             forward_signature: res.push_method_reference(method_ref! { static void @ops::RegisterForwardSignature(object, long) }),
             metadata: res.push_method_reference(method_ref! { static void @ops::FunctionMetadata(object, object, object[], object[]) }),

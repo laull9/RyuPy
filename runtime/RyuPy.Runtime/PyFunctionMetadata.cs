@@ -25,7 +25,7 @@ public sealed partial class PyFunction
 #else
         "__code__" => throw UnsupportedCode(),
 #endif
-        "__closure__" when Body.Target is PyFunctionOwner => throw new PyNotImplementedError("instance function closure reflection is not supported"),
+        "__closure__" => PyClosureReflection.Read(this),
         "__module__" => Module,
 #if NATIVE_FROZEN_FORWARD
         "__globals__" when PyFrozenForward.TryGlobals(this, out var globals) => globals,
@@ -59,7 +59,7 @@ public sealed partial class PyFunction
 #else
             case "__code__": throw UnsupportedCode();
 #endif
-            case "__closure__" when Body.Target is PyFunctionOwner: throw new PyAttributeError("readonly attribute");
+            case "__closure__": throw new PyAttributeError("readonly attribute");
             case "__globals__":
             case "__builtins__": throw new PyAttributeError("readonly attribute");
             case "__doc__": _doc = value; break;
@@ -87,7 +87,7 @@ public sealed partial class PyFunction
             case "__name__": throw new PyTypeError("__name__ must be set to a string object");
             case "__qualname__": throw new PyTypeError("__qualname__ must be set to a string object");
             case "__code__": throw UnsupportedCode();
-            case "__closure__" when Body.Target is PyFunctionOwner: throw new PyAttributeError("readonly attribute");
+            case "__closure__": throw new PyAttributeError("readonly attribute");
             case "__globals__":
             case "__builtins__": throw new PyAttributeError("readonly attribute");
             case "__doc__": _doc = null; break;

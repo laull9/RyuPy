@@ -380,6 +380,11 @@ fn validate_rvalue(
             if let Some((_, nested)) = program.functions.iter().find(|(id, _)| id == target) {
                 if defaults.len() != nested.param_meta.len()
                     || env.is_empty() == nested.env.is_some()
+                    || nested
+                        .definition
+                        .as_ref()
+                        .and_then(|d| d.closure_names.as_ref())
+                        .is_some_and(|names| names.len() != env.len())
                     || nested.signature_global.is_none()
                     || instance_context.is_some() != nested.module_state.is_some()
                     || (instance_context.is_some()

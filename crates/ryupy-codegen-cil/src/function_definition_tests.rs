@@ -13,6 +13,7 @@ fn function_definition_registers_once_in_cold_signature_initialization() {
                 forward_code: 0,
                 lexical_qualname: "Container.make.<locals>.child".into(),
                 firstlineno: 19,
+                closure_names: None,
                 introspection_kind: None,
             }),
         ),

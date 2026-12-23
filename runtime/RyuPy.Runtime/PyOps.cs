@@ -320,6 +320,7 @@ public static partial class PyOps
                 _ => throw new PyRuntimeError($"unknown compare opcode {op}"),
             };
         }
+        if (a is PyCell leftCell && b is PyCell rightCell) return Truthy(leftCell.Compare(op, rightCell));
         if ((a is PyStringInstance || b is PyStringInstance)
             && PyStringLayout.TryGet(a, out string subleft) && PyStringLayout.TryGet(b, out string subright))
             return CompareOrdered(op, Math.Sign(PyUnicodePoints.Compare(subleft, subright)));
