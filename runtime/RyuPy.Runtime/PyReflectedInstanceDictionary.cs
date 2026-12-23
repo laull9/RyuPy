@@ -2,6 +2,7 @@
 namespace RyuPy.Runtime;
 public static partial class PyOps
 {
+    /// <summary>在实际普通类完成且公开前冻结唯一实例字典布局，不替换类对象。</summary>
     public static void FinalizeReflectedOrdinaryClass(object value)
     {
         if (value is not PyClass cls)
