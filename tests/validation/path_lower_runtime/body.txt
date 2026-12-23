@@ -1,0 +1,25 @@
+pairs=[
+ ('dotted-i','C:/x/\u0130.txt','c:/X/i\u0307.txt'),
+ ('sigma','C:/x/\u03c3.txt','c:/X/\u03c2.txt'),
+ ('ascii','C:/x/A.txt','c:/X/a.txt'),
+ ('same','C:/x/\u0130.txt','C:/x/\u0130.txt'),
+ ('sharp-s','C:/x/\u00df.txt','c:/X/SS.txt'),
+ ('unicode-case','C:/x/\u00c4.txt','c:/X/\u00e4.txt'),
+ ('final-sigma','C:/x/A\u03A3','c:/X/a\u03C2'),
+ ('mid-sigma','C:/x/A\u03A3.txt','c:/X/a\u03C3.txt'),
+ ('ignorable-after','C:/x/A\u03A3\u0301','c:/X/a\u03C2\u0301'),
+ ('ignorable-both','C:/x/\u0345\u03A3','c:/X/\u0345\u03C3'),
+ ('nfc-distinct','C:/x/\u00C5','c:/X/A\u030A'),
+ ('deseret','C:/x/\U00010400','c:/X/\U00010428'),
+ ('kelvin','C:/x/\u212A','c:/X/k'),
+ ('dotted-not-bare','C:/x/\u0130','c:/X/i'),
+ ('version-vithkuqi','C:/x/\U00010570','c:/X/\U00010597'),
+]
+def observe(cls):
+    for label,x,y in pairs:
+        a=cls(x);b=cls(y)
+        d={a:'left',b:'right'}
+        s={a,b}
+        print(label,str(a),str(b),a==b,b==a,a.__eq__(b),hash(a)==hash(b),len(s),len(d),d[a],d[b])
+observe(Path)
+observe(ConcretePath)
