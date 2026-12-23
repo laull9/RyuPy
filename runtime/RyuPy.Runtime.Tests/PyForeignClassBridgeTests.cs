@@ -99,6 +99,8 @@ public class PyForeignClassBridgeTests
         PyObject.SetAttr(fn,"__self__","target metadata");
         var proxy = new PyInstance(local, external);
         var foreignBound = new PyBoundMethod(local,proxy,fn);
+        // 合成的本地包装绕在 foreign 代理外，不证明它是 Python 创建的真实外部 method。
+        Assert.False(PyHash.Equal(foreignBound,new PyBoundMethod(local,proxy,fn)));
         Assert.Equal("target metadata",PyObject.GetAttr(foreignBound,"__self__"));
         Assert.Same(fn,PyObject.GetAttr(foreignBound,"__func__"));
         var foreignClass = new PyClass("method") { ForeignClass = external };

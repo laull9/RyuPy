@@ -17,3 +17,18 @@
 
 见 [验收程序](../tests/aot/bound_method_owner/gate.py)。普通元类、外来对象、弱引用与
 析构生命周期没有借机获得任何权限；最终是否整合、是否跑联合固定 20 项由主分支另行决定。
+
+## 普通绑定方法也是值：回调注册、取消和键
+
+后续独立候选只在通用相等 / 哈希冷分派识别真实 PyBoundMethod 中不可重绑的
+PyFunction 与 PyClass 或普通本地 PyInstance 接收者。方法包装可以是不同对象；同一
+目标函数、同一接收者的包装相等。定义类、显示名、用户重绑后的类属性、接收者自定义
+__eq__ / __hash__ 均不决定这个键。函数与接收者分别取身份哈希并 XOR，沿用 Python
+-1 哨兵规整；不宣称绝对数值与 CP 地址相同。不缓存用户类可变元数据，不为每次绑定
+分配辅助状态，真实外部 method 的比较 / 哈希仍由 provider 处理。普通调用和属性分派
+未变，真实集合/字典契约及热路 PE 验收见 [输入](../tests/aot/bound_method_value/)。
+
+上游 SortedContainers 的 SortedSet 去重/移除及标准库 atexit 的回调注销去除了实际错误。
+这不是开放 types.MethodType 任意 callable 构造器：CP 对任意 target 可能调用其自定义
+比较和哈希，故不将它归入精确 PyFunction 的身份合同，也不推出所有 builtin_method、
+弱方法、C 扩展方法或元类都获支持。
