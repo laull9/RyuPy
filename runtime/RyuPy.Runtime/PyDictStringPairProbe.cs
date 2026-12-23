@@ -73,6 +73,9 @@ public sealed partial class PyDict
                 .TryGetValue(new(first, second), out int slot))
             {
                 owner._values[slot] = value;
+#if NATIVE_COMPILE_UNITS
+                owner.RevokeAllCodeCaptures(); // tuple 域不会合法携有名称证据，仍保守撤销。
+#endif
                 return true;
             }
             // 只有真正插入才物化真实tuple，仍通过唯一插入入口维护版本和整理。
@@ -94,6 +97,9 @@ public sealed partial class PyDict
             {
                 if (owner._values[slot] is not long current || current == long.MaxValue) return false;
                 owner._values[slot] = current + 1L;
+#if NATIVE_COMPILE_UNITS
+                owner.RevokeAllCodeCaptures(); // tuple 域不会合法携有名称证据，仍保守撤销。
+#endif
                 return true;
             }
             owner.Set(new PyTuple([first, second]), 1L);
@@ -116,6 +122,9 @@ public sealed partial class PyDict
                 if (owner._values[slot] is not long current || current == long.MaxValue) return false;
                 // 产品算术使用小整数缓存，不能复制旧host实验的CLR直接装箱假设。
                 owner._values[slot] = PyInt.Box(current + 1L);
+#if NATIVE_COMPILE_UNITS
+                owner.RevokeAllCodeCaptures(); // tuple 域不会合法携有名称证据，仍保守撤销。
+#endif
                 return true;
             }
             owner.Set(tuple, PyInt.Box(1L));

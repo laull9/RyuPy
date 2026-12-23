@@ -9,6 +9,9 @@ public static partial class PyExecUnits
         if (caller is not PyModuleExecutionContext { State: { NativeGlobals: { } g, Code: { IsPackage:false, StockEntry:false, StockModule:false } code } } c
             || code.Name=="__main__" || code.Execute!=origin || PyProvider.Current is not null)
             throw new PyNotImplementedError("implicit exec requires its original native module initializer");
+#if NATIVE_COMPILE_UNITS
+        target=PyGetattrCodeTarget.Take(target,"exec");
+#endif
         if (!ReferenceEquals(target,PyOps.BuiltinFunction("exec")))
             return PyOps.CallValue(target,[source],[],[]);
         // CP 在真正执行前补缺键，值来自当前 frame 的已捕获 builtins，而非进程级默认副本。

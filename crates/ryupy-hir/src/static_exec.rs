@@ -170,11 +170,22 @@ impl ExprLowerCtx<'_> {
             && let [ast::Expr::StringLiteral(lit)] = &*call.arguments.args
         {
             let at = call.range();
-            let current = self.lower_name(callee);
-            let target = self.body.exprs.alloc(Expr {
-                kind: current,
-                range: callee.range,
-            });
+            let target = if callee.id.as_str() == "exec" {
+                let current = self.lower_name(callee);
+                self.body.exprs.alloc(Expr {
+                    kind: current,
+                    range: callee.range,
+                })
+            } else {
+                #[cfg(feature = "native-compile-units")]
+                {
+                    self.persistent_alias_read(&call.func, "exec")?
+                }
+                #[cfg(not(feature = "native-compile-units"))]
+                {
+                    return None;
+                }
+            };
             let raw = self.static_exec_literal(Literal::Str(lit.value.to_str().into()), at);
             let site = self.static_exec_call("@exec-module-unit", vec![raw, target, raw], at);
             return Some(self.body.exprs[site].kind.clone());
@@ -182,10 +193,14 @@ impl ExprLowerCtx<'_> {
         let [ast::Expr::StringLiteral(lit), rest @ ..] = &*call.arguments.args else {
             return None;
         };
+        #[cfg(feature = "native-compile-units")]
+        let persistent = self.persistent_alias_kind(&call.func) == Some("exec");
+        #[cfg(not(feature = "native-compile-units"))]
+        let persistent = false;
         if !(1..=2).contains(&rest.len())
             || !call.arguments.keywords.is_empty()
             || self.class_names.is_some()
-            || self.global_scope.instance_globals
+            || (self.global_scope.instance_globals && !persistent)
             || self.global_scope.foreign_class_construction
             || self.global_scope.postponed_annotations
             || crate::generator_scan::call_suspends(call)
@@ -206,7 +221,16 @@ impl ExprLowerCtx<'_> {
         #[cfg(not(feature = "native-compile-units"))]
         let imported = false;
         let at = call.range();
-        let target = if reflected {
+        let target = if persistent {
+            #[cfg(feature = "native-compile-units")]
+            {
+                self.persistent_alias_read(&call.func, "exec")?
+            }
+            #[cfg(not(feature = "native-compile-units"))]
+            {
+                return None;
+            }
+        } else if reflected {
             #[cfg(feature = "native-compile-units")]
             {
                 self.capture_getattr_code(&call.func)?
@@ -266,8 +290,9 @@ impl ExprLowerCtx<'_> {
         if self.global_scope.forward_sites.is_some() {
             return None;
         }
+        let persistent = self.persistent_alias_kind(&call.func) == Some("compile");
         if !self.global_scope.exec_units_enabled
-            || !self.global_scope.exec_values_enabled
+            || (!self.global_scope.exec_values_enabled && !persistent)
             || self.global_scope.postponed_annotations
             || self.class_names.is_some()
             || !call.arguments.keywords.is_empty()
@@ -294,7 +319,9 @@ impl ExprLowerCtx<'_> {
             return None;
         }
         let range = call.range();
-        let target = if self.getattr_code_kind(&call.func) == Some("compile") {
+        let target = if persistent {
+            self.persistent_alias_read(&call.func, "compile")?
+        } else if self.getattr_code_kind(&call.func) == Some("compile") {
             self.capture_getattr_code(&call.func)?
         } else if self.imported_builtin_kind(&call.func) == Some("compile") {
             self.lower_expr(&call.func)

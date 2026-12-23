@@ -21,6 +21,8 @@ pub(crate) fn rvalue_arg_count(value: &Rvalue) -> usize {
     match value {
         #[cfg(feature = "native-exec-units")]
         r if crate::module_exec_refs::parts(r).is_some() => 7,
+        #[cfg(feature = "native-compile-units")]
+        r if crate::module_exec_refs::alias_parts(r).is_some() => 7,
         Rvalue::MakeStateGenerator { .. } => 8,
         Rvalue::InstanceZeroCall { .. } => 6,
         Rvalue::Call { args, .. } | Rvalue::NewObject { args, .. } => args.len(),

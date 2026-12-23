@@ -99,6 +99,8 @@ pub fn lower_with_factory(
             && !info.foreign_class_construction && !info.instance_capabilities.provider_namespace,
         #[cfg(feature="native-compile-units")]
         builtin_aliases: crate::builtins_alias::Aliases::collect(&parsed.module.body),
+        #[cfg(feature="native-compile-units")]
+        persistent_aliases: crate::persistent_alias::Aliases::collect(&parsed.module.body,info.instance_capabilities.module_top_exec&&info.instance_globals&&info.resolve_file_at_runtime),
         instance_globals: info.instance_globals,
         provider_namespace: info.instance_capabilities.provider_namespace,
         foreign_class_construction: info.foreign_class_construction,

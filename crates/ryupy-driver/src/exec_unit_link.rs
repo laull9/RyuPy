@@ -84,6 +84,59 @@ pub(crate) fn append(
                         }
                         continue;
                     }
+                    let persistent_scope = cfg!(feature = "native-compile-units")
+                        && meta.instance_capabilities.module_top_exec
+                        && meta.instance_capabilities.direct_globals
+                        && !meta.is_package
+                        && meta.name != "__main__"
+                        && meta.execution == ModuleExecutionKind::InstanceGlobals
+                        && sess.instance_modules.contains(&meta.name)
+                        && !meta.instance_capabilities.provider_namespace
+                        && f.module_state.is_some();
+                    if cfg!(feature = "native-compile-units")
+                        && matches!(
+                            op.as_str(),
+                            "@persistent-alias-store" | "@persistent-alias-read"
+                        )
+                    {
+                        let shape = match (op.as_str(), pos.as_slice()) {
+                            (
+                                "@persistent-alias-store",
+                                [
+                                    Operand::Local(_),
+                                    Operand::Const(Constant::Str(key)),
+                                    Operand::Const(Constant::Str(mode)),
+                                ],
+                            ) => {
+                                id == program.entry
+                                    && !key.is_empty()
+                                    && matches!(mode.as_str(), "exec" | "compile" | "eval")
+                            }
+                            (
+                                "@persistent-alias-read",
+                                [
+                                    Operand::Const(Constant::Str(key)),
+                                    Operand::Const(Constant::Str(mode)),
+                                ],
+                            ) => {
+                                !key.is_empty()
+                                    && matches!(mode.as_str(), "exec" | "compile" | "eval")
+                            }
+                            _ => false,
+                        };
+                        ensure!(
+                            persistent_scope
+                                && !competing_builtin_source
+                                && !trace
+                                && sess.cpython_provider.is_none()
+                                && sess.cpython_provider_state.plan.is_none()
+                                && shape
+                                && kw.is_empty()
+                                && vals.is_empty(),
+                            "持久内建捕获缺少真实普通模块源码实例和调用形状"
+                        );
+                        continue;
+                    }
                     if cfg!(feature = "native-compile-units")
                         && matches!(op.as_str(), "@getattr-code-target" | "@getattr-eval-call")
                     {
@@ -95,9 +148,12 @@ pub(crate) fn append(
                                 [Operand::Local(_), _, _] | [Operand::Local(_), _, _, _]
                             )
                         };
+                        let eligible = meta.execution == ModuleExecutionKind::LegacySingleton
+                            || (persistent_scope
+                                && (op == "@getattr-eval-call" || id == program.entry));
                         ensure!(
                             !competing_builtin_source
-                                && meta.execution == ModuleExecutionKind::LegacySingleton
+                                && eligible
                                 && !trace
                                 && sess.cpython_provider.is_none()
                                 && sess.cpython_provider_state.plan.is_none()

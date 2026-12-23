@@ -68,6 +68,51 @@ impl Source {
     }
 }
 impl ExprBuilder<'_> {
+    pub(crate) fn build_persistent_alias(&mut self, tag: &str, args: &[CallArg]) -> Operand {
+        let (target, key, mode) = match args {
+            [target, CallArg::Positional(key), CallArg::Positional(mode)]
+                if tag == "@persistent-alias-store" =>
+            {
+                (Some(target), *key, *mode)
+            }
+            [CallArg::Positional(key), CallArg::Positional(mode)]
+                if tag == "@persistent-alias-read" =>
+            {
+                (None, *key, *mode)
+            }
+            _ => return self.call_builtin_by_name("@invalid-persistent-alias", args),
+        };
+        let body = &self.hir.functions[self.current_hir_fn].body;
+        let (Some(key), Some(mode @ ("exec" | "compile" | "eval"))) =
+            (literal(body, key), literal(body, mode))
+        else {
+            return self.call_builtin_by_name("@invalid-persistent-alias", args);
+        };
+        let key = key.to_owned();
+        let mode = mode.to_owned();
+        let mut pos = vec![];
+        if let Some(target) = target {
+            let (p, _, _) = self.build_call_arrays(std::slice::from_ref(target));
+            let [value] = p.as_slice() else {
+                return self.call_builtin_by_name("@invalid-persistent-alias", args);
+            };
+            pos.push(value.clone());
+        }
+        pos.extend([
+            Operand::Const(Constant::Str(key)),
+            Operand::Const(Constant::Str(mode)),
+        ]);
+        self.runtime_call(
+            RuntimeFn::DynBuiltin,
+            vec![
+                Operand::Const(Constant::Str(tag.to_owned())),
+                Operand::Array(pos),
+                Operand::Array(vec![]),
+                Operand::Array(vec![]),
+            ],
+            MirType::Dynamic,
+        )
+    }
     pub(crate) fn build_getattr_capture(&mut self, args: &[CallArg]) -> Operand {
         if let [target, receiver, CallArg::Positional(name)] = args
             && let Some(kind @ ("exec" | "compile" | "eval")) =

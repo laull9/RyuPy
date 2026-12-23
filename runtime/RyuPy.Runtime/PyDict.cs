@@ -151,11 +151,17 @@ public sealed partial class PyDict
         {
             // 覆盖已有键：位置不变、大小不变，因此不算「迭代期间修改」
             _values[slot] = value;
+#if NATIVE_COMPILE_UNITS
+            RevokeCodeCapture(key,_keys[slot]);
+#endif
             return;
         }
         slot = _keys.Count;
         _keys.Add(actualKey);
         _values.Add(value);
+#if NATIVE_COMPILE_UNITS
+        RevokeCodeCapture(key,actualKey);
+#endif
         _used++;
         Version++;
         if (_tombstones >= MinTombstonesBeforeCompact && _tombstones * 2 > _keys.Count
@@ -190,6 +196,9 @@ public sealed partial class PyDict
         {
             return false;
         }
+#if NATIVE_COMPILE_UNITS
+        RevokeCodeCapture(key,_keys[slot]);
+#endif
         _keys[slot] = null;
         _values[slot] = null;
         _used--;
@@ -252,6 +261,9 @@ public sealed partial class PyDict
     /// <summary><c>clear()</c>。</summary>
     public void Clear()
     {
+#if NATIVE_COMPILE_UNITS
+        RevokeAllCodeCaptures();
+#endif
         _keys.Clear();
         _values.Clear();
         _index.Clear();
@@ -280,6 +292,9 @@ public sealed partial class PyDict
         object key = _keys[slot]!;
         object? value = _values[slot];
         _index.Remove(key);
+#if NATIVE_COMPILE_UNITS
+        RevokeCodeCapture(key,key);
+#endif
         int removedTombstones = _keys.Count - slot - 1;
         _keys.RemoveRange(slot, _keys.Count - slot);
         _values.RemoveRange(slot, _values.Count - slot);

@@ -36,6 +36,8 @@ pub struct GlobalScope {
     pub(crate) exec_values_enabled: bool,
     #[cfg(feature = "native-compile-units")]
     pub(crate) builtin_aliases: crate::builtins_alias::Aliases,
+    #[cfg(feature = "native-compile-units")]
+    pub(crate) persistent_aliases: crate::persistent_alias::Aliases,
     #[cfg(feature = "native-forward")]
     pub(crate) forward_sites: Option<crate::lower::ForwardSites>,
     pub(crate) package_key_guards: bool,

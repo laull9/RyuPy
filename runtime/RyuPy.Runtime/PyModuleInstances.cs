@@ -196,6 +196,10 @@ public static partial class PyModuleInstances
 
     private static void Execute(PyCompiledModuleCode code, PyModuleInstanceState state, bool registered = false)
     {
+#if NATIVE_COMPILE_UNITS
+        // 同一字典原地重执行也必须从零签发本次正文的捕获；失败前旧槽仍可见但没有旧权限。
+        state.NativeGlobals?.RevokeAllCodeCaptures();
+#endif
         // 与exec一致：缺键时在正文前真实补入共享默认环境；已有非法值不能被fallback吞掉。
         if (!state.TryGet("__builtins__", out object? value))
         {

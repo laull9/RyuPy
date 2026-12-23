@@ -17,11 +17,21 @@ internal sealed class PyGetattrCodeTarget(object? value,string operation,bool ca
     internal static object? Take(object? valueOrCapture,string expected)
     {
         if(valueOrCapture is not PyGetattrCodeTarget target)return valueOrCapture;
-        if(target.used || target.Operation!=expected)throw new PyRuntimeError("invalid or reused compiled getattr capture");
-        target.used=true;
+        target.Consume(expected);
         if(ReferenceEquals(target.Value,PyOps.BuiltinFunction(expected))&&!target.Canonical)
             throw new PyNotImplementedError("compiled getattr requires the actual canonical builtin module and getter");
         return target.Value;
+    }
+    internal object? ConsumeForStorage(string expected,out bool trusted)
+    {
+        Consume(expected);
+        trusted=Canonical&&ReferenceEquals(Value,PyOps.BuiltinFunction(expected));
+        return Value;
+    }
+    private void Consume(string expected)
+    {
+        if(used||Operation!=expected)throw new PyRuntimeError("invalid or reused compiled getattr capture");
+        used=true;
     }
     private object? Value=>value;
     private string Operation=>operation;

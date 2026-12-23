@@ -45,6 +45,8 @@ mod exception_targets;
 mod getattr_code;
 mod handler_semantics;
 mod module_top_exec;
+#[cfg(feature = "native-compile-units")]
+mod persistent_alias;
 mod static_exec;
 pub use handler_semantics::HandlerSemantics;
 pub use instance_aot::validate_instance_module_top;

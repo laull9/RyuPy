@@ -79,6 +79,10 @@ impl ExprBuilder<'_> {
             Builtin::Dynamic("@compile-unit") => self.build_named_compile(args),
             #[cfg(feature = "native-compile-units")]
             Builtin::Dynamic("@getattr-code-target") => self.build_getattr_capture(args),
+            #[cfg(feature = "native-compile-units")]
+            Builtin::Dynamic(tag @ ("@persistent-alias-store" | "@persistent-alias-read")) => {
+                self.build_persistent_alias(tag, args)
+            }
             Builtin::Print => self.call_builtin_by_name("print", args),
             Builtin::Dynamic("locals") if self.supports_function_locals() => {
                 self.build_function_locals(args)

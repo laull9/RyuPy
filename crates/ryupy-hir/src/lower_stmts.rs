@@ -144,6 +144,12 @@ impl StmtLowerCtx<'_> {
     }
 
     pub(crate) fn lower_stmt(&mut self, stmt: &ast::Stmt) -> Option<StmtId> {
+        #[cfg(feature = "native-compile-units")]
+        if let ast::Stmt::Assign(a) = stmt
+            && let Some(id) = self.persistent_store_stmt(a)
+        {
+            return Some(id);
+        }
         let kind = match stmt {
             ast::Stmt::Expr(expr_stmt)
                 if matches!(expr_stmt.value.as_ref(), ast::Expr::Yield(_)) =>
