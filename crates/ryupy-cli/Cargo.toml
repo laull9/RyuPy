@@ -13,6 +13,7 @@ native-module-subclass = ["ryupy-driver/native-module-subclass"]
 native-type-factory = ["ryupy-driver/native-type-factory"]
 native-int-subclass = ["ryupy-driver/native-int-subclass"]
 # 仅实验：保留空字段插槽模板的真实装饰器与子类回调。
+native-linked-dataclass-templates = ["ryupy-driver/native-linked-dataclass-templates"]
 native-dataclass-templates = ["ryupy-driver/native-dataclass-templates"]
 # 只组合固定 ABI 的独立实验入口，默认无参数、无导入权限。
 native-text-abi = ["ryupy-driver/native-text-abi"]

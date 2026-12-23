@@ -9,7 +9,7 @@ public sealed partial class PyClass
     internal PyDataclassTemplate? Template { get; set; }
 }
 
-internal sealed class PyDataclassTemplate(ModuleExecutionSource owner, string root, string? keyword = null, bool value = false)
+internal sealed partial class PyDataclassTemplate(ModuleExecutionSource owner, string root, string? keyword = null, bool value = false)
 {
     // 仅真实、已发布的构造函数可签发原地模板工厂；弱键不延长模块或函数存活期。
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<PyFunction, PyClass> Constructors = new();
@@ -49,6 +49,7 @@ internal sealed class PyDataclassTemplate(ModuleExecutionSource owner, string ro
 
     private void RequireRoot(PyClass parent)
     {
+        _linked?.CheckParent(parent);
         if (!parent.DataclassSlotsReplacement || !parent.DataclassActive || parent.DataclassFrozen
             || parent.BaseClass is not null || !parent.HasSlotLayout || parent.HasInstanceDictionary
             || parent.DataclassFields is not { Length: 0 }
@@ -81,6 +82,7 @@ internal sealed class PyDataclassTemplate(ModuleExecutionSource owner, string ro
             || hook is not PyClassMethod { Value: PyFunction { UsesSuper: false } fn })
             throw Unsupported("subclass hook");
         PyObject.InvokeBound(fn, parent, cls, [], keyword is null ? [] : [keyword], keyword is null ? [] : [value]);
+        _linked?.CheckParent(parent); // 用户回调可使注册或导出失效，不能据旧凭证发布。
     }
 
     internal void Validate(PyClass cls, bool frozen, PyDataclassSlots? options)
@@ -126,7 +128,7 @@ internal sealed class PyDataclassTemplate(ModuleExecutionSource owner, string ro
     private static bool SupportedAnnotation(object? value) =>
         value is PyType or PyClass or PyNativeType or PyTypingAlias { IsNativeAlias: true } or PyTypingForm { Name: "Any" };
 
-    internal PyDataclassTemplate Replacement() => new(owner, root);
+    internal PyDataclassTemplate Replacement() => new(owner, root) { _linked = _linked };
 
     internal void Publish(PyClass result)
     {
@@ -136,6 +138,9 @@ internal sealed class PyDataclassTemplate(ModuleExecutionSource owner, string ro
             || !Constructors.TryAdd(fn, result))
             throw Unsupported("duplicate publication");
         roots.Add(root, result);
+        _issuedModule = PyModules.TemplateModule(owner, 1);
+        _issuedHook = result.Attributes["__init_subclass__"];
+        _issuedNew = result.Attributes["__new__"];
     }
 
     internal static bool InvokeMutation(PyInstance receiver, string method, string name, object? value)

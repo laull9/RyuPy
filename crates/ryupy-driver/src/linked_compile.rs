@@ -402,6 +402,16 @@ pub(super) fn compile_linked_traced(
     }
     #[cfg(any(feature = "native-linked-diamond", feature = "native-declared-slots"))]
     anyhow::ensure!(linked_classes.is_empty(), "普通类图中存在未发射的源码");
+    #[cfg(feature = "native-linked-dataclass-templates")]
+    if trace_proofs.is_empty()
+        && !sess.fixed_binding_build
+        && sess.cpython_provider.is_none()
+        && sess.cpython_provider_state.plan.is_none()
+        && !sess.experimental_stock_module_namespaces
+        && !sess.experimental_stock_thin_functions
+    {
+        linked_dataclass::select(&sources, &mut units)?;
+    }
     trace.mark("begin", "link", "-");
     let emitted_entry = if automatic {
         mapping[entry_index].context("入口不能延期")? as usize
@@ -483,3 +493,7 @@ pub(super) fn compile_linked_traced(
     trace.mark("end", "export-check", "-");
     Ok((linked, summaries, resource_plan))
 }
+
+#[cfg(feature = "native-linked-dataclass-templates")]
+#[path = "linked_dataclass.rs"]
+mod linked_dataclass;
