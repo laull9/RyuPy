@@ -1,0 +1,123 @@
+# 仅测试精确产品父提交；不触发 main/dev 或日常 workflow，不评分耗时。
+name: Verify streaming OneFile build
+on:
+  push:
+    branches: [wip/main-perf-20261223-pack-stream-ci]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: 设置独立 SDK 位置
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/onefile-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定 SDK、解释器与上游归档
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils strace
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python "$(cat tests/pinned-python.txt)" "$RUNNER_TEMP/cp"
+          "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py
+          "$RUNNER_TEMP/cp/bin/python" -B tests/test_projects_onefile.py
+          "$RUNNER_TEMP/cp/bin/python" -B tests/test_project_cost.py
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "e674b20a7b2d587909583af6896379bdc37720a9"
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = ".github/workflows/stream-pack-proof.yml"
+          cargo build --locked --release -p ryupy-cli
+      - name: 归档管道、生产者和压缩器故障、真实双层进程
+        run: |
+          set -euo pipefail
+          cargo fmt --all --check
+          cargo test --locked --release -p ryupy-driver --lib onefile:: | tee "$RUNNER_TEMP/pack-unit.log"
+          grep -F 'onefile::pack::tests::pipe_matches_file_and_discards_partial_output ... ok' "$RUNNER_TEMP/pack-unit.log"
+          cargo test --locked --release -p ryupy-driver --lib onefile::tests::onefile_native_process -- --exact --ignored | tee "$RUNNER_TEMP/native-process.log"
+          grep -F 'onefile::tests::onefile_native_process ... ok' "$RUNNER_TEMP/native-process.log"
+      - name: 原版 tomli 两档位的 CLI 搬迁、同次真实归档字节和文件访问
+        run: |
+          "$RUNNER_TEMP/cp/bin/python" -B - <<'PY'
+          import hashlib, os, pathlib, shlex, shutil, subprocess as sp, sys
+          from types import SimpleNamespace
+          import tempfile
+          P=pathlib.Path
+          sys.path.insert(0,'tests')
+          from run_projects_onefile import ROOT, source_dirs, load_inputs, audit_sources, verified_native
+          from general_projects.onnx_cpu.stages.pack import mirror, unique
+          env=dict(os.environ)
+          base='f6a7c36ac3e10e6d30ab3719e22656e4348bea1a'
+          proof=P(env['RUNNER_TEMP'])/'stream-pack-proof'; proof.mkdir()
+          legacy=proof/'historical'; legacy.mkdir()
+          def h(p): return hashlib.sha256(p.read_bytes()).hexdigest()
+          for name in ('Pack.cs','Pack.csproj'):
+              data=sp.check_output(['git','show',base+':runtime/RyuPy.OneFile/'+name],cwd=ROOT)
+              (legacy/name).write_bytes(data)
+          sp.run(['dotnet','build','Pack.csproj','-c','Release','-o',str(legacy/'tool')],cwd=legacy,check=True)
+          cli=ROOT/'target/release/ryupy'
+          _, rows=load_inputs(ROOT); row=next(v for v in rows if v['id']=='tomli')
+          original=ROOT/'third_party/projects'
+          for profile in ('default','balanced'):
+              top=proof/profile; top.mkdir(); work=top/'inputs'; work.mkdir()
+              src=work/'locked'; (src/'_dist').mkdir(parents=True)
+              package='tomli-2.0.1'; archive=package+'.tar.gz'
+              shutil.copytree(original/package,src/package)
+              shutil.copyfile(original/'_dist'/archive,src/'_dist'/archive)
+              audit_sources(ROOT,src,[row])
+              # 输入字节未改，仅改入口名以复用仓库的 entry 归档复建器。
+              entry=work/'entry.py'; shutil.copyfile(ROOT/'tests/projects'/row['entry'],entry)
+              includes=source_dirs([row],src)
+              cp=sp.run([sys.executable,'-BS',entry],env=dict(env,PYTHONPATH=os.pathsep.join(includes),PYTHONHASHSEED='0'),capture_output=True,check=True)
+              assert cp.stdout and not cp.stderr
+              out=work/'build'; trace=top/'trace.txt'
+              # 只记录本次普通子进程的文件调用；不提权，不把追踪器延迟计为性能。
+              filt='|grep -E '+shlex.quote('payload[.]raw|payload[.]br|pack-tool/Pack[.]dll|/ilc"')+' > '+shlex.quote(str(trace))
+              cmd=['strace','-qq','-f','-s','512','-e','trace=%file','-o',filt,str(cli),'--native','build',str(entry),'--onefile','-o',str(out)]
+              if profile=='balanced': cmd+=['--onefile-compression','balanced']
+              for inc in includes: cmd+=['-I',str(inc)]
+              result=sp.run(cmd,env=env,cwd=work,capture_output=True,timeout=600)
+              assert result.returncode==0,(result.stdout[-2000:],result.stderr[-3000:])
+              logs=trace.read_text(errors='replace').splitlines()
+              assert not any('payload.raw' in line for line in logs), logs
+              assert any('payload.br' in line and ('O_WRONLY' in line or 'O_RDWR' in line) for line in logs), logs
+              assert any('pack-tool/Pack.dll' in line for line in logs),logs
+              assert any('/ilc"' in line and 'execve(' in line for line in logs),logs[:30]
+              exe=verified_native(out,SimpleNamespace(name='entry'),result.stderr,mode='onefile')
+              dist=out/'entry.dist'
+              assert dist.is_dir() and not any(p.name.startswith('libpython') or p.name=='cpython-provider.json' for p in dist.rglob('*'))
+              old=work/'old'; old.mkdir()
+              stats=mirror(dist,old/'payload.raw',entry=b'entry')
+              sp.run(['dotnet',str(legacy/'tool/Pack.dll')]+(['balanced'] if profile=='balanced' else []),cwd=old,check=True)
+              stats['offset']=unique(exe,old/'payload.br')
+              stats['compressed_bytes']=(old/'payload.br').stat().st_size
+              stats['compressed_sha256']=h(old/'payload.br')
+              delivery=top/'delivery';delivery.mkdir();moved=delivery/'entry';shutil.copy2(exe,moved)
+              shutil.rmtree(work);assert not work.exists() and list(delivery.iterdir())==[moved]
+              tmp=top/'temp';tmp.mkdir();runenv={'PATH':'','LC_ALL':'C.UTF-8','HOME':str(top),'TMPDIR':str(tmp)}
+              got=sp.run([moved],cwd=top,env=runenv,capture_output=True,timeout=60)
+              assert (got.returncode,got.stdout,got.stderr)==(0,cp.stdout,b'')
+              assert not list(tmp.iterdir())
+              print('PACK_STREAM_VERIFIED',profile,stats,'raw_accesses=0 source_removed=True empty_temp=True',flush=True)
+          PY
