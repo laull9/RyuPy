@@ -207,7 +207,7 @@ pub(crate) fn validate_aot(
             .then_some(i)
         })
         .collect();
-    let mut validated = validate_indices(sess, sources, entry, resources, &selected)?;
+    let mut validated = validate_indices(sess, sources, entry, resources, &selected, &[])?;
     if sess.native_aot_package {
         let proof = package_aot::freeze(sess, sources, entry, resources)?;
         if let Some(value) = &mut validated {
@@ -224,6 +224,7 @@ pub(crate) fn validate_indices(
     entry: usize,
     resources: Option<&crate::resources::ResourcePlan>,
     selected: &[usize],
+    automatic_direct_globals: &[usize],
 ) -> Result<Option<ValidatedAot>> {
     let mut validated = ValidatedAot {
         package: None,
@@ -279,7 +280,7 @@ pub(crate) fn validate_indices(
             } else {
                 ryupy_hir::validate_instance_aot_direct_globals(
                     &source.parsed,
-                    sess.instance_direct_globals,
+                    sess.instance_direct_globals || automatic_direct_globals.contains(&index),
                 )
             };
             sess.diagnostics.extend(validation);

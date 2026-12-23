@@ -49,6 +49,15 @@ pub(super) fn compile_linked_traced(
     crate::source_probe::write(sess, entry, &roots, &sources)?;
     // 加载函数返回不等于无语法诊断：沿用原有逐模块 stop_if_errors 边界。
     trace.mark("end", "graph-load", "-");
+    // 一次闭图只扫描一次。JIT/AOT 共用完整语法资格，AOT 另须确认部署位置。
+    let direct_globals: Vec<_> = sources
+        .iter()
+        .enumerate()
+        .filter_map(|(i, source)| {
+            module_environments::direct_globals_candidate(sess, source).then_some(i)
+        })
+        .collect();
+    let needs_glob_locations = aot_locations && !direct_globals.is_empty();
     let automatic = default_aot::needed(sess, &sources);
     anyhow::ensure!(
         !sess.native_aot_package || !automatic,
@@ -62,7 +71,7 @@ pub(super) fn compile_linked_traced(
         sources[entry_index].parsed.file,
         sources.len(),
         entry_index,
-        resource_request.is_some() || automatic || locale_requested,
+        resource_request.is_some() || automatic || needs_glob_locations || locale_requested,
     )?;
     instance_modules::validate_selection(
         sess,
@@ -81,25 +90,29 @@ pub(super) fn compile_linked_traced(
     if resource_plan.is_none() {
         resource_plan = inventory.plan(&sources)?;
     }
-    let selected = if automatic {
+    let mut selected = if automatic {
         default_aot::selected(sess, &sources)?
     } else {
         Vec::new()
     };
-    if automatic {
+    if needs_glob_locations {
+        selected.extend_from_slice(&direct_globals);
+    }
+    if automatic || needs_glob_locations {
         if let Some(plan) = resource_plan.as_mut() {
             plan.add_automatic_locations(&sources)?;
         } else {
             resource_plan = Some(resources::ResourcePlan::automatic(&sources)?);
         }
     }
-    let validated_aot = if automatic {
+    let validated_aot = if automatic || needs_glob_locations {
         instance_modules::validate_indices(
             sess,
             &sources,
             entry_index,
             resource_plan.as_ref(),
             &selected,
+            &direct_globals,
         )?
     } else {
         instance_modules::validate_aot(
@@ -129,6 +142,7 @@ pub(super) fn compile_linked_traced(
                 aot_locations,
                 index,
                 validated_aot.as_ref(),
+                direct_globals.contains(&index),
             )
         })
         .collect();
