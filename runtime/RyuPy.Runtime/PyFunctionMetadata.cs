@@ -19,6 +19,8 @@ public sealed partial class PyFunction
         ? ioValue : name switch
     {
         "__name__" => Name,
+        // 真正函数载体的根类型与可写函数字典独立；沿 type(function) 原有身份，不新增定义权限。
+        "__class__" => PyType.Get("function"),
         "__qualname__" => PyFunctionDefinition.GetQualname(this),
 #if NATIVE_FROZEN_FORWARD
         "__code__" => PyForwardCode.Read(this),
@@ -50,6 +52,7 @@ public sealed partial class PyFunction
             throw PyDictLayout.Own(new PyNotImplementedError("function metadata with dict subclass storage is not supported"));
         switch (name)
         {
+            case "__class__": throw ImmutableClassAssignment(value);
             case "__name__":
                 Name = value as string ?? throw new PyTypeError("__name__ must be set to a string object");
                 break;
@@ -84,6 +87,7 @@ public sealed partial class PyFunction
         PyTypingIo.GuardFunctionMutation(this, name);
         switch (name)
         {
+            case "__class__": throw new PyTypeError("can't delete __class__ attribute");
             case "__name__": throw new PyTypeError("__name__ must be set to a string object");
             case "__qualname__": throw new PyTypeError("__qualname__ must be set to a string object");
             case "__code__": throw UnsupportedCode();
@@ -102,6 +106,14 @@ public sealed partial class PyFunction
                 break;
         }
     }
+
+    // 本机函数和已证普通绑定方法不能改真实类型；外来类的身份不由本层短名猜测。
+    internal static PyBaseException ImmutableClassAssignment(object? value) =>
+        value is IPyForeignObject or PyClass { ForeignClass: not null }
+            ? new PyNotImplementedError("foreign function or method class assignment is not supported")
+            : new PyTypeError(value is PyType or PyClass or PyNativeType or PyTypedDictType
+                ? "__class__ assignment only supported for mutable types or ModuleType subclasses"
+                : $"__class__ must be set to a class, not '{PyRepr.TypeName(value)}' object");
 
     // 代码读写删均明确拒绝，不能落入普通字典假装替换后继续消费旧来源。
     private static PyNotImplementedError UnsupportedCode() => new("function code reflection is not supported");

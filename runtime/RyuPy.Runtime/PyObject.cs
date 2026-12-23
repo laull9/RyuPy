@@ -206,7 +206,7 @@ public static partial class PyObject
                 exception.UserAttributes[name] = value;
                 return;
             default:
-                throw PyBoundMethodOwner.MutationError(obj, name);
+                throw PyBoundMethodOwner.MutationError(obj, name, value);
         }
     }
 

@@ -5,14 +5,22 @@ internal static class PyBoundMethodOwner
 {
     internal static object? ReadFallback(PyBoundMethod method, string name)
     {
-        if (name == "__self__" && Accepts(method)) return method.Self;
+        if (name is ("__self__" or "__class__") && Accepts(method))
+            return name == "__self__" ? method.Self : PyType.Get("method");
         return PyTypingIo.BoundMetadata(method, name);
     }
     // 只从原有写/删失败的 default 臂进入，不在成功的实例/类/函数属性写路径探测方法。
-    internal static PyAttributeError MutationError(object? value, string name) =>
-        value is PyBoundMethod method && name is ("__self__" or "__func__") && Accepts(method)
-            ? new PyAttributeError("readonly attribute")
-            : new PyAttributeError($"'{PyRepr.TypeName(value)}' object has no attribute '{name}'");
+    internal static PyBaseException MutationError(object? receiver, string name, object? value = null, bool deleting = false)
+    {
+        if (receiver is PyBoundMethod method && name is ("__self__" or "__func__" or "__class__") && Accepts(method))
+        {
+            if (name == "__class__")
+                return deleting ? new PyTypeError("can't delete __class__ attribute")
+                    : PyFunction.ImmutableClassAssignment(value);
+            return new PyAttributeError("readonly attribute");
+        }
+        return new PyAttributeError($"'{PyRepr.TypeName(receiver)}' object has no attribute '{name}'");
+    }
 
     private static bool Accepts(PyBoundMethod method) =>
         method.Target is PyFunction && Local(method.Owner) && method.Self switch

@@ -103,7 +103,7 @@ public static partial class PyObject
                     $"'{exception.PyTypeName}' object has no attribute '{name}'"
                 );
             default:
-                throw PyBoundMethodOwner.MutationError(obj, name);
+                throw PyBoundMethodOwner.MutationError(obj, name, deleting: true);
         }
     }
 
