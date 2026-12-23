@@ -156,6 +156,7 @@ fn run(command: Command, sess: &mut Session) -> Result<ExitCode> {
             onefile,
             macos_app,
             resources,
+            wheel_resources,
             native_binding,
             search_paths,
             include_modules,
@@ -163,6 +164,7 @@ fn run(command: Command, sess: &mut Session) -> Result<ExitCode> {
             sess.trace_entry = ryupy_driver::TraceEntry::StandaloneMain;
             sess.diagnostic_stages = diagnostic_stages;
             sess.include_modules = include_modules;
+            sess.wheel_resources = wheel_resources;
             if macos_app.is_some() && !cfg!(target_os = "macos") {
                 anyhow::bail!("--mode app 仅支持在 macOS 上本机构建");
             }

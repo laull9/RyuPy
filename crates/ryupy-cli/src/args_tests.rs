@@ -493,3 +493,27 @@ fn static_import_omit_compiled_sources_is_never_implied() {
     default.take_command().unwrap();
     assert!(!default.omit_compiled_sources);
 }
+
+#[test]
+fn wheel_resources_is_a_separate_native_aot_intent() {
+    let check = |args: &[&str]| {
+        Cli::try_parse_from(["ryupy"].into_iter().chain(args.iter().copied()))
+            .is_ok_and(|mut cli| cli.take_command().is_ok())
+    };
+    assert_eq!(
+        check(&[
+            "--native", "build", "app.py", "--onefile", "--wheel-resources", "lock.json"
+        ]),
+        cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))
+    );
+    assert!(!check(&["build", "app.py", "--onefile", "--wheel-resources", "lock.json"]));
+    assert!(!check(&["--native", "build", "app.py", "--wheel-resources", "lock.json"]));
+    assert!(!check(&[
+        "--native", "build", "app.py", "--onefile", "--wheel-resources", "lock.json",
+        "--resources", "other.json"
+    ]));
+    assert!(!check(&[
+        "--native", "build", "app.py", "--onefile", "--wheel-resources", "lock.json",
+        "-I", "other"
+    ]));
+}

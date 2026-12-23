@@ -20,12 +20,13 @@ pub(super) fn compile_linked_traced(
     trace.mark("begin", "graph-load", "-");
     let (mut sources, entry_index) =
         modules::load_build_graph(sess, entry, search_paths, !aot_locations)?;
+    let explicit_resources = resource_request.is_some() || sess.wheel_snapshot_state.active();
     let roots: Vec<_> = std::iter::once(entry.parent().unwrap_or(Path::new(".")).to_path_buf())
         .chain(search_paths.iter().cloned())
         .collect();
     #[cfg(target_os = "linux")]
     let inventory = if aot_locations
-        && resource_request.is_none()
+        && !explicit_resources
         && !sess.fixed_binding_build
         && sess.default_source_state.aot_request
         && !sess.experimental_stock_module_namespaces
@@ -73,14 +74,14 @@ pub(super) fn compile_linked_traced(
         sources[entry_index].parsed.file,
         sources.len(),
         entry_index,
-        resource_request.is_some() || automatic || needs_glob_locations || locale_requested,
+        explicit_resources || automatic || needs_glob_locations || locale_requested,
     )?;
     instance_modules::validate_selection(
         sess,
         &sources,
         entry_index,
         aot_locations,
-        resource_request.is_some(),
+        explicit_resources,
         &roots,
     )?;
     let instance_star =
@@ -88,6 +89,11 @@ pub(super) fn compile_linked_traced(
     let mut resource_plan = resource_request
         .map(|path| resources::ResourcePlan::read(path, &sources))
         .transpose()?;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    if let Some(plan) = &sess.wheel_snapshot_state.plan {
+        plan.validate_sources(&sources)?;
+        resource_plan = Some(resources::ResourcePlan::from_wheel(plan, &sources)?);
+    }
     #[cfg(target_os = "linux")]
     if resource_plan.is_none() {
         resource_plan = inventory.plan(&sources)?;
@@ -361,7 +367,7 @@ pub(super) fn compile_linked_traced(
         };
         // 显式资源元数据是源码锚点权威；provider仍保源码部署/审计，但不能覆盖该位置。
         let location = if aot_locations
-            && (resource_request.is_some() || bundled_location.is_none())
+            && (explicit_resources || bundled_location.is_none())
             && let Some(relative) = resource_plan
                 .as_ref()
                 .and_then(|plan| plan.module_location(index as u32))

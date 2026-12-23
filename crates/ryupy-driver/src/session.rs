@@ -7,6 +7,10 @@ use std::path::{Path, PathBuf};
 /// 一次编译会话。诊断累积在这里，由调用方（CLI / 测试）决定如何打印。
 #[derive(Default)]
 pub struct Session {
+    /// 显式用户锁定纯 wheel 及资源根；不自动搜索或安装环境。
+    pub wheel_resources: Option<PathBuf>,
+    #[doc(hidden)]
+    pub wheel_snapshot_state: crate::WheelSnapshotState,
     #[cfg(feature = "native-forward")]
     pub frozen_forward_bank: Option<crate::frozen_forward::Bank>,
     /// 只作用于外层单文件封装；不改变内层发布或其来源清单。

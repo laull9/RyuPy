@@ -45,7 +45,7 @@ pub fn build_onefile(
     sess.onefile_compression.validate()?;
     if sess.detached_onefile {
         ensure!(
-            resources.is_none() && binding.is_none(),
+            resources.is_none() && binding.is_none() && sess.wheel_resources.is_none(),
             "独立套件不接受旧入口资源或绑定"
         );
         #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
