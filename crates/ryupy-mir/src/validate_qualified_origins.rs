@@ -280,6 +280,7 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
         tags: &'a BTreeMap<ModuleId, &'a Vec<MixedFrom>>,
         parents: &'a BTreeMap<ModuleId, Option<ModuleId>>,
         states: BTreeMap<ModuleId, u8>,
+        starred: BTreeSet<ModuleId>,
         pubs: BTreeMap<ModuleId, BTreeSet<String>>,
     }
     impl Walk<'_> {
@@ -306,7 +307,8 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
                         return None;
                     };
                     if self.states.get(&t) != Some(&1)
-                        || !k.names().iter().all(|(n, _)| self.pubs[&t].contains(n))
+                        || (!self.starred.contains(&t)
+                            && !k.names().iter().all(|(n, _)| self.pubs[&t].contains(n)))
                     {
                         return None;
                     }
@@ -315,7 +317,7 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
                 }
                 let pubs = self.pubs.get_mut(&id)?;
                 if matches!(k, MixedFrom::Star) {
-                    pubs.clear()
+                    self.starred.insert(id);
                 } else {
                     pubs.extend(k.names().iter().map(|(_, a)| a.clone()));
                 }
@@ -330,6 +332,7 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
         parents: &parents,
         states: Default::default(),
         pubs: Default::default(),
+        starred: Default::default(),
     };
     w.load(g.root, 0)?;
     (w.states.len() == nodes.len()).then_some(())

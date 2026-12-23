@@ -14,6 +14,8 @@ pub(super) enum Event {
 struct Walk<'a> {
     graph: &'a BTreeMap<usize, Origin>,
     state: BTreeMap<usize, u8>,
+    // 先前星号只说明某键可由现场证明；不授予任何实际读权。
+    starred: BTreeSet<usize>,
     bound: BTreeMap<usize, BTreeSet<String>>,
     events: Vec<Event>,
 }
@@ -62,8 +64,11 @@ impl Walk<'_> {
                 ensure!(
                     anc == Some(target)
                         && self.graph[&target].is_package
+                        && site.level > 0
+                        && site.raw.is_none()
                         && site.names.iter().all(|(key, _)| key != "*"
-                            && self.bound.get(&target).is_some_and(|d| d.contains(key))),
+                            && (self.starred.contains(&target)
+                                || self.bound.get(&target).is_some_and(|d| d.contains(key)))),
                     "活跃祖先尚无明确的先行命名发布，或为普通回边：{} 第 {} 个导入 → {}；所需键 {:?}",
                     self.graph[&id].name,
                     ordinal + 1,
@@ -79,7 +84,7 @@ impl Walk<'_> {
                 self.load(target, depth + 1)?;
             }
             if site.names.iter().any(|(k, _)| k == "*") {
-                self.bound.entry(id).or_default().clear();
+                self.starred.insert(id);
             }
             for (key, alias) in &site.names {
                 if key != "*" {
@@ -96,6 +101,7 @@ pub(super) fn build(root: usize, g: &BTreeMap<usize, Origin>) -> Result<Vec<Even
     let mut s = Walk {
         graph: g,
         state: BTreeMap::new(),
+        starred: BTreeSet::new(),
         bound: BTreeMap::new(),
         events: Vec::new(),
     };

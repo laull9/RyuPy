@@ -98,8 +98,26 @@ pub(super) fn check(
     for (&i, origin) in &proof.modules {
         let m = &sources[i];
         let package = m.kind == SourceKind::Package;
-        let class = ryupy_hir::legacy_star::qualified_initializer(&m.parsed, package)
-            .context("源初始化器效果未证明")?;
+        let class =
+            ryupy_hir::legacy_star::qualified_initializer(&m.parsed, package).map_err(|range| {
+                match range {
+                    Some(span) => {
+                        let byte = usize::from(span.start());
+                        let line = m.text.as_bytes()[..byte]
+                            .iter()
+                            .filter(|b| **b == b'\n')
+                            .count()
+                            + 1;
+                        anyhow::anyhow!(
+                            "源初始化器效果未证明：{}:{} ({})",
+                            m.resolved_source_path.display(),
+                            line,
+                            m.name
+                        )
+                    }
+                    None => anyhow::anyhow!("源初始化器存在未证明的嵌套导入或动态操作：{}", m.name),
+                }
+            })?;
         let errors = ryupy_hir::validate_origin_aot(&m.parsed, package);
         ensure!(
             errors.is_empty(),

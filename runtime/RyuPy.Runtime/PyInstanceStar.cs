@@ -57,7 +57,7 @@ public static partial class PyModuleInstances
         return (dst, loaded, src);
     }
 
-    private static void TransferStar(PyDict dst, PyModule loaded, PyDict src, bool stableOverlap)
+    private static void TransferStar(PyDict dst, PyModule loaded, PyDict src, bool stableOverlap, Action<string,object?>? committed=null)
     {
         // 先验证全部冲突，绝不依赖托管析构时序。仅快照名，执行阶段每个值均现取现写。
         var names = new List<string>();
@@ -83,8 +83,8 @@ public static partial class PyModuleInstances
             }
             // 名单按插入顺序快照，值从已验证的普通字典逐项活读。不能用结构版本推断值未变。
             var value = loaded.GetAttr(key);
-            if (dst.TryGet(key, out var old) && !NeedsStarWrite(old, value)) continue;
-            dst.Set(key, value);
+            if (!dst.TryGet(key, out var old) || NeedsStarWrite(old, value)) dst.Set(key, value);
+            committed?.Invoke(key,value);
         }
     }
 

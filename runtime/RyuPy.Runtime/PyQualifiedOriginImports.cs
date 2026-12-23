@@ -82,9 +82,11 @@ public static partial class PyModuleInstances
                 var values=OriginValues(src,loaded);
                 if(step.Star){
                     if(src.Code.IsPackage && values.TryGet("__all__",out _))throw RefuseStar("package __all__ discovery not certified");
-                    TransferPackageExports(dest,loaded,values,target);
-                    // 星号来自运行时字典；不把覆盖后碰巧同值的旧明确发布视为新的证明。
-                    a.Writes.Clear();
+                    // 只在真实读取和绑定成功后换证。相同对象的重复导出仍改变签发者；
+                    // 未覆盖键保留旧证明。失败不产生后续键的凭据，重试使用新帧。
+                    TransferPackageExports(dest,loaded,values,target,a.Node.Watched is null?null:(key,v)=>{
+                        if(a.Node.Watched.Contains(key))a.Writes[key]=new(new(v is null?null:new(v),src.Code,new(values),key));
+                    });
                 }else{
                     if(src.Code.IsPackage)foreach(var (key,_) in step.Names)if(!values.TryGet(key,out _))throw RefuseStar("unknown qualified package fromlist child");
                     foreach(var (key,alias) in step.Names){
@@ -97,7 +99,7 @@ public static partial class PyModuleInstances
             a.Next++;
             void Write(string key,object? value,OriginPublication receipt){
                 if(!dest.TryGet(key,out var old) || NeedsStarWrite(old,value))dest.Set(key,value);
-                a.Writes[key]=receipt;
+                if(a.Node.Watched?.Contains(key)==true)a.Writes[key]=receipt;
             }
         }catch{a.Poison=true;throw;}finally{a.Busy=false;}
     }

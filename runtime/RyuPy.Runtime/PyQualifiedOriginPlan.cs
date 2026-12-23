@@ -8,6 +8,7 @@ public static partial class PyModuleInstances
     private static void ProveQualifiedCold(OriginNode root,int nodeCount)
     {
         var state=new Dictionary<OriginNode,int>();
+        var starred=new HashSet<OriginNode>();
         var named=new Dictionary<OriginNode,HashSet<string>>();int edges=0;
         void Load(OriginNode node,int depth)
         {
@@ -31,9 +32,9 @@ public static partial class PyModuleInstances
                 }else if(source is null)throw RefuseStar("missing source");
                 else if(step.Parent){
                     if(state.GetValueOrDefault(source)!=1)throw RefuseStar("expected a currently initializing parent");
-                    foreach(var (key,_) in step.Names)if(!named[source].Contains(key))throw RefuseStar("unproven qualified parent publication");
+                    foreach(var (key,_) in step.Names)if(!named[source].Contains(key) && !starred.Contains(source))throw RefuseStar("unproven qualified parent publication");
                 }else Load(source,depth+1);
-                if(step.Star)publications.Clear();else foreach(var (_,alias) in step.Names)publications.Add(alias);
+                if(step.Star)starred.Add(node);else foreach(var (_,alias) in step.Names)publications.Add(alias);
             }
             state[node]=2;
         }

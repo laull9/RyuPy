@@ -36,11 +36,11 @@ public static partial class PyModuleInstances
         if(active?.Failed==true)throw RefuseStar("reentered child before transfer");
         TransferPackageExports(dst,loaded,src,source);
     }
-    private static void TransferPackageExports(PyDict dst,PyModule loaded,PyDict src,string source)
+    private static void TransferPackageExports(PyDict dst,PyModule loaded,PyDict src,string source,Action<string,object?>? committed=null)
     {
         if(!src.TryGet("__all__",out var all))
         {
-            TransferStar(dst,loaded,src,true);
+            TransferStar(dst,loaded,src,true,committed);
             return;
         }
         if(all is PyList list) {for(int i=0;i<list.Count;i++) Publish(list.GetItem((long)i));}
@@ -53,6 +53,7 @@ public static partial class PyModuleInstances
             if(name is not string key)throw (PyTypeError)PyErrors.PrepareRaise(new PyTypeError($"Item in {source}.__all__ must be str, not {PyRepr.TypeName(name)}"));
             var value=loaded.GetAttr(key);
             if(!dst.TryGet(key,out var prior) || NeedsStarWrite(prior,value)) dst.Set(key,value);
+            committed?.Invoke(key,value);
         }
     }
 }

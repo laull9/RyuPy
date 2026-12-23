@@ -43,7 +43,7 @@ fn header(f: &ast::StmtFunctionDef) -> bool {
             .all(|p| p.annotation().is_none() && p.default().is_none())
 }
 /// 首个闭域不把可调用模块正文、装饰器或自定义 __all__ 序列视为已证明的执行效果。
-pub fn qualified_initializer(p: &ParsedModule, package: bool) -> Option<bool> {
+pub fn qualified_initializer(p: &ParsedModule, package: bool) -> Result<bool, Option<TextRange>> {
     let mut all = Effects::default();
     all.visit_body(&p.module.body);
     let mut count = 0;
@@ -89,10 +89,12 @@ pub fn qualified_initializer(p: &ParsedModule, package: bool) -> Option<bool> {
                     && matches!(&*a.value,ast::Expr::List(l) if l.elts.iter().all(literal)) => {}
             ast::Stmt::Pass(_) => {}
             ast::Stmt::Expr(e) if matches!(*e.value, ast::Expr::StringLiteral(_)) => {}
-            _ => return None,
+            _ => return Err(Some(ryupy_base::Ranged::range(s))),
         }
     }
-    (!all.unknown && all.imports == count).then_some(class)
+    (!all.unknown && all.imports == count)
+        .then_some(class)
+        .ok_or(None)
 }
 pub fn qualified_sites(
     owner: &str,
