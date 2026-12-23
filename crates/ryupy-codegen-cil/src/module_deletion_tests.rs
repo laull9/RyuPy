@@ -24,6 +24,7 @@ fn plain_program() -> LinkedProgram {
     ));
     let mut modules = Arena::default();
     let entry = modules.alloc(ModuleDef {
+        guard_failed_generation: false,
         instance_capabilities: Default::default(),
         execution: ModuleExecutionKind::LegacySingleton,
         environment_reason: "existing-contract".into(),

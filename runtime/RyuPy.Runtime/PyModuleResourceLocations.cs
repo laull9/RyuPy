@@ -22,14 +22,24 @@ public static partial class PyModules
         => RegisterResourceSource(name, package, diagnosticFile, locationKind, locationValue,
             fileBackedByGlobal, isPackage, init, get, set, true);
 
+    /// <summary>编译器只为真实顶层普通源码发出；旧登记不追认失败代的逃逸。</summary>
+    public static void RegisterRetryAwareSourceLocated(string name,string package,string diagnosticFile,long locationKind,
+        string locationValue,bool fileBackedByGlobal,bool isPackage,PyModuleInit init,PyModuleGet get,PyModuleSet set)
+    {
+        if (name.Length==0 || name=="__main__" || name.Contains('.') || package.Length!=0 || isPackage
+            || !fileBackedByGlobal || locationKind is not (0 or 1 or 2))
+            throw new PyNotImplementedError("retry observations require a located ordinary module");
+        RegisterResourceSource(name,package,diagnosticFile,locationKind,locationValue,true,false,init,get,set,true,true);
+    }
+
     private static void RegisterResourceSource(string name, string package, string diagnosticFile, long locationKind,
         string locationValue, bool fileBackedByGlobal, bool isPackage, PyModuleInit init, PyModuleGet get, PyModuleSet set,
-        bool metadataEnabled)
+        bool metadataEnabled,bool guardFailedGeneration=false)
     {
         EnsureRegistrationAvoidsCacheAliases(name);
         string resolved = PyModuleLocations.Resolve(locationKind, locationKind == 0 ? diagnosticFile : locationValue);
         Registry[name] = new Registration(package, diagnosticFile, init, get, set, resolved, fileBackedByGlobal,
-            new ResourceLocation(isPackage, locationKind, resolved), metadataEnabled);
+            new ResourceLocation(isPackage, locationKind, resolved), metadataEnabled) { GuardsFailedGeneration=guardFailedGeneration };
         PyProvider.Current?.Registered(name);
     }
 

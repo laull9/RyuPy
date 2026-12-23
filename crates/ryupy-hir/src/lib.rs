@@ -206,3 +206,6 @@ pub use escaping_initialization::published_before_raise;
 
 mod cycle_escape;
 pub use cycle_escape::{imports_before_raise, retains_active_origin};
+
+mod recoverable_imports;
+pub use recoverable_imports::{potential_reentry, recoverable_imports};

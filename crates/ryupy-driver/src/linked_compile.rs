@@ -53,6 +53,7 @@ pub(super) fn compile_linked_traced(
     let packages = default_package_globals::select(sess, &sources, &roots);
     let escaped = escaping_initialization::select(sess, &sources, &roots);
     let cycles = escaping_initialization::select_cycles(sess, &sources, &roots);
+    let retries = escaping_initialization::recoverable(sess, &sources, &roots);
     let direct_globals: Vec<_> = sources
         .iter()
         .enumerate()
@@ -61,8 +62,11 @@ pub(super) fn compile_linked_traced(
                 .then_some(i)
         })
         .collect();
-    let needs_glob_locations =
-        aot_locations && (!direct_globals.is_empty() || !escaped.is_empty() || !cycles.is_empty());
+    let needs_glob_locations = aot_locations
+        && (!direct_globals.is_empty()
+            || !escaped.is_empty()
+            || !cycles.is_empty()
+            || !retries.is_empty());
     let automatic = default_aot::needed(sess, &sources);
     anyhow::ensure!(
         !sess.native_aot_package || !automatic,
@@ -102,12 +106,13 @@ pub(super) fn compile_linked_traced(
     };
     if needs_glob_locations {
         selected.extend_from_slice(&direct_globals);
-        selected.extend(
-            escaped
-                .union(&cycles)
-                .filter(|i| !direct_globals.contains(i))
-                .copied(),
-        );
+        let owned: std::collections::BTreeSet<usize> = escaped
+            .iter()
+            .chain(&cycles)
+            .chain(&retries)
+            .copied()
+            .collect();
+        selected.extend(owned.into_iter().filter(|i| !direct_globals.contains(i)));
     }
     if automatic || needs_glob_locations {
         if let Some(plan) = resource_plan.as_mut() {
@@ -159,6 +164,8 @@ pub(super) fn compile_linked_traced(
                     module_environments::AutomaticOwner::EscapedExecution
                 } else if cycles.contains(&index) {
                     module_environments::AutomaticOwner::CyclicExecution
+                } else if retries.contains(&index) {
+                    module_environments::AutomaticOwner::RecoveredExecution
                 } else {
                     module_environments::AutomaticOwner::None
                 },
@@ -445,6 +452,7 @@ pub(super) fn compile_linked_traced(
     };
     let mut linked = trace_product::link(sess, entry_file, units, emitted_entry, trace_proofs)?;
     stars.link_publication(&mut linked)?;
+    escaping_initialization::bind_reentry_guard(sess, &sources, &roots, &mut linked);
     linked.native_modules = native_module_requirements::freeze(sess, &sources, true);
     linked.external_provider = sess
         .cpython_provider_state

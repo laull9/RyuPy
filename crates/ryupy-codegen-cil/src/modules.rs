@@ -239,6 +239,16 @@ pub(crate) fn append_module_registration(
             crate::distribution_metadata::Snapshot::Locales,
         )
     });
+    // 只为实际选择的冷注册创建 MemberRef；普通 typed 程序的程序集不出现新令牌。
+    let guarded = program
+        .modules
+        .iter()
+        .any(|(_, m)| m.guard_failed_generation)
+        .then(|| {
+            let mut method = res[refs.module_register_source_located].clone();
+            method.name = Cow::Borrowed("RegisterRetryAwareSourceLocated");
+            res.push_method_reference(method)
+        });
     let Some(method) = res[init_functions].body.as_mut() else {
         return;
     };
@@ -328,6 +338,8 @@ pub(crate) fn append_module_registration(
                 .register
         } else if candidate {
             candidates.as_ref().expect("candidate references").source
+        } else if located && module.guard_failed_generation {
+            guarded.expect("guarded source registration")
         } else if located {
             refs.module_register_source_located
         } else {

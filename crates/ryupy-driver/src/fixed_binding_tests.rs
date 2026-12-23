@@ -79,6 +79,7 @@ fn declare(program: &mut ryupy_mir::LinkedProgram, name: &str) -> FixedI32Bindin
         dynamic_origin: None,
     });
     let module = program.modules.alloc(ModuleDef {
+        guard_failed_generation: false,
         instance_capabilities: Default::default(),
         execution: ryupy_mir::ModuleExecutionKind::LegacySingleton,
         environment_reason: "existing-contract".into(),

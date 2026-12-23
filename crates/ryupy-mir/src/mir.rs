@@ -78,6 +78,8 @@ pub struct LinkedProgram {
 /// 一个已编译模块在运行时需要的信息。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModuleDef {
+    /// 已由 driver 确认的冷初始化失败边界；与 Python 公开属性和报告无关。
+    pub guard_failed_generation: bool,
     pub instance_capabilities: ryupy_base::InstanceCapabilities,
     pub execution: ModuleExecutionKind,
     /// 编译计划的审计原因；不作为运行时语义开关。

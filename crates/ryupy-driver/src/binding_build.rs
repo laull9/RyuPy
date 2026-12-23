@@ -278,6 +278,7 @@ fn declare(p: &mut ryupy_mir::LinkedProgram, plan: &BindingPlan) -> Vec<FixedI32
         dynamic_origin: None,
     });
     let module = p.modules.alloc(ModuleDef {
+        guard_failed_generation: false,
         instance_capabilities: Default::default(),
         execution: ryupy_mir::ModuleExecutionKind::LegacySingleton,
         environment_reason: "existing-contract".into(),
