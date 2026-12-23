@@ -6,7 +6,7 @@ internal static class PyModuleBuiltins
     // 默认有限域中已知但未实现的builtin必须明确拒绝；不影响用户字典缺键的NameError。
     internal static bool IsUnsupported(string name) => name is
         "aiter" or "anext" or "breakpoint" or "compile" or
-        "credits" or "copyright" or "eval" or "exec" or
+        "credits" or "copyright" or "eval" or
         "help" or "license" or "vars" or "BaseExceptionGroup" or "ExceptionGroup" or
         "BlockingIOError" or "BrokenPipeError" or "ChildProcessError" or "ConnectionAbortedError" or
         "ConnectionError" or "ConnectionRefusedError" or "ConnectionResetError" or "EncodingWarning" or
@@ -84,6 +84,7 @@ internal static class PyModuleBuiltins
         values.Set("StopIteration", PyOps.TypeObject("StopIteration"));
         values.Set("StopAsyncIteration", PyOps.TypeObject("StopAsyncIteration"));
         values.Set("EOFError", PyOps.TypeObject("EOFError"));
+        values.Set("exec", PyOps.BuiltinFunction("exec"));
         values.Set("print", PyOps.BuiltinFunction("print"));
         values.Set("open", PyOps.BuiltinFunction("open"));
         values.Set("input", PyOps.BuiltinFunction("input"));

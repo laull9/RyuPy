@@ -40,6 +40,7 @@ mod enum_class;
 mod exception_imports;
 mod exception_targets;
 mod handler_semantics;
+mod static_exec;
 pub use handler_semantics::HandlerSemantics;
 pub mod expr;
 mod function_definition;

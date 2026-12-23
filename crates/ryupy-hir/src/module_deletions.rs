@@ -70,6 +70,7 @@ pub(crate) fn collect(statements: &[ast::Stmt]) -> FxHashSet<Name> {
 /// `locals` / `super` 需要调用者状态；异常名另有静态 catch / raise 规则，暂不拓宽。
 pub fn uses_deleted_builtin_fallback(var: &ModuleVar) -> bool {
     var.star_builtin_fallback
+        || var.name.as_str() == "exec"
         || (var.may_delete && supported_builtin(var.name.as_str()))
         || (cfg!(feature = "native-coroutines") && var.name.as_str() == "StopAsyncIteration")
         || ordinary_builtin_fallback(var.name.as_str())

@@ -1,0 +1,179 @@
+//! 显式命名空间的字面量 exec：Ruff 只在构建时解析，逐条产生普通 CIL 调用，不传操作码表。
+use crate::expr::ExprLowerCtx;
+use crate::{Builtin, CallArg, Expr, ExprId, ExprKind, Literal, Name};
+use ryupy_base::{Ranged, TextRange};
+use ryupy_syntax::ast;
+
+impl ExprLowerCtx<'_> {
+    pub(crate) fn static_exec(&mut self, call: &ast::ExprCall) -> Option<ExprKind> {
+        let ast::Expr::Name(target) = &*call.func else {
+            return None;
+        };
+        let key = Name::from("exec");
+        if target.id.as_str() != "exec"
+            || self.class_names.is_some()
+            || self.global_scope.instance_globals
+            || self.global_scope.foreign_class_construction
+            || self.func_scope.locals.contains_key(&key)
+            || self.func_scope.free.contains_key(&key)
+            || self.global_scope.names.contains_key(&key)
+            || !call.arguments.keywords.is_empty()
+        {
+            return None;
+        }
+        let [ast::Expr::StringLiteral(literal), tail @ ..] = &*call.arguments.args else {
+            return None;
+        };
+        if !(1..=2).contains(&tail.len()) || tail.iter().any(|e| matches!(e, ast::Expr::Starred(_)))
+        {
+            return None;
+        }
+        let source = literal.value.to_str();
+        if source.len() > 16384 || !source.is_ascii() || source.contains(['\r', '\0']) {
+            return None;
+        }
+        let (parsed, errors) = ryupy_syntax::parse(self.file, source);
+        if !errors.is_empty() || parsed.module.body.len() > 64 {
+            return None;
+        }
+        // 先完整核验，再登记节点；被拒的语法不得留下已编译的前缀或提前写入。
+        let mut steps = Vec::new();
+        for stmt in &parsed.module.body {
+            if matches!(stmt, ast::Stmt::Pass(_)) {
+                continue;
+            }
+            let ast::Stmt::Assign(assign) = stmt else {
+                return None;
+            };
+            let [ast::Expr::Name(dst)] = &*assign.targets else {
+                return None;
+            };
+            if dst.id.as_str() == "__debug__" {
+                return None;
+            }
+            let (op, operand) = match &*assign.value {
+                ast::Expr::Name(src) if src.id.as_str() != "__debug__" => {
+                    ("@exec-copy", Literal::Str(src.id.as_str().into()))
+                }
+                ast::Expr::NumberLiteral(n) => {
+                    let ast::Number::Int(i) = &n.value else {
+                        return None;
+                    };
+                    // 小整数在两个运行时均为同一对象；其它常量的跨语句共享暂缓。
+                    let value = i.as_i64().filter(|v| (0..=256).contains(v))?;
+                    ("@exec-store", Literal::Int(value.into()))
+                }
+                ast::Expr::BooleanLiteral(b) => ("@exec-store", Literal::Bool(b.value)),
+                ast::Expr::NoneLiteral(_) => ("@exec-store", Literal::None),
+                _ => return None,
+            };
+            let offset = stmt.start().to_usize();
+            let line = 1 + source
+                .as_bytes()
+                .get(..offset)?
+                .iter()
+                .filter(|&&c| c == b'\n')
+                .count();
+            steps.push((op, dst.id.as_str(), operand, line));
+        }
+        let at = call.range();
+        // 真正的定义模块槽先取值，再求实参。外部模块写 owner.exec 也必须可见。
+        let current = self.body.exprs.alloc(Expr {
+            kind: self.module_vars.get(&key).map_or_else(
+                || ExprKind::UnresolvedGlobal(key.clone()),
+                |&slot| ExprKind::ModuleVar(slot),
+            ),
+            range: call.func.range(),
+        });
+        let source = self.static_exec_literal(Literal::Str(source.into()), at);
+        let mut args = vec![current, source];
+        for expr in tail {
+            args.push(self.lower_expr(expr));
+        }
+        let mut state = self.static_exec_call("@exec-begin", args, at);
+        for (op, dst, operand, line) in steps {
+            let key = self.static_exec_literal(Literal::Str(dst.into()), at);
+            let value = self.static_exec_literal(operand, at);
+            let line = self.static_exec_literal(Literal::Int(line as i128), at);
+            state = self.static_exec_call(op, vec![state, key, value, line], at);
+        }
+        let result = self.static_exec_call("@exec-end", vec![state], at);
+        Some(self.body.exprs[result].kind.clone())
+    }
+
+    fn static_exec_literal(&mut self, value: Literal, range: TextRange) -> ExprId {
+        self.body.exprs.alloc(Expr {
+            kind: ExprKind::Literal(value),
+            range,
+        })
+    }
+
+    fn static_exec_call(
+        &mut self,
+        name: &'static str,
+        args: Vec<ExprId>,
+        range: TextRange,
+    ) -> ExprId {
+        let callee = self.body.exprs.alloc(Expr {
+            kind: ExprKind::Builtin(Builtin::Dynamic(name)),
+            range,
+        });
+        let args = args.into_iter().map(CallArg::Positional).collect();
+        self.body.exprs.alloc(Expr {
+            kind: ExprKind::Call { callee, args },
+            range,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Builtin, ExprKind, ModuleInfo};
+
+    fn inspect(source: &str) -> (Vec<&'static str>, bool) {
+        let mut db = ryupy_base::SourceDb::default();
+        let (parsed, errors) = ryupy_syntax::parse(db.add("owner.py", source), source);
+        assert!(errors.is_empty());
+        let (module, errors) = crate::lower_module(&parsed, &ModuleInfo::default(), source);
+        let ops = module
+            .functions
+            .iter()
+            .flat_map(|(_, f)| f.body.exprs.iter())
+            .filter_map(|(_, e)| match e.kind {
+                ExprKind::Builtin(Builtin::Dynamic(op)) if op.starts_with("@exec-") => Some(op),
+                _ => None,
+            })
+            .collect();
+        (ops, errors.is_empty())
+    }
+
+    #[test]
+    fn compiles_literal_as_ordered_cil_calls_not_a_runtime_source_parser() {
+        let (ops, ok) = inspect("def f(g, l):\n    return exec('x = 1; other = x', g, l)\n");
+        assert!(ok);
+        assert_eq!(
+            ops,
+            ["@exec-begin", "@exec-store", "@exec-copy", "@exec-end"]
+        );
+        for unsupported in [
+            "exec(text, g)",
+            "exec('x = 1')",
+            "exec('x = 1; run()', g)",
+            "exec('x = 1; def', g)",
+            "exec('x = 1', *args)",
+            "exec('x = 1', g, locals=l)",
+            "exec('x = 1; __debug__ = 2', g)",
+        ] {
+            let (ops, ok) = inspect(unsupported);
+            assert!(!ok && ops.is_empty(), "{unsupported}");
+        }
+        for shadowed in [
+            "def f(exec, g):\n    return exec('x = 1', g)\n",
+            "def exec(text, g): return 3\nprint(exec('x = 1', {}))\n",
+            "def outer(exec):\n    def inner(g): return exec('x = 1', g)\n    return inner\n",
+        ] {
+            let (ops, ok) = inspect(shadowed);
+            assert!(ok && ops.is_empty(), "{shadowed}");
+        }
+    }
+}
