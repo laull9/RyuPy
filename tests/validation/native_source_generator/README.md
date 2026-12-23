@@ -11,3 +11,12 @@
 native-only 负控 unproven_equal.py 从实际stdin读取恰等于billing成功源码的文本，保真实
 生成调用、副作用和替代compile callable，但canonical未知来源/公共dict槽均拒绝；CP
 正源由同次原始billing生成证明，不以fixture中的字符串相等作为授权。
+
+实现候选使用独立 Cargo feature `native-source-generator-proof`（包含已有 native-compile-units），
+运行时相关入口独立条件编译。HIR只传固定exec filename/mode及直接source调用候选；
+MIR实际FuncId、普通Legacy静态函数的公开实例槽和私有origin同时存在才签发。
+真实compile先冻结，实际generator仍调用一次，未知证明退回原普通调用；canonical
+仅在真实生成者与私有origin身份、完整实际源码与静态recipe均相符后选已链接委托。
+分析域仅有界ASCII字符串/i64整数/不可变tuple、私有列表、有限foreach、append/join/简单格式；
+生成前缀效果只分析与源码数据流隔离的不可变入参形状，实际副作用和失败完整执行；
+私有容器逃逸、未知循环/属性/格式、closure/provider/trace/非Legacy域明确拒绝。

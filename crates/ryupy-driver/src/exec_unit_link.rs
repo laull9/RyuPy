@@ -164,7 +164,26 @@ pub(crate) fn append(
                         );
                         continue;
                     }
-                    let compiling = cfg!(feature = "native-compile-units") && op == "@compile-unit";
+                    let generated = cfg!(feature = "native-source-generator-proof")
+                        && op == "@compile-generated-unit";
+                    let compiling = (cfg!(feature = "native-compile-units")
+                        && op == "@compile-unit")
+                        || generated;
+                    if generated {
+                        ensure!(
+                            meta.execution == ModuleExecutionKind::LegacySingleton
+                                && !meta.is_package
+                                && f.module_state.is_none()
+                                && matches!(
+                                    pos.as_slice(),
+                                    [Operand::Const(Constant::Str(_)), Operand::Local(_),
+                                     Operand::Const(Constant::Str(_)), Operand::Const(Constant::Str(_)),
+                                     Operand::Const(Constant::Str(mode)), Operand::Local(_),
+                                     Operand::Local(_), Operand::Local(_)] if mode=="exec"
+                                ),
+                            "生成源码单元缺少真实普通静态调用和生成者捕获形状"
+                        );
+                    }
                     let implicit = op == "@exec-module-unit";
                     if implicit {
                         ensure!(
@@ -193,7 +212,9 @@ pub(crate) fn append(
                     ensure!(
                         kw.is_empty()
                             && vals.is_empty()
-                            && (if implicit {
+                            && (if generated {
+                                pos.len() == 8
+                            } else if implicit {
                                 pos.len() == 3
                             } else {
                                 (4..=5).contains(&pos.len())
@@ -207,6 +228,7 @@ pub(crate) fn append(
                             _,
                             Operand::Const(Constant::Str(file)),
                             Operand::Const(Constant::Str(mode)),
+                            ..,
                         ] = pos.as_slice()
                         else {
                             anyhow::bail!("编译目标失去不可变来源");
@@ -287,7 +309,9 @@ pub(crate) fn append(
                     match plan {
                         Site::Compiled(slot) => *token = slot.to_string(),
                         Site::Syntax(line) => {
-                            *op = if compiling {
+                            *op = if generated {
+                                "@compile-generated-unit-syntax"
+                            } else if compiling {
                                 "@compile-unit-syntax"
                             } else if implicit {
                                 "@exec-module-unit-syntax"
@@ -298,7 +322,9 @@ pub(crate) fn append(
                             *token = line.to_string();
                         }
                         Site::Refused => {
-                            *op = if compiling {
+                            *op = if generated {
+                                "@compile-generated-unit-refused"
+                            } else if compiling {
                                 "@compile-unit-refused"
                             } else if implicit {
                                 "@exec-module-unit-refused"

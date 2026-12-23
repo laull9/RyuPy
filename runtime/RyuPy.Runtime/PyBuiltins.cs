@@ -29,6 +29,10 @@ public static partial class PyOps
         "@frozen-forward-exec" when kwNames.Length == 0 => PyFrozenForward.Publish(args),
         "@frozen-forward-update" when kwNames.Length == 0 => PyFrozenForward.Merge(args),
 #endif
+#if NATIVE_SOURCE_GENERATOR_PROOF
+        "@compile-generated-unit" or "@compile-generated-unit-refused" or "@compile-generated-unit-syntax" when kwNames.Length==0
+            => PyCompiledExecObject.CompileGenerated(name,args),
+#endif
 #if NATIVE_COMPILE_UNITS
         "@compile-unit" or "@compile-unit-refused" or "@compile-unit-syntax" when kwNames.Length==0
             => PyCompiledExecObject.Compile(name,args),

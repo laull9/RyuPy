@@ -2150,3 +2150,13 @@ schema，保留用户替换 API 后的实际对象；未启用 profile 的旧诊
 自定义元类构造或初始化、描述符与子类初始化钩子、弱引用和其它布局均不纳入本切。
 这不改变默认三参 `type` 或普通类的原有边界。独立用例见
 `tests/aot/owned_type/factory_cell.py` 与 `factory_bare_cell.py`，不代表第三方包通过。
+
+### 独立实验：有限生成来源的原生 compile 单元
+
+`native-source-generator-proof` 显式叠加已有静态代码单元能力；仅普通Legacy静态FuncId、真实
+公开生成对象与私有definition origin、有限不可变字面参数和有界私有容器数据流可签发来源。
+真实生成函数与前缀副作用仍按原实参求值一次，不在编译进程执行任意callback；
+只在源码结果由独立proof得到、runtime实际生成对象/私有origin同一且实际字节一致后使用预编译正文。
+相同字符串、未知/逃逸来源、替代生成对象不授予canonical compile；真实替代compile收到原始三实参。
+沿既有code对象常量owner、独立globals/locals和filename/异常契约；不声明任意动态文本、运行时解释、
+动态class生成或其他编译器/provider域已支持，不增加默认调用入口。

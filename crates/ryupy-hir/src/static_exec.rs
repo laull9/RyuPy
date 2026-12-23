@@ -286,6 +286,10 @@ impl ExprLowerCtx<'_> {
     /// 固定文件名、模式与所有可能的源叶；原调用目标及普通条件保持运行期求值。
     #[cfg(feature = "native-compile-units")]
     pub(crate) fn named_compile_site(&mut self, call: &ast::ExprCall) -> Option<ExprKind> {
+        #[cfg(feature = "native-source-generator-proof")]
+        if let Some(site) = self.generated_compile_candidate(call) {
+            return Some(site);
+        }
         #[cfg(feature = "native-forward")]
         if self.global_scope.forward_sites.is_some() {
             return None;
@@ -360,6 +364,75 @@ impl ExprLowerCtx<'_> {
         let path = self.static_exec_literal(Literal::Str(filename.into()), range);
         let mode = self.static_exec_literal(Literal::Str(mode.value.to_str().into()), range);
         let site = self.static_exec_call("@compile-unit", vec![target, source, path, mode], range);
+        Some(self.body.exprs[site].kind.clone())
+    }
+
+    // 这里只保留候选的实际调用形状；是否存在真实FuncId/有限数据来源由MIR独立证明。
+    // 不因源码文本、生成器名称或字面字符串授予compile权限。
+    #[cfg(feature = "native-source-generator-proof")]
+    fn generated_compile_candidate(&mut self, call: &ast::ExprCall) -> Option<ExprKind> {
+        if !self.global_scope.exec_units_enabled
+            || !self.global_scope.exec_values_enabled
+            || self.global_scope.instance_globals
+            || self.global_scope.postponed_annotations
+            || self.class_names.is_some()
+            || !call.arguments.keywords.is_empty()
+            || crate::generator_scan::call_suspends(call)
+        {
+            return None;
+        }
+        #[cfg(feature = "native-forward")]
+        if self.global_scope.forward_sites.is_some() {
+            return None;
+        }
+        let [
+            body @ ast::Expr::Call(source),
+            ast::Expr::StringLiteral(file),
+            ast::Expr::StringLiteral(mode),
+        ] = &*call.arguments.args
+        else {
+            return None;
+        };
+        let ast::Expr::Name(target) = &*call.func else {
+            return None;
+        };
+        let key = Name::from(target.id.as_str());
+        let builtin = key.as_str() == "compile"
+            && !self.global_scope.names.contains_key(&key)
+            && !self.func_scope.locals.contains_key(&key)
+            && !self.func_scope.free.contains_key(&key);
+        let parameter = self
+            .func_scope
+            .locals
+            .get(&key)
+            .is_some_and(|id| self.body.locals[*id].is_param);
+        let filename = file.value.to_str();
+        if !(builtin || parameter)
+            || !matches!(&*source.func, ast::Expr::Name(_))
+            || !source.arguments.keywords.is_empty()
+            || source
+                .arguments
+                .args
+                .iter()
+                .any(|arg| matches!(arg, ast::Expr::Starred(_)))
+            || mode.value.to_str() != "exec"
+            || filename.is_empty()
+            || filename.len() > 1024
+            || !filename.bytes().all(|b| (32..127).contains(&b))
+        {
+            return None;
+        }
+        let range = call.range();
+        // 普通内建值降低保原实际槽/AdmitCompiledSites；未证明时MIR退回普通调用。
+        let target = self.lower_expr(&call.func);
+        let source = self.lower_expr(body);
+        let path = self.static_exec_literal(Literal::Str(filename.into()), range);
+        let mode = self.static_exec_literal(Literal::Str("exec".into()), range);
+        let site = self.static_exec_call(
+            "@compile-generator-candidate",
+            vec![target, source, path, mode],
+            range,
+        );
         Some(self.body.exprs[site].kind.clone())
     }
 

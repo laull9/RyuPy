@@ -77,6 +77,10 @@ impl ExprBuilder<'_> {
             }
             #[cfg(feature = "native-compile-units")]
             Builtin::Dynamic("@compile-unit") => self.build_named_compile(args),
+            #[cfg(feature = "native-source-generator-proof")]
+            Builtin::Dynamic("@compile-generator-candidate") => {
+                self.build_source_generator_compile(args)
+            }
             #[cfg(feature = "native-compile-units")]
             Builtin::Dynamic("@getattr-code-target") => self.build_getattr_capture(args),
             #[cfg(feature = "native-compile-units")]

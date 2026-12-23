@@ -25,6 +25,7 @@
     <DefineConstants Condition="'$(RecordsGuardDiagnostics)' == 'true'">$(DefineConstants);RECORDS_GUARD_DIAGNOSTICS</DefineConstants>
     <DefineConstants Condition="'$(RyuPyNativeAsyncGenerators)' == 'true'">$(DefineConstants);NATIVE_ASYNC_GENERATORS</DefineConstants>
     <DefineConstants Condition="'$(NativeCompileUnits)' == 'true'">$(DefineConstants);NATIVE_COMPILE_UNITS</DefineConstants>
+    <DefineConstants Condition="'$(NativeSourceGeneratorProof)' == 'true'">$(DefineConstants);NATIVE_SOURCE_GENERATOR_PROOF</DefineConstants>
     <DefineConstants Condition="'$(NativeExecUnits)' == 'true'">$(DefineConstants);NATIVE_EXEC_UNITS</DefineConstants>
     <DefineConstants Condition="'$(NativeFrozenForward)' == 'true'">$(DefineConstants);NATIVE_FROZEN_FORWARD</DefineConstants>
     <DefineConstants Condition="'$(CilEntryProbe)' == 'true'">$(DefineConstants);CIL_ENTRY_PROBE</DefineConstants>

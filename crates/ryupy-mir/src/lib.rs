@@ -90,6 +90,10 @@ pub(crate) mod generator_readonly_params;
 mod generator_readonly_params_tests;
 mod generators;
 mod provider_import;
+#[cfg(feature = "native-source-generator-proof")]
+mod source_generator_call;
+#[cfg(feature = "native-source-generator-proof")]
+mod source_generator_proof;
 mod type_keywords;
 
 mod async_iteration;

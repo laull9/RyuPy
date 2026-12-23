@@ -70,6 +70,11 @@ pub(crate) fn build() {
                 "-p:NativeFrozenForward=false"
             },
         )
+        .arg(if cfg!(feature = "native-source-generator-proof") {
+            "-p:NativeSourceGeneratorProof=true"
+        } else {
+            "-p:NativeSourceGeneratorProof=false"
+        })
         .arg(if cfg!(feature = "native-compile-units") {
             "-p:NativeCompileUnits=true"
         } else {

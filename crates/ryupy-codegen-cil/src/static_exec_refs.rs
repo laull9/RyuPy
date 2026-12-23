@@ -10,7 +10,7 @@ pub(crate) fn for_program(
     #[cfg(feature="native-compile-units")]
     let compile=program.functions.iter().any(|(_,f)|f.body.blocks.iter().any(|(_,block)|block.stmts.iter().any(|stmt|{
         let (Statement::Assign{value,..}|Statement::Eval(value))=stmt else{return false;};
-        matches!(value,Rvalue::Call{callee:Callee::Runtime(RuntimeFn::DynBuiltin),args} if matches!(args.first(),Some(Operand::Const(Constant::Str(op))) if matches!(op.as_str(),"@compile-unit"|"@compile-unit-refused"|"@compile-unit-syntax"|"@compile-callable-value")))
+        matches!(value,Rvalue::Call{callee:Callee::Runtime(RuntimeFn::DynBuiltin),args} if matches!(args.first(),Some(Operand::Const(Constant::Str(op))) if (matches!(op.as_str(),"@compile-unit"|"@compile-unit-refused"|"@compile-unit-syntax"|"@compile-callable-value") || (cfg!(feature="native-source-generator-proof") && matches!(op.as_str(),"@compile-generated-unit"|"@compile-generated-unit-refused"|"@compile-generated-unit-syntax")))))
     })));
     #[cfg(feature = "native-compile-units")]
     if compile {
