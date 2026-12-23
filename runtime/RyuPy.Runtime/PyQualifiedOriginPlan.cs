@@ -1,0 +1,40 @@
+// 冷计划不执行 Python 用户代码；有限站点、结构性父导入、暖缓存重查和已发布父键独立重算。
+#if RYUPY_NATIVE_ORIGIN
+using System;
+using System.Collections.Generic;
+namespace RyuPy.Runtime;
+public static partial class PyModuleInstances
+{
+    private static void ProveQualifiedCold(OriginNode root,int nodeCount)
+    {
+        var state=new Dictionary<OriginNode,int>();
+        var named=new Dictionary<OriginNode,HashSet<string>>();int edges=0;
+        void Load(OriginNode node,int depth)
+        {
+            if(depth>64)throw RefuseStar("qualified path too deep");
+            if(state.TryGetValue(node,out int phase)){
+                if(phase!=2)throw RefuseStar("unproven qualified cycle");
+                return;
+            }
+            if(node.Parent is {} up && !state.ContainsKey(up)){
+                Load(up,depth+1);
+                // 已由父包正文成功载入的孙节点不再播放第二次。
+                if(state.GetValueOrDefault(node)==2)return;
+            }
+            state.Add(node,1);
+            var publications=new HashSet<string>(StringComparer.Ordinal);named.Add(node,publications);
+            foreach(var (source,step) in node.Sites){
+                if(++edges>1024)throw RefuseStar("too many scheduled imports");
+                if(step.Parent){
+                    if(state.GetValueOrDefault(source)!=1)throw RefuseStar("expected a currently initializing parent");
+                    foreach(var (key,_) in step.Names)if(!named[source].Contains(key))throw RefuseStar("unproven qualified parent publication");
+                }else Load(source,depth+1);
+                if(step.Star)publications.Clear();else foreach(var (_,alias) in step.Names)publications.Add(alias);
+            }
+            state[node]=2;
+        }
+        Load(root,0);
+        if(state.Count!=nodeCount || edges==0)throw RefuseStar("unreachable qualified source or no import sites");
+    }
+}
+#endif

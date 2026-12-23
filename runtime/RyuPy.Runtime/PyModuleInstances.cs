@@ -200,6 +200,9 @@ public static partial class PyModuleInstances
         var context = new PyModuleExecutionContext(state, builtins);
         if (state.ForeignGlobals is not null)
             PyCompiledExecutionRequest.Execute(state.View, context.BuiltinsView, code.File, () => code.Execute(context));
+        #if RYUPY_NATIVE_ORIGIN
+        else if (RunQualifiedOrigin(code, context, registered)) { }
+#endif
         else if (orderedPlans is not null && orderedPlans.TryGetValue(code, out var plan))
         {
             if (!registered) throw RefuseStar("ordered initialization requires registered import");

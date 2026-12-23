@@ -1,0 +1,102 @@
+// 逐层使用同一个正常导入事务。祖先返回后必须重查目标，不因公开属性同名就信任模块或对象。
+#if RYUPY_NATIVE_ORIGIN
+using System;
+namespace RyuPy.Runtime;
+public static partial class PyModuleInstances
+{
+    private static PyModule OriginLoad(OriginNode source,bool structural=false)
+    {
+        var code=source.Code;
+        if(!ReferenceEquals(code,PyModules.StarCode(code.Name,code.Package,code.IsPackage)) || PyProvider.Current is not null)
+            throw RefuseStar("qualified origin registration changed");
+        if(source.Parent is not {} up){
+            if(!structural || !PyModules.TryCached(code.Name,out var root))throw RefuseStar("forbidden root backedge");
+            _=OriginValues(source,root,true);return root;
+        }
+        // 有缓存仍复核实际父链；只有结构性查父允许活跃实例，普通来源边不能重复进入。
+        var parent=OriginLoad(up,true);
+        var dict=OriginValues(up,parent,true);string child=code.Name[(up.Code.Name.Length+1)..];
+        if(PyModules.TryCached(code.Name,out var warm)){
+            _=OriginValues(source,warm,structural);
+            if(dict.TryGet(child,out var before) && !ReferenceEquals(before,warm))throw RefuseStar("qualified warm source attachment changed");
+            return warm;
+        }
+        if(dict.TryGet(child,out _))throw RefuseStar("shadowed cold qualified source");
+        var saved=WantedOrigin; WantedOrigin=source;
+        PyModule loaded;
+        try { loaded=PyModules.ImportQualifiedWithParent(code,parent,up.Code); }
+        finally { WantedOrigin=saved; }
+        if(ActiveOrigin is not {Busy:true,Poison:false} || !ReferenceEquals(dict,OriginValues(up,parent,true)) || !dict.TryGet(child,out var attached) || !ReferenceEquals(attached,loaded))
+            throw RefuseStar("lost qualified source or parent attachment");
+        _=OriginValues(source,loaded);return loaded;
+    }
+    /// <summary>从本次真实初始化器按语句序号完成已认证的命名或星号导入。</summary>
+    public static void ImportQualifiedSite(object context,string owner,string target,long site,string recipe)
+    {
+        var ex=Context(context);
+        var a=ActiveOrigin ?? throw RefuseStar("no qualified initializer");
+        if(a.Poison || a.Busy || !ReferenceEquals(a.Context,ex) || a.Node.Code.Name!=owner || a.Next!=site || (ulong)site>=(ulong)a.Node.Sites.Length)
+        {a.Poison=true;throw RefuseStar("wrong qualified site");}
+        a.Busy=true;
+        try{
+            var (src,step)=a.Node.Sites[a.Next];
+            if(src.Code.Name!=target || step.Text!=recipe || PyProvider.Current is not null)throw RefuseStar("qualified site changed");
+            var dest=StarGlobals(a.Node.Code,ex.State);ImportGuard(context);
+            if(RelativePackage(ex.State)!=a.Node.Code.Package)throw RefuseStar("qualified source package changed");
+            if(step.Parent){
+                var parent=a.Outer;
+                while(parent is not null && !ReferenceEquals(parent.Node,src))parent=parent.Outer;
+                if(parent is not {Busy:true,Poison:false} || !PyModules.TryCached(target,out var loaded))throw RefuseStar("no active qualified parent");
+                var values=OriginValues(src,loaded,true);
+                object? Read(string key){
+                    if(!parent.Writes.TryGetValue(key,out var p) || !values.TryGet(key,out var value) || !p.Same(value)
+                      || p.Issuer is not {} issuer || p.Source is null || !p.Source.TryGetTarget(out var old) ||
+                      !Origins.TryGetValue(issuer,out var issued) || !PyModules.TryCached(issuer.Name,out var origin) ||
+                      !ReferenceEquals(old,OriginValues(issued,origin)) || !old.TryGet(p.Key!,out var live) || !ReferenceEquals(live,value))
+                        throw RefuseStar("unpublished or stale active qualified parent binding");
+                    return value;
+                }
+                foreach(var (key,_) in step.Names)_=Read(key);
+                foreach(var (key,alias) in step.Names)Write(alias,Read(key),parent.Writes[key]);
+            }else{
+                var loaded=OriginLoad(src);
+                if(a.Poison || !ReferenceEquals(dest,StarGlobals(a.Node.Code,ex.State)))throw RefuseStar("qualified receiver changed");
+                ImportGuard(context);
+                var values=OriginValues(src,loaded);
+                if(step.Star){
+                    if(src.Code.IsPackage && values.TryGet("__all__",out _))throw RefuseStar("package __all__ discovery not certified");
+                    TransferPackageExports(dest,loaded,values,target);
+                    // 星号来自运行时字典；不把覆盖后碰巧同值的旧明确发布视为新的证明。
+                    a.Writes.Clear();
+                }else{
+                    if(src.Code.IsPackage)foreach(var (key,_) in step.Names)if(!values.TryGet(key,out _))throw RefuseStar("unknown qualified package fromlist child");
+                    foreach(var (key,alias) in step.Names){
+                        if(!values.TryGet(key,out _) && PyModules.TryCached(target+"."+key,out _))throw RefuseStar("unknown qualified cached child");
+                        var v=PyModules.ReadActualFromList(loaded,values,key);
+                        Write(alias,v,new MixedPublication(v is null?null:new(v),src.Code,new(values),key));
+                    }
+                }
+            }
+            a.Next++;
+            void Write(string key,object? value,MixedPublication receipt){
+                if(!dest.TryGet(key,out var old) || NeedsStarWrite(old,value))dest.Set(key,value);
+                a.Writes[key]=receipt;
+            }
+        }catch{a.Poison=true;throw;}finally{a.Busy=false;}
+    }
+}
+public static partial class PyModules
+{
+    // 资格与真正的注册再核验在同一调用栈；不进入候选发现或 provider，再复用常规初始化及失败清理。
+    internal static PyModule ImportQualifiedWithParent(PyCompiledModuleCode code,PyModule parent,PyCompiledModuleCode parentCode)
+    {
+        string name=code.Name, parentName=parentCode.Name;
+        bool Current()=>PyProvider.Current is null && Cache.TryGetValue(parentName,out var actual) && ReferenceEquals(actual,parent)
+            && PyModuleInstances.OwnsNativePackageCode(parent,parentCode) && Registry.TryGetValue(name,out var reg) && ReferenceEquals(reg.InstanceCode,code);
+        if(!Current() || Cache.ContainsKey(name) || !Registry.TryGetValue(name,out var registration))throw new PyNotImplementedError("changed qualified cold import");
+        string child=name[(parentName.Length+1)..];RequireSourceImportPath(name,parent,child,registration);
+        if(!Current() || Cache.ContainsKey(name))throw new PyNotImplementedError("changed qualified source after path validation");
+        return InitializeRegisteredModule(name,parent,child,registration);
+    }
+}
+#endif

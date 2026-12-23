@@ -274,6 +274,9 @@ public static partial class PyModules
     /// </remarks>
     public static PyModule Import(string name)
     {
+        #if RYUPY_NATIVE_ORIGIN
+        PyModuleInstances.CheckUnplannedOriginImport();
+#endif
         PyModuleInstances.CheckUnplannedDagImport();
         return ImportCore(name,null);
     }

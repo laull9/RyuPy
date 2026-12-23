@@ -1,0 +1,112 @@
+// 跨层来源实验，仅独立编译期开关编入。链接计划冷绑定不可变代码；注册替换、缓存伪造均无权。
+#if RYUPY_NATIVE_ORIGIN
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.CompilerServices;
+namespace RyuPy.Runtime;
+public static partial class PyModuleInstances
+{
+    private sealed class OriginNode(PyCompiledModuleCode code)
+    {
+        internal readonly PyCompiledModuleCode Code=code;
+        internal OriginNode? Parent;
+        internal (OriginNode Source,MixedStep Step)[] Sites=[];
+    }
+    private sealed class OriginFrame(OriginNode node,PyModuleExecutionContext context,OriginFrame? outer)
+    {
+        internal readonly OriginNode Node=node;
+        internal readonly PyModuleExecutionContext Context=context;
+        internal readonly OriginFrame? Outer=outer;
+        internal readonly Dictionary<string,MixedPublication> Writes=new(StringComparer.Ordinal);
+        internal int Next;
+        internal bool Busy,Poison;
+    }
+    private static readonly ConditionalWeakTable<PyCompiledModuleCode,OriginNode> Origins=new();
+    private static readonly ConditionalWeakTable<PyModuleInstanceState,OriginNode> CompletedOrigins=new();
+    [ThreadStatic] private static OriginNode? WantedOrigin;
+    [ThreadStatic] private static OriginFrame? ActiveOrigin;
+    // 独立摄入编译器结果，不触碰普通注册。先核验所有来源和父路径，再一次性建立同一组真实代码引用。
+    /// <summary>冷绑定同一源码树的真实代码与结构祖先；不执行正文。</summary>
+    public static void BindQualifiedOrigins(string root,string tape)
+    {
+        if(PyProvider.Current is not null || root.Contains('.') || !Ident(root) || root=="__main__" || tape.Length>1024*1024)
+            throw RefuseStar("invalid qualified origin root");
+        var nodes=new Dictionary<string,OriginNode>(StringComparer.Ordinal);
+        var rows=new Dictionary<string,string>(StringComparer.Ordinal);
+        var rootCode=PyModules.StarCode(root,root,true);
+        if(!Path.IsPathFullyQualified(rootCode.File) || Path.GetFileName(rootCode.File)!="__init__.py")throw RefuseStar("unlocated qualified root");
+        string rootDir=Path.GetDirectoryName(rootCode.File)!;
+        foreach(string row in tape.Split(';')){
+            var fields=row.Split('|');
+            if(fields.Length!=3 || fields[0] is not ("p" or "m") || nodes.Count>=1024)throw RefuseStar("malformed qualified origin row");
+            string name=fields[1]; bool pkg=fields[0]=="p";
+            var pieces=name.Split('.');
+            if(pieces.Length>64 || pieces[0]!=root || Array.Exists(pieces,p=>!Ident(p)) || PyModules.TryCached(name,out _))
+                throw RefuseStar("invalid or warm qualified source");
+            int dot=name.LastIndexOf('.');
+            if(dot<0 && !pkg)throw RefuseStar("not a source package root");
+            string owner=pkg?name:name[..dot];
+            var code=PyModules.StarCode(name,owner,pkg);
+            string tail=dot<0?"":name[(root.Length+1)..].Replace('.',Path.DirectorySeparatorChar);
+            string file=pkg?Path.Combine(rootDir,tail,"__init__.py"):Path.Combine(rootDir,tail+".py");
+            if(!string.Equals(file,code.File,StringComparison.Ordinal) || !nodes.TryAdd(name,new(code)))throw RefuseStar("noncanonical code location or duplicate source");
+            rows.Add(name,fields[2]);
+        }
+        if(!nodes.ContainsKey(root))throw RefuseStar("missing actual root");
+        int total=0;
+        foreach(var (name,node) in nodes){
+            int dot=name.LastIndexOf('.');
+            if(dot>=0 && (!nodes.TryGetValue(name[..dot],out node.Parent) || !node.Parent.Code.IsPackage))throw RefuseStar("missing source parent");
+            if(rows[name].Length==0)continue;
+            var sites=rows[name].Split(',');total+=sites.Length;
+            if(total>1024)throw RefuseStar("too many qualified origin sites");
+            node.Sites=new (OriginNode,MixedStep)[sites.Length];
+            for(int i=0;i<sites.Length;i++){
+                var parts=sites[i].Split('!');
+                if(parts.Length!=2 || !nodes.TryGetValue(parts[0],out var source))throw RefuseStar("unknown qualified site source");
+                var step=MixedStep.Decode(parts[1]);
+                if(step.Parent && (!source.Code.IsPackage || !name.StartsWith(parts[0]+".",StringComparison.Ordinal)))throw RefuseStar("not an active structural ancestor");
+                node.Sites[i]=(source,step);
+            }
+        }
+        ProveQualifiedCold(nodes[root],nodes.Count);
+        lock(Origins){
+            foreach(var n in nodes.Values)if(Origins.TryGetValue(n.Code,out _) || HasStarDag(n.Code) || !ReferenceEquals(n.Code,PyModules.StarCode(n.Code.Name,n.Code.Package,n.Code.IsPackage)))throw RefuseStar("rebound qualified source");
+            foreach(var n in nodes.Values)Origins.Add(n.Code,n);
+        }
+    }
+    private static bool Ident(string s)=>s.Length!=0 && !char.IsAsciiDigit(s[0]) && Array.TrueForAll(s.ToCharArray(),c=>char.IsAsciiLetterOrDigit(c)||c=='_');
+    internal static void CheckUnplannedOriginImport()
+    {
+        if(ActiveOrigin is not {} a)return;
+        a.Poison=true;throw RefuseStar("unplanned qualified initialization import");
+    }
+    private static bool RunQualifiedOrigin(PyCompiledModuleCode code,PyModuleExecutionContext ctx,bool registered)
+    {
+        if(!Origins.TryGetValue(code,out var node))return false;
+        if(!registered || !ReferenceEquals(ctx.Builtins,PyModuleBuiltins.Default) || PyProvider.Current is not null
+           || (node.Parent is null ? ActiveOrigin is not null || WantedOrigin is not null : !ReferenceEquals(WantedOrigin,node) || ActiveOrigin is not { Busy:true,Poison:false }))
+            throw RefuseStar("unexpected qualified source transaction");
+        _=StarGlobals(code,ctx.State);
+        var outer=ActiveOrigin;var requested=WantedOrigin;
+        var frame=new OriginFrame(node,ctx,outer);ActiveOrigin=frame;WantedOrigin=null;
+        try{
+            code.Execute(ctx);
+            if(frame.Poison || frame.Busy || frame.Next!=node.Sites.Length)throw RefuseStar("incomplete qualified source initialization");
+            _=StarGlobals(code,ctx.State);
+            if(!CompletedOrigins.TryAdd(ctx.State,node))throw RefuseStar("duplicate qualified source completion");
+        }finally{ActiveOrigin=outer;WantedOrigin=requested;}
+        return true;
+    }
+    // 暖缓存必须是本计划原生初始化成功的那一代；活跃对象则必须在当前线程的真实调用链上。
+    private static PyDict OriginValues(OriginNode source,PyModule value,bool activeOk=false)
+    {
+        if(!PyModules.TryCached(source.Code.Name,out var current) || !ReferenceEquals(value,current) || !States.TryGetValue(value,out var state))throw RefuseStar("replaced qualified source cache");
+        if(value.State==1 && activeOk){
+            for(var f=ActiveOrigin;f is not null;f=f.Outer)if(ReferenceEquals(f.Node,source) && ReferenceEquals(f.Context.State,state) && !f.Poison)return StarGlobals(source.Code,state);
+        }else if(value.State==2 && CompletedOrigins.TryGetValue(state,out var prior) && ReferenceEquals(prior,source))return StarGlobals(source.Code,null);
+        throw RefuseStar("uncertified qualified source generation");
+    }
+}
+#endif
