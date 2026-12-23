@@ -150,3 +150,97 @@ fn ambiguous_conditional_factory_star_and_an_import_cycle_are_not_named_exports(
         assert!(proof_files(&files, true).is_err(), "{relay}");
     }
 }
+
+#[test]
+fn linked_class_identity_keeps_ordinary_layout_without_disabling_reflection_elsewhere() {
+    let temp = crate::test_temp::Root::new("linked-dictionary-layout");
+    for (name, text) in [
+        (
+            "base.py",
+            "class Root:\n    def dictionary(self): return self.__dict__\nclass Cold:\n    def dictionary(self): return self.__dict__\nclass Peer: pass\n",
+        ),
+        (
+            "join.py",
+            "from base import Root,Peer\nclass Both(Root,Peer): pass\n",
+        ),
+        (
+            "other.py",
+            "class Root:\n    def dictionary(self): return self.__dict__\n",
+        ),
+        (
+            "entry.py",
+            "import other\nfrom join import Both\nprint(Both.__name__)\n",
+        ),
+    ] {
+        std::fs::write(temp.join(name), text).unwrap();
+    }
+    for aot in [false, true] {
+        let mut session = crate::Session::default();
+        let (program, _, _) = crate::compile_linked_locations(
+            &mut session,
+            &temp.join("entry.py"),
+            &[],
+            aot,
+            None,
+            aot,
+        )
+        .unwrap();
+        let base = program
+            .modules
+            .iter()
+            .find(|(_, module)| module.name == "base")
+            .unwrap()
+            .1;
+        let f = &program.functions[base.init];
+        let mut dictionaries = 0;
+        let mut linked = vec![];
+        for (_, block) in f.body.blocks.iter() {
+            for stmt in &block.stmts {
+                match stmt {
+                    Statement::Eval(Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::FinalizeReflectedOrdinaryClass),
+                        ..
+                    }) => dictionaries += 1,
+                    Statement::Assign {
+                        value:
+                            Rvalue::Call {
+                                callee: Callee::Runtime(RuntimeFn::PrepareSiblingClass),
+                                args,
+                            },
+                        ..
+                    } => {
+                        if let [Operand::Const(Constant::Str(name)), ..] = args.as_slice() {
+                            linked.push(name.clone());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(dictionaries, if aot { 1 } else { 2 });
+        let other = program
+            .modules
+            .iter()
+            .find(|(_, module)| module.name == "other")
+            .unwrap()
+            .1;
+        assert_eq!(
+            program.functions[other.init]
+                .body
+                .blocks
+                .iter()
+                .flat_map(|(_, b)| &b.stmts)
+                .filter(|stmt| matches!(
+                    stmt,
+                    Statement::Eval(Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::FinalizeReflectedOrdinaryClass),
+                        ..
+                    })
+                ))
+                .count(),
+            1
+        );
+        linked.sort();
+        assert_eq!(linked, if aot { vec!["Peer", "Root"] } else { vec![] });
+    }
+}

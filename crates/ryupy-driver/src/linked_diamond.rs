@@ -13,6 +13,61 @@ type Key = (String, String);
 mod dag;
 type Plans = BTreeMap<String, BTreeMap<String, String>>;
 
+/// 新普通反射布局与默认 C3 的单一字典布局合同暂不兼容。
+/// 保留本次已选普通类图的旧布局，不让非执行分支中的字典需求消除本来可构造的类。
+/// 只抑制该次真实源码声明的自动反射选择；JIT、其它类和现有布局守卫均不改变。
+pub(crate) fn preserve_linked_dictionary_layout(
+    source: &crate::modules::SourceModule,
+    hir: &mut ryupy_hir::Module,
+    family: &BTreeMap<String, String>,
+) -> anyhow::Result<()> {
+    use ryupy_base::Ranged;
+    use ryupy_syntax::ast;
+    if !hir
+        .classes
+        .iter()
+        .any(|(_, class)| class.materialize_instance_dictionary)
+    {
+        return Ok(());
+    }
+    let mut checked = std::collections::BTreeSet::new();
+    for stmt in &source.parsed.module.body {
+        let ast::Stmt::ClassDef(class) = stmt else {
+            continue;
+        };
+        if !family
+            .get(class.name.as_str())
+            .is_some_and(|plan| plan.starts_with("@linked:@live:"))
+        {
+            continue;
+        }
+        anyhow::ensure!(
+            checked.insert(class.name.as_str()),
+            "普通类图字典布局存在重复源码声明"
+        );
+        let mut ids = hir.top_classes.iter().copied().filter(|&id| {
+            let value = &hir.classes[id];
+            value.lexical.is_none()
+                && value.range == class.range()
+                && value.name.as_str() == class.name.as_str()
+        });
+        let id = ids
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("普通类图的字典布局未匹配真实定义"))?;
+        anyhow::ensure!(ids.next().is_none(), "普通类图的字典布局匹配不唯一");
+        hir.classes[id].materialize_instance_dictionary = false;
+    }
+    anyhow::ensure!(
+        checked.len()
+            == family
+                .values()
+                .filter(|p| p.starts_with("@linked:@live:"))
+                .count(),
+        "普通类图字典布局未核销全部已选声明"
+    );
+    Ok(())
+}
+
 /// 整份模块图核销，涵盖默认 AOT 与显式实验；单模块内部 select 另核对全部类声明。
 pub(crate) fn finish_plan(left: &Plans) -> anyhow::Result<()> {
     anyhow::ensure!(left.is_empty(), "普通类图中存在未发射的源码");

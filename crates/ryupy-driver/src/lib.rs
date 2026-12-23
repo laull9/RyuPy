@@ -207,6 +207,7 @@ fn compile_module(
         ordinary_mi::linked_diamond::transits::mark(&mut hir, sites)?;
     }
     if let Some(family) = linked {
+        ordinary_mi::linked_diamond::preserve_linked_dictionary_layout(module, &mut hir, family)?;
         ordinary_mi::linked_diamond::mark_descriptors(module, &mut hir, family)?;
     }
     if let Some(sites) = functions {
