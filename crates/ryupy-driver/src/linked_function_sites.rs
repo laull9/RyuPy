@@ -13,10 +13,17 @@ pub(crate) struct FunctionSites {
     declarations: BTreeMap<String, TextRange>,
     reads: Vec<(TextRange, (String, String))>,
 }
+impl FunctionSites {
+    /// 实例路径只可作为签发方，不能用提供方凭据认证该模块内的类体。
+    pub(crate) fn provider_only(&self) -> bool {
+        !self.declarations.is_empty() && self.reads.is_empty()
+    }
+}
 pub(crate) fn plan(
     sources: &[SourceModule],
     envs: &[ModuleEnvironmentPlan],
     classes: &Plans,
+    proved_instance: impl Fn(usize) -> bool,
 ) -> BTreeMap<String, FunctionSites> {
     let mut result = BTreeMap::<String, FunctionSites>::new();
     if !classes
@@ -28,15 +35,16 @@ pub(crate) fn plan(
     let providers: BTreeMap<_, _> = sources
         .iter()
         .zip(envs)
-        .filter(|(s, e)| {
+        .enumerate()
+        .filter(|(index, (s, e))| {
             s.hard
                 && !s.candidate
                 && s.catalog.is_none()
                 && s.parse_diagnostics.is_empty()
                 && s.kind == SourceKind::ModuleFile
-                && !e.instance_globals()
+                && (!e.instance_globals() || e.automatic && proved_instance(*index))
         })
-        .map(|(s, _)| (s.name.as_str(), s))
+        .map(|(_, (s, _))| (s.name.as_str(), s))
         .collect();
     let mut targets = BTreeMap::<(String, String), Option<TextRange>>::new();
     for (&module, source) in &providers {
@@ -121,24 +129,35 @@ pub(crate) fn plan(
 }
 pub(crate) fn mark(hir: &mut ryupy_hir::Module, sites: &FunctionSites) -> anyhow::Result<()> {
     for (name, &range) in &sites.declarations {
-        let mut ids = hir.top_functions.iter().copied().filter(|id| {
-            let f = &hir.functions[*id];
-            f.range == range
-                && f.name.as_str() == name
-                && f.definition
+        // 两种模块 ABI 的公开定义写入不同。只能认证模块根的直接、唯一、无装饰词法定义。
+        let body = &hir.functions[hir.main].body;
+        let mut ids = body.root.iter().filter_map(|&st| {
+            let f = match &body.stmts[st].kind {
+                ryupy_hir::StmtKind::FunctionDefaults(f) if !hir.info.instance_globals => *f,
+                ryupy_hir::StmtKind::DecoratedDef {
+                    func,
+                    target: ryupy_hir::AssignTarget::ModuleVar(v),
+                    decorators,
+                } if decorators.is_empty()
+                    && hir.info.instance_globals
+                    && hir.vars[*v].name.as_str() == name =>
+                {
+                    *func
+                }
+                _ => return None,
+            };
+            let d = &hir.functions[f];
+            (d.range == range
+                && d.name.as_str() == name
+                && d.definition
                     .as_ref()
-                    .is_some_and(|s| s.lexical_qualname == *name)
+                    .is_some_and(|s| s.lexical_qualname == *name))
+            .then_some(f)
         });
         let id = ids
             .next()
-            .ok_or_else(|| anyhow::anyhow!("ordinary function source site is missing"))?;
-        anyhow::ensure!(
-            ids.next().is_none(),
-            "multiple ordinary function source sites"
-        );
-        let body = &hir.functions[hir.main].body;
-        anyhow::ensure!(body.root.iter().filter(|stmt|matches!(body.stmts[**stmt].kind,ryupy_hir::StmtKind::FunctionDefaults(n) if n==id)).count()==1,
-            "ordinary function does not have one unconditional definition");
+            .ok_or_else(|| anyhow::anyhow!("缺少模块内实际顶层函数定义点"))?;
+        anyhow::ensure!(ids.next().is_none(), "模块内实际顶层函数定义点重复");
         hir.linked_class_sites.issued.insert(id);
     }
     for (range, (module, name)) in &sites.reads {

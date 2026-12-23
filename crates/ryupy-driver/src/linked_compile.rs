@@ -205,7 +205,9 @@ pub(super) fn compile_linked_traced(
         Default::default()
     };
     let mut linked_functions =
-        ordinary_mi::linked_diamond::functions::plan(&sources, &plans, &linked_classes);
+        ordinary_mi::linked_diamond::functions::plan(&sources, &plans, &linked_classes, |i| {
+            direct_globals.contains(&i) || escaped.contains(&i) || cycles.contains(&i)
+        });
     #[cfg(feature = "native-instance-factory")]
     let mut registrations = Vec::new();
     let mut mapping = vec![None; sources.len()];
@@ -307,10 +309,16 @@ pub(super) fn compile_linked_traced(
                 stop_if_errors(sess)?;
             }
         }
-        if linked_functions.remove(&module.name).is_some() {
+        if let Some(sites) = linked_functions.remove(&module.name) {
+            let instance_issuer = aot_locations
+                && plan.automatic
+                && sites.provider_only()
+                && (direct_globals.contains(&index)
+                    || escaped.contains(&index)
+                    || cycles.contains(&index));
             anyhow::ensure!(
-                trace_proof.is_none() && !plan.instance_globals(),
-                "ordinary function proof emitted outside its hard legacy source"
+                trace_proof.is_none() && (!plan.instance_globals() || instance_issuer),
+                "普通函数凭据必须在原始硬源码及对应执行模式发射"
             );
         }
         if let Some(family) = linked_classes.remove(&module.name) {

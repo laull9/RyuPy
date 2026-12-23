@@ -49,6 +49,10 @@ internal static class PyFunctionDefinition
     internal static CompiledCodeSource? Source(PySignature signature) =>
         Definitions.TryGetValue(signature, out DefinitionInfo? info) ? info.Source : null;
 
+    // 不消费可写的 __name__/__qualname__/__module__。签名可跨重试共享，单独不能签发实例。
+    internal static bool MatchesDeclaration(PySignature signature, CompiledCodeSource code, string name) =>
+        Definitions.TryGetValue(signature,out var info) && ReferenceEquals(info.Source,code) && info.LexicalQualname == name;
+
 #if NATIVE_FROZEN_FORWARD
     internal static (string? Name, long Line) ForwardOrigin(PySignature signature) =>
         Definitions.TryGetValue(signature, out var info) ? (info.LexicalQualname, info.FirstLine) : default;

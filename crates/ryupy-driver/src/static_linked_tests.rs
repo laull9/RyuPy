@@ -214,3 +214,60 @@ fn ordinary_imported_definition_is_issued_at_its_source_only_for_the_actual_clas
         }
     }
 }
+
+#[test]
+fn automatic_instance_provider_issues_only_the_function_actually_stored_at_its_module_definition() {
+    let root = files(
+        "linked-generation",
+        &[(
+            "first",
+            "from provider import choose as use_value\nclass Basis:\n    field=use_value\n",
+        )],
+    );
+    std::fs::write(root.join("state.py"), "first=True\nold=None\n").unwrap();
+    std::fs::write(root.join("provider.py"),"import state\ndef choose(self): return self\ndef other(self):return self\nif state.first:\n    state.old=choose\n    state.first=False\n    raise ValueError('retry')\n").unwrap();
+    for aot in [false, true] {
+        let mut sess = crate::Session::default();
+        let (linked, _, _) =
+            crate::compile_linked_locations(&mut sess, &root.join("entry.py"), &[], aot, None, aot)
+                .unwrap_or_else(|e| panic!("{e}: {:?}", sess.diagnostics));
+        let mut got = Vec::new();
+        for (_, m) in linked.modules.iter() {
+            if m.name != "provider" {
+                continue;
+            }
+            assert_eq!(m.execution, ryupy_mir::ModuleExecutionKind::InstanceGlobals);
+            for (_, b) in linked.functions[m.init].body.blocks.iter() {
+                let mut stored = None;
+                for st in &b.stmts {
+                    let val = match st {
+                        Statement::Eval(r) | Statement::Assign { value: r, .. } => r,
+                        _ => continue,
+                    };
+                    let Rvalue::Call {
+                        callee: Callee::Runtime(op),
+                        args,
+                    } = val
+                    else {
+                        continue;
+                    };
+                    match (*op, args.as_slice()) {
+                        (
+                            RuntimeFn::InstanceStoreName,
+                            [_, Operand::Const(Constant::Str(n)), Operand::Local(val)],
+                        ) => stored = Some((n.as_str(), *val)),
+                        (
+                            RuntimeFn::PublishLinkedFunction,
+                            [Operand::Local(val), Operand::Const(Constant::Str(n))],
+                        ) => {
+                            assert_eq!(stored, Some((n.as_str(), *val)));
+                            got.push(n.as_str());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert_eq!(got, if aot { vec!["choose"] } else { vec![] });
+    }
+}

@@ -10,9 +10,14 @@ public static partial class PyOps
     public static void PublishLinkedFunction(object? target, string name)
     {
         if (target is not PyFunction fn || PyTraceback.CallerSource(1).Origin is not ModuleExecutionSource owner
-            || owner.Source is not { IsInstance: false } source
+            || owner.Source is not { } source
             || !ReferenceEquals(PyFunctionDefinition.Source(fn.Signature), source))
             throw InvalidLinkedNamespaceValue();
+        if (source.IsInstance)
+        {
+            PyModules.PublishInstancePlainDefinition(owner,source,name,fn);
+            return;
+        }
         PyModules.PublishPlainDefinition(owner, source.InitialName, name, fn);
     }
 
@@ -42,9 +47,11 @@ public static partial class PyModules
     {
         if (PyProvider.Current is not null || !Cache.TryGetValue(expected, out var module)
             || module.State != 2 || module.Name != expected || module.IsNativeRegistration || module.ForeignObject is not null
-            || !Registry.TryGetValue(expected, out var registration) || registration.InstanceCode is not null || registration.NativeRegistration
-            || !LinkedRegistry.Active.TryGetValue(module, out var current) || !ReferenceEquals(current.Registration, registration)
-            || current.Owner.Source is not { IsInstance: false } source || !ReferenceEquals(source, PyFunctionDefinition.Source(value.Signature))
+            || !Registry.TryGetValue(expected, out var registration) || registration.NativeRegistration
+            || !LinkedRegistry.Active.TryGetValue(module, out var current) || !ReferenceEquals(current.Registration, registration)) return false;
+        if (registration.InstanceCode is not null)
+            return IsCommittedInstancePlainDefinition(module,registration,current,expected,declaration,value);
+        if (current.Owner.Source is not { IsInstance: false } source || !ReferenceEquals(source, PyFunctionDefinition.Source(value.Signature))
             || source.InitialName != expected || source.LegacyGetter != registration.Get) return false;
         return current.Functions is { } defs && defs.TryGetValue(declaration, out var signed) && ReferenceEquals(signed, value);
     }

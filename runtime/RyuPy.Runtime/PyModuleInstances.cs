@@ -54,7 +54,7 @@ internal sealed class PyModuleInstanceState
 }
 
 // 每次执行捕获同一builtins后端；其键替换活读，模块键重绑只影响新定义。
-internal sealed record PyModuleExecutionContext(PyModuleInstanceState State, object Builtins)
+internal sealed record PyModuleExecutionContext(PyModuleInstanceState State, object Builtins, bool RegisteredImport = false)
 {
     internal bool TryBuiltin(string name, out object? value) => PyModuleNamespaceAccess.TryGet(Builtins, name, out value);
     internal object BuiltinsView => PyModuleNamespaceAccess.View(Builtins);
@@ -197,7 +197,7 @@ public static partial class PyModuleInstances
             state.Set("__builtins__", value);
         }
         object builtins = PyModuleNamespaceAccess.RequireBuiltins(value);
-        var context = new PyModuleExecutionContext(state, builtins);
+        var context = new PyModuleExecutionContext(state, builtins, registered);
         if (state.ForeignGlobals is not null)
             PyCompiledExecutionRequest.Execute(state.View, context.BuiltinsView, code.File, () => code.Execute(context));
         else if (orderedPlans is not null && orderedPlans.TryGetValue(code, out var plan))
