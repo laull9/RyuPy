@@ -57,3 +57,21 @@ except TypeError:
     print("init must return None")
 Different.__init__ = old
 print(Different(5))
+
+# 单模块独立形状只用一个列表工厂；直接子类不需要重新装饰。
+from dataclasses import field
+
+
+@dataclass
+class Bucket:
+    jobs: list = field(default_factory=list)
+
+
+class Pending(Bucket):
+    pass
+
+
+b1 = Pending()
+b2 = Pending()
+b1.jobs.append("run")
+print(b1, b2, b1.jobs is b2.jobs)

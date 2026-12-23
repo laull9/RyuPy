@@ -44,6 +44,30 @@ public class PyPlainDataclassChildTests
         Assert.Same(root, PyRuntimeBases.Validate(root));
     }
 
+    [Fact]
+    public void GeneratedInitIdentityDoesNotGrantFastSlotsToImpureFactories()
+    {
+        var root = new PyClass("Batch");
+        int calls = 0;
+        var make = PyNativeFunctions.Create("make", [], [], 0, _ => { calls++; return new PyList(); });
+        var field = PyOps.CallValue(PyDataclasses.CreateAttributes()["field"], [], ["default_factory"], [make]);
+        root.SetAttr("items", field);
+        PyOps.DeclareDataclass(root, ["items"], false);
+        PyOps.FinalizeOrdinaryClass(root);
+        PyOps.ApplyDataclass(root, false);
+        Assert.Same(root, PyRuntimeBases.Validate(root));
+        var cls = (PyClass)PyOps.PrepareRuntimeDerivedClass("Serial", [root]);
+        PyOps.FinalizeOrdinaryClass(cls);
+        var a = cls.Invoke([], [], []);
+        var b = cls.Invoke([], [], []);
+        Assert.NotSame(PyObject.GetAttr(a, "items"), PyObject.GetAttr(b, "items"));
+        Assert.Equal(2, calls);
+        var shared = new PyList();
+        Assert.Same(shared, PyObject.GetAttr(cls.Invoke([shared], [], []), "items"));
+        Assert.Same(shared, PyObject.GetAttr(root.Invoke([shared], [], []), "items"));
+        Assert.Equal(2, calls);
+    }
+
     [Theory]
     [InlineData("__slots__")]
     [InlineData("__init_subclass__")]

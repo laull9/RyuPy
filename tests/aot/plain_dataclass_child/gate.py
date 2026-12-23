@@ -16,7 +16,9 @@ def run():
     p = argparse.ArgumentParser()
     for name in ("cli", "cp39", "evidence"):
         p.add_argument("--" + name, required=True, type=lambda v: Path(v).resolve())
-    p.add_argument("--baseline", action="store_true")
+    controls = p.add_mutually_exclusive_group()
+    controls.add_argument("--baseline", action="store_true")
+    controls.add_argument("--baseline-factory", action="store_true")
     opt = p.parse_args()
     assert sys.version_info[:3] == (3, 12, 13) and sys.implementation.name == "cpython"
     assert subprocess.check_output([opt.cp39, "-V"]).strip() == b"Python 3.9.25"
@@ -47,12 +49,18 @@ def run():
                 status = gate.run_process([opt.cli, "--native", "run", "-I", base, entry],
                                           base, dict(env, RYUPY_PIC=pic), proof / tag, 120, proof, check=False)
                 out, err = gate.streams(proof, tag)
-                if opt.baseline:
+                if opt.baseline_factory:
+                    # 上一版在第一个带工厂的根定义处停下，之前的输出必须精确匹配两份参考。
+                    lines = 12 if label == "same" else 4
+                    prefix = b"".join(arms[0].splitlines(keepends=True)[:lines])
+                    assert status["exit"] == 1 and out == prefix and out != arms[0], (label, status, out, err)
+                    assert b"runtime bases currently require an ordinary user class" in err, (label, err)
+                elif opt.baseline:
                     marker = "装饰后的异常类、dataclass" if label == "same" else "runtime bases currently require an ordinary user class"
                     assert status["exit"] != 0 and not out and marker.encode() in err, (label, status, out, err)
                 else:
                     assert status["exit"] == 0 and (out, err) == (arms[0], b""), (label, status, out, err)
-            if opt.baseline:
+            if opt.baseline or opt.baseline_factory:
                 continue
             row, binary = gate.build(opt.cli, entry, [base], base / "build", proof, env)
             assert binary is not None, (row, gate.streams(proof, "build")[1])
