@@ -17,14 +17,8 @@ pub(crate) enum CountedStepCheck {
 
 pub(crate) enum CountedRangeStep {
     Unguarded,
-    Fixed {
-        overflow: BinOp,
-        limit: i64,
-    },
-    Variable {
-        positive: LocalId,
-        limit: LocalId,
-    },
+    Fixed { overflow: BinOp, limit: i64 },
+    Variable { positive: LocalId, limit: LocalId },
 }
 
 impl FunctionBuilder<'_> {

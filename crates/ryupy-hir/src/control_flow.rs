@@ -120,13 +120,13 @@ impl StmtLowerCtx<'_> {
                 // 计数循环会跳过被调对象的求值。只有普通 LEGB 查找确认为内建
                 // range 且绑定不可删除时才能省略真实调用；其余路径保留求值顺序。
                 let builtin_range = matches!(&*call_expr.func, ast::Expr::Name(name)
-                    if name.id.as_str() == "range"
-                        && !self.global_scope.instance_globals
-                        && !self.global_scope.deleted_names.contains(&Name::from("range"))
-                        && matches!(
-                            self.expr_ctx().lower_name(name),
-                            ExprKind::Builtin(crate::Builtin::Dynamic("range"))
-                        ));
+                if name.id.as_str() == "range"
+                    && !self.global_scope.instance_globals
+                    && !self.global_scope.deleted_names.contains(&Name::from("range"))
+                    && matches!(
+                        self.expr_ctx().lower_name(name),
+                        ExprKind::Builtin(crate::Builtin::Dynamic("range"))
+                    ));
                 if !builtin_range {
                     let iter = self.lower_expr(&for_stmt.iter);
                     self.loop_depth += 1;

@@ -186,7 +186,21 @@ fn tampered_staging_is_rejected_instead_of_refreezing_source() {
         1,
         "one actual frozen resource must be retained under owned root"
     );
-    fs::write(&snapshots[0], b"tampered").unwrap();
+    // 发布核验依赖长度与修改时间；粗粒度时钟下需等到元数据真正变化。
+    let before = fs::metadata(&snapshots[0]).unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        fs::write(&snapshots[0], b"tampered").unwrap();
+        let after = fs::metadata(&snapshots[0]).unwrap();
+        if after.len() != before.len() || after.modified().unwrap() != before.modified().unwrap() {
+            break;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "篡改后文件系统时间戳仍未变化"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     let publish = temp.publish();
     assert!(staged.publish(&publish).is_err());
     assert_sentinel(&publish);

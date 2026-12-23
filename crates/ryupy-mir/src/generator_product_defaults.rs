@@ -362,8 +362,10 @@ impl Defaults {
             return Err(unsupported("同块发布跨度超过128上界"));
         }
         let block = &index.program.functions[function].body.blocks[block_id];
-        for at in producer + 1..position {
-            let valid = match &block.stmts[at] {
+        // 语句下标同时是发布位点身份；按切片枚举，避免用循环变量再去索引同一数组。
+        for (offset, stmt) in block.stmts[producer + 1..position].iter().enumerate() {
+            let at = producer + 1 + offset;
+            let valid = match stmt {
                 Statement::Assign {
                     dest,
                     value: Rvalue::Use(_) | Rvalue::Box { .. },
@@ -405,8 +407,11 @@ impl Defaults {
         self.allowed.insert(site);
         let mut aliases = FxHashSet::default();
         aliases.insert(dest);
-        for at in position + 1..block.stmts.len().min(position + LIMIT + 1) {
-            match &block.stmts[at] {
+        let publish_end = block.stmts.len().min(position + LIMIT + 1);
+        // 发布窗口内的语句下标写入 allowed 位点，必须与原循环下标保持一致。
+        for (offset, stmt) in block.stmts[position + 1..publish_end].iter().enumerate() {
+            let at = position + 1 + offset;
+            match stmt {
                 Statement::Assign {
                     dest,
                     value:

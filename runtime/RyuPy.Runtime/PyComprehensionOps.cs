@@ -11,7 +11,7 @@ public static partial class PyOps
     /// <summary>守卫成功后先物化索引盒，沿普通Current的索引规则。</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static object EnumerateCurrentIndex(object value) => ((PyEnumerateIter)value).CurrentIndex();
-    /// <summary>守卫成功后读取一次底层当前值，保留原引用。</summary>
+    /// <summary>守卫成功后返回推进时捕获的底层当前值，保留原引用且不再次读取。</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static object? EnumerateCurrentValue(object value) => ((PyEnumerateIter)value).CurrentValue();
 }

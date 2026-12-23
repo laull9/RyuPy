@@ -1,4 +1,4 @@
-// 临时enumerate分量分离的协议与ABI：底层Current恰好一次，索引仍为原有新盒。
+// 临时enumerate分量分离的协议与ABI：推进时捕获内层当前值恰好一次，索引仍为原有新盒。
 using RyuPy.Runtime;
 namespace RyuPy.Runtime.Tests;
 public class PyComprehensionOpsTests
@@ -17,12 +17,17 @@ public class PyComprehensionOpsTests
         Assert.True(PyOps.IsEnumerateIterator(iterator));
         Assert.False(PyOps.IsEnumerateIterator(new PyList()));
         Assert.True(iterator.MoveNext());
+        // 显式 next 可能不填内层 Current；enumerate 在推进时读取并保存实际返回项。
+        Assert.Equal(1, inner.Reads);
         Assert.Equal(1000L, PyOps.EnumerateCurrentIndex(iterator));
-        Assert.Equal(0, inner.Reads);
+        Assert.Equal(1, inner.Reads);
         Assert.Same(inner.Value, PyOps.EnumerateCurrentValue(iterator));
         Assert.Equal(1, inner.Reads);
         Assert.True(iterator.MoveNext());
+        Assert.Equal(2, inner.Reads);
         Assert.Equal(1001L, PyOps.EnumerateCurrentIndex(iterator));
+        Assert.Same(inner.Value, PyOps.EnumerateCurrentValue(iterator));
+        Assert.Equal(2, inner.Reads);
     }
     [Fact]
     public void CompilerAbiUsesExactBooleanAndObjectResults()

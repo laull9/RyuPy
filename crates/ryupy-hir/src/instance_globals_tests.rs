@@ -447,7 +447,10 @@ fn instance_functions_preserve_local_free_and_global_scopes() {
 fn counted_range_needs_a_builtin_binding() {
     for (source, counted) in [
         ("for i in range(3): pass\n", true),
-        ("def range(n): return [41]\nfor i in range(3): pass\n", false),
+        (
+            "def range(n): return [41]\nfor i in range(3): pass\n",
+            false,
+        ),
         ("def f(range):\n    for i in range(3): pass\n", false),
         (
             "def f(range):\n    def g():\n        for i in range(3): pass\n    return g\n",

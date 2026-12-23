@@ -27,6 +27,14 @@ impl ExprBuilder<'_> {
                 let callable = self.default_builtin_value("__import__");
                 self.call_value(callable, args)
             }
+            // 推导式外层 GET_ITER：返回内部游标，避免内层 for 再次调用用户 __iter__。
+            Builtin::Dynamic(".__ryupy_getiter__") if matches!(args, [CallArg::Positional(_)]) => {
+                let expr = args[0].expr();
+                let arg_op = self.build_expr(expr);
+                let arg_ty = self.ty_of(expr);
+                let op = self.coerce(arg_op, &arg_ty, &MirType::Dynamic);
+                self.runtime_call(RuntimeFn::IterStart, vec![op], MirType::Dynamic)
+            }
             Builtin::Dynamic(name) => self.call_builtin_by_name(name, args),
             // 只有固定单位置数值转换可用快路；其它形态必须求完所有实参再绑定。
             Builtin::Int if matches!(args, [CallArg::Positional(_)]) => {

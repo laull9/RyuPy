@@ -16,6 +16,32 @@ fn root() -> PathBuf {
     std::fs::create_dir(&p).unwrap();
     p.canonicalize().unwrap()
 }
+/// 部分环境的 inode 时间戳粒度较粗；同长度重写后等到元数据真正变化。
+fn rewrite_until_metadata_changes(path: &std::path::Path, bytes: &[u8]) {
+    let before = std::fs::metadata(path).unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        std::fs::write(path, bytes).unwrap();
+        let after = std::fs::metadata(path).unwrap();
+        let mut changed =
+            after.len() != before.len() || after.modified().unwrap() != before.modified().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            changed = changed
+                || after.ctime() != before.ctime()
+                || after.ctime_nsec() != before.ctime_nsec();
+        }
+        if changed {
+            return;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "重写后文件系统时间戳仍未变化"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
 fn elf() -> Vec<u8> {
     let mut b = vec![0; 64];
     b[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
@@ -125,7 +151,7 @@ fn source_change_and_escape_rejected() {
     let input = files::NativeInput::open(&p, Platform::Linux, false).unwrap();
     let mut changed = elf();
     changed[63] = 1;
-    std::fs::write(&p, changed).unwrap();
+    rewrite_until_metadata_changes(&p, &changed);
     assert!(input.freeze(&r.join("s.so")).is_err());
     for p in ["../x", "/x", "a/../x", "a\\x", "C:x", ""] {
         assert!(files::checked_relative(&r, p).is_err());
