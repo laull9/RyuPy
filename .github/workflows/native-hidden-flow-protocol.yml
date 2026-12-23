@@ -1,0 +1,92 @@
+name: Legacy hidden module flow protocol
+on:
+  push:
+    branches: ['wip/main-hidden-flow-protocol-gate-20261224-v1']
+permissions:
+  contents: read
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_BUILD_JOBS: '2'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [base,candidate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9.25'
+      - run: echo "CP39=$(which python)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: Prerequisites
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Build actual PE reader
+        run: dotnet build tests/validation/hidden_flow_protocol/pe -c Release -nologo
+      - name: Identity and exact checkout
+        run: |
+          test "$(git rev-parse HEAD^)" = 9370d0b9260d56c249b800a7e875c39c6ca88c73
+          test "$(git rev-parse 'HEAD^{tree}')" != 3fbc278bcf09ead03d00dab5abf9f77b6bebb06b
+          test "$(git rev-parse 'HEAD^^')" = 488477a1a4e8d12ccf69a0a3cdaeb9c9bc6be367
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 3fbc278bcf09ead03d00dab5abf9f77b6bebb06b
+          git diff HEAD^ HEAD --exit-code -- crates runtime tests/e2e tests/projects
+      - name: Lock candidate or baseline native CLI
+        env:
+          ARM: ${{ matrix.arm }}
+        run: |
+          if [ "$ARM" = base ]; then
+            git worktree add --detach "$RUNNER_TEMP/baseline" 488477a1a4e8d12ccf69a0a3cdaeb9c9bc6be367
+            cd "$RUNNER_TEMP/baseline"
+            test "$(git rev-parse 'HEAD^{tree}')" = c958f06701b720c4db12a73d107c9992524e65ae
+          fi
+          cargo build --locked -p ryupy-cli
+          sha256sum "$PWD/target/debug/ryupy"
+          echo "CLI=$PWD/target/debug/ryupy" >> "$GITHUB_ENV"
+      - name: Real native JIT and relocated ILC
+        env:
+          ARM: ${{ matrix.arm }}
+        run: |
+          old=
+          if [ "$ARM" = base ]; then old='--old'; fi
+          python -B tests/validation/hidden_flow_protocol/gate.py "$CLI" "$CP39" "$(which python)" tests/validation/hidden_flow_protocol/pe/bin/Release/net10.0/Inspect.dll $old
+  full:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version-file: tests/pinned-python.txt
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Full unchanged gate and permanent tests
+        env:
+          PYTHON: ${{ steps.python.outputs.python-path }}
+          RYUPY_FOREACH_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: make check
