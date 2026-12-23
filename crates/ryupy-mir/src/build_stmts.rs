@@ -192,7 +192,7 @@ impl FunctionBuilder<'_> {
                         .map_or((0, module.as_str()), |(level, raw)| (*level, raw.as_str()));
                     self.build_provider_import_from(name, level, &names);
                 } else if let Some((level, raw)) = relative {
-                    self.build_relative_import(*level, raw, &names);
+                    self.build_relative_import(&module, *level, raw, &names);
                 } else {
                     self.guard_instance_import();
                     self.build_import_from(&module, &names, facade);

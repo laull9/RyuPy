@@ -65,6 +65,10 @@ public static partial class PyModuleInstances
 {
     private static readonly ConditionalWeakTable<PyModule, PyModuleInstanceState> States = new();
 
+    // 只有原登记的同一不可变代码才能消费该目录的编译期缺失证明；sys.modules 替换不能冒领。
+    internal static bool OwnsNativePackageCode(PyModule module, PyCompiledModuleCode code) =>
+        States.TryGetValue(module, out var state) && state.IsNativePackage && ReferenceEquals(state.Code, code);
+
     internal static bool TryNativePackageGlobals(PyModule module, out PyDict globals)
     {
         if (States.TryGetValue(module, out var state) && state.IsNativePackage)

@@ -10,12 +10,19 @@ impl FunctionBuilder<'_> {
         facade: Option<Operand>,
     ) {
         // IMPORT_NAME 从定义图内冻结目标取得一次真实对象并处理全名表；不能边预检边写别名。
-        let prepared = if self
+        let proof = self
             .hir
             .native_fromlist_targets
             .as_ref()
-            .is_some_and(|names| names.contains(module))
-        {
+            .and_then(|targets| targets.get(module));
+        let prepared = if let Some(proof) = proof {
+            let absent = Operand::Array(
+                names
+                    .iter()
+                    .filter(|(name, _)| proof.proves_absent(name))
+                    .map(|(name, _)| Operand::Const(Constant::Str(name.clone())))
+                    .collect(),
+            );
             let retained = self.alloc_temp(MirType::Dynamic);
             self.push_stmt(Statement::Assign {
                 dest: retained,
@@ -29,6 +36,7 @@ impl FunctionBuilder<'_> {
                                 .map(|(n, _)| Operand::Const(Constant::Str(n.clone())))
                                 .collect(),
                         ),
+                        absent,
                     ],
                 },
             });

@@ -74,6 +74,12 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         RuntimeFn::InstanceRelativeImport => ins.push(Instruction::call(
             crate::instance_refs::required(ctx.runtime_refs).relative_import,
         )),
+        RuntimeFn::FrozenRelativeFromList => ins.push(Instruction::call(
+            crate::instance_refs::required(ctx.runtime_refs).frozen_relative,
+        )),
+        RuntimeFn::ReadFrozenRelative => ins.push(Instruction::call(
+            crate::instance_refs::required(ctx.runtime_refs).read_frozen_relative,
+        )),
         RuntimeFn::InstanceRelativeImportAttr => ins.push(Instruction::call(
             crate::instance_refs::required(ctx.runtime_refs).relative_attribute,
         )),

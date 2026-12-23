@@ -3,6 +3,7 @@ use crate::{build::FunctionBuilder, *};
 impl FunctionBuilder<'_> {
     pub(crate) fn build_relative_import(
         &mut self,
+        target: &str,
         level: u32,
         name: &str,
         names: &[(String, ryupy_hir::Binding)],
@@ -11,21 +12,42 @@ impl FunctionBuilder<'_> {
             return;
         };
         let imported = self.alloc_temp(MirType::Dynamic);
+        let proof = self
+            .hir
+            .native_fromlist_targets
+            .as_ref()
+            .and_then(|targets| targets.get(target));
+        let site = proof.is_some();
+        let mut args = vec![
+            Operand::Local(state),
+            Operand::Const(Constant::Str(name.to_owned())),
+            Operand::Const(Constant::I64(level.into())),
+            Operand::Array(
+                names
+                    .iter()
+                    .map(|(key, _)| Operand::Const(Constant::Str(key.clone())))
+                    .collect(),
+            ),
+        ];
+        if let Some(proof) = proof {
+            args.push(Operand::Const(Constant::Str(target.to_owned())));
+            args.push(Operand::Array(
+                names
+                    .iter()
+                    .filter(|(key, _)| proof.proves_absent(key))
+                    .map(|(key, _)| Operand::Const(Constant::Str(key.clone())))
+                    .collect(),
+            ));
+        }
         self.push_stmt(Statement::Assign {
             dest: imported,
             value: Rvalue::Call {
-                callee: Callee::Runtime(RuntimeFn::InstanceRelativeImport),
-                args: vec![
-                    Operand::Local(state),
-                    Operand::Const(Constant::Str(name.to_owned())),
-                    Operand::Const(Constant::I64(level.into())),
-                    Operand::Array(
-                        names
-                            .iter()
-                            .map(|(name, _)| Operand::Const(Constant::Str(name.clone())))
-                            .collect(),
-                    ),
-                ],
+                callee: Callee::Runtime(if site {
+                    RuntimeFn::FrozenRelativeFromList
+                } else {
+                    RuntimeFn::InstanceRelativeImport
+                }),
+                args,
             },
         });
         for (name, binding) in names {
@@ -33,7 +55,11 @@ impl FunctionBuilder<'_> {
             self.push_stmt(Statement::Assign {
                 dest: value,
                 value: Rvalue::Call {
-                    callee: Callee::Runtime(RuntimeFn::InstanceRelativeImportAttr),
+                    callee: Callee::Runtime(if site {
+                        RuntimeFn::ReadFrozenRelative
+                    } else {
+                        RuntimeFn::InstanceRelativeImportAttr
+                    }),
                     args: vec![
                         Operand::Local(state),
                         Operand::Local(imported),

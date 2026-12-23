@@ -13,7 +13,7 @@ impl NamedImportRefs {
                 method_ref! { static object @modules::ImportAttr(string, string) },
             ),
             prepare: res.push_method_reference(
-                method_ref! { static object @modules::PrepareNativeFromList(string, object[]) },
+                method_ref! { static object @modules::PrepareFrozenFromList(string, object[], object[]) },
             ),
             read: res.push_method_reference(
                 method_ref! { static object @modules::ReadNativeFromList(object, string) },

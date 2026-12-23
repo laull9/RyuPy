@@ -10,6 +10,10 @@ public static partial class PyModuleInstances
         ImportGuard(context);
         if (PyProvider.Current is IPyStrictImportProvider)
             return PyModules.ImportLevel(name, Context(context).State.View, fromlist, level);
+        return PyModules.RelativeFromList(ResolveRelative(context, name, level), fromlist);
+    }
+    private static string ResolveRelative(object context, string name, long level)
+    {
         string package = RelativePackage(Context(context).State);
         if (package.Length == 0) throw new PyImportError("attempted relative import with no known parent package");
         if (level < 1) throw new PyRuntimeError("invalid compiled relative import level");
@@ -19,8 +23,7 @@ public static partial class PyModuleInstances
             if (dot < 0) throw new PyImportError("attempted relative import beyond top-level package");
             package = package[..dot];
         }
-        string absolute = name.Length == 0 ? package : package + "." + name;
-        return PyModules.RelativeFromList(absolute, fromlist);
+        return name.Length == 0 ? package : package + "." + name;
     }
 
     // 即使package是合法字符串，CP也先消费spec.parent以检查不一致；非法package则先失败。
@@ -83,11 +86,6 @@ public static partial class PyModules
         // 无负存在性证明的外部来源在父初始化前拒绝；不冒称ModuleNotFoundError。
         _ = SourceDiscoveryRegistration(name);
         PyModule module = ImportDiscoveryParent(name);
-        if (PyModuleInstances.TryNativePackageGlobals(module, out _))
-        {
-            PrepareNativeMembers(module, fromlist);
-            return module;
-        }
         bool package;
         try { _ = module.GetAttr("__path__"); package = true; }
         catch (PyAttributeError) { package = false; }
@@ -128,7 +126,6 @@ public static partial class PyModules
 
     internal static object? RelativeAttribute(PyModule module, string name)
     {
-        if (PyModuleInstances.TryNativePackageGlobals(module, out _)) return ReadNativeFromList(module, name);
         try { return module.GetAttr(name); }
         catch (PyAttributeError)
         {

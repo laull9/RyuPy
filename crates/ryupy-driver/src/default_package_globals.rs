@@ -10,6 +10,33 @@ use std::path::{Path, PathBuf};
 #[derive(Default)]
 pub(crate) struct VerifiedPackages(BTreeSet<usize>);
 impl VerifiedPackages {
+    pub(crate) fn fromlist(&self, sources: &[SourceModule]) -> ryupy_hir::NativeFromListTargets {
+        if self.0.is_empty() {
+            return None;
+        }
+        Some(std::sync::Arc::new(
+            self.indices()
+                .map(|i| {
+                    let src = &sources[i];
+                    // 什么类型的同根文件/目录都保留为“可能存在”：包括扩展模块、pyc 和未认证的命名空间。
+                    // 目录不可完整读取、有非UTF8项时不签发任何负向证据。
+                    let occupied = src.resolved_source_path.parent().and_then(|dir| {
+                        std::fs::read_dir(dir)
+                            .ok()?
+                            .map(|entry| {
+                                let os = entry.ok()?.file_name();
+                                Some(os.to_str()?.split('.').next()?.to_owned())
+                            })
+                            .collect::<Option<BTreeSet<_>>>()
+                    });
+                    (
+                        src.name.clone(),
+                        ryupy_hir::NativePackageChildren { occupied },
+                    )
+                })
+                .collect(),
+        ))
+    }
     pub(crate) fn contains(&self, index: &usize) -> bool {
         self.0.contains(index)
     }

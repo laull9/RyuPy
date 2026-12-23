@@ -76,7 +76,20 @@ pub struct ModuleVar {
 }
 
 /// 没有真实实例包的构建不创建集合；多单元仅共享一份不可变目标索引。
-pub type NativeFromListTargets = Option<std::sync::Arc<std::collections::BTreeSet<String>>>;
+#[derive(Debug)]
+pub struct NativePackageChildren {
+    /// 当前源包目录一次完整扫描所得的第一段文件名；None 表示没有任何缺失证明。
+    pub occupied: Option<std::collections::BTreeSet<String>>,
+}
+impl NativePackageChildren {
+    pub fn proves_absent(&self, name: &str) -> bool {
+        self.occupied
+            .as_ref()
+            .is_some_and(|entries| !entries.contains(name))
+    }
+}
+pub type NativeFromListTargets =
+    Option<std::sync::Arc<std::collections::BTreeMap<String, NativePackageChildren>>>;
 
 #[derive(Debug)]
 pub struct Module {

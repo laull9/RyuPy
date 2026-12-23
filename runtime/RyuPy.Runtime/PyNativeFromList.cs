@@ -5,15 +5,21 @@ public static partial class PyModules
 {
     /// <summary>一次导入、从左到右完整处理命名 fromlist；包含重复名称，不保存 getter 的返回值。</summary>
     public static object PrepareNativeFromList(string name, object?[] fromlist)
+        => PrepareFrozenFromList(name, fromlist, []);
+
+    /// <summary>负向证据仅限编译器实际扫描的这个源包目录和本次字面名字；无证据则显式拒绝。</summary>
+    public static object PrepareFrozenFromList(string name, object?[] fromlist, object?[] absent)
     {
+        if (!Registry.TryGetValue(name, out var registration) || registration.InstanceCode is not { } code)
+            throw new PyNotImplementedError("named fromlist: no compiled source package registration");
         PyModule module = Import(name);
-        if (!PyModuleInstances.TryNativePackageGlobals(module, out _))
+        if (!PyModuleInstances.OwnsNativePackageCode(module, code))
             throw new PyNotImplementedError("named fromlist: source package replaced by an unsupported module");
-        PrepareNativeMembers(module, fromlist);
+        PrepareNativeMembers(module, name, fromlist, absent);
         return module;
     }
 
-    private static void PrepareNativeMembers(PyModule module, object?[] fromlist)
+    private static void PrepareNativeMembers(PyModule module, string expected, object?[] fromlist, object?[] absent)
     {
         try { _ = module.GetAttr("__path__"); }
         catch (PyAttributeError) { return; }
@@ -32,7 +38,8 @@ public static partial class PyModules
             {
                 RejectFinderHooks();
                 RequireOriginalSearchPath(module, module.GetAttr("__path__"));
-                if (publicName != module.Name || OutsideSources.Contains(child))
+                if (publicName != expected || module.Name != expected || OutsideSources.Contains(child)
+                    || System.Array.IndexOf(absent, member) < 0)
                     throw new PyNotImplementedError("named fromlist: unproven child source");
                 continue;
             }
@@ -42,7 +49,9 @@ public static partial class PyModules
                 object? prior = PyErrors.EnterHandler(missing);
                 try
                 {
-                    object? failed = PyObject.ReadImportErrorName(missing, requireComparableName: true);
+                    object? failed;
+                    try { failed = PyObject.ReadImportErrorName(missing, requireComparableName: true); }
+                    catch (PyBaseException ex) { PyErrors.PrepareRaise(ex); throw; }
                     if (failed is null or PyNone) throw;
                     if (failed is not string actual) throw new PyNotImplementedError("named fromlist: custom missing name comparison");
                     if (actual != child) throw;
@@ -80,5 +89,32 @@ public static partial class PyModules
         error.UserAttributes["name"] = (object?)publicName ?? PyNone.Instance;
         error.UserAttributes["path"] = (object?)path ?? PyNone.Instance;
         throw ImportPathError(error);
+    }
+}
+
+public static partial class PyModuleInstances
+{
+    // 普通调用方只拿到标明路径的收据，不复算可变 __package__，不复读 __import__。
+    private sealed record RelativeReceipt(object Value, bool Frozen);
+    /// <summary>仅编译器闭图已证站点可发送逐名字的负向证据；重绑包时保持旧相对导入合同。</summary>
+    public static object FrozenRelativeFromList(object context, string name, long level,
+        object?[] fromlist, string expected, object?[] absent)
+    {
+        ImportGuard(context);
+        if (PyProvider.Current is not null)
+            throw new PyNotImplementedError("frozen relative fromlist requires native source");
+        string actual = ResolveRelative(context, name, level);
+        return actual == expected
+            ? new RelativeReceipt(PyModules.PrepareFrozenFromList(actual, fromlist, absent), true)
+            : new RelativeReceipt(PyModules.RelativeFromList(actual, fromlist), false);
+    }
+
+    /// <summary>从同一站点保留的一次导入结果读取，不重试或切换命名空间。</summary>
+    public static object? ReadFrozenRelative(object context, object prepared, string name)
+    {
+        _ = Context(context);
+        if (prepared is not RelativeReceipt site) throw new PyRuntimeError("invalid frozen relative receipt");
+        return site.Frozen ? PyModules.ReadNativeFromList(site.Value, name) :
+            RelativeImportAttr(context, site.Value, name);
     }
 }
