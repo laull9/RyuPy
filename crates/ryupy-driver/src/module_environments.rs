@@ -107,6 +107,7 @@ pub(crate) enum AutomaticOwner {
     EscapedExecution,
     CyclicExecution,
     RecoveredExecution,
+    ReflectedNamespace,
 }
 pub(crate) fn plan_validated(
     session: &Session,
@@ -158,7 +159,9 @@ pub(crate) fn plan_validated(
             },
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: true,
-            reason: if automatic_owner == AutomaticOwner::RecoveredExecution {
+            reason: if automatic_owner == AutomaticOwner::ReflectedNamespace {
+                "ordinary-reflected-namespace"
+            } else if automatic_owner == AutomaticOwner::RecoveredExecution {
                 "ordinary-recovery-may-reexecute"
             } else if automatic_owner == AutomaticOwner::CyclicExecution {
                 "ordinary-retained-during-failing-cycle"

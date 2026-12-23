@@ -6,7 +6,7 @@ use crate::{
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-fn genuine(source: &SourceModule, roots: &[PathBuf]) -> bool {
+pub(super) fn genuine(source: &SourceModule, roots: &[PathBuf]) -> bool {
     if source.kind != SourceKind::ModuleFile
         || source.name.contains('.')
         || !source.hard

@@ -54,6 +54,7 @@ pub(super) fn compile_linked_traced(
     let escaped = escaping_initialization::select(sess, &sources, &roots);
     let cycles = escaping_initialization::select_cycles(sess, &sources, &roots);
     let retries = escaping_initialization::recoverable(sess, &sources, &roots);
+    let reflections = reflection_namespaces::select(sess, &sources, &roots);
     let direct_globals: Vec<_> = sources
         .iter()
         .enumerate()
@@ -66,7 +67,8 @@ pub(super) fn compile_linked_traced(
         && (!direct_globals.is_empty()
             || !escaped.is_empty()
             || !cycles.is_empty()
-            || !retries.is_empty());
+            || !retries.is_empty()
+            || !reflections.is_empty());
     let automatic = default_aot::needed(sess, &sources);
     anyhow::ensure!(
         !sess.native_aot_package || !automatic,
@@ -110,6 +112,7 @@ pub(super) fn compile_linked_traced(
             .iter()
             .chain(&cycles)
             .chain(&retries)
+            .chain(&reflections)
             .copied()
             .collect();
         selected.extend(owned.into_iter().filter(|i| !direct_globals.contains(i)));
@@ -167,6 +170,8 @@ pub(super) fn compile_linked_traced(
                     module_environments::AutomaticOwner::CyclicExecution
                 } else if retries.contains(&index) {
                     module_environments::AutomaticOwner::RecoveredExecution
+                } else if reflections.contains(&index) {
+                    module_environments::AutomaticOwner::ReflectedNamespace
                 } else {
                     module_environments::AutomaticOwner::None
                 },
