@@ -178,6 +178,7 @@ pub fn lower_with_factory(
                 }
                 let cls_id = classes.alloc(crate::hir::Class {
                     lexical: None,
+                    materialize_instance_dictionary: false,
                     has_class_cell: false,
                     name: name.clone(),
                     base: None,
@@ -595,6 +596,7 @@ pub fn lower_with_factory(
         }
     }
     crate::unresolved_globals::resolve(&mut module);
+    crate::instance_dictionary_demand::select(&mut module);
     crate::legacy_star::validate_slots(&module, leaves, &mut diagnostics);
     (module, diagnostics)
 }

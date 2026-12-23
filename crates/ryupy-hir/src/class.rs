@@ -475,6 +475,7 @@ pub fn parse_class_def(
         && matches!(base, Some(ClassBase::Runtime(_) | ClassBase::Expr(_)));
     Some(Class {
         lexical: None,
+        materialize_instance_dictionary: false,
         has_class_cell: false,
         name: class_name,
         base,

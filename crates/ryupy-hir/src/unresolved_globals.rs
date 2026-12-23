@@ -51,7 +51,6 @@ pub(crate) fn unsupported_builtin(name: &str) -> bool {
             | "locals"
             | "memoryview"
             | "reversed"
-            | "vars"
             | "BaseExceptionGroup"
             | "ExceptionGroup"
             | "BlockingIOError"

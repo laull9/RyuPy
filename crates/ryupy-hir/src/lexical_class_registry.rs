@@ -91,6 +91,7 @@ impl<'a> Visitor<'a> for Registry<'_> {
                 let qualname = self.qualified(class.name.as_str());
                 if self.lexical_depth > 0 {
                     let id = self.classes.alloc(Class {
+                        materialize_instance_dictionary: false,
                         lexical: Some(LexicalClassDefinition {
                             qualname: qualname.clone(),
                             named_tuple: false,

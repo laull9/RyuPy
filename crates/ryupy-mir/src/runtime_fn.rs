@@ -407,6 +407,7 @@ pub enum RuntimeFn {
     DeclareDataclass,
     /// 普通类最终own namespace冷处理；固定(object)->void。
     FinalizeOrdinaryClass,
+    FinalizeReflectedOrdinaryClass,
     /// 完成普通Enum成员规范化，成功后才允许公开类绑定。
     EnumFinalize,
     /// 仅普通 Enum 赋值；在当前位置核对 callee，再按此前整数成员求值。

@@ -13,6 +13,8 @@ use ryupy_base::TextRange;
 pub struct Class {
     /// 新位置的静态词法定义计划；None继续旧顶层专用路径。
     pub lexical: Option<crate::LexicalClassDefinition>,
+    /// 真实 HIR 反射来源需要在普通类终结前选择权威实例字典。
+    pub materialize_instance_dictionary: bool,
     /// 本次类定义需要独立的隐式 __class__ cell；普通 namespace 同名项与它无关。
     pub has_class_cell: bool,
     pub name: Name,
