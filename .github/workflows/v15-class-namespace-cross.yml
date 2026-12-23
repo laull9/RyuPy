@@ -1,0 +1,127 @@
+name: v15 class namespace真实联合、反射根与旧linked资格
+on:
+  push:
+    branches: [wip/main-v15-class-namespace-cross-20261223-v1]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 35156c9a1574c191551b87a04ea7df08cfc60a8c
+          path: old-product
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/v15-class-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 精确原v15与v14、旧原件字节、实际新旧CLI/PE/搬迁OneFile
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = c1e8d85892e79cfb02b8fee825aa9915e8143b66
+          test "$(git rev-parse 'HEAD^^{tree}')" = 337e41fbf7a6980f1ab90246415d0babe7171528
+          test "$(git -C old-product rev-parse HEAD)" = 35156c9a1574c191551b87a04ea7df08cfc60a8c
+          test "$(git -C old-product rev-parse 'HEAD^{tree}')" = 6a3903471f1dbbfe759728b92699d9f515355de9
+          test "$(git hash-object 'tests/aot/class_namespace_imports/control/main.py')" = '91618eb49edaaa207ebea2556b2609f3abfedb54'
+          test "$(git hash-object 'tests/aot/class_namespace_imports/decorated_guard/main.py')" = 'ba37ccb094ad443904f09f2ba35068d0839b5941'
+          test "$(git hash-object 'tests/aot/class_namespace_imports/derived_guard/main.py')" = 'e1f324576107867a1582be8b2bd56d19767d2cd2'
+          test "$(git hash-object 'tests/aot/class_namespace_imports/failure/broken.py')" = 'ab5796562e7cb110b195c33d955dd580283a24bf'
+          test "$(git hash-object 'tests/aot/class_namespace_imports/failure/helper.py')" = 'ab1854cbddbada637833e0800a15ad83fd75507a'
+          test "$(git hash-object 'tests/aot/class_namespace_imports/failure/main.py')" = 'd4186a57a74c1e68904aa98eface422771efafb6'
+          test "$(git hash-object 'tests/aot/class_namespace_imports/from_guard/main.py')" = 'c86db05886f080f6eb3a115e1304d36d950be3f3'
+          test "$(git hash-object 'tests/aot/class_namespace_imports/gate.py')" = '84ba3c1830cfc5b1c903724075c8c2bafde2659f'
+          test "$(git hash-object 'tests/aot/class_namespace_imports/ordinary/main.py')" = 'f2c13af0ffa9e112192ba7b7522bece358d21a60'
+          test "$(git hash-object 'tests/aot/class_namespace_imports/ordinary_math/main.py')" = 'ce3d70da7ed075618af3d7fc1fcea15c47360618'
+          test "$(git hash-object 'tests/aot/class_namespace_imports/package/localpkg/__init__.py')" = '2553b009181c1d2c6eafd6df8faa6c08f11492d6'
+          test "$(git hash-object 'tests/aot/class_namespace_imports/package/localpkg/child.py')" = '034af6d70e0315c116962f623a276734299cea95'
+          test "$(git hash-object 'tests/aot/class_namespace_imports/package/main.py')" = 'ae665ff702565e5fe287bf57f3b914fd2846fc5c'
+          test "$(git hash-object 'tests/aot/class_namespace_imports/pe.py')" = 'dbb195e8bd5e265e48d0c57ef514ac1e42a39d29'
+          test "$(git hash-object 'tests/aot/class_namespace_imports/publication/main.py')" = 'cb86c22cca7e4afe7b9f8097af8ad6bbe95ba733'
+          test "$(git hash-object 'tests/aot/class_namespace_imports/safe_control/main.py')" = 'c5bcb8f787a7e3d32909555731950301fabe8c38'
+          test "$(git hash-object 'tests/aot/class_generator_scope/baseline.py')" = 'ce90a48944133de22e8824d1ad0550630a9cb9e5'
+          test "$(git hash-object 'tests/aot/class_generator_scope/control/main.py')" = '5755c157c9db591e4c49c98cf57fbb1b15ef94e5'
+          test "$(git hash-object 'tests/aot/class_generator_scope/decorated_guard/main.py')" = '8ebd42583dbe1b0318e9adcd6cc6178c0b4c484b'
+          test "$(git hash-object 'tests/aot/class_generator_scope/derived_guard/main.py')" = 'd4858f4b474e797ddb49926bca9eb9fac09d355d'
+          test "$(git hash-object 'tests/aot/class_generator_scope/eager/main.py')" = 'fc55f249b914a9053218425bec9d4482effdf3cc'
+          test "$(git hash-object 'tests/aot/class_generator_scope/exception/main.py')" = 'ce7a9f5d0b2b27f3e0a44cddf30d5a259162b3be'
+          test "$(git hash-object 'tests/aot/class_generator_scope/failed/broken.py')" = 'a527fe47c1edd38f1ad2978f2b09215c0575ca3f'
+          test "$(git hash-object 'tests/aot/class_generator_scope/failed/journal.py')" = 'a68c1f9395b6f55927ed9286c1e7db29330aaad6'
+          test "$(git hash-object 'tests/aot/class_generator_scope/failed/main.py')" = 'b93b6e0ed8a93be8437a3aaa2bba96ba3b3a3f3a'
+          test "$(git hash-object 'tests/aot/class_generator_scope/gate.py')" = 'e07787c4119e019e57777ee451ab1554561701bc'
+          test "$(git hash-object 'tests/aot/class_generator_scope/lazy/main.py')" = '54e276ee80adf451bb09cac08b554d985a3d5d52'
+          test "$(git hash-object 'tests/aot/class_generator_scope/lexical_guard/main.py')" = '37ad41bebf26e018dbca8894d02d577378570d5c'
+          test "$(git hash-object 'tests/aot/class_generator_scope/list_guard/main.py')" = '6dbc480147d440f552fea6d99368a510da74f4c1'
+          test "$(git hash-object 'tests/aot/class_generator_scope/multi_guard/main.py')" = 'e5376c3a0b1eee22928435d89e88400a3cb9b7da'
+          test "$(git hash-object 'tests/aot/class_generator_scope/nested_scope_guard/main.py')" = '25f9687ffe8479b6b67f488db162dee52b3365ea'
+          test "$(git hash-object 'tests/aot/class_generator_scope/pe.py')" = '74407e7a7081d6a1472a844d2410d7d8c3e3e5ac'
+          test "$(git hash-object tools/v14-c3-layout-cross/check_qualified.py)" = bbe54f25137101ffe50e20a6ed40074b50f199d8
+          test "$(git hash-object tools/v14-c3-layout-cross/check_layout.py)" = 77b67605d9ed738035766453f0bd986883b97459
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf zstd
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.404
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          mkdir "$t/receipts"
+          export CARGO_TARGET_DIR="$t/new-target"
+          unset RYUPY_RUNTIME_DIR
+          cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$t/receipts/default.jsonl"
+          "$PYTHON" -IBS -c 'import json,sys; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$t/receipts/default.jsonl"
+          runtime="$("$PYTHON" -IBS -c 'import json,sys; from pathlib import Path; rows=[x for x in map(json.loads,open(sys.argv[1])) if x["reason"]=="build-script-executed" and "/crates/ryupy-driver#" in x["package_id"]]; assert len(rows)==1, rows; p=Path(rows[0]["out_dir"])/"dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"; assert p.is_file() and Path(sys.argv[2]).resolve() in p.resolve().parents; print(p)' "$t/receipts/default.jsonl" "$CARGO_TARGET_DIR")"
+          sha256sum "$runtime" "$t/new-target/release/ryupy" | tee "$t/receipts/product.sha256"
+          (cd old-product && CARGO_TARGET_DIR="$t/old-target" cargo build --locked --release -p ryupy-cli)
+          sha256sum "$t/old-target/release/ryupy"
+          export IO_FEED="$t/feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          new="$t/new-target/release/ryupy"
+          old="$t/old-target/release/ryupy"
+          cp39="$t/3.9.25/bin/python"
+          failed=0
+          "$PYTHON" -IBS tests/aot/class_namespace_imports/gate.py "$new" "$cp39" "$t/receipts/import" new | tee "$t/receipts/import.log" || failed=1
+          "$PYTHON" -IBS tests/aot/class_generator_scope/gate.py "$new" "$cp39" "$t/receipts/generator" | tee "$t/receipts/generator.log" || failed=1
+          "$PYTHON" -IBS tests/aot/class_namespace_imports/pe.py "$old" "$new" "$t/receipts/import-pe" | tee "$t/receipts/import-pe.log" || failed=1
+          "$PYTHON" -IBS tests/aot/class_generator_scope/pe.py "$old" "$new" "$t/receipts/generator-pe" | tee "$t/receipts/generator-pe.log" || failed=1
+          "$PYTHON" -IBS tests/aot/v15_class_namespace_cross/gate.py "$new" "$cp39" "$t/receipts/cross" | tee "$t/receipts/cross.log" || failed=1
+          export C3_ARM=v15
+          runtime_sha="$(sha256sum "$runtime" | cut -d' ' -f1)"
+          "$PYTHON" -IBS tools/v14-c3-layout-cross/check_qualified.py "$new" "$cp39" "$runtime_sha" qualified_future | tee "$t/receipts/qualified_future.log" || failed=1
+          "$PYTHON" -IBS tools/v14-c3-layout-cross/check_layout.py "$new" "$cp39" "$runtime_sha" plain_control | tee "$t/receipts/plain_control.log" || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-class-namespace-cross
+          path: |
+            ${{ runner.temp }}/receipts/*.log
+            ${{ runner.temp }}/receipts/*.sha256
+            ${{ runner.temp }}/receipts/**/evidence/*.*
+          retention-days: 5
