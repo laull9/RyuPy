@@ -1,0 +1,78 @@
+name: Exact native star frontier
+on:
+  push:
+    branches: ['wip/main-star-frontier-d5b-20261224-v1']
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9.25'
+      - name: Save 3.9
+        run: echo "CP39=$(which python)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: Install build prerequisites
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact product identity
+        run: |
+          test "$(git rev-parse HEAD^)" = d5b296d0975028b4a8871b144b08d5df0ed14eb5
+          test "$(git rev-parse HEAD^^{tree})" = 3006905a1839430706608fb17763eecca961fd08
+          git diff HEAD^ HEAD --exit-code -- crates runtime tests/projects
+      - run: cargo build -p ryupy-cli
+      - name: Original frozen projects first diagnostics
+        run: |
+          python -B - <<'PY'
+          import hashlib, os, pathlib, subprocess, tarfile, urllib.request
+          root=pathlib.Path.cwd()
+          cli=root/'target/debug/ryupy'
+          base=pathlib.Path(os.environ['RUNNER_TEMP'])/'frontier'
+          base.mkdir()
+          lock=dict((a[0],a) for line in (root/'tests/projects/lock.tsv').read_text().splitlines() if line and not line.startswith('#') for a in [line.split('\t')])
+          for name in ('pyparsing','six'):
+              parts=lock[name]
+              archive=base/parts[2]
+              archive.write_bytes(urllib.request.urlopen(parts[4],timeout=30).read())
+              actual=hashlib.sha256(archive.read_bytes()).hexdigest()
+              assert actual==parts[3],actual
+              dest=base/name
+              dest.mkdir()
+              with tarfile.open(archive) as t:
+                  t.extractall(dest,filter='data')
+              source=dest/(name+'-'+parts[1])
+              entry=source/'frozen_entry.py'
+              entry.write_bytes((root/f'tests/projects/entries/{name}_sample.py').read_bytes())
+              digest=hashlib.sha256(entry.read_bytes()).hexdigest()
+              print('EXACT',name,actual,digest,flush=True)
+              for cmd in ([os.environ['CP39'],str(entry)],[os.sys.executable,str(entry)],[str(cli),'--native','run',str(entry)],[str(cli),'--native','build',str(entry),'--onefile','-o',str(dest/'out')]):
+                  run=subprocess.run(cmd,cwd=source,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=180)
+                  print('COMMAND',cmd,'STATUS',run.returncode,flush=True)
+                  print(run.stdout.decode(errors='replace'),flush=True)
+                  print(run.stderr.decode(errors='replace'),flush=True)
+                  if cmd[0]!=str(cli):
+                      assert run.returncode==0
+                  else:
+                      assert run.returncode!=0
+              for path in sorted((dest/'out').glob('**/*')):
+                  if path.is_file():
+                      print('OUTPUT',path.relative_to(dest),path.stat().st_size)
+          PY
