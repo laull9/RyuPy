@@ -12,12 +12,17 @@ pub(crate) struct Audit {
     pub source_to_emitted: Vec<Option<u32>>,
     pub manifest: Value,
 }
+/// 可信 wheel metadata 的显式硬图可共用编译器自带的来源目录；不进普通候选/环境查找。
+pub(crate) fn trusted_catalog_only(sess: &Session) -> bool {
+    sess.wheel_snapshot_state.metadata_payload().is_some()
+        && sess.module_environment_policy == ModuleEnvironmentPolicy::CatalogOnly
+}
 pub(crate) fn eligible(sess: &Session, aot: bool, _resources: bool) -> bool {
     aot && sess.cpython_provider.is_none()
         && (!sess.fixed_binding_build || sess.default_source_state.binding_catalog)
         && sess.module_environment_policy != ModuleEnvironmentPolicy::ExplicitOnly
         && sess.instance_modules.is_empty()
-        && sess.include_modules.is_empty()
+        && (sess.include_modules.is_empty() || trusted_catalog_only(sess))
         && sess.distribution_metadata.is_none()
 }
 pub(crate) fn needed(sess: &Session, sources: &[SourceModule]) -> bool {

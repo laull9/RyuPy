@@ -251,6 +251,7 @@ impl Plan {
     }
     pub(crate) fn validate_sources(&self, sources: &[SourceModule]) -> Result<()> {
         let mut verified = Vec::new();
+        let mut catalog = Vec::new();
         for source in sources {
             if let Some(expected) =
                 self.source_text(&source.name, &source.resolved_source_path, source.kind)?
@@ -266,6 +267,25 @@ impl Plan {
                         "compiled_sha256": archive::sha256(source.text.as_bytes())
                     }));
                 }
+            } else if self.inputs.metadata_payload.is_some() && source.candidate {
+                // 只容许既有编译器目录实际签发的候选；普通项目/锁轮候选不获得权限。
+                let member = source
+                    .catalog
+                    .as_ref()
+                    .and_then(|token| {
+                        token.authenticated_member(
+                            &source.name,
+                            source.kind,
+                            &source.resolved_source_path,
+                            source.text.as_bytes(),
+                        )
+                    })
+                    .context("可信 wheel 候选不是已认证编译器catalog源码")?;
+                catalog.push(serde_json::json!({
+                    "module": source.name, "catalog_path": member,
+                    "compiled_sha256": archive::sha256(source.text.as_bytes()),
+                    "hard": source.hard
+                }));
             }
         }
         for name in &self.inputs.metadata_modules {
@@ -292,7 +312,8 @@ impl Plan {
                 .create_new(true)
                 .open(attempt.join("wheel-verified-sources.json"))?;
             receipt.write_all(&serde_json::to_vec_pretty(&serde_json::json!({
-                "schema_version": 1, "phase": "hard_graph_verified", "sources": verified
+                "schema_version": 1, "phase": "hard_graph_verified", "sources": verified,
+                "catalog_version": crate::source_catalog::VERSION, "catalog_sources": catalog
             }))?)?;
         }
         Ok(())

@@ -145,6 +145,7 @@ pub(crate) fn extend(
         .collect();
     let catalog_only =
         sess.module_environment_policy == crate::ModuleEnvironmentPolicy::CatalogOnly;
+    let trusted_catalog = crate::default_aot::trusted_catalog_only(sess);
     let mut queue = VecDeque::new();
     let mut groups = Vec::new();
     let mut metadata_requested = false;
@@ -215,6 +216,11 @@ pub(crate) fn extend(
         }
         let top = name.split('.').next().unwrap_or("");
         let user = crate::modules::resolve_in(roots, &name);
+        // 可信轮/入口根中的用户源码只走已完成的显式硬图；不可经候选通道扩大来源或
+        // 读取快照磁盘副本。即使存在同名用户路径，也不借编译器catalog覆盖它。
+        if trusted_catalog && user.is_some() {
+            continue;
+        }
         let (path, kind, catalog) = if let Some((path, kind)) = user {
             (path, kind, None)
         } else if crate::modules::resolve_in(roots, top).is_some() {

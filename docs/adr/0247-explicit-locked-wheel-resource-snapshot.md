@@ -39,3 +39,7 @@
 新的 embedded closed_snapshot schema2 为每分发附明示 entry_point_groups，保留未知组和原值可发现，未选组即使目标已编译也拒绝 EntryPoint.load。选组必须真实存在且非空，每轮选组至多64、聚合新增硬模块最多256，ASCII INI 与无extras的普通点分目标首切；每个目标模块必须属于同一真实锁轮的唯一普通包/文件，所有父包齐全且无歧义。真实编译硬源码从同一内存 archive 的对应路径进入，拒绝遮蔽。载荷保留动态 EntryPoint.load 属性链和普通 import_module 可重绑定语义，不把它变成静态调用或运行时沙箱。不存在的模块构建时硬拒绝，动态缺属性按运行时真实失败；入口编译不等于执行。普通闭快照 schema1 的既有发现/加载和默认行为不变。原生 metadata 当前仅此 entry_points 合同，不声称 version/metadata/read_text 等未实现 API。优先验收原版不同数据/插件组合、原CP3.9/3.12字节流、搬迁目录与孤立OneFile及失败/旧产物保护。
 
 本轮独占 attempt 另记录 wheel-verified-sources.json 的 hard_graph_verified 阶段，保存经过实际解析硬源码校验的模块名、已审核 archive 内路径和实际编译文本 SHA256；候选预先声明的目标与真实硬源码回执不得混为一谈。该阶段不单独证明代码已成功发射，产物清单仍核实际发射模块。仅 schema3 写该回执。
+
+### 可信元数据与认证编译器目录的组合候选
+
+显式硬图原先关闭整个默认 AOT 来源计划，造成真实原版 Markdown 的已部署目录产品无法完成 find_spec 对认证标准库源码的查询。此候选仅在默认 CatalogOnly 策略且锁轮 schema3 有显式元数据时复用既有编译器自带源码目录与真实 AOT 模块位置；不打开普通来源候选、宿主环境或自动分发扫描，不补齐用户缺失模块或覆盖其同名父包。用户/锁轮来源仍只经原硬图和 archive 字节权限；所有候选必须持真实 catalog 令牌（模块名/种类/位置/同一原字节），独立回执列出其 SHA256 和 hard 状态，实际发射另核清单。不改变 schema1/2、ExplicitOnly 策略、普通默认编译和无真实源码元数据的原 find_spec 拒绝；不造 spec 或按第三方名特化。候选应由真实搬迁原业务与独立 catalog/legacy 失败控制验收。

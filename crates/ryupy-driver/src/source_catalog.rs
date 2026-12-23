@@ -88,6 +88,22 @@ impl Token {
     pub(crate) fn authenticates(&self, path: &Path, bytes: &[u8]) -> bool {
         path == self.deployed && source(ENTRIES[self.index].name).ok().flatten() == Some(bytes)
     }
+    /// 可信 wheel 组合用独立回执绑定实际 catalog 模块名/种类/物理位置/锁源字节。
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
+    pub(crate) fn authenticated_member(
+        &self,
+        name: &str,
+        kind: SourceKind,
+        path: &Path,
+        bytes: &[u8],
+    ) -> Option<&'static str> {
+        let entry = &ENTRIES[self.index];
+        (name == entry.name && kind == entry.kind && self.authenticates(path, bytes))
+            .then_some(entry.path)
+    }
 }
 
 /// 只部署实际所需成员；部署位置确定后才允许调用方加入SourceDb。
