@@ -36,8 +36,10 @@ public sealed partial class PyFunction
         "__annotations__" => _annotations ??= new PyDict(),
         "__defaults__" or "__kwdefaults__" => GetDefaultsMetadata(name),
         "__dict__" => _attributes ??= new PyDict(),
+        // function.__get__ 是非数据描述符。手动同名属性先读真实字典，隐式类绑定仍由已有 Bind 处理。
         _ => _attributes is not null && _attributes.TryGet(name, out object? value)
-            ? value : throw MissingMetadata(name),
+            ? value : name == "__get__" && PyFunctionDefinition.OwnsOrdinaryGetDescriptor(this)
+                ? new PyFunctionGetDescriptor(this) : throw MissingMetadata(name),
     };
 
     internal void SetMetadata(string name, object? value)
