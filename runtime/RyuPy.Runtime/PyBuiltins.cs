@@ -515,6 +515,8 @@ public static partial class PyOps
             return generator.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
         if (args[0] is PyFilter filter)
             return filter.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
+        if (args[0] is PySliceIterator slice)
+            return slice.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
         if (args[0] is PyEnumerateIter enumerate)
             return enumerate.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
         if (args[0] is PyZipIter zip)

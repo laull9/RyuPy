@@ -85,6 +85,7 @@ public abstract class PyToolIterator : PyNativeObject, IPyIterator
             case PyMap map: value = map.Next(); return true;
             case PyStarMap starMap: value = starMap.Next(); return true;
             case PyEnumerateIter enumerate: return enumerate.TryReadTuple(out value);
+            case PySliceIterator slice: return slice.TryReadValue(out value);
             case PyZipIter zip: value = zip.Next(); return true;
             case PyInstanceIterator user:
                 if (PyObject.TryMethod(user.Instance, "__next__", [], out value)) return true;
@@ -187,20 +188,47 @@ public sealed class PySliceIterator : PyToolIterator
     /// <inheritdoc />
     public override bool MoveNext()
     {
-        if (_source is null) return false;
-        long target = _stop is long stop && _consumed > 0 ? Math.Min(_next, stop) : _next;
-        while (_consumed < target)
-        {
-            if (!_source.MoveNext()) return Finish();
-            _consumed++;
-        }
-        if (_stop is long end && _consumed >= end) return Finish();
-        if (!_source.MoveNext()) return Finish();
-        _current = _source.Current();
-        _consumed++;
-        _next = _next > long.MaxValue - _step ? long.MaxValue : _next + _step;
-        return true;
+        try { return TryReadValue(out _); }
+        catch (PyStopIteration) { return false; }
     }
+
+    public override object? GetAttr(string name) => name == "__next__"
+        ? PyNativeFunctions.Create(name, [], [], 0, _ => Next())
+        : base.GetAttr(name);
+
+    internal object? Next(object? fallback = null, bool hasFallback = false)
+    {
+        try { return TryReadValue(out var item) ? item : throw new PyStopIteration(); }
+        catch (PyStopIteration) when (hasFallback) { return fallback; }
+    }
+
+    internal bool TryReadValue(out object? item)
+    {
+        item = null;
+        if (_source is not { } source) return false;
+        try
+        {
+            long target = _stop is long stop && _consumed > 0 ? Math.Min(_next, stop) : _next;
+            while (_consumed < target)
+            {
+                if (!TryReadItem(source, out _)) return Finish();
+                _consumed++;
+            }
+            if (_stop is long end && _consumed >= end) return Finish();
+            if (!TryReadItem(source, out item)) return Finish();
+            _current = item;
+            _consumed++;
+            _next = _next > long.MaxValue - _step ? long.MaxValue : _next + _step;
+            return true;
+        }
+        catch (PyBaseException)
+        {
+            // islice 在来源抛出异常后不再读取；保留原异常，不关闭借用的迭代器。
+            Finish();
+            throw;
+        }
+    }
+
     private bool Finish() { _source = null; _current = null; return false; }
     /// <inheritdoc />
     public override object? Current() => _current;
