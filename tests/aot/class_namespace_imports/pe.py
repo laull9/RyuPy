@@ -15,7 +15,7 @@ def main():
         return json.loads(run("dotnet",reader,target/"internal"/(case+".dll")))["Methods"]
     def norm(rows):
         return {r["Name"]:[r["Signature"],r["MaxStack"],r["InitLocals"],r["Locals"],r["EH"],[(i["Offset"],i["Op"],i["Arg"]) for i in r["IL"]]] for r in rows}
-    assert norm(read(old,"control","old"))==norm(read(new,"control","new")),"已有模块/函数导入与普通类物理PE不变"
+    assert norm(read(old,"safe_control","old"))==norm(read(new,"safe_control","new")),"已有模块/函数导入与普通类物理PE不变"
     rows=read(new,"publication","new")
     def is_call(i,s):return i["Op"]=="call" and s in str(i["Arg"])
     hits=[(m,j) for m in rows for j,i in enumerate(m["IL"]) if is_call(i,"::FinalizeOrdinaryClass[")]
