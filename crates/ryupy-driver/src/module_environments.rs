@@ -121,6 +121,7 @@ pub(crate) fn plan_validated(
         let ordinary = source.kind == SourceKind::ModuleFile && !session.fixed_binding_build;
         return ModuleEnvironmentPlan {
             capabilities: ryupy_base::InstanceCapabilities {
+                module_top_exec: module_top_candidate(session, source),
                 stable_star: if let Some(names) = ordered {
                     if let Some(index) = ordinal {
                         ryupy_base::StableStarRole::OrderedLeaf(index)
@@ -168,6 +169,7 @@ pub(crate) fn plan_validated(
     }
     // 令牌只证明来源；角色与完整Instance AST能力分别准入，不catch后重编或授新协议。
     let catalog_capabilities = ryupy_base::InstanceCapabilities {
+        module_top_exec: false,
         stable_star: Default::default(),
         package_globals: false,
         provider_namespace: false,
@@ -291,4 +293,26 @@ impl Session {
 // 默认报告保持原字段集合，只有显式新增能力才发布新键。
 fn direct_globals_disabled(value: &bool) -> bool {
     !*value
+}
+
+/// 只在明确选择的原生普通文件及真实硬边签发；__main__、包、候选及各旁路保留旧合同。
+pub(crate) fn module_top_candidate(s: &Session, m: &SourceModule) -> bool {
+    cfg!(feature = "native-exec-units")
+        && s.instance_direct_globals
+        && s.instance_modules.contains(&m.name)
+        && m.kind == SourceKind::ModuleFile
+        && m.hard
+        && !m.candidate
+        && m.catalog.is_none()
+        && m.parse_diagnostics.is_empty()
+        && !s.fixed_binding_build
+        && s.include_modules.is_empty()
+        && s.cpython_provider.is_none()
+        && s.cpython_provider_state.plan.is_none()
+        && !s.experimental_stock_thin_functions
+        && !s.experimental_stock_module_namespaces
+        && !s.experimental_package_globals
+        && !s.trace_product_v1
+        && s.distribution_metadata.is_none()
+        && ryupy_hir::has_module_top_exec(&m.parsed)
 }

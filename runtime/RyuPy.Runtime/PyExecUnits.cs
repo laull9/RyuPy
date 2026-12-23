@@ -7,7 +7,7 @@ using System.Runtime.CompilerServices;
 namespace RyuPy.Runtime;
 
 /// <summary>仅编译器选中的静态调用点可调用已链接正文；不是运行时字符串编译器。</summary>
-public static class PyExecUnits
+public static partial class PyExecUnits
 {
     private sealed record Unit(PyModuleExecute Body,string Filename);
     private sealed class Tables

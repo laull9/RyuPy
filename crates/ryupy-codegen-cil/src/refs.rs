@@ -9,23 +9,7 @@ use rustc_hash::FxHashMap;
 
 use crate::stackify::RuntimeRefs;
 
-/// build_resolution 后续步骤需要的引用（不在 `RuntimeRefs` 里的散项）。
-pub(crate) struct RefExtras {
-    pub object_ref: TypeRefIndex,
-    pub object_ctor_ref: MethodRefIndex,
-    pub py_signature_ref: TypeRefIndex,
-    pub py_exc_ref: TypeRefIndex,
-    pub py_exc_type: MethodType,
-    pub exception_type_refs: FxHashMap<String, TypeRefIndex>,
-    #[allow(dead_code)]
-    pub sys_runtime: AssemblyRefIndex,
-    pub ryupy_runtime: AssemblyRefIndex,
-    pub set_file: MethodRefIndex,
-    pub traceback_type: MethodType,
-    pub report_unhandled: MethodRefIndex,
-    pub report_clr: MethodRefIndex,
-    pub clr_exc_type: MethodType,
-}
+pub(crate) use crate::assembly_refs::RefExtras;
 
 /// 建立程序集引用与全部运行时方法引用，返回 `RuntimeRefs` 与零散需要的引用。
 pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs, RefExtras) {
@@ -417,6 +401,8 @@ pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs,
         method_ref! { static void @pyops_type::DictUnpackMapping(object, object) },
     );
     let runtime_refs = RuntimeRefs {
+        #[cfg(feature="native-exec-units")]
+        module_exec:None,
         #[cfg(feature="native-exec-units")]
         exec_constant:None,
         trace_product: None,

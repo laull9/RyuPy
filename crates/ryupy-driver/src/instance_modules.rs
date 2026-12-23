@@ -271,6 +271,8 @@ pub(crate) fn validate_indices(
                 ryupy_hir::validate_instance_factory_aot(&source.parsed, site)
             } else if sess.experimental_stock_module_namespaces {
                 ryupy_hir::validate_provider_namespace_aot(&source.parsed)
+            } else if crate::module_environments::module_top_candidate(sess, source) {
+                ryupy_hir::validate_instance_module_top(&source.parsed)
             } else if inspect_profile(sess) {
                 ryupy_hir::validate_instance_aot_inspect_profile(
                     &source.parsed,

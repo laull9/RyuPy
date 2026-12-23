@@ -48,6 +48,8 @@ mod lexical_super;
 mod lexical_super_tests;
 mod literals;
 mod locals_refs;
+#[cfg(feature = "native-exec-units")]
+mod module_exec_refs;
 mod modules;
 mod origin_refs;
 mod owned_function_refs;

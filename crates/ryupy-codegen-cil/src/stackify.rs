@@ -490,3 +490,17 @@ fn build_exception_table(
     clauses.sort_by_key(|c| (c.try_offset + c.try_length, std::cmp::Reverse(c.try_offset)));
     clauses
 }
+
+/// 写入已经编好的主体，不另改虚拟栈或异常区间。
+pub(crate) fn install_body(
+    res: &mut Resolution<'static>,
+    method_idx: MethodIndex,
+    compiled: CompiledBody,
+) {
+    let mut method_body = body::Method::with_locals(compiled.locals, compiled.instructions);
+    method_body.header.maximum_stack_size = compiled.max_stack_size;
+    if !compiled.exceptions.is_empty() {
+        method_body.data_sections = vec![body::DataSection::ExceptionHandlers(compiled.exceptions)];
+    }
+    res[method_idx].body = Some(method_body);
+}

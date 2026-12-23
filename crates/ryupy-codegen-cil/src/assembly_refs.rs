@@ -53,3 +53,21 @@ pub(crate) fn ryupy_runtime() -> ExternalAssemblyReference<'static> {
     };
     reference
 }
+
+/// build_resolution 后续步骤需要的引用（不在 `RuntimeRefs` 里的散项）。
+pub(crate) struct RefExtras {
+    pub object_ref: TypeRefIndex,
+    pub object_ctor_ref: MethodRefIndex,
+    pub py_signature_ref: TypeRefIndex,
+    pub py_exc_ref: TypeRefIndex,
+    pub py_exc_type: MethodType,
+    pub exception_type_refs: rustc_hash::FxHashMap<String, TypeRefIndex>,
+    #[allow(dead_code)]
+    pub sys_runtime: AssemblyRefIndex,
+    pub ryupy_runtime: AssemblyRefIndex,
+    pub set_file: MethodRefIndex,
+    pub traceback_type: MethodType,
+    pub report_unhandled: MethodRefIndex,
+    pub report_clr: MethodRefIndex,
+    pub clr_exc_type: MethodType,
+}

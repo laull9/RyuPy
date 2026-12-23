@@ -20,7 +20,7 @@ impl ExprBuilder<'_> {
         match builtin {
             // 仅由 HIR 产生的不可变来源；不能从普通动态参数的临时槽倒推源码。
             #[cfg(feature = "native-exec-units")]
-            Builtin::Dynamic("@exec-unit") => {
+            Builtin::Dynamic(name @ ("@exec-unit" | "@exec-module-unit")) => {
                 if let [
                     CallArg::Positional(key),
                     target,
@@ -44,7 +44,7 @@ impl ExprBuilder<'_> {
                     self.runtime_call(
                         RuntimeFn::DynBuiltin,
                         vec![
-                            Operand::Const(Constant::Str("@exec-unit".into())),
+                            Operand::Const(Constant::Str(name.into())),
                             Operand::Array(pos),
                             Operand::Array(names),
                             Operand::Array(values),

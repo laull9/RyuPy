@@ -26,8 +26,8 @@ pub(crate) fn append(
     let mut plans = BTreeMap::<(String, String), Site>::new();
     let mut append = Vec::new();
     let mut total = 0;
-    for (program, _) in modules.iter_mut() {
-        for (_, f) in program.functions.iter_mut() {
+    for (program, meta) in modules.iter_mut() {
+        for (id, f) in program.functions.iter_mut() {
             for (_, block) in f.body.blocks.iter_mut() {
                 for stmt in &mut block.stmts {
                     let (Statement::Assign { value, .. } | Statement::Eval(value)) = stmt else {
@@ -65,7 +65,23 @@ pub(crate) fn append(
                         continue;
                     }
                     let compiling = cfg!(feature = "native-compile-units") && op == "@compile-unit";
-                    if op != "@exec-unit" && !compiling {
+                    let implicit = op == "@exec-module-unit";
+                    if implicit {
+                        ensure!(
+                            id == program.entry
+                                && f.module_state.is_some()
+                                && meta.instance_capabilities.module_top_exec
+                                && meta.instance_capabilities.direct_globals
+                                && !meta.is_package
+                                && meta.name != "__main__"
+                                && meta.execution == ModuleExecutionKind::InstanceGlobals
+                                && sess.instance_modules.contains(&meta.name)
+                                && !meta.instance_capabilities.provider_namespace
+                                && matches!(pos.as_slice(), [_, Operand::Local(_), _]),
+                            "隐式 exec 未持有本次显式普通模块入口的真实环境"
+                        );
+                    }
+                    if op != "@exec-unit" && !compiling && !implicit {
                         continue;
                     }
                     ensure!(
@@ -75,7 +91,13 @@ pub(crate) fn append(
                         "独立 exec 单元未准入 provider / trace"
                     );
                     ensure!(
-                        kw.is_empty() && vals.is_empty() && (4..=5).contains(&pos.len()),
+                        kw.is_empty()
+                            && vals.is_empty()
+                            && (if implicit {
+                                pos.len() == 3
+                            } else {
+                                (4..=5).contains(&pos.len())
+                            }),
                         "无效的编译器 exec 调用形状"
                     );
                     let filename = if compiling {
@@ -163,6 +185,8 @@ pub(crate) fn append(
                         Site::Syntax(line) => {
                             *op = if compiling {
                                 "@compile-unit-syntax"
+                            } else if implicit {
+                                "@exec-module-unit-syntax"
                             } else {
                                 "@exec-unit-syntax"
                             }
@@ -172,6 +196,8 @@ pub(crate) fn append(
                         Site::Refused => {
                             *op = if compiling {
                                 "@compile-unit-refused"
+                            } else if implicit {
+                                "@exec-module-unit-refused"
                             } else {
                                 "@exec-unit-refused"
                             }

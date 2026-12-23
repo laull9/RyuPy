@@ -21,6 +21,7 @@ pub(crate) fn validate_profile(
     direct: Option<crate::instance_factory::Site<'_>>,
 ) -> Vec<Diagnostic> {
     let mut check = Check {
+        top_sites: crate::module_top_exec::sites(body, capabilities.module_top_exec),
         direct: direct.filter(|_| {
             ordinary
                 && capabilities
@@ -98,6 +99,7 @@ enum Handler {
 }
 
 struct Check<'s> {
+    top_sites: rustc_hash::FxHashSet<TextRange>,
     direct: Option<crate::instance_factory::Site<'s>>,
     native_coroutines: bool,
     async_receiver: Option<crate::Name>,
@@ -300,6 +302,7 @@ impl<'a> Visitor<'a> for Check<'_> {
 
     fn visit_expr(&mut self, expression: &'a ast::Expr) {
         match expression {
+            ast::Expr::Call(call) if self.top_sites.contains(&call.range) => return,
             ast::Expr::Call(call)
                 if self.direct_globals
                     && (!self.generator || self.provider_namespace)

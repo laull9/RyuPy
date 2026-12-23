@@ -162,6 +162,19 @@ impl ExprLowerCtx<'_> {
         let ast::Expr::Name(callee) = &*call.func else {
             return None;
         };
+        if self.global_scope.module_top_sites.contains(&call.range)
+            && let [ast::Expr::StringLiteral(lit)] = &*call.arguments.args
+        {
+            let at = call.range;
+            let current = self.lower_name(callee);
+            let target = self.body.exprs.alloc(Expr {
+                kind: current,
+                range: callee.range,
+            });
+            let raw = self.static_exec_literal(Literal::Str(lit.value.to_str().into()), at);
+            let site = self.static_exec_call("@exec-module-unit", vec![raw, target, raw], at);
+            return Some(self.body.exprs[site].kind.clone());
+        }
         let [ast::Expr::StringLiteral(lit), rest @ ..] = &*call.arguments.args else {
             return None;
         };

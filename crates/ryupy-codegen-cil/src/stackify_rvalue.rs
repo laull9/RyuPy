@@ -19,6 +19,8 @@ use crate::stackify_refs::{boxed_literal_key, emit_box, runtime_method};
 /// 嵌套调用的额外深度已经包含在各自的实参计数里，这里不重复累加。
 pub(crate) fn rvalue_arg_count(value: &Rvalue) -> usize {
     match value {
+        #[cfg(feature = "native-exec-units")]
+        r if crate::module_exec_refs::parts(r).is_some() => 7,
         Rvalue::MakeStateGenerator { .. } => 8,
         Rvalue::InstanceZeroCall { .. } => 6,
         Rvalue::Call { args, .. } | Rvalue::NewObject { args, .. } => args.len(),
@@ -41,6 +43,10 @@ fn is_f64_operand(op: &Operand, locals: &la_arena::Arena<ryupy_mir::LocalDecl>) 
 }
 
 pub(crate) fn lower_rvalue(rval: &Rvalue, ins: &mut Vec<Instruction>, ctx: &LowerCtx<'_>) {
+    #[cfg(feature = "native-exec-units")]
+    if crate::module_exec_refs::emit(rval, ins, ctx) {
+        return;
+    }
     #[cfg(feature = "native-exec-units")]
     if let Some(op) = crate::static_exec_refs::callable_value(rval) {
         lower_operand(op, ins, ctx.param_slots, ctx.local_slots, ctx.runtime_refs);

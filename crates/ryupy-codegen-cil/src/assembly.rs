@@ -84,6 +84,8 @@ fn build_resolution_core(
     #[cfg(feature = "native-exec-units")]
     let mut exec_units =
         crate::unit_scope_refs::Refs::build(&mut res, program, extras.ryupy_runtime);
+    #[cfg(feature = "native-exec-units")]
+    let module_exec = crate::module_exec_refs::build(&mut res, program, extras.ryupy_runtime);
     let RefExtras {
         object_ref,
         object_ctor_ref,
@@ -510,6 +512,10 @@ fn build_resolution_core(
         }
         #[cfg(feature = "native-exec-units")]
         crate::unit_scope_refs::toggle(&mut exec_units, &mut runtime_refs, fn_id);
+        #[cfg(feature = "native-exec-units")]
+        {
+            runtime_refs.module_exec = module_exec.get(&fn_id).copied();
+        }
         let compiled = lower_function(
             func,
             &program.functions,
@@ -522,13 +528,7 @@ fn build_resolution_core(
         );
         #[cfg(feature = "native-exec-units")]
         crate::unit_scope_refs::toggle(&mut exec_units, &mut runtime_refs, fn_id);
-        let mut method_body = body::Method::with_locals(compiled.locals, compiled.instructions);
-        method_body.header.maximum_stack_size = compiled.max_stack_size;
-        if !compiled.exceptions.is_empty() {
-            method_body.data_sections =
-                vec![body::DataSection::ExceptionHandlers(compiled.exceptions)];
-        }
-        res[method_idx].body = Some(method_body);
+        crate::stackify::install_body(&mut res, method_idx, compiled);
     }
 
     let run_main = crate::entry::run_main_method(

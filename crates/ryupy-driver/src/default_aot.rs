@@ -48,6 +48,7 @@ pub(crate) fn selected(sess: &Session, sources: &[SourceModule]) -> Result<Vec<u
             "默认AOT catalog身份变化"
         );
         let capabilities = ryupy_base::InstanceCapabilities {
+            module_top_exec: false,
             stable_star: Default::default(),
             package_globals: false,
             provider_namespace: false,

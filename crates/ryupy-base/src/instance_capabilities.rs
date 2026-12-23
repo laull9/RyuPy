@@ -1,6 +1,8 @@
 //! 编译会话的实例语义能力；默认集合保留旧自动试点边界，不依赖模块名称。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct InstanceCapabilities {
+    /// 本次显式选择的普通硬来源模块才可提供顶层隐式 exec 环境。
+    pub module_top_exec: bool,
     /// 受控实例星号角色；旧操作不能借用另一种角色。
     pub stable_star: StableStarRole,
     /// 显式原生JIT包：PEP709急切推导式必须继承正在执行的实例环境。

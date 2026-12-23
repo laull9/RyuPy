@@ -4,6 +4,7 @@ use ryupy_syntax::ParsedModule;
 
 pub fn provider_namespace_capabilities() -> InstanceCapabilities {
     InstanceCapabilities {
+        module_top_exec: false,
         stable_star: Default::default(),
         package_globals: false,
         provider_namespace: true,

@@ -28,7 +28,7 @@ pub(crate) fn for_program(
                 #[cfg(feature="native-exec-units")]
                 if callable_value(value).is_some() {return true;}
                 matches!(value, Rvalue::Call{callee: Callee::Runtime(RuntimeFn::DynBuiltin),args}
-                    if matches!(args.first(), Some(Operand::Const(Constant::Str(name))) if matches!(name.as_str(), "@exec-begin" | "@exec-unit" | "@exec-unit-syntax" | "@exec-unit-refused")))
+                    if matches!(args.first(), Some(Operand::Const(Constant::Str(name))) if matches!(name.as_str(), "@exec-begin" | "@exec-unit" | "@exec-unit-syntax" | "@exec-unit-refused" | "@exec-module-unit" | "@exec-module-unit-syntax" | "@exec-module-unit-refused")))
             })));
     if !admitted {
         return None;

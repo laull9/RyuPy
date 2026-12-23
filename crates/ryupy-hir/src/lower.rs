@@ -87,6 +87,8 @@ pub fn lower_with_factory(
             && info.name == info.package,
         #[cfg(feature = "native-exec-units")]
         // 不能在继承标志尚未接线时冻结带 future 声明的调用者源码。
+        module_top_sites:crate::module_top_exec::sites(&parsed.module.body,info.instance_capabilities.module_top_exec),
+        #[cfg(feature="native-exec-units")]
         exec_units_enabled: info.resolve_file_at_runtime
             && !parsed.module.body.iter().any(|stmt| {
                 matches!(stmt, ast::Stmt::ImportFrom(v) if v.module.as_ref().is_some_and(|m| m.as_str() == "__future__"))

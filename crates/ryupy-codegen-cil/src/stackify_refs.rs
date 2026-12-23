@@ -24,6 +24,8 @@ pub(crate) fn string_refs(
 
 pub struct RuntimeRefs {
     #[cfg(feature = "native-exec-units")]
+    pub(crate) module_exec: Option<crate::module_exec_refs::Site>,
+    #[cfg(feature = "native-exec-units")]
     pub(crate) exec_constant: Option<(ryupy_mir::LocalId, MethodRefIndex)>,
     pub(crate) stock_thin: Option<crate::stock_thin::Refs>,
     pub(crate) iteration: crate::iteration_refs::IterationRefs,
