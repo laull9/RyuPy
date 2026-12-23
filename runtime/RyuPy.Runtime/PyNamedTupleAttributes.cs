@@ -49,6 +49,8 @@ internal sealed partial class PyNamedTupleLayout
             case "__base__": value = PyType.Get("tuple"); return true;
             case "__bases__": value = cls.NamedTupleLayout._bases; return true;
             case "__mro__": value = cls.NamedTupleLayout._mro; return true;
+            case "__str__" when cls.NamedTupleLayout.InheritsObjectStr:
+                value = PyBaseObjectMethods.Unbound(name); return true;
             case "__dict__": throw Unsupported("namedtuple class __dict__ is not supported");
             default:
                 if (!cls.Attributes.ContainsKey(name) && PyNamedTupleTupleMethods.Has(name))
@@ -72,6 +74,7 @@ internal sealed partial class PyNamedTupleLayout
                 return PyTypingNamedTupleMembers.ReadProperty(instance, owner, property, name);
             return PyObject.Bind(raw, owner, instance);
         }
+        if (name == "__str__" && layout.InheritsObjectStr) return PyListDescriptors.Bind(instance, name);
         // 没有实例dict；只按已实现tuple方法表回退，不凭属性名伪造callable。
         try { return PyOps.PrepareNamedTupleInheritedMethod(instance, name); }
         catch (PyAttributeError error) { throw Error(error); }
@@ -104,7 +107,28 @@ internal sealed partial class PyNamedTupleLayout
             ? $"<class '{name}.{cls.Name}'>" : $"<class '{cls.Name}'>";
     }
 
-    internal static string Repr(PyNamedTupleInstance instance) => instance.Class.NamedTupleLayout!.FormatRepr(instance);
+    // 只从已验 typed 私壳接收最终函数引用；类提交后禁止增删，不按可伪造的同名元数据推断。
+    private PyFunction? _str, _repr;
+    private bool InheritsObjectStr => _repr is not null && _str is null;
+
+    internal void SetDisplay(string name, PyFunction method)
+    {
+        if (!IsTyped || method.UsesSuper || name is not ("__str__" or "__repr__"))
+            throw Unsupported("unsupported NamedTuple display slot");
+        if (name == "__str__") _str = method;
+        else _repr = method;
+    }
+
+    // 源码直接调用 object.__str__(x) 同样走 repr 槽，但直接返回原始值。
+    // 只有 Python str()/repr() 等消费端检查结果类型，且报错名取决于消费端。
+    internal static object? Display(PyNamedTupleInstance instance, bool asString)
+    {
+        PyClass owner = instance.Class;
+        PyNamedTupleLayout layout = owner.NamedTupleLayout!;
+        PyFunction? method = asString ? layout._str ?? layout._repr : layout._repr;
+        return method is null ? layout.FormatRepr(instance)
+            : PyObject.InvokeBound(method, owner, instance, [], [], []);
+    }
 
     internal static PyNotImplementedError Unsupported(string message) =>
         (PyNotImplementedError)PyErrors.PrepareRaise(new PyNotImplementedError(message));

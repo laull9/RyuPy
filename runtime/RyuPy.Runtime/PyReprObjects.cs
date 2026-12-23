@@ -6,14 +6,22 @@ public static partial class PyRepr
     /// <summary>Python str转换；用户槽返回的真实字符串子类对象不剥离。</summary>
     public static object StrObject(object? value) => value switch
     {
+        PyNamedTupleInstance tuple => NamedTupleObject(tuple, true),
         PyInstance instance => StrInstanceObject(instance),
         PyBaseException exception => StrExceptionObject(exception),
         _ => Str(value),
     };
 
     /// <summary>Python repr转换；普通用户槽返回的真实字符串子类对象不剥离。</summary>
-    public static object ReprObject(object? value) => value is PyInstance instance
-        ? ReprInstanceObject(instance) : Repr(value);
+    public static object ReprObject(object? value) => value switch
+    {
+        PyNamedTupleInstance tuple => NamedTupleObject(tuple, false),
+        PyInstance instance => ReprInstanceObject(instance),
+        _ => Repr(value),
+    };
+
+    private static object NamedTupleObject(PyNamedTupleInstance value, bool asString) =>
+        RequireStringObject(PyNamedTupleLayout.Display(value, asString), asString ? "__str__" : "__repr__");
 
     private static object StrExceptionObject(PyBaseException exception)
     {

@@ -68,6 +68,9 @@ internal static class PyListDescriptors
                     throw Error($"{prefix}expected {count} argument{(count == 1 ? "" : "s")}, got {rest.Length}");
                 }
             }
+            // object.__str__ 显式调用不做 str() 的字符串返回类型校验。
+            if (name == "__str__" && self is PyNamedTupleInstance tuple)
+                return PyNamedTupleLayout.Display(tuple, asString: false);
             return PyListProtocols.Invoke(name, self!, rest);
         }
         private static PyTypeError Error(string message) => PyListLayout.Own(new PyTypeError(message));

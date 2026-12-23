@@ -94,3 +94,12 @@ fmt/严格clippy、Release构建零警告错误、1607项C#（零失败/跳过�
 一次CLI准备 exit0，0.698071秒；随后CP0、编译0、JIT1，各一次、无超时，合计0.595705秒（CP/编译/JIT限30/90/30、总180秒，首失败停）。CP stdout为原40B golden且stderr空，JIT stdout空，真实stderr只有 `TypeError: startswith() takes exactly one argument (2 given)`，没有帧。错误不再是 NamedTuple 导入阻断，但不能从无帧消息指定唯一调用点，也不能称完整解析或项目通过。
 
 result SHA256 `1cd63e04a348121dc4f4446ab6fe3052b1b0d130166209727977374fda3c574c`；原流、入口/CLI/runtime/解释器与三个编译产物hash独立核验。仅Linux JIT原入口失败记录，不更新历史5/20或外推main、完整库、AOT、性能。
+
+### 类体显示槽的有限晋升
+
+类定义终结时仅接收真正的普通函数作为 `__str__` / `__repr__`。类未发布前冻结函数引用；
+不让实例字段/同名属性/任意描述符替代槽，也不接收需要 `super()` 的函数。没有覆盖继续用
+原 tuple 格式；只覆盖 repr 时，str 回退到该同一函数。显式调用 object.__str__ 可以得到
+原返回对象；只有消费它的 str/repr/format 要求实际字符串并以请求槽名报错。公开调用保留
+str 子类身份，容器显示展开内容但不二次调用用户转换。类后修改与任意其他特殊名仍拒绝。
+此处只晋升历史独立显示实验的五个运行时文件；不扩大模块初始化器权限，不等同于整包支持。
