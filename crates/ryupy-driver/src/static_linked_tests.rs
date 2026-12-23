@@ -64,7 +64,7 @@ fn static_linked_diamond_aot_only_records_the_four_ordered_source_origins() {
                     else {
                         panic!("unexpected ABI")
                     };
-                    if let Some(plan) = key.strip_prefix("@linked:") {
+                    if let Some(plan) = key.strip_prefix("@linked:@live:") {
                         assert_eq!(plan.matches(',').count(), bases.len());
                         assert!(actual.insert(name.as_str(), plan).is_none());
                     }

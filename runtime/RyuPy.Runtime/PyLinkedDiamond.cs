@@ -14,6 +14,7 @@ public static partial class PyModules
     {
         internal readonly ModuleExecutionSource Owner = owner;
         internal readonly Registration Registration = registration;
+        internal readonly int InitializingThread = Environment.CurrentManagedThreadId;
         internal readonly Dictionary<string, LinkedMember> Classes = new(StringComparer.Ordinal);
     }
 
@@ -25,13 +26,15 @@ public static partial class PyModules
     private static PyNotImplementedError InvalidLinked() =>
         new("linked diamond requires exact committed classes from current compiled module executions");
 
-    private static LinkedExecution CurrentLinked(string name, ModuleExecutionSource? owner)
+    private static LinkedExecution CurrentLinked(string name, ModuleExecutionSource? owner,
+        string? earlyRoot = null, object? captured = null)
     {
         if (PyProvider.Current is not null || !Cache.TryGetValue(name, out var module)
             || module.Name != name || module.IsNativeRegistration || module.ForeignObject is not null
             || !Registry.TryGetValue(name, out var registration)
             || registration.InstanceCode is not null || registration.NativeRegistration
-            || module.State != (owner is null ? 2 : 1)) throw InvalidLinked();
+            || (owner is null ? module.State != 2 && !(earlyRoot is not null && module.State == 1)
+                              : module.State != 1)) throw InvalidLinked();
         if (owner is not null)
         {
             if (owner.Source is not { IsInstance: false } source || source.InitialName != name
@@ -43,7 +46,24 @@ public static partial class PyModules
         }
         if (!LinkedRegistry.Active.TryGetValue(module, out var result)
             || !ReferenceEquals(result.Registration, registration)) throw InvalidLinked();
+        if (owner is null && module.State == 1)
+        {
+            // 类冷提交早于 Python 名字发布。仅限当前线程栈上的这次初始化，且公开根绑定
+            // 已能读到同一已终结对象；不是给所有进行中模块、父臂或旧执行开通道。
+            if (earlyRoot is null || result.InitializingThread != Environment.CurrentManagedThreadId
+                || !PyTraceback.ContainsActiveModuleExecution(result.Owner)
+                || !result.Classes.TryGetValue(earlyRoot, out var root)
+                || root.Bases.Length != 0 || !root.Plan.StartsWith("@live:", StringComparison.Ordinal)
+                || !ReferenceEquals(root.Value, captured)
+                || !PublishedRootMatches(registration, earlyRoot, root.Value)) throw InvalidLinked();
+        }
         return result;
+    }
+
+    private static bool PublishedRootMatches(Registration registration, string name, PyClass expected)
+    {
+        try { return ReferenceEquals(registration.Get(name), expected); }
+        catch (PyBaseException error) when (error is PyNameError or PyAttributeError) { return false; }
     }
 
     internal static PyClass PrepareLinked(string name, object?[] bases, string plan)
@@ -63,11 +83,11 @@ public static partial class PyModules
         return cls;
     }
 
-    private static PyClass RequireParent(string key, string destination, object? value, bool rootOnly)
+    private static PyClass RequireParent(string key, string destination, object? value, bool rootOnly, bool live)
     {
         string[] parts = key.Split('#');
         if (parts.Length != 2 || parts[0] == destination) throw InvalidLinked();
-        var imported = CurrentLinked(parts[0], null);
+        var imported = CurrentLinked(parts[0], null, live && rootOnly ? parts[1] : null, value);
         // from 导入和派生边保存对象，不是对原模块公开名称的活引用。
         // CurrentLinked 已核当前模块、注册与执行；再核该次发布的确切对象。
         // 公共槽随后重绑不会使旧对象失效，但新同名对象和失败执行的旧类均不匹配。
@@ -82,9 +102,9 @@ public static partial class PyModules
         else
         {
             // 叶类再次核对两条祖先边；即使根模块在两次 import 之间失败重试，也不能沿用旧权限。
-            var keys = item.Plan.Split(',');
+            var keys = PlanKeys(item.Plan, out bool liveArm);
             if (keys.Length != 2 || item.Bases is not [var root]
-                || !ReferenceEquals(RequireParent(keys[1], parts[0], root, true), item.Value.BaseClass))
+                || !ReferenceEquals(RequireParent(keys[1], parts[0], root, true, live && liveArm), item.Value.BaseClass))
                 throw InvalidLinked();
         }
         PyLexicalClassFactory.ValidateFamily(item.Value);
@@ -92,15 +112,21 @@ public static partial class PyModules
         return item.Value;
     }
 
+    private static string[] PlanKeys(string plan, out bool live)
+    {
+        live = plan.StartsWith("@live:", StringComparison.Ordinal);
+        return (live ? plan[6..] : plan).Split(',');
+    }
+
     private static LinkedExecution ValidateLinked(ModuleExecutionSource owner, string name, object?[] bases, string plan)
     {
-        string[] keys = plan.Split(',');
+        string[] keys = PlanKeys(plan, out bool live);
         if (bases.Length > 2 || keys.Length != bases.Length + 1 || owner.Source is not { } source
             || keys[0] != source.InitialName + "#" + name) throw InvalidLinked();
         var current = CurrentLinked(source.InitialName, owner);
         if (current.Classes.ContainsKey(name)) throw InvalidLinked();
         for (int i = 0; i < bases.Length; i++)
-            RequireParent(keys[i + 1], source.InitialName, bases[i], bases.Length == 1);
+            RequireParent(keys[i + 1], source.InitialName, bases[i], bases.Length == 1, live);
         if (bases is [PyClass left, PyClass right] && (ReferenceEquals(left, right)
             || left.BaseClass is not { BaseClass: null } root || !ReferenceEquals(root, right.BaseClass)))
             throw InvalidLinked();

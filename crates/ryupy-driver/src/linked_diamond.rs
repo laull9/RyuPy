@@ -49,6 +49,11 @@ pub(crate) fn plan<'a>(
             }
         }
     }
+    // 默认窄布局由完整模块键区分类；旧显式实验仍保留原来的不同拼写约束。
+    let live = !cfg!(any(
+        feature = "native-linked-diamond",
+        feature = "native-declared-slots"
+    ));
     for (child, names) in &nodes {
         let [left, right] = names.as_slice() else {
             continue;
@@ -65,7 +70,7 @@ pub(crate) fn plan<'a>(
         if members.iter().enumerate().any(|(i, k)| {
             members[..i]
                 .iter()
-                .any(|other| k.0 == other.0 || k.1 == other.1)
+                .any(|other| k.0 == other.0 || (!live && k.1 == other.1))
         }) {
             continue;
         }
@@ -81,10 +86,10 @@ pub(crate) fn plan<'a>(
             {
                 return Plans::new();
             }
-            selected
-                .entry(key.0.clone())
-                .or_default()
-                .insert(key.1.clone(), format!("@linked:{proof}"));
+            selected.entry(key.0.clone()).or_default().insert(
+                key.1.clone(),
+                format!("@linked:{}{proof}", if live { "@live:" } else { "" }),
+            );
         }
     }
     selected
