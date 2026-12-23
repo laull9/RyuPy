@@ -154,7 +154,8 @@ pub(super) fn compile_linked_traced(
         .filter(|source| source.candidate)
         .map(|source| source.name.clone())
         .collect();
-    let stars = instance_star.unwrap_or_else(|| legacy_star::plans(sess, &sources, &plans));
+    let stars =
+        instance_star.unwrap_or_else(|| legacy_star::plans(sess, &sources, &plans, &packages));
     #[cfg(any(feature = "native-linked-diamond", feature = "native-declared-slots"))]
     let mut linked_classes = if sess.cpython_provider.is_none()
         && sess.cpython_provider_state.plan.is_none()

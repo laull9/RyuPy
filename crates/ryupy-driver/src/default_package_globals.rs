@@ -6,13 +6,24 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// 现有 Legacy 星号导入依赖两端及其父包保持 Legacy。包不能只检查自己的正文。
+/// 只绑定本次不可变 sources 的索引；其他模块可消费认证结果，但不能伪造非空证明。
+#[derive(Default)]
+pub(crate) struct VerifiedPackages(BTreeSet<usize>);
+impl VerifiedPackages {
+    pub(crate) fn contains(&self, index: &usize) -> bool {
+        self.0.contains(index)
+    }
+    pub(crate) fn indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0.iter().copied()
+    }
+}
+
+/// 实际星号来源与接收者必须保持 Legacy；纯祖先可由同图身份单独证明。
 fn protected(sources: &[SourceModule]) -> BTreeSet<String> {
     let mut protected = BTreeSet::new();
     for src in sources {
         for (_, target) in ryupy_hir::legacy_star::edges(&src.parsed, &src.package) {
             for name in [&src.name, &target] {
-                protected.extend(modules::package_prefixes(name));
                 protected.insert(name.to_string());
             }
         }
@@ -24,9 +35,9 @@ pub(super) fn select(
     sess: &Session,
     sources: &[SourceModule],
     roots: &[PathBuf],
-) -> BTreeSet<usize> {
+) -> VerifiedPackages {
     if !cfg!(target_os = "linux") || !module_environments::default_direct_allowed(sess) {
-        return BTreeSet::new();
+        return VerifiedPackages::default();
     }
     let candidates: Vec<_> = sources
         .iter()
@@ -44,38 +55,40 @@ pub(super) fn select(
         })
         .collect();
     if candidates.is_empty() {
-        return BTreeSet::new();
+        return VerifiedPackages::default();
     }
     let stars = protected(sources);
     let mut owners = BTreeMap::new();
     for src in sources {
         let Ok(path) = src.resolved_source_path.canonicalize() else {
-            return BTreeSet::new();
+            return VerifiedPackages::default();
         };
         *owners.entry(path).or_insert(0usize) += 1;
     }
-    candidates
-        .into_iter()
-        .filter_map(|(index, s)| {
-            if stars.contains(&s.name) || !unique_source(s, roots, &owners) {
-                return None;
-            }
-            // 嵌套包父链同样必须是真实 Package；不能从第二个搜索根拼凑。
-            for name in modules::package_prefixes(&s.name) {
-                let ancestor = sources.iter().find(|p| p.name == name)?;
-                if ancestor.kind != SourceKind::Package
-                    || !ancestor.hard
-                    || ancestor.candidate
-                    || ancestor.catalog.is_some()
-                    || ancestor.package != name
-                    || !unique_source(ancestor, roots, &owners)
-                {
+    VerifiedPackages(
+        candidates
+            .into_iter()
+            .filter_map(|(index, s)| {
+                if stars.contains(&s.name) || !unique_source(s, roots, &owners) {
                     return None;
                 }
-            }
-            Some(index)
-        })
-        .collect()
+                // 嵌套包父链同样必须是真实 Package；不能从第二个搜索根拼凑。
+                for name in modules::package_prefixes(&s.name) {
+                    let ancestor = sources.iter().find(|p| p.name == name)?;
+                    if ancestor.kind != SourceKind::Package
+                        || !ancestor.hard
+                        || ancestor.candidate
+                        || ancestor.catalog.is_some()
+                        || ancestor.package != name
+                        || !unique_source(ancestor, roots, &owners)
+                    {
+                        return None;
+                    }
+                }
+                Some(index)
+            })
+            .collect(),
+    )
 }
 
 fn unique_source(src: &SourceModule, roots: &[PathBuf], owners: &BTreeMap<PathBuf, usize>) -> bool {
@@ -120,13 +133,13 @@ mod tests {
         let (sources, _) =
             modules::load_program(&mut session, &root.join("entry.py"), &[]).unwrap();
         select(&session, &sources, &[root.to_owned()])
-            .into_iter()
+            .indices()
             .map(|i| sources[i].name.clone())
             .collect()
     }
     const PACKAGE: &str = "def keys():\n    return [k for k in globals()]\n";
     #[test]
-    fn source_and_receiver_ancestors_of_star_stay_legacy() {
+    fn genuine_ancestors_keep_owned_namespace_but_star_module_endpoints_stay_legacy() {
         let root = crate::test_temp::Root::new("package-star-ancestors");
         for package in ["p", "q", "free"] {
             write(&root, &format!("{package}/__init__.py"), PACKAGE);
@@ -135,11 +148,22 @@ mod tests {
             write(&root, leaf, "value = 17\n");
         }
         write(&root, "p/consumer.py", "from q.leaf import *\n");
+        let names = |source: &str| chosen(&root, source).into_iter().collect::<BTreeSet<_>>();
         assert_eq!(
-            chosen(&root, "from p.leaf import *\nimport free\n"),
-            ["free"]
+            names("from p.leaf import *\nimport free\n"),
+            BTreeSet::from(["p".into(), "free".into()])
         );
-        assert_eq!(chosen(&root, "import p.consumer\nimport free\n"), ["free"]);
+        assert_eq!(
+            names("import p.consumer\n"),
+            BTreeSet::from(["p".into(), "q".into()])
+        );
+        assert!(names("from p import *\n").is_empty());
+        write(
+            &root,
+            "p/__init__.py",
+            &format!("{PACKAGE}from q.leaf import *\n"),
+        );
+        assert_eq!(names("import p\n"), BTreeSet::from(["q".into()]));
     }
     #[test]
     fn package_path_is_unique_and_requires_a_real_parent_chain() {
