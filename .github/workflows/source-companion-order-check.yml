@@ -1,0 +1,68 @@
+name: Exact companion argument timing and delayed SyntaxError real holdout
+on:
+  push:
+    branches: [wip/main-source-companion-20261223-order-syntax-check]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {fetch-depth: 2, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Dual CP and exact private variant execution plus physical syntax unit
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 44675c4c6fefad881d7e1d56c16d17ca49c870f0
+          test "$(git rev-parse HEAD^^{tree})" = 8166d9e62670eb2e2e0688431ac9eb2a92b7fb7d
+          git diff --exit-code HEAD^ HEAD -- crates runtime
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          cargo build --locked -p ryupy-cli --features native-source-companion
+          root="$PWD";work="$RUNNER_TEMP/companion-order";mkdir -p "$work/source" "$work/moved/empty" "$work/moved/home" "$work/moved/tmp"
+          cp tests/validation/native_source_companion/order_syntax.py "$work/source/entry.py";sha256sum "$work/source/entry.py"
+          cd "$work/source"
+          for v in 3.9.25 3.12.13;do
+            py="$(uv python find --managed-python "$v")";"$py" -EBS entry.py >"$work/cp.$v.out" 2>"$work/cp.$v.err";test ! -s "$work/cp.$v.err";cat "$work/cp.$v.out"
+          done
+          cmp "$work/cp.3.9.25.out" "$work/cp.3.12.13.out"
+          cli="$root/target/debug/ryupy";"$cli" --native run entry.py >"$work/jit.out" 2>"$work/jit.err" || (cat "$work/jit.out" "$work/jit.err";exit 1)
+          cat "$work/jit.out";test ! -s "$work/jit.err";cmp "$work/jit.out" "$work/cp.3.12.13.out"
+          "$cli" --native build entry.py --onefile -o "$work/build"
+          rsp="$(find "$work/build/entry.build" -name '*.ilc.rsp')";test -f "$rsp"
+          asm="$(awk '/\/entry[.]dll"?$/ {sub(/^-r:/,"");gsub(/^"|"$/,"");print}' "$rsp")";test -f "$asm";sha256sum "$rsp" "$asm"
+          dotnet build "$root/tests/validation/foreach_pe_audit/PeAudit.csproj" -c Release -o "$work/audit"
+          dotnet "$work/audit/PeAudit.dll" "$asm" >"$work/pe"
+          py="$(uv python find --managed-python 3.12.13)";"$py" - "$work/pe" <<'PY'
+          import json,sys
+          methods=json.load(open(sys.argv[1]))["Methods"]
+          variants=[m for m in methods if "$source_proof$" in m["Name"]];assert len(variants)==1
+          v=variants[0];assert v["Attributes"]&7==1
+          assert sum(i["Arg"]=="@compile-generated-unit-syntax" for i in v["IL"] if i["Op"]=="ldstr")==1
+          assert sum(i["Arg"]=="@source-companion-guard" for m in methods for i in m["IL"] if i["Op"]=="ldstr")==1
+          print("ACTUAL_PRIVATE_DELAYED_SYNTAX",v["Name"],v["Signature"])
+          PY
+          test "$(ls -A "$work/build/entry.onefile"|wc -l)" = 1
+          cp "$work/build/entry.onefile/entry" "$work/moved/app";cd "$work/moved/empty";rm -r "$work/source" "$work/build"
+          file "$work/moved/app"|grep 'ELF 64-bit';sha256sum "$work/moved/app"
+          env -i PATH= LC_ALL=C.UTF-8 HOME="$work/moved/home" TMPDIR="$work/moved/tmp" PYTHONHOME=/absent DOTNET_ROOT=/absent LD_DEBUG=libs LD_DEBUG_OUTPUT="$work/ld" "$work/moved/app" >"$work/moved.out" 2>"$work/moved.err" || (cat "$work/moved.out" "$work/moved.err";exit 1)
+          cat "$work/moved.out";test ! -s "$work/moved.err";cmp "$work/moved.out" "$work/jit.out"
+          test "$(find "$work" -maxdepth 1 -name 'ld.*' -size +0c|wc -l)" -ge 2
+          if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$work/ld".*;then exit 1;fi
+          echo COMPLETE_ACTUAL_ORDER_AND_DELAYED_SYNTAX
