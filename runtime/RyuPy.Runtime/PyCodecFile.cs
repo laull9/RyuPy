@@ -36,7 +36,7 @@ internal sealed class PyCodecFile(PyIOBinary binary, string encoding, string err
             || !live.IsNativeRegistration || live.ForeignObject is not null || live.Name != owner
             || live.DynamicAttributes.Count != 0 || !module.TryGetValue("open", out var exported)
             || !ReferenceEquals(entry, exported) || !ReferenceEquals(entry, live.GetAttr("open"))
-            || module.ContainsKey("lookup") || module.ContainsKey("StreamReaderWriter")
+            || (module.ContainsKey("lookup") && !PyCodecRegistry.HasOriginalLookup(module)) || module.ContainsKey("StreamReaderWriter")
             || module.ContainsKey("builtins") || module.ContainsKey("__dict__")
             || (PyModules.TryCached("builtins", out var builtins) && (!builtins.IsNativeRegistration
                 || builtins.ForeignObject is not null || builtins.Name != "builtins"

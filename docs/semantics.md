@@ -1466,6 +1466,18 @@ codecs 当前候选仅提供十四个 BOM 名称及五个不可变 bytes 对象�
 完整编解码、registry、错误处理器、增量与流接口另切；UTF8 encode/decode/lookup 合法正例保持 pending。仅注册冷路新增对象和映射，
 不改变旧编解码热路；首次四项运行时与两项CP/JIT差分通过，正常完整门禁1651C#/228CP/202e2e+30原ignored通过；未新增项目、AOT 或性能结论，详见 ADR0095。
 
+### 原生标准 codec registry 的有限真实编码器
+
+普通 codecs 注册公开真实 lookup/encode/decode 和 CodecInfo，而 BOM 工厂及别名身份仍独立。
+已实现 UTF-8、ASCII、Latin-1：规范化原始查找键各驻留一个对象，别名族共享真实方法、设备类型与
+四元组槽，不共享实例的可变公开字段；通用 encode/decode 调原始不可变槽，重绑字段不能改缓存执行。
+复用文本编码器既有 strict/ignore/replace/xmlcharrefreplace 实现，按失败位置解析处理器；原生解码器
+支撑完整与增量 strict/ignore/replace、准确错误字段、UTF-8待续字节提交/失败恢复；流仅接收真实
+原生二进制 I/O，有限 read/write/seek/reset ，不支持任意用户流、firstline 或编码设备子类协议。
+已知标准编码未实现、未知编码及动态 registry 分开拒绝；不执行外部搜索或业务解释，不开放 BOM
+自动探测、其他编码/自定义错误处理器、完整流协议。新对象仅在冷注册或真实 lookup 中建立；
+未作性能或所有平台等价承诺。原始 pending 保留，专项见 tests/validation/native_codec_registry/。
+
 ### bytes 正则可变 subject 阶段A候选
 
 仅bytearray及现有连续B/c memoryview的match/search/fullmatch/findall与所得Match活读已通过65专项、3应用及正常完整门禁1666C#/228CP/202e2e+30原ignored。

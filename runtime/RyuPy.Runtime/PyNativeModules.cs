@@ -58,7 +58,7 @@ public static class PyNativeModules
         });
         PyErrno.Register();
         PyStat.Register();
-        PyModules.RegisterNative("codecs", PyCodecs.CreateAttributes());
+        PyModules.RegisterNative("codecs", PyCodecRegistry.Bind(PyCodecs.CreateAttributes()));
         PyModules.RegisterNative("zlib", PyCompression.ZlibAttributes());
         PyModules.RegisterNative("gzip", PyCompression.GzipAttributes());
 

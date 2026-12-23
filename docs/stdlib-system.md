@@ -150,3 +150,11 @@ SimpleNamespace 的可写字段/实现元数据协议。
 
 
 受限新模块别名的键域、注册/初始化守卫、原身份与完整pending见[ADR0131](adr/0131-module-cache-aliases.md)和[验收报告](module-cache-alias-slice.md)。
+
+
+## codecs：有限标准注册表
+
+十四个 BOM 常量之外，原生登记支持 UTF-8、ASCII、Latin-1 的 lookup/encode/decode，
+真实 CodecInfo 四元组、同族编码方法与独立别名缓存，以及原生二进制流/增量设备的有限操作。
+strict/ignore/replace 原生解码，编码复用现有文本错误策略。其他已知编码、动态注册和自定义
+错误处理器未实现，真正未知编码报 LookupError；不使用 CPython 执行业务。

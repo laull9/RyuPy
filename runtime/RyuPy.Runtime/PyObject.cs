@@ -59,6 +59,7 @@ public static partial class PyObject
         PyIntSubclass.Value integer => integer.Layout,
         PyIntSubclass => PyType.Get("type"),
 #endif
+        PyCodecDevice device => device.Kind,
         PyNativeObject native => native is PyTypingTypeVar ? PyTypingTypeVar.Type
             : native is PyCycle ? PyCycle.Type
             : native is PyStarMap ? PyStarMap.Type
@@ -67,6 +68,7 @@ public static partial class PyObject
             : NativeInstanceType(native),
         PyNativeType => PyType.Get("type"),
         PySuper => PyLexicalSuper.Type,
+        PyCodecInfo => PyCodecInfo.Type,
         PyUrlResult result => PyNativeType.LookupByName(result.Parsed ? "ParseResult" : "SplitResult")!,
         PyNamedTupleInstance instance => instance.Class,
         PyInstance instance => instance.Class,
@@ -114,6 +116,7 @@ public static partial class PyObject
         PyNativeType native => native.GetAttr(name),
         PyNativeObject native => native.GetAttr(name),
         PyModule module => module.GetAttr(name),
+        PyCodecInfo info => info.Attribute(name),
         PyUrlResult result => result.Attribute(name),
         PyNamedTupleInstance instance => PyNamedTupleLayout.GetInstanceAttribute(instance, name),
         PyInstance instance => GetInstanceAttr(instance, name),
@@ -165,6 +168,7 @@ public static partial class PyObject
             case PyType type when ReferenceEquals(type, PySlice.Type):
                 PySliceMembers.RejectTypeMutation(name, deleting: false);
                 return;
+            case PyCodecInfo info: info.Update(name, value, false); return;
             case PyNamedTupleInstance namedTuple:
                 if (PyTypingNamedTupleMembers.TryWriteProperty(namedTuple, name, value, deleting: false)) return;
                 PyNamedTupleLayout.RejectInstanceMutation(namedTuple, name, deleting: false);

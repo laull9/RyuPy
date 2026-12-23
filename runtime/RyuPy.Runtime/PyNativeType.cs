@@ -27,17 +27,22 @@ public sealed class PyNativeType
         new(name, module, (args, names, values) => factory(args, names, values),
             value => value is T, true, []);
 
+    // 真实不同族可有同一短名；这类对象用自己的精确类型，不覆盖全局短名表。
+    internal static PyNativeType DefineUnregistered(string name, string module,
+        Func<object?[], string[], object?[], object?> factory, Func<object?, bool> accepts) =>
+        new(name, module, factory, accepts, false, [], false);
+
     /// <summary>登记受支持的原生类型；bases为明确支持的全部祖先短名。</summary>
     public PyNativeType(string name, string module, Func<object?[], string[], object?[], object?>? factory,
         Func<object?, bool> accepts, params string[] bases)
         : this(name, module, factory, accepts, false, bases) { }
 
     private PyNativeType(string name, string module, Func<object?[], string[], object?[], object?>? factory,
-        Func<object?, bool> accepts, bool hasIteratorSlots, string[] bases)
+        Func<object?, bool> accepts, bool hasIteratorSlots, string[] bases, bool registerByName = true)
     {
         Name = name; Module = module; _factory = factory; _accepts = accepts; _bases = new(bases, StringComparer.Ordinal);
         HasIteratorSlots = hasIteratorSlots;
-        Types[name] = this;
+        if (registerByName) Types[name] = this;
     }
 
     // 内部真实根身份元数据；不接受公开字符串授权，不改变公开构造ABI。
