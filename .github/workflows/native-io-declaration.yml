@@ -1,0 +1,195 @@
+# 仅独立验收载体；产品无CI工作流改动。
+name: 真实原生 I/O 声明与物理继承
+on:
+  push:
+    branches: [wip/main-native-io-declaration-20261223-v2-check]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '7e58612acdde102d95073d946cc931bb1e4166f6', path: product, persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '48adc1f314f9d61fb9b41f180229919fd2bde859', path: baseline, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 精确源码与固定双CP、原版真实类级profile
+        run: |
+          set -euo pipefail
+          test "$(git -C product rev-parse HEAD)" = 7e58612acdde102d95073d946cc931bb1e4166f6
+          test "$(git -C product rev-parse HEAD^{tree})" = 32ce7852ca16ad4c08147509e1c19152294e051d
+          test "$(git -C baseline rev-parse HEAD)" = 48adc1f314f9d61fb9b41f180229919fd2bde859
+          test "$(git -C baseline rev-parse HEAD^{tree})" = 9b96d3ef5c69325b96312e66d6df4e19bd6cb38c
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do (cd "$root"; dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable); done
+          sudo apt-get update -qq; sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          py="$(uv python find --managed-python 3.12.13)"; echo "PYTHON=$py" >> "$GITHUB_ENV"
+          top="$RUNNER_TEMP/io-decl"; mkdir -p "$top/master/click" "$top/relocated/empty" "$top/relocated/home" "$top/relocated/tmp"
+          cp product/tests/validation/native_io_declaration/*.py "$top/master/"
+          cp product/tests/validation/io_boundary/ancestors.py "$top/master/hierarchy.py"
+          cp product/tests/projects/probes/text_ancestry.py "$top/master/ancestry.py"
+          cp product/tests/projects/entries/click_sample.py "$top/master/click_sample.py"
+          echo "24188f49ee6c51fc3fec0e9e0eb295ba5163005fcb9c46f61d9df6bea1667eb9  $top/master/click_sample.py"|sha256sum -c
+          url="$(awk -F'\t' '$1=="click"&&$2=="8.1.7"{print $5}' product/tests/projects/lock.tsv)"
+          curl --fail --silent --show-error --location "$url" -o "$top/click.tar.gz"
+          echo "ca9853ad459e787e2192211578cc907e7594e294c7ccc834310722b41b9ca6de  $top/click.tar.gz"|sha256sum -c
+          "$py" - "$top" <<'PY'
+          import sys,tarfile,pathlib
+          top=pathlib.Path(sys.argv[1])
+          prefix="click-8.1.7/src/click/"
+          with tarfile.open(top/"click.tar.gz") as archive:
+              files=[m for m in archive if m.isfile() and m.name.startswith(prefix) and m.name.endswith(".py")]
+              assert len(files)==16
+              for m in files:
+                  key=m.name[len(prefix):];assert pathlib.Path(key).name==key
+                  (top/"master"/"click"/key).write_bytes(archive.extractfile(m).read())
+          PY
+          cd "$top/master"; find . -type f -name '*.py' -print0|sort -z|xargs -0 sha256sum >"$top/sources.sha"
+          for v in 3.9.25 3.12.13; do
+            py="$(uv python find --managed-python "$v")"
+            "$py" --version
+            for label in hierarchy ancestry entry ordinary click_sample; do
+              LC_ALL=C.UTF-8 "$py" -EBS "$label.py" >"$top/$label.cp.$v" 2>"$top/$label.cp.$v.err"
+              test ! -s "$top/$label.cp.$v.err"
+            done
+            LC_ALL=C.UTF-8 "$py" -EBS - "$PWD/click_sample.py" >"$top/profile.$v" <<'PY'
+          import runpy,sys,pathlib
+          entry=pathlib.Path(sys.argv[1]);sys.path.insert(0,str(entry.parent))
+          body=0;calls=[]
+          def profile(f,e,a):
+              global body
+              if e!="call" or f.f_globals.get("__name__")!="click._compat":return
+              if f.f_code.co_name=="_NonClosingTextIOWrapper":body+=1
+              value=f.f_locals.get("self")
+              if value is not None and type(value).__name__=="_NonClosingTextIOWrapper":calls.append(f.f_code.co_name)
+          sys.setprofile(profile)
+          try:runpy.run_path(str(entry),run_name="__main__")
+          finally:sys.setprofile(None)
+          assert body==1 and not calls,(body,calls)
+          print("ORIGINAL_WRAPPER_DECLARATION_ONLY",body,len(calls),file=sys.stderr)
+          PY
+            cmp "$top/profile.$v" "$top/click_sample.cp.$v"
+          done
+          for label in hierarchy ancestry entry ordinary click_sample;do cmp "$top/$label.cp.3.9.25" "$top/$label.cp.3.12.13";cat "$top/$label.cp.3.12.13";done
+          sha256sum -c "$top/sources.sha"
+      - name: 原旧默认与候选默认真实CLI
+        run: |
+          set -euo pipefail
+          for arm in baseline product; do (cd "$arm"; cargo fmt --all --check; cargo build --locked -p ryupy-cli); done
+          dotnet test product/runtime/RyuPy.Runtime.Tests -c Release --filter FullyQualifiedName~PyNativeIoDeclarationTests
+      - name: 真实JIT旧红、新类级正负及未改Click下一阻塞
+        run: |
+          set -euo pipefail
+          top="$RUNNER_TEMP/io-decl"
+          cat >"$top/refuse.expected" <<'EOF'
+          constructor refused False b'data'
+          custom allocator refused False b'data'
+          root allocator refused False b'data'
+          native descriptor refused False b'data'
+          root descriptor refused False b'data'
+          instance callbacks []
+          descriptor refused True ['body']
+          storage still usable b'data'
+          EOF
+          run_jit() {
+            local arm="$1" label="$2" cli="$GITHUB_WORKSPACE/$1/target/debug/ryupy" status
+            cd "$top/jit-$arm"; if LC_ALL=C.UTF-8 "$cli" --native run "$label.py" >"$top/$arm.$label.jit.out" 2>"$top/$arm.$label.jit.err"; then status=0;else status=$?;fi
+            echo "$status" >"$top/$arm.$label.jit.exit"
+            printf 'JIT %s %s exit=%s\n' "$arm" "$label" "$status";cat "$top/$arm.$label.jit.out" "$top/$arm.$label.jit.err"
+          }
+          for arm in baseline product;do cp -a "$top/master" "$top/jit-$arm";done
+          for label in hierarchy entry ordinary click_sample;do run_jit baseline "$label";done
+          test "$(cat "$top/baseline.hierarchy.jit.exit")" = 1;grep -F "__base__" "$top/baseline.hierarchy.jit.err"
+          test "$(cat "$top/baseline.entry.jit.exit")" = 1;grep -F 'runtime bases currently require an ordinary user class' "$top/baseline.entry.jit.err"
+          test "$(cat "$top/baseline.click_sample.jit.exit")" = 1;grep -F '_compat.py", line 52, in <module>' "$top/baseline.click_sample.jit.err"
+          test "$(cat "$top/baseline.ordinary.jit.exit")" = 0;test ! -s "$top/baseline.ordinary.jit.err";cmp "$top/baseline.ordinary.jit.out" "$top/ordinary.cp.3.12.13"
+          for label in hierarchy ancestry entry ordinary refuse click_sample;do run_jit product "$label";done
+          for label in hierarchy ancestry entry ordinary;do test "$(cat "$top/product.$label.jit.exit")" = 0;test ! -s "$top/product.$label.jit.err";cmp "$top/product.$label.jit.out" "$top/$label.cp.3.12.13";done
+          test "$(cat "$top/product.refuse.jit.exit")" = 0;test ! -s "$top/product.refuse.jit.err";cmp "$top/product.refuse.jit.out" "$top/refuse.expected"
+          if test "$(cat "$top/product.click_sample.jit.exit")" = 0;then test ! -s "$top/product.click_sample.jit.err";cmp "$top/product.click_sample.jit.out" "$top/click_sample.cp.3.12.13";echo ORIGINAL_CLICK_JIT_PASS
+          else test "$(cat "$top/product.click_sample.jit.exit")" = 1;grep -F 'Traceback (most recent call last):' "$top/product.click_sample.jit.err";if grep -F '_compat.py", line 52, in <module>' "$top/product.click_sample.jit.err";then exit 1;fi;echo ORIGINAL_CLICK_JIT_NEXT_RED;fi
+      - name: 真实ILC调用点、删源搬迁ELF及运行时归属
+        run: |
+          set -euo pipefail
+          top="$RUNNER_TEMP/io-decl"; dotnet build product/tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -v q
+          reader="$GITHUB_WORKSPACE/product/tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll"
+          build() {
+            local arm="$1" label="$2" work="$top/build-$1-$2" cli="$GITHUB_WORKSPACE/$1/target/debug/ryupy"
+            mkdir -p "$work";cp -a "$top/master" "$work/src";cd "$work/src";sha256sum -c "$top/sources.sha"
+            LC_ALL=C.UTF-8 "$cli" --native build "$label.py" --onefile -o "$work/out"
+            local rsp asm;test "$(find "$work/out/$label.build" -name '*.ilc.rsp'|wc -l)" = 1;rsp="$(find "$work/out/$label.build" -name '*.ilc.rsp')"
+            asm="$(awk -v target="$label.dll" 'index($0,"/"target)>0 && $0~/[.]dll"?$/ {sub(/^-r:/,"");gsub(/^"|"$/,""); print}' "$rsp")";test -f "$asm";sha256sum "$asm"
+            dotnet "$reader" "$asm" >"$top/$arm.$label.pe"
+            "$PYTHON" - "$top/$arm.$label.pe" "$arm" "$label" <<'PY'
+          import json,pathlib,sys
+          data=json.loads(pathlib.Path(sys.argv[1]).read_bytes());arm,label=sys.argv[2:]
+          calls=[(m["Name"],i["Arg"]) for m in data["Methods"] for i in m["IL"] if i["Op"]=="call" and isinstance(i["Arg"],str) and "PyRuntimeBases::Validate" in i["Arg"]]
+          if label in ("entry","ancestry","refuse","click_sample"):
+              expected="ValidatePreparedSingleBase[" if arm=="product" else "Validate["
+              assert calls and all(expected in c[1] for c in calls),calls
+          elif label=="ordinary":
+              assert not calls,calls
+          print("ACTUAL_IO_DECLARATION_PE",arm,label,len(calls))
+          PY
+            test "$(ls -A "$work/out/$label.onefile"|wc -l)" = 1
+            mkdir "$top/relocated/$arm-$label";cp "$work/out/$label.onefile/$label" "$top/relocated/$arm-$label/app"
+            sha256sum -c "$top/sources.sha";cd "$top/relocated/empty";rm -r "$work"
+          }
+          for label in entry ordinary;do build baseline "$label";done
+          for label in hierarchy ancestry entry ordinary refuse click_sample;do build product "$label";done
+          cd "$top/relocated/empty";rm -r "$top/master" "$top/jit-baseline" "$top/jit-product"
+          run_moved() {
+            local arm="$1" label="$2" app="$top/relocated/$1-$2/app" status
+            file "$app"|grep 'ELF 64-bit';sha256sum "$app"
+            if env -i PATH= PYTHONHOME=/absent DOTNET_ROOT=/absent HOME="$top/relocated/home" TMPDIR="$top/relocated/tmp" LC_ALL=C.UTF-8 LD_DEBUG=libs LD_DEBUG_OUTPUT="$top/ld-$arm-$label" "$app" >"$top/$arm.$label.aot.out" 2>"$top/$arm.$label.aot.err";then status=0;else status=$?;fi
+            echo "$status" >"$top/$arm.$label.aot.exit";printf 'MOVED_IO_DECLARATION %s %s exit=%s\n' "$arm" "$label" "$status"
+            cat "$top/$arm.$label.aot.out" "$top/$arm.$label.aot.err"
+            test "$(find "$top" -maxdepth 1 -name "ld-$arm-$label.*" -size +0c|wc -l)" -ge 2
+            if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$top/ld-$arm-$label".*;then exit 1;fi
+            cmp "$top/$arm.$label.aot.exit" "$top/$arm.$label.jit.exit"
+            cmp "$top/$arm.$label.aot.out" "$top/$arm.$label.jit.out"
+            cmp "$top/$arm.$label.aot.err" "$top/$arm.$label.jit.err"
+          }
+          for label in entry ordinary;do run_moved baseline "$label";done
+          for label in hierarchy ancestry entry ordinary refuse click_sample;do run_moved product "$label";done
+          if test "$(cat "$top/product.click_sample.aot.exit")" = 0;then echo ORIGINAL_CLICK_PHYSICAL_PASS;else echo ORIGINAL_CLICK_PHYSICAL_NEXT_RED;fi
+  full:
+    needs: proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '7e58612acdde102d95073d946cc931bb1e4166f6', persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 真正默认全量门
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 7e58612acdde102d95073d946cc931bb1e4166f6
+          test "$(git rev-parse HEAD^{tree})" = 32ce7852ca16ad4c08147509e1c19152294e051d
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          uv python install 3.12.13
+          export PYTHON="$(uv python find --managed-python 3.12.13)"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          make check
