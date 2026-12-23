@@ -61,6 +61,37 @@ public sealed class PyExceptionInitializerTests
         Assert.True(error.SuppressContextFlag);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LiveLayoutMarkersInvalidateCapturedExceptionRootAuthority(bool exported)
+    {
+        int constructs = 0;
+        PyExceptionFactory factory = (actual, args) =>
+        {
+            constructs++;
+            return new PyException(actual.Name, "", args);
+        };
+        var cls = Assert.IsType<PyClass>(PyOps.MakeClass("LocalFault", [Root], factory));
+        var error = Assert.IsType<PyException>(Call(cls, "initial"));
+        Assert.Same(cls, error.PythonClass);
+        Assert.Equal(1, constructs);
+        object? root = PyObject.GetAttr(Root, "__init__");
+        object? captured = PyObject.GetAttr(error, "__init__");
+        Call(captured, "certified");
+        var old = error.Args;
+
+        // 真实本地Class字段变更后仍保存的旧wrapper不能保留已失效的native权限。
+        if (exported) cls.FreezeExportedException();
+        else cls.DataclassActive = true;
+        Assert.Throws<PyNotImplementedError>(() => Call(root, error, "wrong"));
+        Assert.Throws<PyNotImplementedError>(() => Call(captured, "wrong"));
+        Assert.Throws<PyNotImplementedError>(() => Call(PyLexicalSuper.Type, cls, error));
+        Assert.Same(old, error.Args);
+        Assert.Equal("certified", Assert.Single(old));
+        Assert.Equal(1, constructs);
+    }
+
     [Fact]
     public void RejectsWrongOwnersForeignAndUnprovedLayoutsBeforeMutation()
     {

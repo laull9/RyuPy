@@ -26,6 +26,7 @@ internal static class PyExceptionInitializer
         for (PyClass? cls = actual; cls is not null; cls = cls.BaseClass)
         {
             if (cls.HasForeignHierarchy || cls.HasMultipleInheritance || cls.ExceptionFactory is null
+                || cls.DataclassActive || cls.IsExportedExceptionFrozen
                 || cls.HasStringLayout || cls.HasListLayout || cls.HasDictLayout
                 || cls.NamedTupleLayout is not null || cls.HasEnumMetadata
                 || cls.IsTypingIoFamily || cls.IsTypingGenericFamily || cls.IsNativeRuntimeClass)
