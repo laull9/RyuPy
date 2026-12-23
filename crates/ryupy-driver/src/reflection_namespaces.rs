@@ -4,13 +4,25 @@ use super::{
     modules::SourceModule,
 };
 use ryupy_hir::NamespaceDemand;
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf};
 
-pub(super) fn select(
+/// 来自实际反射需求分析的普通已认证源；单一运行计划内，不能借成员名、索引或另一解析冒用。
+#[derive(Clone, Copy)]
+pub(crate) struct SelectedFile<'a> {
+    index: usize,
+    source: &'a SourceModule,
+}
+impl SelectedFile<'_> {
+    pub(crate) fn matches(self, index: usize, source: &SourceModule) -> bool {
+        self.index == index && std::ptr::eq(self.source, source)
+    }
+}
+
+pub(super) fn select<'a>(
     session: &Session,
-    sources: &[SourceModule],
+    sources: &'a [SourceModule],
     roots: &[PathBuf],
-) -> BTreeSet<usize> {
+) -> BTreeMap<usize, SelectedFile<'a>> {
     if !cfg!(target_os = "linux")
         || session.module_environment_policy
             != module_environments::ModuleEnvironmentPolicy::CatalogOnly
@@ -19,7 +31,7 @@ pub(super) fn select(
         return Default::default();
     }
     let protected = default_package_globals::protected(sources);
-    let mut selected = BTreeSet::new();
+    let mut selected = BTreeMap::new();
     for source in sources {
         if !source.hard
             || source.candidate
@@ -50,7 +62,13 @@ pub(super) fn select(
             {
                 continue;
             }
-            selected.insert(i);
+            selected.insert(
+                i,
+                SelectedFile {
+                    index: i,
+                    source: target,
+                },
+            );
         }
     }
     selected
@@ -76,7 +94,7 @@ mod tests {
                 super::super::modules::load_program(&mut sess, &root.join("entry.py"), &[])
                     .unwrap();
             select(&sess, &sources, std::slice::from_ref(&*root))
-                .iter()
+                .keys()
                 .map(|i| sources[*i].name.clone())
                 .collect::<Vec<_>>()
         };

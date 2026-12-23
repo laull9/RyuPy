@@ -141,7 +141,7 @@ struct CompiledModule {
 }
 
 type CompileModuleInputs<'a> = (
-    &'a module_environments::ModuleEnvironmentPlan,
+    &'a module_environments::ModuleEnvironmentPlan<'a>,
     &'a ryupy_hir::legacy_star::Leaves,
     bool,
     Option<ryupy_hir::instance_factory::Site<'a>>,

@@ -35,19 +35,49 @@ impl ModuleEnvironmentPolicy {
 
 /// 计划只决定编译期环境，不能在模块已发生副作用后切换或重放。
 #[derive(Debug, Clone)]
-pub(crate) struct ModuleEnvironmentPlan {
+pub(crate) struct ModuleEnvironmentPlan<'a> {
     pub capabilities: ryupy_base::InstanceCapabilities,
     pub execution: ModuleExecutionKind,
     pub automatic: bool,
+    // 不写进可序列化审计报告。其他调用方能构造“没有凭据”，不能造出通过位置验证的来源。
+    pub(crate) definition_issuer: Option<RegisteredFileDefinitionIssuer<'a>>,
     pub reason: String,
 }
-impl ModuleEnvironmentPlan {
+/// 仅关联本次闭图的原始位置与解析文件；不是 Python 函数对象或运行时执行凭据。
+#[derive(Clone, Copy)]
+pub(crate) struct RegisteredFileDefinitionIssuer<'a> {
+    index: usize,
+    // 借用本次解析对象本身，不允许另一编译复用同号 FileId；不复制绝对路径或源码。
+    source: &'a SourceModule,
+}
+
+impl std::fmt::Debug for RegisteredFileDefinitionIssuer<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("RegisteredFileDefinitionIssuer")
+            .field(&self.index)
+            .field(&self.source.parsed.file)
+            .finish()
+    }
+}
+
+impl ModuleEnvironmentPlan<'_> {
+    pub(crate) fn proves_file_definition(&self, index: usize, source: &SourceModule) -> bool {
+        self.automatic
+            && self.instance_globals()
+            && self
+                .definition_issuer
+                .is_some_and(|owner| owner.index == index && std::ptr::eq(owner.source, source))
+    }
     pub fn instance_globals(&self) -> bool {
         self.execution == ModuleExecutionKind::InstanceGlobals
     }
 }
 
-pub(crate) fn plan(session: &Session, source: &SourceModule, aot: bool) -> ModuleEnvironmentPlan {
+pub(crate) fn plan<'a>(
+    session: &Session,
+    source: &'a SourceModule,
+    aot: bool,
+) -> ModuleEnvironmentPlan<'a> {
     plan_validated(
         session,
         source,
@@ -100,28 +130,55 @@ pub(crate) fn direct_globals_candidate(session: &Session, source: &SourceModule)
         && ryupy_hir::ordinary_direct_globals_required(&source.parsed)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AutomaticOwner {
+#[derive(Clone, Copy)]
+pub(crate) enum AutomaticOwner<'a> {
     None,
     DirectGlobals,
     EscapedExecution,
     CyclicExecution,
     RecoveredExecution,
-    ReflectedNamespace,
+    ReflectedNamespace(crate::reflection_namespaces::SelectedFile<'a>),
 }
-pub(crate) fn plan_validated(
+impl AutomaticOwner<'_> {
+    // 必须穷举：新增普通环境不能仅因也是 Instance 而自动获得 def 签发位置。
+    fn definition_issuer<'a>(
+        self,
+        index: usize,
+        source: &'a SourceModule,
+        location: Option<&crate::instance_modules::ValidatedAot<'_>>,
+    ) -> Option<RegisteredFileDefinitionIssuer<'a>> {
+        match self {
+            Self::None => return None,
+            Self::ReflectedNamespace(origin) if !origin.matches(index, source) => return None,
+            Self::ReflectedNamespace(_)
+            | Self::DirectGlobals
+            | Self::EscapedExecution
+            | Self::CyclicExecution
+            | Self::RecoveredExecution => {}
+        }
+        (location.is_some_and(|proof| proof.selects_definition_at(index, source))
+            && source.kind == SourceKind::ModuleFile
+            && source.hard
+            && !source.candidate
+            && source.catalog.is_none()
+            && source.parse_diagnostics.is_empty())
+        .then_some(RegisteredFileDefinitionIssuer { index, source })
+    }
+}
+pub(crate) fn plan_validated<'a>(
     session: &Session,
-    source: &SourceModule,
+    source: &'a SourceModule,
     aot: bool,
     index: usize,
-    validated: Option<&crate::instance_modules::ValidatedAot>,
-    automatic_owner: AutomaticOwner,
-) -> ModuleEnvironmentPlan {
+    validated: Option<&crate::instance_modules::ValidatedAot<'_>>,
+    automatic_owner: AutomaticOwner<'_>,
+) -> ModuleEnvironmentPlan<'a> {
     if session.experimental_stock_module_namespaces {
         return ModuleEnvironmentPlan {
             capabilities: ryupy_hir::provider_namespace_capabilities(),
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: false,
+            definition_issuer: None,
             reason: "experimental-stock-module-namespaces".into(),
         };
     }
@@ -130,6 +187,7 @@ pub(crate) fn plan_validated(
             capabilities: ryupy_hir::stock_entry_capabilities(),
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: false,
+            definition_issuer: None,
             reason: "experimental-stock-thin-functions".into(),
         };
     }
@@ -142,15 +200,16 @@ pub(crate) fn plan_validated(
             capabilities: ryupy_hir::stock_entry_capabilities(),
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: true,
+            definition_issuer: None,
             reason: "stock-entry-live-namespace-no-owned-callables".into(),
         };
     }
     let admitted = !aot || validated.is_some_and(|v| v.selects(index));
-    if admitted && automatic_owner != AutomaticOwner::None {
+    if admitted && !matches!(automatic_owner, AutomaticOwner::None) {
         let package = source.kind == SourceKind::Package;
         return ModuleEnvironmentPlan {
             capabilities: ryupy_base::InstanceCapabilities {
-                direct_globals: automatic_owner == AutomaticOwner::DirectGlobals,
+                direct_globals: matches!(automatic_owner, AutomaticOwner::DirectGlobals),
                 ordinary_name_handlers: true,
                 relative_from_import: true,
                 package_globals: package,
@@ -159,13 +218,18 @@ pub(crate) fn plan_validated(
             },
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: true,
-            reason: if automatic_owner == AutomaticOwner::ReflectedNamespace {
+            definition_issuer: if aot {
+                automatic_owner.definition_issuer(index, source, validated)
+            } else {
+                None
+            },
+            reason: if matches!(automatic_owner, AutomaticOwner::ReflectedNamespace(_)) {
                 "ordinary-reflected-namespace"
-            } else if automatic_owner == AutomaticOwner::RecoveredExecution {
+            } else if matches!(automatic_owner, AutomaticOwner::RecoveredExecution) {
                 "ordinary-recovery-may-reexecute"
-            } else if automatic_owner == AutomaticOwner::CyclicExecution {
+            } else if matches!(automatic_owner, AutomaticOwner::CyclicExecution) {
                 "ordinary-retained-during-failing-cycle"
-            } else if automatic_owner == AutomaticOwner::EscapedExecution {
+            } else if matches!(automatic_owner, AutomaticOwner::EscapedExecution) {
                 "ordinary-published-before-failure"
             } else if package {
                 "owned-package-direct-globals"
@@ -232,6 +296,7 @@ pub(crate) fn plan_validated(
             },
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: false,
+            definition_issuer: None,
             reason: if star_child {
                 "explicit-instance-star-source"
             } else {
@@ -265,6 +330,7 @@ pub(crate) fn plan_validated(
             capabilities: catalog_capabilities,
             execution: ModuleExecutionKind::InstanceGlobals,
             automatic: true,
+            definition_issuer: None,
             reason: "compiler-catalog-authenticated-source".into(),
         };
     }
@@ -289,6 +355,7 @@ pub(crate) fn plan_validated(
                     capabilities: Default::default(),
                     execution: ModuleExecutionKind::InstanceGlobals,
                     automatic: true,
+                    definition_issuer: None,
                     reason: format!("ordinary-dynamic-pilot:{functions}-functions"),
                 };
             }
@@ -299,6 +366,7 @@ pub(crate) fn plan_validated(
         capabilities: Default::default(),
         execution: ModuleExecutionKind::LegacySingleton,
         automatic: false,
+        definition_issuer: None,
         reason,
     }
 }
@@ -366,3 +434,7 @@ impl Session {
 fn direct_globals_disabled(value: &bool) -> bool {
     !*value
 }
+
+#[cfg(test)]
+#[path = "definition_issuer_tests.rs"]
+mod definition_issuer_tests;

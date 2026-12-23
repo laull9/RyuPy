@@ -119,14 +119,23 @@ pub(crate) fn validate_selection(
 }
 
 /// 只能由本模块在完整前置检查成功后构造；不是手构 IR 的安全边界。
-pub(crate) struct ValidatedAot {
+pub(crate) struct ValidatedAot<'a> {
+    // 定义签发须核对真实来源，不可把另一闭图中恰好相同的索引当成已验证来源。
+    sources: &'a [SourceModule],
     selected: Vec<usize>,
     required: Vec<usize>,
     package: Option<package_aot::Proof>,
     // 默认包只有已证的这个源码索引可以使用其规范部署锚。
     default_packages: std::collections::BTreeMap<usize, (String, std::path::PathBuf, String)>,
 }
-impl ValidatedAot {
+impl ValidatedAot<'_> {
+    pub(crate) fn selects_definition_at(&self, index: usize, source: &SourceModule) -> bool {
+        self.sources
+            .get(index)
+            .is_some_and(|item| std::ptr::eq(item, source))
+            && self.selects(index)
+    }
+
     pub(crate) fn selects(&self, index: usize) -> bool {
         self.selected.contains(&index)
     }
@@ -200,13 +209,13 @@ fn reject(sess: &mut Session, source: &SourceModule, reason: &str) -> Result<()>
 }
 
 /// 资源计划已解析、但尚未编译任何模块时验证全源码闭包及显式 AST。
-pub(crate) fn validate_aot(
+pub(crate) fn validate_aot<'a>(
     sess: &mut Session,
-    sources: &[SourceModule],
+    sources: &'a [SourceModule],
     entry: usize,
     aot: bool,
     resources: Option<&crate::resources::ResourcePlan>,
-) -> Result<Option<ValidatedAot>> {
+) -> Result<Option<ValidatedAot<'a>>> {
     if !aot || (sess.instance_modules.is_empty() && !sess.experimental_stock_module_namespaces) {
         return Ok(None);
     }
@@ -230,15 +239,16 @@ pub(crate) fn validate_aot(
 }
 
 /// 私有调用者已证默认来源；仍复用完整包祖先、位置及AST检查。
-pub(crate) fn validate_indices(
+pub(crate) fn validate_indices<'a>(
     sess: &mut Session,
-    sources: &[SourceModule],
+    sources: &'a [SourceModule],
     entry: usize,
     resources: Option<&crate::resources::ResourcePlan>,
     selected: &[usize],
     automatic_direct_globals: &[usize],
-) -> Result<Option<ValidatedAot>> {
+) -> Result<Option<ValidatedAot<'a>>> {
     let mut validated = ValidatedAot {
+        sources,
         package: None,
         default_packages: Default::default(),
         selected: Vec::new(),
