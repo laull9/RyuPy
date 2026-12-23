@@ -28,7 +28,7 @@ fn files(name: &str, replace: &[(&str, &str)]) -> crate::test_temp::Root {
             .iter()
             .find(|(m, _)| *m == module)
             .map_or(normal, |(_, s)| *s);
-        std::fs::write(tmp.join(&format!("{module}.py")), src).unwrap();
+        std::fs::write(tmp.join(format!("{module}.py")), src).unwrap();
     }
     tmp
 }
