@@ -478,6 +478,10 @@ impl<'a> ExprLowerCtx<'a> {
     /// HIR 只负责忠实记录源码里写出来的形态。
     fn lower_call(&mut self, call: &ast::ExprCall) -> ExprKind {
         #[cfg(feature = "native-compile-units")]
+        if let Some(kind) = self.getattr_eval_site(call) {
+            return kind;
+        }
+        #[cfg(feature = "native-compile-units")]
         if let Some(kind) = self.named_compile_site(call) {
             return kind;
         }

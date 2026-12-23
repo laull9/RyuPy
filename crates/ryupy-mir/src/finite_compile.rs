@@ -68,6 +68,36 @@ impl Source {
     }
 }
 impl ExprBuilder<'_> {
+    pub(crate) fn build_getattr_capture(&mut self, args: &[CallArg]) -> Operand {
+        if let [target, receiver, CallArg::Positional(name)] = args
+            && let Some(kind @ ("exec" | "compile" | "eval")) =
+                literal(&self.hir.functions[self.current_hir_fn].body, *name)
+        {
+            let kind = kind.to_owned();
+            let (a, _, _) = self.build_call_arrays(std::slice::from_ref(target));
+            if let [getter] = a.as_slice() {
+                let getter = self.snapshot_argument(getter.clone());
+                let (b, _, _) = self.build_call_arrays(std::slice::from_ref(receiver));
+                if let [r] = b.as_slice() {
+                    return self.runtime_call(
+                        RuntimeFn::DynBuiltin,
+                        vec![
+                            Operand::Const(Constant::Str("@getattr-code-target".into())),
+                            Operand::Array(vec![
+                                getter,
+                                r.clone(),
+                                Operand::Const(Constant::Str(kind)),
+                            ]),
+                            Operand::Array(vec![]),
+                            Operand::Array(vec![]),
+                        ],
+                        MirType::Dynamic,
+                    );
+                }
+            }
+        }
+        self.call_builtin_by_name("@invalid-getattr-code-target", args)
+    }
     pub(crate) fn build_named_compile(&mut self, args: &[CallArg]) -> Operand {
         if let [
             target,

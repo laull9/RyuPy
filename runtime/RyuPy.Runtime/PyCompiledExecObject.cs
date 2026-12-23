@@ -24,8 +24,9 @@ public sealed partial class PyCompiledExecObject : PyNativeObject
     }
     internal static object? Compile(string operation,object?[] args)
     {
-        if(!ReferenceEquals(args[1],PyOps.BuiltinFunction("compile")))
-            return PyOps.CallValue(args[1],args[2..],[],[]);
+        object? target=PyGetattrCodeTarget.Take(args[1],"compile");
+        if(!ReferenceEquals(target,PyOps.BuiltinFunction("compile")))
+            return PyOps.CallValue(target,args[2..],[],[]);
         if(args.Length!=5 || args[0] is not string token || args[2] is not string source ||
             args[3] is not string file || args[4] is not string mode || mode is not ("exec" or "eval"))throw new PyRuntimeError("invalid compiled call site");
         if(operation=="@compile-unit-syntax")throw PyExecSyntaxError.Create(token,source,file);

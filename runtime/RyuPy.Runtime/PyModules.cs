@@ -83,6 +83,9 @@ public sealed class PyModule
 #endif
 
     internal void RunInit() => init();
+#if NATIVE_COMPILE_UNITS
+    internal bool MatchesCanonicalCodeGetter(PyModuleGet actual) => get == actual;
+#endif
 
     // PyProvider.Module 也允许无 ForeignObject 的自定义访问器；不能用缺失外来指针冒领描述符。
     internal bool NativeClassDescriptor => ForeignObject is null && (!instanceGlobals || PyModuleInstances.IsInstance(this));
@@ -342,6 +345,9 @@ public static partial class PyModules
             PyProvider.Current?.Initializing(module);
             module.RunInit();
             module.State = 2;
+#if NATIVE_COMPILE_UNITS
+            RecognizeCanonicalBuiltinInstance(registration,module);
+#endif
         }
         catch
         {

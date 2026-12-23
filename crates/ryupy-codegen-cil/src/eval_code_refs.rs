@@ -4,6 +4,12 @@ use ryupy_mir::{
 };
 
 pub(super) fn requested(v: &Rvalue) -> bool {
+    if matches!(v,Rvalue::Call{callee:Callee::Runtime(RuntimeFn::DynBuiltin),args}
+        if matches!(args.as_slice(),[Operand::Const(Constant::Str(tag)),Operand::Array(pos),Operand::Array(k),Operand::Array(a)]
+            if tag=="@getattr-eval-call" && k.is_empty()&&a.is_empty()&&matches!(pos.as_slice(),[Operand::Local(_),_,_]|[Operand::Local(_),_,_,_])))
+    {
+        return true;
+    }
     matches!(v,Rvalue::Call{callee:Callee::Runtime(RuntimeFn::DynBuiltin),args}
         if matches!(args.first(),Some(Operand::Const(Constant::Str(s))) if matches!(s.as_str(),"@eval-callable-value"|"@imported-eval-value")))
         && super::static_exec_refs::callable_value(v).is_some()

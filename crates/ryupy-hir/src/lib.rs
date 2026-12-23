@@ -41,6 +41,8 @@ mod definition_metadata;
 mod enum_class;
 mod exception_imports;
 mod exception_targets;
+#[cfg(feature = "native-compile-units")]
+mod getattr_code;
 mod handler_semantics;
 mod module_top_exec;
 mod static_exec;

@@ -84,6 +84,30 @@ pub(crate) fn append(
                         }
                         continue;
                     }
+                    if cfg!(feature = "native-compile-units")
+                        && matches!(op.as_str(), "@getattr-code-target" | "@getattr-eval-call")
+                    {
+                        let shape = if op == "@getattr-code-target" {
+                            matches!(pos.as_slice(),[Operand::Local(_),_,Operand::Const(Constant::Str(kind))] if matches!(kind.as_str(),"exec"|"compile"|"eval"))
+                        } else {
+                            matches!(
+                                pos.as_slice(),
+                                [Operand::Local(_), _, _] | [Operand::Local(_), _, _, _]
+                            )
+                        };
+                        ensure!(
+                            !competing_builtin_source
+                                && meta.execution == ModuleExecutionKind::LegacySingleton
+                                && !trace
+                                && sess.cpython_provider.is_none()
+                                && sess.cpython_provider_state.plan.is_none()
+                                && shape
+                                && kw.is_empty()
+                                && vals.is_empty(),
+                            "反射内建冻结调用缺少唯一原生闭图来源或显式调用形状"
+                        );
+                        continue;
+                    }
                     let compiling = cfg!(feature = "native-compile-units") && op == "@compile-unit";
                     let implicit = op == "@exec-module-unit";
                     if implicit {

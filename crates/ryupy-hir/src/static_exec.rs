@@ -198,11 +198,24 @@ impl ExprLowerCtx<'_> {
             return None;
         }
         #[cfg(feature = "native-compile-units")]
+        let reflected = self.getattr_code_kind(&call.func) == Some("exec");
+        #[cfg(not(feature = "native-compile-units"))]
+        let reflected = false;
+        #[cfg(feature = "native-compile-units")]
         let imported = self.imported_builtin_kind(&call.func) == Some("exec");
         #[cfg(not(feature = "native-compile-units"))]
         let imported = false;
         let at = call.range();
-        let target = if imported {
+        let target = if reflected {
+            #[cfg(feature = "native-compile-units")]
+            {
+                self.capture_getattr_code(&call.func)?
+            }
+            #[cfg(not(feature = "native-compile-units"))]
+            {
+                return None;
+            }
+        } else if imported {
             self.lower_expr(&call.func)
         } else {
             let ast::Expr::Name(callee) = &*call.func else {
@@ -281,7 +294,9 @@ impl ExprLowerCtx<'_> {
             return None;
         }
         let range = call.range();
-        let target = if self.imported_builtin_kind(&call.func) == Some("compile") {
+        let target = if self.getattr_code_kind(&call.func) == Some("compile") {
+            self.capture_getattr_code(&call.func)?
+        } else if self.imported_builtin_kind(&call.func) == Some("compile") {
             self.lower_expr(&call.func)
         } else {
             let ast::Expr::Name(expr) = &*call.func else {

@@ -61,6 +61,9 @@ public static partial class PyExecUnits
         // token 为只读编译器实参，不出现在 Python 用户调用中。
         string token = (string)a[0]!;
         object? target = a[1]; string source = (string)a[2]!;
+#if NATIVE_COMPILE_UNITS
+        target=PyGetattrCodeTarget.Take(target,"exec");
+#endif
         if (!ReferenceEquals(target, PyOps.BuiltinFunction("exec")))
             return PyOps.CallValue(target,a[2..],[],[]);
         if (a.Length is <4 or >5 || a[3] is not PyDict globals

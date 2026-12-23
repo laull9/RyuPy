@@ -35,6 +35,8 @@ public static partial class PyOps
         "exec" when args.Length>0 && args[0] is PyCompiledExecObject code => code.Execute(args,kwNames),
         "eval" => PyCompiledExecObject.Evaluate(args,kwNames),
         "@eval-result" when args.Length==2 && kwNames.Length==0 => PyExecUnits.SetExpressionResult(args[0],args[1]),
+        "@getattr-code-target" when kwNames.Length==0 => PyGetattrCodeTarget.Capture(args),
+        "@getattr-eval-call" when kwNames.Length==0 => PyGetattrCodeTarget.CallEval(args),
         "compile" => throw new PyNotImplementedError("native compile requires a statically compiled source, filename and mode"),
 #endif
 #if NATIVE_EXEC_UNITS
@@ -510,76 +512,6 @@ public static partial class PyOps
             ),
             _ => throw new PyTypeError($"range expected 1 to 3 arguments, got {args.Length}"),
         };
-    }
-
-    private static object? BuiltinNext(object?[] args, string[] names)
-    {
-        RejectUnknownKeywords("next", names);
-        if (args.Length is < 1 or > 2)
-        {
-            throw new PyTypeError($"next expected 1 or 2 arguments, got {args.Length}");
-        }
-#if NATIVE_ASYNC_GENERATORS
-        if (args[0] is PyAsyncGenerator.Operation operation)
-            return operation.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
-#endif
-        if (args[0] is PyCoroutineIterator coroutine)
-            return coroutine.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
-        if (args[0] is PyGenerator generator)
-            return generator.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
-        if (args[0] is PyFilter filter)
-            return filter.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
-        if (args[0] is PySliceIterator slice)
-            return slice.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
-        if (args[0] is PyEnumerateIter enumerate)
-            return enumerate.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
-        if (args[0] is PyZipIter zip)
-            return zip.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
-        if (args[0] is PyCallableIterator callable)
-            return callable.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
-        if (args[0] is PyMap map)
-            return map.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
-        if (args[0] is PyStarMap starMap)
-            return starMap.Next(args.Length == 2 ? args[1] : null, args.Length == 2);
-        if (args[0] is PyInstance instance)
-        {
-            try
-            {
-                if (PyObject.TryMethod(instance, "__next__", [], out object? next))
-                {
-                    return next;
-                }
-            }
-            catch (PyStopIteration)
-            {
-                if (args.Length == 2)
-                {
-                    return args[1];
-                }
-                throw;
-            }
-            if (args.Length == 2)
-            {
-                return args[1];
-            }
-            throw new PyTypeError(
-                $"'{instance.Class.Name}' object is not an iterator"
-            );
-        }
-        IPyIterator iterator = args[0] is IPyIterator it
-            ? it
-            : throw new PyTypeError(
-                $"'{PyRepr.TypeName(args[0])}' object is not an iterator"
-            );
-        if (iterator.MoveNext())
-        {
-            return iterator.Current();
-        }
-        if (args.Length == 2)
-        {
-            return args[1];
-        }
-        throw new PyStopIteration(null);
     }
 
     // ───────────────────────── 对象内建 ─────────────────────────
