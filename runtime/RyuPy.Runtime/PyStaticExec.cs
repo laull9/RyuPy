@@ -3,8 +3,12 @@ using System;
 
 namespace RyuPy.Runtime;
 
-internal static class PyStaticExec
+/// <summary>显式字典上预编译代码的冷路径接口；不接收任意源码或操作码。</summary>
+public static class PyStaticExec
 {
+    /// <summary>包含已编译执行点的应用入口在用户代码运行前发布其原生调用对象。</summary>
+    public static void AdmitCompiledSites() => PyModuleBuiltins.AdmitStaticExec();
+
     private sealed record State(PyDict? Globals, PyDict? Locals, object? Builtins, object? Result);
 
     internal static object? Invoke(string operation, object?[] a)
@@ -13,9 +17,6 @@ internal static class PyStaticExec
         {
             if (!ReferenceEquals(a[0], PyOps.BuiltinFunction("exec")))
                 return new State(null, null, null, PyOps.CallValue(a[0], a[1..], [], []));
-            // 经审计传播域另有帧所有权合同；未准入前不让合成帧介入。
-            if (PyTraceProduct.Enabled)
-                throw PyTraceProduct.NativeFresh(new PyNotImplementedError("literal exec is not admitted in trace V1"));
             if (a[2] is not PyDict g)
             {
                 if (a[2] is PyNone || PyDictLayout.TryGet(a[2], out _))
@@ -40,7 +41,7 @@ internal static class PyStaticExec
         }
         catch (PyBaseException error)
         {
-            if (!PyTraceProduct.Enabled) PyTraceback.Attach(error);
+            PyTraceback.Attach(error);
             throw;
         }
         finally { PyTraceback.PopTo(depth); }

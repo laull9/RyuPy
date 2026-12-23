@@ -12,6 +12,7 @@
 
 mod accumulator_refs;
 pub mod assembly;
+mod assembly_identities;
 mod assembly_refs;
 #[cfg(test)]
 mod assembly_refs_tests;
@@ -53,6 +54,7 @@ mod refs;
 mod refs_text;
 pub mod runtimeconfig;
 mod source_provenance;
+mod static_exec_refs;
 mod stock_thin;
 pub use source_provenance::SourceModules;
 #[cfg(test)]

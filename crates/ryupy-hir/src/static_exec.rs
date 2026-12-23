@@ -11,6 +11,7 @@ impl ExprLowerCtx<'_> {
         };
         let key = Name::from("exec");
         if target.id.as_str() != "exec"
+            || crate::generator_scan::call_suspends(call)
             || self.class_names.is_some()
             || self.global_scope.instance_globals
             || self.global_scope.foreign_class_construction

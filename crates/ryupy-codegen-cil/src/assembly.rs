@@ -522,31 +522,16 @@ fn build_resolution_core(
         res[method_idx].body = Some(method_body);
     }
 
-    // 运行入口模块：由 `PyModules.RunMain()` 通过导入机制执行 `__main__`，
-    // 这样 `import` 与入口模块走同一条初始化路径（循环导入也成立）。
-    let run_main = res.push_method(
+    let run_main = crate::entry::run_main_method(
+        &mut res,
         module_class,
-        Method::new(
-            Accessibility::Private,
-            msig! { static void () },
-            "__run_main",
-            None,
-        ),
+        crate::provider_refs::run_main(provider_refs.as_ref(), runtime_refs.module_run_main),
     );
-    let mut run_main_body = body::Method::new(vec![
-        Instruction::call(crate::provider_refs::run_main(
-            provider_refs.as_ref(),
-            runtime_refs.module_run_main,
-        )),
-        Instruction::Return,
-    ]);
-    run_main_body.header.maximum_stack_size = 8;
-    res[run_main].body = Some(run_main_body);
-
     // 包装器最后生成：需要 `__run_main` 的方法下标
     {
         let (py_system_exit_type, system_exit_code) =
             crate::entry::system_exit_refs(&mut res, ryupy_runtime, &traceback_type);
+        let static_exec = crate::static_exec_refs::for_program(&mut res, program, ryupy_runtime);
         emit_entry_wrapper(
             &mut res,
             wrapper,
@@ -570,6 +555,7 @@ fn build_resolution_core(
             opts.entry_source_path
                 .as_deref()
                 .unwrap_or(&program.modules[program.entry].file),
+            static_exec,
             runtime_refs.trace_product.as_ref().map(|refs| refs.enter),
             program
                 .external_provider
@@ -578,7 +564,7 @@ fn build_resolution_core(
         );
     }
 
-    disambiguate_cores(
+    crate::assembly_identities::disambiguate_cores(
         &mut res,
         module_class,
         &fn_indices.values().copied().collect(),
@@ -601,99 +587,4 @@ fn build_resolution_core(
         Vec::new()
     };
     (res, module_class, report, records)
-}
-
-// Distinct methods can share a Python spelling, owner and full CLR signature.
-// Work after all method allocations, before both reporting and serialization.
-// Keep Python-facing strings, MIR identities, MethodIndex and body tokens intact.
-fn disambiguate_cores(
-    res: &mut Resolution<'_>,
-    owner: TypeIndex,
-    cores: &rustc_hash::FxHashSet<MethodIndex>,
-) {
-    // CallingConvention is Eq but not Hash. Group candidate overloads by
-    // name/arity, then compare the complete structural signature by equality.
-    let mut groups: FxHashMap<_, Vec<_>> = FxHashMap::default();
-    let mut collisions = rustc_hash::FxHashSet::default();
-    let mut reserved = rustc_hash::FxHashSet::default();
-    for (idx, method) in res.enumerate_methods(owner) {
-        reserved.insert(method.name.to_string());
-        let group = groups
-            .entry((method.name.as_ref(), method.signature.parameters.len()))
-            .or_default();
-        if let Some(&(first, _)) = group.iter().find(|(_, sig)| *sig == &method.signature) {
-            collisions.insert(first);
-            collisions.insert(idx);
-        } else {
-            group.push((idx, &method.signature));
-        }
-    }
-    let mut edits = Vec::new();
-    for (slot, (index, method)) in res.enumerate_methods(owner).enumerate() {
-        if !cores.contains(&index) || !collisions.contains(&index) {
-            continue;
-        }
-        let mut candidate = format!("{}$cil${slot}", method.name);
-        while !reserved.insert(candidate.clone()) {
-            candidate.push('$');
-        }
-        edits.push((index, candidate));
-    }
-    for (index, name) in edits {
-        res[index].name = Cow::Owned(name);
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn disambiguate_cores_avoids_original_and_generated_aliases() {
-    let mut res = Resolution::new(Module::new("scope.dll"));
-    let owner = res.push_type_definition(TypeDefinition::new(None, "C"));
-    let other = res.push_type_definition(TypeDefinition::new(None, "D"));
-    let mut add = |ty, name| {
-        res.push_method(
-            ty,
-            Method::new(Accessibility::Public, msig! { static void () }, name, None),
-        )
-    };
-    let a = add(owner, "leaf");
-    let b = add(owner, "leaf");
-    let reserved = add(owner, "leaf$cil$0");
-    let reserved_again = add(owner, "leaf$cil$0$");
-    let reserved_user = add(owner, "leaf__cil_0");
-    let same_name_elsewhere = add(other, "leaf");
-    let generated = add(owner, "helper");
-    let core = add(owner, "helper");
-    let overload = res.push_method(
-        owner,
-        Method::new(
-            Accessibility::Public,
-            msig! { static void (int) },
-            "leaf",
-            None,
-        ),
-    );
-    let cores = [
-        a,
-        b,
-        reserved,
-        reserved_again,
-        reserved_user,
-        core,
-        overload,
-    ]
-    .into_iter()
-    .collect();
-    for _ in 0..2 {
-        disambiguate_cores(&mut res, owner, &cores);
-        assert_eq!(res[a].name, "leaf$cil$0$$");
-        assert_eq!(res[b].name, "leaf$cil$1");
-        assert_eq!(res[reserved].name, "leaf$cil$0");
-        assert_eq!(res[reserved_again].name, "leaf$cil$0$");
-        assert_eq!(res[reserved_user].name, "leaf__cil_0");
-        assert_eq!(res[same_name_elsewhere].name, "leaf");
-        assert_eq!(res[generated].name, "helper");
-        assert_eq!(res[core].name, "helper$cil$6");
-        assert_eq!(res[overload].name, "leaf");
-    }
 }
