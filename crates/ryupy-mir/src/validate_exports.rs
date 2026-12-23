@@ -165,7 +165,7 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
                 let (Statement::Eval(v) | Statement::Assign { value: v, .. }) = s else {
                     continue;
                 };
-                if !hard_named::step(program, s, v, &mut named) {
+                if !hard_named::step(program, id, s, v, &mut named) {
                     errors.push("具名导入准备或读取协议不符".into());
                 }
                 if matches!(

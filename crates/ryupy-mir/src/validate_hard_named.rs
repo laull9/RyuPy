@@ -33,10 +33,16 @@ fn text(o: &Operand) -> Option<&str> {
 }
 pub(super) fn step<'a>(
     p: &LinkedProgram,
+    function: crate::FnId,
     statement: &'a Statement,
     value: &'a Rvalue,
     pending: &mut Pending<'a>,
 ) -> bool {
+    if let (Some((receipt, _)), Statement::Assign { dest, .. }) = (pending.as_ref(), statement)
+        && receipt == dest
+    {
+        return false;
+    }
     let Rvalue::Call {
         callee: Callee::Runtime(op),
         args,
@@ -45,6 +51,88 @@ pub(super) fn step<'a>(
         return true;
     };
     match op {
+        RuntimeFn::PrepareHardRelativeFromList => {
+            let Statement::Assign { dest, .. } = statement else {
+                return false;
+            };
+            let [
+                Operand::Const(Constant::Str(caller)),
+                Operand::Const(Constant::Str(raw)),
+                Operand::Const(Constant::I64(level)),
+                Operand::Array(keys),
+                Operand::Const(Constant::Str(targets)),
+            ] = args.as_slice()
+            else {
+                return false;
+            };
+            if pending.is_some()
+                || *level < 1
+                || keys.is_empty()
+                || targets.is_empty()
+                || !raw.is_empty()
+                    && raw.split('.').any(|n| {
+                        n.is_empty() || !n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    })
+            {
+                return false;
+            }
+            let Some((i, module)) = p.modules.iter().find(|(_, m)| m.name == *caller) else {
+                return false;
+            };
+            let fid = u32::from(function.into_raw()) as usize;
+            if !p.hard_named_sources.contains(caller)
+                || !p
+                    .source_fn_ranges
+                    .get(u32::from(i.into_raw()) as usize)
+                    .is_some_and(|range| range.contains(&fid))
+                || module.execution != ModuleExecutionKind::LegacySingleton
+            {
+                return false;
+            }
+            let Some(names): Option<VecDeque<&str>> = keys.iter().map(text).collect() else {
+                return false;
+            };
+            let mut seen = BTreeSet::new();
+            for row in targets.lines() {
+                let Some((n, missing)) = row.split_once('\t') else {
+                    return false;
+                };
+                let absent: Vec<_> = if missing.is_empty() {
+                    vec![]
+                } else {
+                    missing.split(',').collect()
+                };
+                let Some((_, m)) = p.modules.iter().find(|(_, m)| m.name == n) else {
+                    return false;
+                };
+                if !seen.insert(n)
+                    || !p.hard_named_sources.contains(n)
+                    || !raw.is_empty() && !n.ends_with(&format!(".{raw}"))
+                {
+                    return false;
+                }
+                let no: BTreeSet<&str> = absent.iter().copied().collect();
+                if no.len() != absent.len()
+                    || no.iter().any(|n| !names.contains(n))
+                    || (!m.is_package && (!no.is_empty() || raw.is_empty()))
+                    || m.is_package
+                        && names.iter().any(|k| {
+                            no.contains(k) == p.hard_named_sources.contains(&format!("{n}.{k}"))
+                        })
+                {
+                    return false;
+                }
+                let mut ancestor = n;
+                while let Some((parent, _)) = ancestor.rsplit_once('.') {
+                    if !p.hard_named_sources.contains(parent) {
+                        return false;
+                    }
+                    ancestor = parent;
+                }
+            }
+            *pending = Some((*dest, names));
+            true
+        }
         RuntimeFn::PrepareHardNamedFromList => {
             let Statement::Assign { dest, .. } = statement else {
                 return false;

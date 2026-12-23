@@ -429,6 +429,16 @@ fn build_resolution_core(
         &runtime_refs,
         &class_types,
     );
+    if !program.hard_named_sources.is_empty() {
+        for (i, (_, m)) in program.modules.iter().enumerate() {
+            if program.hard_named_sources.contains(&m.name) {
+                runtime_refs.hard_caller_getters.insert(
+                    m.name.clone(),
+                    accessors.getters[i].expect("verified source getter"),
+                );
+            }
+        }
+    }
     let init_sources = crate::source_provenance::initialize(
         &mut res,
         module_class,

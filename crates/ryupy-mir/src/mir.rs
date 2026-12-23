@@ -53,6 +53,8 @@ pub struct OrderedParentRead {
 /// 合并后的程序：所有可达模块 + 入口模块。
 #[derive(Debug)]
 pub struct LinkedProgram {
+    /// 链接时各实际编译单元函数的半开区间，与 modules 同序。与源码文件重名/可变模块名无关。
+    pub source_fn_ranges: Vec<std::ops::Range<usize>>,
     pub hard_named_sources: std::collections::BTreeSet<String>,
     pub ordered_parent_read: Option<Box<OrderedParentRead>>,
     /// driver冻结的可选原生模块需求；手工MIR保守默认保留完整宿主启动。

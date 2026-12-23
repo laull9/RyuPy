@@ -19,6 +19,10 @@ use crate::stackify_refs::{boxed_literal_key, emit_box, runtime_method};
 /// 嵌套调用的额外深度已经包含在各自的实参计数里，这里不重复累加。
 pub(crate) fn rvalue_arg_count(value: &Rvalue) -> usize {
     match value {
+        Rvalue::Call {
+            callee: Callee::Runtime(RuntimeFn::PrepareHardRelativeFromList),
+            ..
+        } => 16,
         Rvalue::MakeStateGenerator { .. } => 8,
         Rvalue::InstanceZeroCall { .. } => 6,
         Rvalue::Call { args, .. } | Rvalue::NewObject { args, .. } => args.len(),
@@ -158,6 +162,22 @@ pub(crate) fn lower_rvalue(rval: &Rvalue, ins: &mut Vec<Instruction>, ctx: &Lowe
                     // 只适配签名宽度，不在后端解释操作码或选择动态回退语义。
                     ins.push(Instruction::Convert(ConversionType::Int32));
                 }
+            }
+            if matches!(
+                callee,
+                Callee::Runtime(RuntimeFn::PrepareHardRelativeFromList)
+            ) {
+                let Some(Operand::Const(MirConstant::Str(name))) = args.first() else {
+                    unreachable!("validated relative caller")
+                };
+                let get = ctx.runtime_refs.hard_caller_getters[name];
+                ins.push(Instruction::LoadNull);
+                ins.push(Instruction::LoadMethodPointer(MethodSource::User(
+                    UserMethod::Definition(get),
+                )));
+                ins.push(Instruction::NewObject(UserMethod::Reference(
+                    ctx.runtime_refs.module_get_ctor,
+                )));
             }
             match callee {
                 Callee::Runtime(rt_fn) => crate::stackify_runtime::emit_call(rt_fn, ins, ctx),

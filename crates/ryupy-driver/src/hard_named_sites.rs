@@ -22,9 +22,7 @@ impl<'a> Visitor<'a> for Scan<'a> {
         match s {
             ast::Stmt::ClassDef(_) => return,
             ast::Stmt::ImportFrom(f)
-                if f.level == 0
-                    && f.module.is_some()
-                    && f.names.len() > 1
+                if (f.level > 0 || (f.module.is_some() && f.names.len() > 1))
                     && f.names.iter().all(|a| a.name.as_str() != "*") =>
             {
                 self.0.push(f)
@@ -65,7 +63,27 @@ pub(super) fn analyze(
         .map(|i| (sources[*i].name.as_str(), &sources[*i]))
         .collect();
     let mut dirs = crate::hard_package_locations::DirectoryIndex::default();
+    let possible = raw
+        .iter()
+        .any(|(_, s)| s.level > 0)
+        .then(|| super::hard_relative_sites::Index::new(&owned));
     for (caller, site) in raw {
+        if site.level > 0 {
+            if let Some((statement, endpoints)) = super::hard_relative_sites::certify(
+                caller,
+                site,
+                &owned,
+                &mut dirs,
+                possible.as_ref().expect("relative site index"),
+            ) {
+                plan.participants.extend(endpoints);
+                plan.callers.entry(caller.to_owned()).or_default().insert(
+                    (site.range.start().to_usize(), site.range.end().to_usize()),
+                    statement,
+                );
+            }
+            continue;
+        }
         let name = site.module.as_ref().unwrap().as_str();
         let Some(owner) = owned.get(name).filter(|o| o.kind == SourceKind::Package) else {
             continue;
@@ -102,6 +120,7 @@ pub(super) fn analyze(
         plan.callers.entry(caller.to_owned()).or_default().insert(
             (site.range.start().to_usize(), site.range.end().to_usize()),
             ryupy_hir::HardNamedSite {
+                relative: None,
                 module: name.to_owned(),
                 members: site
                     .names

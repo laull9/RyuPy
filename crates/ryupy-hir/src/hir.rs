@@ -77,7 +77,15 @@ pub struct ModuleVar {
 
 /// 非授予性语句收据：MIR 复核真实绝对模块、成员顺序与同一源范围，再使用目录缺失事实。
 #[derive(Debug, Clone)]
+pub struct HardRelativeSite {
+    pub level: u32,
+    pub raw: String,
+    /// 每一候选目标均有独立物理来源；包另携针对本语句成员的真实缺项。
+    pub targets: std::collections::BTreeMap<String, Vec<String>>,
+}
+#[derive(Debug, Clone)]
 pub struct HardNamedSite {
+    pub relative: Option<HardRelativeSite>,
     pub module: String,
     pub members: Vec<String>,
     pub absent: Vec<String>,
