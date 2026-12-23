@@ -204,7 +204,12 @@ impl Plan {
         &self.root
     }
     pub(crate) fn anchors(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.inputs.selections.iter().map(|(a, _)| a.clone()).collect();
+        let mut names: Vec<String> = self
+            .inputs
+            .selections
+            .iter()
+            .map(|(a, _)| a.clone())
+            .collect();
         for name in &self.inputs.metadata_modules {
             if !names.contains(name) {
                 names.push(name.clone());
@@ -245,6 +250,7 @@ impl Plan {
         Ok(Some(String::from_utf8(bytes.clone())?))
     }
     pub(crate) fn validate_sources(&self, sources: &[SourceModule]) -> Result<()> {
+        let mut verified = Vec::new();
         for source in sources {
             if let Some(expected) =
                 self.source_text(&source.name, &source.resolved_source_path, source.kind)?
@@ -253,11 +259,20 @@ impl Plan {
                     source.hard && !source.candidate && expected == source.text,
                     "wheel 编译源码不是审核硬源码"
                 );
+                if self.inputs.metadata_payload.is_some() {
+                    verified.push(serde_json::json!({
+                        "module": source.name,
+                        "archive_path": source_path(&source.name, source.kind)?,
+                        "compiled_sha256": archive::sha256(source.text.as_bytes())
+                    }));
+                }
             }
         }
         for name in &self.inputs.metadata_modules {
             ensure!(
-                sources.iter().any(|source| source.name == *name && source.hard && !source.candidate),
+                sources
+                    .iter()
+                    .any(|source| source.name == *name && source.hard && !source.candidate),
                 "可信 wheel 入口点未进入认证硬源码图"
             );
         }
@@ -268,6 +283,17 @@ impl Plan {
                     .any(|s| s.name == *anchor && s.kind == SourceKind::Package && s.hard),
                 "wheel anchor 未进入真实源码图"
             );
+        }
+        // schema3 单独记录实际硬源码字节的验证，不把预先计划的目标冒作已解析模块。
+        if self.inputs.metadata_payload.is_some() {
+            let attempt = self.root.parent().context("缺可信 wheel 私有 attempt")?;
+            let mut receipt = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(attempt.join("wheel-verified-sources.json"))?;
+            receipt.write_all(&serde_json::to_vec_pretty(&serde_json::json!({
+                "schema_version": 1, "phase": "hard_graph_verified", "sources": verified
+            }))?)?;
         }
         Ok(())
     }

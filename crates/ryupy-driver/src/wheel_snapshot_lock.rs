@@ -181,11 +181,19 @@ pub(super) fn verify(lock_path: &Path) -> Result<VerifiedInputs> {
         let top = if let Some(top) = wheel.top_level {
             top
         } else {
-            wheel.packages.first().context("缺首个包")?.anchor
-                .split('.').next().context("缺首个包")?.to_owned()
+            wheel
+                .packages
+                .first()
+                .context("缺首个包")?
+                .anchor
+                .split('.')
+                .next()
+                .context("缺首个包")?
+                .to_owned()
         };
         ensure!(
-            ordinary_name(&top) && !top.contains('.')
+            ordinary_name(&top)
+                && !top.contains('.')
                 && !result
                     .proofs
                     .keys()
@@ -222,7 +230,8 @@ pub(super) fn verify(lock_path: &Path) -> Result<VerifiedInputs> {
         result.decoded += all.values().map(|bytes| bytes.len() as u64).sum::<u64>();
         result.entries += all.len() as u64;
         if schema == 3 {
-            let record = all.keys()
+            let record = all
+                .keys()
                 .find(|n| n.ends_with(".dist-info/RECORD") && n.matches('/').count() == 1)
                 .context("缺分发根")?;
             let prefix = format!("{}/", record.split('/').next().context("缺分发根")?);
@@ -231,6 +240,10 @@ pub(super) fn verify(lock_path: &Path) -> Result<VerifiedInputs> {
             if let Some(groups) = grant {
                 result.metadata_modules.insert(top.clone());
                 result.metadata_modules.extend(targets);
+                ensure!(
+                    result.metadata_modules.len() <= 256,
+                    "可信 wheel 聚合元数据硬模块数超限"
+                );
                 result.metadata_groups.insert(top.clone(), groups);
             }
         }
@@ -379,10 +392,16 @@ impl VerifiedInputs {
                     .iter()
                     .filter(|(anchor, _)| anchor.split('.').next() == Some(top.as_str()))
                     .collect();
-                let mut row = json!({"wheel_sha256":hash,"top_level":top,"resource_anchors":anchors});
+                let mut row =
+                    json!({"wheel_sha256":hash,"top_level":top,"resource_anchors":anchors});
                 if self.schema == 3 {
                     row["metadata_entry_point_groups"] = json!(self.metadata_groups.get(top));
-                    row["metadata_hard_modules"] = json!(self.metadata_modules.iter().filter(|name| name.split('.').next() == Some(top.as_str())).collect::<Vec<_>>());
+                    row["metadata_hard_modules"] = json!(
+                        self.metadata_modules
+                            .iter()
+                            .filter(|name| name.split('.').next() == Some(top.as_str()))
+                            .collect::<Vec<_>>()
+                    );
                 }
                 row
             })

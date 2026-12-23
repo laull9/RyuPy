@@ -38,7 +38,7 @@ pub(crate) enum Command {
         /// 显式资源清单（AOT / onefile；目标相对路径首切限 ASCII）
         #[arg(long, requires = "native_publication")]
         resources: Option<PathBuf>,
-        /// 单个可信纯 wheel 的显式锁 SHA256 与资源根（仅 Linux glibc x64 / macOS arm64）。
+        /// 显式可信纯 wheel 锁 SHA256、资源根及可选入口元数据（仅 Linux glibc x64 / macOS arm64）。
         #[arg(long, requires = "native_publication", conflicts_with_all = ["resources","native_binding","search_paths","include_modules"])]
         wheel_resources: Option<PathBuf>,
         /// 显式固定签名 C ABI 声明；AOT 可同时发布显式资源

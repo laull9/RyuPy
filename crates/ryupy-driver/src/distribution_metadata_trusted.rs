@@ -1,6 +1,6 @@
 //! 用户显式锁定的纯 wheel 分发元数据；仅读已完成 archive/RECORD 验证的内存字节。
 //! 完整保留元数据字节，只授予选中组的加载能力，不向宿主环境扩张查找。
-use super::{Distribution, files, header, normalize};
+use super::{Distribution, files, normalize};
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,14 +29,44 @@ pub(crate) struct Builder {
 fn group_name(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+/// 身份字段只接受无折行的普通头；目录快照的旧读法不改变。
+fn identity_header(text: &str, field: &str) -> Result<String> {
+    let mut value = None;
+    let mut matching = false;
+    for line in text.lines().take_while(|line| !line.is_empty()) {
+        ensure!(!line.contains(['\0', '\r']), "可信 wheel 分发身份头无效");
+        if line.starts_with([' ', '\t']) {
+            ensure!(!matching, "可信 wheel 分发身份字段不能折行");
+            continue;
+        }
+        let (name, raw) = line
+            .split_once(':')
+            .context("可信 wheel 分发身份头格式无效")?;
+        matching = name.eq_ignore_ascii_case(field);
+        if matching {
+            let raw = raw.trim_matches([' ', '\t']);
+            ensure!(
+                value.is_none() && !raw.is_empty(),
+                "可信 wheel 分发身份字段缺失或歧义"
+            );
+            value = Some(raw.to_owned());
+        }
+    }
+    value.context("可信 wheel 分发身份字段缺失")
 }
 
 /// 第一切只接受同一已授权 wheel 的唯一普通源码目标；不借其他分发或宿主补齐。
 fn target(value: &str, top: &str, all: &BTreeMap<String, Vec<u8>>) -> Result<String> {
-    let (name, attribute) = value.split_once(':').map_or((value.trim(), None), |(name, attr)| {
-        (name.trim(), Some(attr.trim()))
-    });
+    let (name, attribute) = value
+        .split_once(':')
+        .map_or((value.trim(), None), |(name, attr)| {
+            (name.trim(), Some(attr.trim()))
+        });
     ensure!(
         crate::module_hints::valid_name(name)
             && attribute.is_none_or(crate::module_hints::valid_name)
@@ -76,7 +106,10 @@ fn selected_targets(
     let text = std::str::from_utf8(bytes.unwrap_or_default()).context("入口元数据不是UTF-8")?;
     // 此规范子集保证driver与既有运行时INI解析在选组/空白上的完全一致。
     ensure!(
-        text.is_ascii() && text.bytes().all(|b| (32..127).contains(&b) || matches!(b, b'\t' | b'\r' | b'\n')),
+        text.is_ascii()
+            && text
+                .bytes()
+                .all(|b| (32..127).contains(&b) || matches!(b, b'\t' | b'\r' | b'\n')),
         "可信 wheel 入口元数据超出ASCII首切"
     );
     let mut group = None;
@@ -90,17 +123,24 @@ fn selected_targets(
             continue;
         }
         if let Some(value) = line.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
-            ensure!(group_name(value) && groups.insert(value), "可信 wheel 入口组格式无效/重复");
+            ensure!(
+                group_name(value) && groups.insert(value),
+                "可信 wheel 入口组格式无效/重复"
+            );
             group = Some(value);
             continue;
         }
         let group = group.context("可信 wheel 入口缺少组")?;
         let (name, value) = line.split_once('=').context("可信 wheel 入口格式无效")?;
         let name = name.trim();
-        ensure!(!name.is_empty() && names.insert((group, name)), "可信 wheel 入口名称空或重复");
+        ensure!(
+            !name.is_empty() && names.insert((group, name)),
+            "可信 wheel 入口名称空或重复"
+        );
         if requested.contains(group) {
             found.insert(group);
             targets.insert(target(value, top, all)?);
+            ensure!(targets.len() <= 256, "可信 wheel 入口目标数量超限");
         }
     }
     ensure!(requested == found, "可信 wheel 选中入口组不存在或为空");
@@ -116,35 +156,52 @@ impl Builder {
         all: &BTreeMap<String, Vec<u8>>,
         grant: Option<Vec<String>>,
     ) -> Result<Vec<String>> {
-        let path = meta_prefix.strip_suffix('/').context("可信 wheel 分发根无效")?;
-        let stem = path.strip_suffix(".dist-info").context("可信 wheel 分发根不是dist-info")?;
+        let path = meta_prefix
+            .strip_suffix('/')
+            .context("可信 wheel 分发根无效")?;
+        let stem = path
+            .strip_suffix(".dist-info")
+            .context("可信 wheel 分发根不是dist-info")?;
         let (prefix, version) = stem.split_once('-').context("可信 wheel 分发根缺版本")?;
-        let metadata = std::str::from_utf8(all.get(&format!("{meta_prefix}METADATA")).context("可信 wheel 缺少METADATA")?)?;
-        let metadata_name = header(metadata, "Name")?;
-        let metadata_version = header(metadata, "Version")?;
+        let metadata = all
+            .get(&format!("{meta_prefix}METADATA"))
+            .context("可信 wheel 缺少METADATA")?;
+        ensure!(
+            metadata.len() <= 1024 * 1024,
+            "可信 wheel 身份元数据超过1MiB"
+        );
+        let metadata = std::str::from_utf8(metadata)?;
+        let metadata_name = identity_header(metadata, "Name")?;
+        let metadata_version = identity_header(metadata, "Version")?;
         let key = normalize(&metadata_name);
         ensure!(
             !prefix.is_empty()
-                && metadata_name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
-                && metadata_name.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-                && metadata_name.as_bytes().last().is_some_and(u8::is_ascii_alphanumeric)
+                && metadata_name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+                && metadata_name
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_alphanumeric)
+                && metadata_name
+                    .as_bytes()
+                    .last()
+                    .is_some_and(u8::is_ascii_alphanumeric)
                 && !version.is_empty()
                 && metadata_version == version
                 && normalize(prefix) == key,
             "可信 wheel 分发根与METADATA身份不一致"
         );
         ensure!(self.seen.insert(key.clone()), "可信 wheel 分发身份重复");
-        let Some(groups) = grant else { return Ok(Vec::new()); };
-        let targets = selected_targets(
-            all.get(&format!("{meta_prefix}entry_points.txt")).map(Vec::as_slice),
-            &groups,
-            top,
-            all,
-        )?;
+        let Some(groups) = grant else {
+            return Ok(Vec::new());
+        };
         let mut directories = BTreeSet::new();
         let mut records = Vec::new();
         for (name, bytes) in all.iter().filter(|(name, _)| name.starts_with(meta_prefix)) {
-            let rel = name.strip_prefix(meta_prefix).context("可信 wheel 分发文件越根")?;
+            let rel = name
+                .strip_prefix(meta_prefix)
+                .context("可信 wheel 分发文件越根")?;
             let parts: Vec<_> = rel.split('/').collect();
             ensure!(parts.len() <= 17, "可信 wheel 分发文件目录深度超限");
             for i in 1..parts.len() {
@@ -153,6 +210,14 @@ impl Builder {
             }
             records.push(files::record_bytes(rel, bytes, &mut self.budget)?);
         }
+        // 先完整扣除既有元数据上限，再分析入口文本，避免被超大单项放大临时解析内存。
+        let targets = selected_targets(
+            all.get(&format!("{meta_prefix}entry_points.txt"))
+                .map(Vec::as_slice),
+            &groups,
+            top,
+            all,
+        )?;
         let root = format!("wheel-{top}");
         self.entries.push(AuthorizedDistribution {
             base: Distribution {
@@ -172,8 +237,15 @@ impl Builder {
     }
 
     pub(crate) fn finish(self) -> Result<String> {
-        ensure!(!self.entries.is_empty(), "schema3 必须显式声明至少一个 wheel 的分发元数据");
-        let roots = self.entries.iter().map(|dist| dist.base.root.clone()).collect();
+        ensure!(
+            !self.entries.is_empty(),
+            "schema3 必须显式声明至少一个 wheel 的分发元数据"
+        );
+        let roots = self
+            .entries
+            .iter()
+            .map(|dist| dist.base.root.clone())
+            .collect();
         let payload = serde_json::to_string(&Snapshot {
             schema_version: 2,
             mode: "closed_snapshot",
@@ -189,6 +261,16 @@ impl Builder {
 mod tests {
     use super::*;
     #[test]
+    fn identity_rejects_folded_or_duplicate_headers() {
+        assert_eq!(
+            identity_header("Metadata-Version: 2.1\nName: Demo\nVersion: 1.0\n\nbody", "Name").unwrap(),
+            "Demo"
+        );
+        assert!(identity_header("Name: Demo\n extra\n\n", "Name").is_err());
+        assert!(identity_header("Name: Demo\nname: Other\n\n", "Name").is_err());
+    }
+
+    #[test]
     fn selected_groups_bind_exact_source_not_metadata_discovery() {
         let mut files = BTreeMap::from([
             ("generic/__init__.py".into(), vec![]),
@@ -197,11 +279,22 @@ mod tests {
             ("generic/sub/other.py".into(), vec![]),
         ]);
         let text = b"[picked]\na = generic.plugin:go\nb = generic.sub.other:Box.run\n[other]\nx = missing.target:call\n";
-        assert_eq!(selected_targets(Some(text), &["picked".into()], "generic", &files).unwrap(), ["generic.plugin", "generic.sub.other"]);
+        assert_eq!(
+            selected_targets(Some(text), &["picked".into()], "generic", &files).unwrap(),
+            ["generic.plugin", "generic.sub.other"]
+        );
         assert!(selected_targets(Some(text), &["other".into()], "generic", &files).is_err());
         assert!(selected_targets(Some(text), &["absent".into()], "generic", &files).is_err());
         assert!(selected_targets(None, &["picked".into()], "generic", &files).is_err());
-        assert!(selected_targets(Some(text), &["picked".into(), "picked".into()], "generic", &files).is_err());
+        assert!(
+            selected_targets(
+                Some(text),
+                &["picked".into(), "picked".into()],
+                "generic",
+                &files
+            )
+            .is_err()
+        );
         files.insert("generic/plugin/__init__.py".into(), vec![]);
         assert!(selected_targets(Some(text), &["picked".into()], "generic", &files).is_err());
     }

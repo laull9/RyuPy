@@ -34,6 +34,8 @@
 {"schema_version":3,"wheels":[{"wheel":"first.whl","sha256":"<64 lowercase hex>","top_level":"first","packages":[],"metadata":{"entry_point_groups":["example.plugins"]}},{"wheel":"second.whl","sha256":"<64 lowercase hex>","top_level":"second","packages":[{"anchor":"second","roots":["data"]}],"metadata":{"entry_point_groups":[]}}]}
 ```
 
-每轮显式普通顶级包，packages 可空仅用于明示 metadata；省略 metadata 仍只授权非空资源声明。至少一轮声明 metadata。仍只有 macOS arm64 / Linux glibc x64，AOT/OneFile，不能用于 JIT 或 Windows。完整已核 archive 字节内提取唯一 dist-info/RECORD 根，所有轮的 METADATA Name/Version 与根身份一致、归一化分发身份唯一；完全保留获授权分发的元数据和逐文件 SHA256，复用原全快照 1MiB/2048 文件/4MiB载荷上限，未授权分发不进入载荷。不读安装环境，不执行安装或入口点，不自动扩大资源。
+每轮显式普通顶级包，packages 可空仅用于明示 metadata；省略 metadata 仍只授权非空资源声明。至少一轮声明 metadata。仍只有 macOS arm64 / Linux glibc x64，AOT/OneFile，不能用于 JIT 或 Windows。完整已核 archive 字节内提取唯一 dist-info/RECORD 根，所有轮的 METADATA Name/Version 为无折行无重复的普通头且与根身份一致、归一化分发身份唯一；完全保留获授权分发的元数据和逐文件 SHA256，复用原全快照 1MiB/2048 文件/4MiB载荷上限，未授权分发不进入载荷。不读安装环境，不执行安装或入口点，不自动扩大资源。
 
-新的 embedded closed_snapshot schema2 为每分发附明示 entry_point_groups，保留未知组和原值可发现，未选组即使目标已编译也拒绝 EntryPoint.load。选组必须真实存在且非空，ASCII INI 与无extras的普通点分目标首切；每个目标模块必须属于同一真实锁轮的唯一普通包/文件，所有父包齐全且无歧义。真实编译硬源码从同一内存 archive 的对应路径进入，拒绝遮蔽。载荷保留动态 EntryPoint.load 属性链和普通 import_module 可重绑定语义，不把它变成静态调用或运行时沙箱。不存在的模块构建时硬拒绝，动态缺属性按运行时真实失败；入口编译不等于执行。普通闭快照 schema1 的既有发现/加载和默认行为不变。原生 metadata 当前仅此 entry_points 合同，不声称 version/metadata/read_text 等未实现 API。优先验收原版不同数据/插件组合、原CP3.9/3.12字节流、搬迁目录与孤立OneFile及失败/旧产物保护。
+新的 embedded closed_snapshot schema2 为每分发附明示 entry_point_groups，保留未知组和原值可发现，未选组即使目标已编译也拒绝 EntryPoint.load。选组必须真实存在且非空，每轮选组至多64、聚合新增硬模块最多256，ASCII INI 与无extras的普通点分目标首切；每个目标模块必须属于同一真实锁轮的唯一普通包/文件，所有父包齐全且无歧义。真实编译硬源码从同一内存 archive 的对应路径进入，拒绝遮蔽。载荷保留动态 EntryPoint.load 属性链和普通 import_module 可重绑定语义，不把它变成静态调用或运行时沙箱。不存在的模块构建时硬拒绝，动态缺属性按运行时真实失败；入口编译不等于执行。普通闭快照 schema1 的既有发现/加载和默认行为不变。原生 metadata 当前仅此 entry_points 合同，不声称 version/metadata/read_text 等未实现 API。优先验收原版不同数据/插件组合、原CP3.9/3.12字节流、搬迁目录与孤立OneFile及失败/旧产物保护。
+
+本轮独占 attempt 另记录 wheel-verified-sources.json 的 hard_graph_verified 阶段，保存经过实际解析硬源码校验的模块名、已审核 archive 内路径和实际编译文本 SHA256；候选预先声明的目标与真实硬源码回执不得混为一谈。该阶段不单独证明代码已成功发射，产物清单仍核实际发射模块。仅 schema3 写该回执。

@@ -214,10 +214,16 @@ pub(crate) fn prepare(sess: &mut crate::Session) -> Result<Option<String>> {
         "分发快照首切不支持native binding宿主"
     );
     let distribution_payload = if let Some(payload) = sess.wheel_snapshot_state.metadata_payload() {
-        ensure!(sess.distribution_metadata.is_none(), "可信 wheel 不接受其他分发元数据来源");
+        ensure!(
+            sess.distribution_metadata.is_none(),
+            "可信 wheel 不接受其他分发元数据来源"
+        );
         Some(payload.to_owned())
     } else {
-        sess.distribution_metadata.as_deref().map(collect).transpose()?
+        sess.distribution_metadata
+            .as_deref()
+            .map(collect)
+            .transpose()?
     };
     if let Some(payload) = &distribution_payload {
         record_payload(sess, payload)?;
