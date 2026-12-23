@@ -285,6 +285,9 @@ pub(super) fn compile_linked_traced(
                 && sess.cpython_provider_state.plan.is_none()
             {
                 ordinary_mi::select_sibling_classes(module, &mut program);
+                if native_exceptions.contains(&"collections.abc") {
+                    ordinary_mi::select_static_view_layouts(module, &mut program);
+                }
             }
             ordinary_mi::reject_emitted_aot(
                 sess,

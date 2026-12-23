@@ -102,7 +102,9 @@ mod annotation_tests;
 mod sequence_target;
 
 mod abc_bases;
+mod aot_view_layout;
 mod linked_diamond;
+pub use aot_view_layout::candidates as aot_view_layout_candidates;
 mod ordinary_mi;
 pub use linked_diamond::{declared_slot_candidates, linked_ordinary_candidates};
 mod sibling_diamond;

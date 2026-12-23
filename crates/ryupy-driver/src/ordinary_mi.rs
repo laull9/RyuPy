@@ -87,16 +87,40 @@ pub(crate) fn select_view_classes(
     source: &crate::modules::SourceModule,
     program: &mut ryupy_mir::Program,
 ) {
+    route_view_classes(
+        program,
+        ryupy_hir::native_view_candidates(&source.parsed.module.body),
+        |key| (RuntimeFn::PrepareNativeViewClass, key),
+    );
+}
+
+pub(crate) fn select_static_view_layouts(
+    source: &crate::modules::SourceModule,
+    program: &mut ryupy_mir::Program,
+) {
+    route_view_classes(
+        program,
+        ryupy_hir::aot_view_layout_candidates(&source.parsed.module.body),
+        |key| (RuntimeFn::PrepareSiblingClass, format!("@view:{key}")),
+    );
+}
+
+// 收齐所有声明再改变 MIR；冻结的基值数组不变。缺失、重复或错误元数均不选用。
+fn route_view_classes(
+    program: &mut ryupy_mir::Program,
+    plans: Vec<(String, usize, String)>,
+    target: impl Fn(String) -> (RuntimeFn, String),
+) {
     use ryupy_mir::{Constant, Operand};
-    let mut plan: std::collections::HashMap<_, _> =
-        ryupy_hir::native_view_candidates(&source.parsed.module.body)
-            .into_iter()
-            .map(|(name, arity, key)| (name, (arity, key)))
-            .collect();
+    let plan: std::collections::HashMap<_, _> = plans
+        .into_iter()
+        .map(|(name, arity, key)| (name, (arity, key)))
+        .collect();
     if plan.is_empty() {
         return;
     }
     let mut selected = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for (_, block) in program.functions[program.entry].body.blocks.iter_mut() {
         for stmt in &mut block.stmts {
             let Statement::Assign {
@@ -117,21 +141,22 @@ pub(crate) fn select_view_classes(
             else {
                 return;
             };
-            let Some((arity, key)) = plan.remove(name) else {
+            let Some((arity, key)) = plan.get(name) else {
                 continue;
             };
-            if arity != bases.len() {
+            if *arity != bases.len() || !seen.insert(name.clone()) {
                 return;
             }
             selected.push((op, args, key));
         }
     }
-    if !plan.is_empty() {
+    if selected.len() != plan.len() {
         return;
     }
     for (op, args, key) in selected {
-        *op = RuntimeFn::PrepareNativeViewClass;
-        args.push(Operand::Const(Constant::Str(key)));
+        let (callee, label) = target(key.clone());
+        *op = callee;
+        args.push(Operand::Const(Constant::Str(label)));
     }
 }
 
@@ -254,3 +279,7 @@ mod sibling_diamond_tests;
 #[cfg(all(test, feature = "native-abc-views"))]
 #[path = "native_abc_views_tests.rs"]
 mod native_abc_views_tests;
+
+#[cfg(all(test, not(feature = "native-abc-views")))]
+#[path = "aot_view_layout_tests.rs"]
+mod aot_view_layout_tests;
