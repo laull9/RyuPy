@@ -66,6 +66,10 @@ internal sealed class PyNativeFrame : PyNativeObject
     {
         Line = line; _file = file; _function = function;
         // frame只需代码定义身份，不能因延迟f_code而额外保活整个函数及其闭包。
+#if NATIVE_EXEC_UNITS
+        if (origin is PyFunction owned && PyExecConstants.Code(owned) is { } code)
+        { _origin=code; return; }
+#endif
         _origin = origin is PyFunction callable ? callable.Signature : origin;
     }
     /// <inheritdoc/>
@@ -90,6 +94,11 @@ internal sealed class PyNativeCode(string file, string function) : PyNativeObjec
     internal static PyNativeCode? For(string file, string function, object? origin)
     {
         // 只有受信编译登记保证signature唯一映射函数体；宿主手造共享signature不构成证明。
+#if NATIVE_EXEC_UNITS
+        if (origin is PyNativeCode held)
+            return Equals(held.GetAttr("co_filename"),file) && Equals(held.GetAttr("co_name"),function) ? held
+                : throw new PyRuntimeError("exec frame and compiled origin disagree");
+#endif
         object? key = origin is PyFunction callable ? callable.Signature : origin;
         CompiledCodeSource? source = key switch
         {

@@ -55,6 +55,26 @@ impl ExprBuilder<'_> {
                     self.call_builtin_by_name("@exec-unit-refused", args)
                 }
             }
+            #[cfg(feature = "native-exec-units")]
+            Builtin::Dynamic("@exec-owned-const")
+                if args.len() == 1 && self.module_state.is_some() =>
+            {
+                let (mut pos, keys, vals) = self.build_call_arrays(args);
+                pos.insert(
+                    0,
+                    Operand::Local(self.module_state.expect("已检查代码归属")),
+                );
+                self.runtime_call(
+                    RuntimeFn::DynBuiltin,
+                    vec![
+                        Operand::Const(Constant::Str("@exec-owned-const".into())),
+                        Operand::Array(pos),
+                        Operand::Array(keys),
+                        Operand::Array(vals),
+                    ],
+                    MirType::Dynamic,
+                )
+            }
             Builtin::Print => self.call_builtin_by_name("print", args),
             Builtin::Dynamic("locals") if self.supports_function_locals() => {
                 self.build_function_locals(args)

@@ -215,6 +215,7 @@ fn syntax_line(db: &mut ryupy_base::SourceDb, source: &str) -> Option<usize> {
         l.split_once('=').is_some_and(|(k, v)| {
             id(k.trim_end_matches(' '))
                 && !v.trim().is_empty()
+                && v.trim().len() <= 640
                 && v.trim().bytes().all(|c| c.is_ascii_digit())
         })
     }) {

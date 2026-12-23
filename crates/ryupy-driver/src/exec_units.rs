@@ -37,6 +37,7 @@ pub enum Staging {
 #[derive(Debug)]
 pub enum NotStaged {
     SourceTooLarge,
+    UnsupportedConstant,
     InheritedFlags(u32),
     Compiler(Vec<Diagnostic>),
     InvalidMir(Vec<String>),
@@ -73,6 +74,8 @@ pub fn stage_literal_exec(
     };
     let (hir, diagnostics) = ryupy_hir::lower_module(&parsed, &info, text);
     check(diagnostics)?;
+    #[cfg(feature = "native-exec-units")]
+    let hir = crate::exec_owned_literals::mark(hir)?;
     let (types, diagnostics) = ryupy_ty::check_module(&hir);
     check(diagnostics)?;
     let (mir, exports, diagnostics) = ryupy_mir::build_program(&hir, &types);

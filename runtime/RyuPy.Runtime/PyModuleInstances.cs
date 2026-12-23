@@ -20,8 +20,9 @@ internal sealed class PyModuleInstanceState
     // 仅外来Exec事务使用：0未开始，1执行中，2成功，3失败终态。
     internal int BoundStatus;
 #if NATIVE_EXEC_UNITS
-    internal static PyModuleInstanceState ForExec(PyDict globals) => new(globals, true);
-    private PyModuleInstanceState(PyDict globals, bool _) { NativeGlobals = globals; }
+    internal readonly PyExecConstants? ExecConstants;
+    internal static PyModuleInstanceState ForExec(PyDict globals, PyExecConstants code) => new(globals, code);
+    private PyModuleInstanceState(PyDict globals, PyExecConstants code) { NativeGlobals = globals; ExecConstants = code; }
 #endif
     internal PyModuleInstanceState(PyCompiledModuleCode? code, IPyModuleNamespace? foreign = null,
         IPyForeignObject? module = null)

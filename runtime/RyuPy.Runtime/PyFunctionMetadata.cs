@@ -20,6 +20,9 @@ public sealed partial class PyFunction
     {
         "__name__" => Name,
         "__qualname__" => PyFunctionDefinition.GetQualname(this),
+#if NATIVE_EXEC_UNITS
+        "__code__" when PyExecConstants.Code(this) is { } compiled => compiled,
+#endif
 #if NATIVE_FROZEN_FORWARD
         "__code__" => PyForwardCode.Read(this),
 #else

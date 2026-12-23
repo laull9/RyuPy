@@ -46,6 +46,41 @@ pub(crate) fn lower_rvalue(rval: &Rvalue, ins: &mut Vec<Instruction>, ctx: &Lowe
         lower_operand(op, ins, ctx.param_slots, ctx.local_slots, ctx.runtime_refs);
         return;
     }
+    #[cfg(feature = "native-exec-units")]
+    if let Some((state, method)) = ctx.runtime_refs.exec_constant
+        && let Rvalue::Call {
+            callee: Callee::Runtime(RuntimeFn::DynBuiltin),
+            args,
+        } = rval
+        && let [
+            Operand::Const(MirConstant::Str(tag)),
+            Operand::Array(pos),
+            Operand::Array(keys),
+            Operand::Array(vals),
+        ] = args.as_slice()
+        && tag == "@exec-owned-const"
+        && keys.is_empty()
+        && vals.is_empty()
+        && let [owner @ Operand::Local(id), value] = pos.as_slice()
+        && state == *id
+    {
+        lower_operand(
+            owner,
+            ins,
+            ctx.param_slots,
+            ctx.local_slots,
+            ctx.runtime_refs,
+        );
+        lower_operand(
+            value,
+            ins,
+            ctx.param_slots,
+            ctx.local_slots,
+            ctx.runtime_refs,
+        );
+        ins.push(Instruction::call(method));
+        return;
+    }
     match rval {
         Rvalue::Use(op) => {
             lower_operand(op, ins, ctx.param_slots, ctx.local_slots, ctx.runtime_refs)

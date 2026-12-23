@@ -417,6 +417,8 @@ pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs,
         method_ref! { static void @pyops_type::DictUnpackMapping(object, object) },
     );
     let runtime_refs = RuntimeRefs {
+        #[cfg(feature="native-exec-units")]
+        exec_constant:None,
         trace_product: None,
         deletions: None,
         instances: None,

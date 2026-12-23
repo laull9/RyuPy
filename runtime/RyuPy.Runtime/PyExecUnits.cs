@@ -44,6 +44,11 @@ public static class PyExecUnits
         if (!Registry.Value.Active.TryGetValue(context,out var locals)) throw new PyRuntimeError("inactive compiled exec frame");
         locals.Set(name,value);
     }
+    /// <summary>仅链接的 exec 正文使用其代码常量表；普通模块未知来源不参与。</summary>
+    public static object OwnedConstant(object context, object template) =>
+        context is PyModuleExecutionContext { State.ExecConstants: { } code } ? code.Load(template)
+            : throw new PyRuntimeError("compiled exec constant has no code owner");
+
     internal static object? Dispatch(string op, object?[] a)
     {
         // token 为只读编译器实参，不出现在 Python 用户调用中。
@@ -63,7 +68,7 @@ public static class PyExecUnits
         var registry = Registry.Value;
         lock(registry.Code) registry.Code.TryGetValue(token,out unit);
         if(unit is null) throw new PyRuntimeError("compiled exec unit provenance mismatch");
-        var owner = new PyModuleExecutionContext(PyModuleInstanceState.ForExec(globals),builtins);
+        var owner = new PyModuleExecutionContext(PyModuleInstanceState.ForExec(globals,new PyExecConstants()),builtins);
         registry.Active.Add(owner,localsView);
         try { unit.Body(owner); }
         finally { registry.Active.Remove(owner); }

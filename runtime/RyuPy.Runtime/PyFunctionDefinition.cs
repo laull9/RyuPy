@@ -49,6 +49,14 @@ internal static class PyFunctionDefinition
     internal static CompiledCodeSource? Source(PySignature signature) =>
         Definitions.TryGetValue(signature, out DefinitionInfo? info) ? info.Source : null;
 
+#if NATIVE_EXEC_UNITS
+    internal static PyNativeCode NewExecCode(PySignature signature)
+    {
+        if (!Definitions.TryGetValue(signature,out var definition) || definition.Source is not { } source
+            || definition.LexicalQualname is not { } name) throw new PyNotImplementedError("exec function code origin is not registered");
+        return new PyNativeCode(source.File,name[(name.LastIndexOf('.')+1)..]);
+    }
+#endif
 #if NATIVE_FROZEN_FORWARD
     internal static (string? Name, long Line) ForwardOrigin(PySignature signature) =>
         Definitions.TryGetValue(signature, out var info) ? (info.LexicalQualname, info.FirstLine) : default;
