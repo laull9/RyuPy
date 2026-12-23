@@ -1,4 +1,4 @@
-//! Enum/Flag的明确语法边界：Enum只接标量/别名和已认证整数auto，Flag额外接非负整数的有限位运算。
+//! Enum/Flag的明确语法边界：Enum接标量/别名、已认证整数auto和有限直接方法，Flag额外接非负整数的位运算。
 //! 不推测动态元类行为，成员仍在类命名空间按源码顺序求值。
 use crate::hir::Name;
 use rustc_hash::FxHashSet;
@@ -58,8 +58,12 @@ pub(crate) fn members(
             }
             ast::Stmt::FunctionDef(function) => {
                 let name = Name::from(function.name.as_str());
-                let supported_hook =
-                    !flag && !function.is_async && matches!(name.as_str(), "__repr__" | "__bool__");
+                let supported_hook = !flag
+                    && !function.is_async
+                    && matches!(
+                        name.as_str(),
+                        "__repr__" | "__bool__" | "__lt__" | "__le__" | "__gt__" | "__ge__"
+                    );
                 if (special(name.as_str()) && !supported_hook)
                     || matches!(name.as_str(), "name" | "value")
                 {

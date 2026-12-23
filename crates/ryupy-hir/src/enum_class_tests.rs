@@ -176,3 +176,41 @@ fn auto_requires_native_stable_import_and_plain_integer_enum() {
                 .any(|item| matches!(item.kind, crate::ClassItemKind::EnumAuto { .. }))
     }));
 }
+
+#[test]
+fn direct_enum_order_slots_are_methods_and_do_not_enter_the_members() {
+    let (module, errors) = lower(
+        "import enum as e\nclass Level(e.Enum):\n    LOW = 1\n    HIGH = 2\n    def __lt__(self, other):\n        return NotImplemented\n    def __le__(self, other):\n        return NotImplemented\n    def __gt__(self, other):\n        return NotImplemented\n    def __ge__(self, other):\n        return NotImplemented\n",
+        &["enum"],
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    let (_, class) = module.classes.iter().next().unwrap();
+    assert_eq!(
+        class
+            .enum_members
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_str())
+            .collect::<Vec<_>>(),
+        ["LOW", "HIGH"]
+    );
+    for body in [
+        "def __eq__(self, other):\n        return True",
+        "def __hash__(self):\n        return 0",
+        "async def __lt__(self, other):\n        return True",
+        "@staticmethod\n    def __lt__(other):\n        return True",
+        "def __lt__(self, other):\n        return True\n    __lt__ = 1",
+    ] {
+        let source = format!("from enum import Enum\nclass C(Enum):\n    A = 1\n    {body}\n");
+        assert!(
+            lower(&source, &["enum"])
+                .1
+                .iter()
+                .any(|d| d.code == Some("E0100")),
+            "{source}"
+        );
+    }
+    assert!(lower("from enum import Flag\nclass C(Flag):\n    A = 1\n    def __lt__(self, other):\n        return True\n", &["enum"])
+        .1.iter().any(|d| d.code == Some("E0100")));
+}

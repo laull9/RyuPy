@@ -105,6 +105,12 @@ public static partial class PyEnum
     /// <summary>识别真实枚举成员，不按类名猜测。</summary>
     public static bool IsMember(object? value) => value is PyInstance member && member.Class.HasEnumMetadata && Members.TryGetValue(member, out _);
 
+    /// <summary>排序仅接受实际已完成的直接普通Enum成员；不为Flag、外部类或伪造实例授普通布局资格。</summary>
+    internal static bool IsPlainOrderingMember(object value) => value is PyInstance member
+        && member.GetType() == typeof(PyInstance) && member.ForeignInstance is null
+        && member.Class.HasEnumMetadata && Classes.TryGetValue(member.Class, out ClassInfo? info)
+        && !info.IsFlag && Members.TryGetValue(member, out _);
+
     /// <summary>枚举值查找，不重新实例化；拒绝未实现的 functional Enum API。</summary>
     public static object Construct(PyClass cls, object?[] args, string[] names, object?[] values)
     {
