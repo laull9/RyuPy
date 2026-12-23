@@ -78,6 +78,53 @@ pub(super) fn select(
     chosen
 }
 
+// 两端都要有实体文件；只迁移抛错的源，不迁移旁观者、其他循环成员、星号端点或包。
+pub(super) fn select_cycles(
+    session: &Session,
+    sources: &[SourceModule],
+    roots: &[PathBuf],
+) -> BTreeSet<usize> {
+    let mut selected = BTreeSet::new();
+    if !cfg!(target_os = "linux") || !module_environments::default_direct_allowed(session) {
+        return selected;
+    }
+    let mut stars = None;
+    for (index, origin) in sources.iter().enumerate() {
+        if origin.kind != SourceKind::ModuleFile
+            || !origin.hard
+            || origin.candidate
+            || origin.catalog.is_some()
+            || origin.name.contains('.')
+            || !origin.parse_diagnostics.is_empty()
+        {
+            continue;
+        }
+        let peers = ryupy_hir::imports_before_raise(&origin.parsed);
+        if peers.is_empty()
+            || !genuine(origin, roots)
+            || stars
+                .get_or_insert_with(|| default_package_globals::protected(sources))
+                .contains(&origin.name)
+        {
+            continue;
+        }
+        let paired = peers.iter().any(|(name, defs)| {
+            name != &origin.name
+                && sources.iter().any(|peer| {
+                    peer.name == *name
+                        && genuine(peer, roots)
+                        && ryupy_hir::retains_active_origin(&peer.parsed, &origin.name, defs)
+                })
+        });
+        if paired
+            && ryupy_hir::validate_instance_aot_direct_globals(&origin.parsed, false).is_empty()
+        {
+            selected.insert(index);
+        }
+    }
+    selected
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
@@ -116,5 +163,47 @@ mod tests {
         std::fs::rename(root.join("sink.py"), root.join("actual.py")).unwrap();
         std::os::unix::fs::symlink(root.join("actual.py"), root.join("sink.py")).unwrap();
         assert!(selected(Session::default()).is_empty());
+    }
+    #[test]
+    fn incoming_and_outgoing_sources_must_be_the_same_real_pair() {
+        let root = crate::test_temp::Root::new("cycle-escaped-retry");
+        let write = |n: &str, v: &str| std::fs::write(root.join(n), v).unwrap();
+        let chosen = || {
+            let mut session = Session::default();
+            let (sources, _) =
+                modules::load_program(&mut session, &root.join("entry.py"), &[]).unwrap();
+            select_cycles(&session, &sources, std::slice::from_ref(&*root))
+                .iter()
+                .map(|i| sources[*i].name.clone())
+                .collect::<Vec<_>>()
+        };
+        write("entry.py", "import core\n");
+        write(
+            "core.py",
+            "def current(): return 1\nimport observer\nraise ValueError()\n",
+        );
+        write("observer.py", "from core import current as keep\n");
+        assert_eq!(chosen(), ["core"]);
+        write(
+            "observer.py",
+            "from core import current as keep\nkeep=None\n",
+        );
+        assert!(chosen().is_empty());
+        write("observer.py", "from core import current as keep\n");
+        write(
+            "core.py",
+            "import observer\ndef current(): return 1\nraise ValueError()\n",
+        );
+        assert!(chosen().is_empty());
+        write(
+            "core.py",
+            "def current(): return 1\nimport observer\nraise ValueError()\n",
+        );
+        write("entry.py", "from core import *\n");
+        assert!(chosen().is_empty());
+        write("entry.py", "import core\n");
+        std::fs::rename(root.join("observer.py"), root.join("implicit.py")).unwrap();
+        std::os::unix::fs::symlink(root.join("implicit.py"), root.join("observer.py")).unwrap();
+        assert!(chosen().is_empty());
     }
 }

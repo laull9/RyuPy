@@ -84,20 +84,24 @@ fn suite(
     }
 }
 
+// 普通无顶层显式失败的模块不建名称表；不扫描函数体中的异常。
+pub(super) fn has_init_raise(body: &[ast::Stmt]) -> bool {
+    body.iter().any(|stmt| match stmt {
+        ast::Stmt::Raise(_) => true,
+        ast::Stmt::If(s) => {
+            has_init_raise(&s.body)
+                || s.elif_else_clauses
+                    .iter()
+                    .any(|arm| has_init_raise(&arm.body))
+        }
+        _ => false,
+    })
+}
+
 // 先找真实语法需求，再跑完整实例 AOT 合同；未命中时不为普通代码增加实例编译。
 pub fn published_before_raise(parsed: &ParsedModule, owner: &str) -> BTreeSet<String> {
-    // 普通无顶层显式失败的模块不建名称表；不扫描函数体中的异常。
-    fn candidate(body: &[ast::Stmt]) -> bool {
-        body.iter().any(|stmt| match stmt {
-            ast::Stmt::Raise(_) => true,
-            ast::Stmt::If(s) => {
-                candidate(&s.body) || s.elif_else_clauses.iter().any(|arm| candidate(&arm.body))
-            }
-            _ => false,
-        })
-    }
     let mut sinks = BTreeSet::new();
-    if !candidate(&parsed.module.body) {
+    if !has_init_raise(&parsed.module.body) {
         return sinks;
     }
     suite(
