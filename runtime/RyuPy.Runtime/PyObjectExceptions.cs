@@ -30,6 +30,7 @@ public static partial class PyObject
 #endif
             "from_bytes" when PyOps.IsByteIntegerRoot(type) => PyOps.BindIntFromBytes(type),
             "add_note" when PyExceptionNotes.IsRoot(type) => PyExceptionNotes.Unbound,
+            "__init__" when PyExceptionInitializer.IsRoot(type) => PyExceptionInitializer.Unbound(type),
             "__init__" when ReferenceEquals(type, PyType.Get("ValueError")) => ValueErrorInitializer.Instance,
             "__class__" => PyType.Get("type"), // PyType载体的真实元类固定点，不扩展实例反射。
             "__name__" or "__qualname__" when type.Name == "zlib.error" => "error",
@@ -85,6 +86,9 @@ public static partial class PyObject
         {
             return value;
         }
+        if (name == "__init__" && PyExceptionInitializer.TryBoundInitializer(exception, out var initializer)) return initializer;
+        if (name == "args" && exception is not PyValueError
+            && PyExceptionInitializer.TryArgumentTuple(exception, out var arguments)) return arguments;
         return name switch
         {
             "name" when exception is PyNameError && exception.UserAttributes.TryGetValue("name", out var missing) => missing,

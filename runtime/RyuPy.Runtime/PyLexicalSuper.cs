@@ -58,6 +58,9 @@ public static class PyLexicalSuper
             && ReferenceEquals(PyModuleConstructor.ActualType(module), start))
             return new PySuper(start, receiver);
 #endif
+        if (receiver is PyBaseException error
+            && PyExceptionInitializer.TryCreateSuper(start, error, out var exceptionSuper))
+            return exceptionSuper!;
         bool dictReceiver = receiver is PyInstance { Class.HasDictC3Layout: true } or PyClass { HasDictC3Layout: true };
         GuardOrdinaryClass(start, dictReceiver);
         // CP将真实None首参解释为未绑定super；本切不开放未绑定代理。

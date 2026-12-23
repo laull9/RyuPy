@@ -27,6 +27,9 @@ internal static class PyExplicitSuper
                 throw Unsupported("native starting classes");
             throw new PyTypeError($"super() argument 1 must be a type, not {PyRepr.TypeName(args[0])}");
         }
+        if (args.Length == 2 && args[1] is PyBaseException error
+            && PyExceptionInitializer.TryCreateSuper(start, error, out var exceptionSuper))
+            return exceptionSuper!;
         bool dictReceiver = args.Length == 2 && args[1] is (PyInstance { Class.HasDictC3Layout: true } or PyClass { HasDictC3Layout: true });
         ValidateChain(start, null, dictReceiver);
         if (args.Length == 1 || args[1] is PyNone)

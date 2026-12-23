@@ -101,6 +101,8 @@ public sealed partial class PyClass
     internal bool TryRootConstructionAttribute(string name, object? self, out object? value)
     {
         value = null;
+        if (name == "__init__" && self is null && ExceptionFactory is not null
+            && PyExceptionInitializer.TryClassInitializer(this, out value)) return true;
         if (NamedTupleLayout is not null) return false;
 #if NATIVE_MODULE_SUBCLASS
         if (HasModuleLayout)

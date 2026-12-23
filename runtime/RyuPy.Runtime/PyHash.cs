@@ -78,6 +78,7 @@ public static partial class PyHash
         PyBytes bytes => BytesHash(bytes),
         PyBuiltinMethod method => method.IdentityHash(),
         PySliceMembers.Method method => method.IdentityHash(),
+        PyExceptionInitializer.Method initializer => initializer.IdentityHash(),
         PyInstance member when PyEnum.IsMember(member) => PyEnum.MemberHash(member),
         PyCell => throw Unhashable("cell"),
         PyList => throw Unhashable("list"),
@@ -189,6 +190,8 @@ public static partial class PyHash
         PySlice.GuardMixedComparison(a, b);
         if (a is PySliceMembers.Method sliceMethod && b is PySliceMembers.Method otherSliceMethod)
             return sliceMethod.SameMethod(otherSliceMethod);
+        if (a is PyExceptionInitializer.Method initializer && b is PyExceptionInitializer.Method otherInitializer)
+            return initializer.SameMethod(otherInitializer);
         // 用户 `__eq__`：先试左侧，再试右侧（与 CPython 的富比较顺序一致）。
         if (PyObject.TryMethod1(a, "__eq__", b, out object? leftResult)
             && leftResult is not PyNotImplemented)

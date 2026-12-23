@@ -28,7 +28,7 @@ public static partial class PyOps
 #endif
         // 公共runtime调用已取得参数值，仍须先读super属性，再展开其star参数。
         if (obj is PyType && (ReferenceEquals(obj, PyModuleIdentity.Root)
-            || (name == "__init__" && ReferenceEquals(obj, PyType.Get("ValueError")))
+            || (name == "__init__" && (ReferenceEquals(obj, PyType.Get("ValueError")) || PyExceptionInitializer.IsRoot(obj)))
             || (name == "add_note" && PyExceptionMatch.IsLocalExceptionClass(obj))))
             return CallValue(PyObject.GetAttr(obj, name), rawArgs, rawNames, rawValues);
         if (obj is PySuper)
@@ -54,7 +54,7 @@ public static partial class PyOps
         if (obj is PyCodecInfo info && (name is not ("count" or "index" or "__len__") || info.Fields.Contains(name)))
             return CallValue(info.Attribute(name), rawArgs, rawNames, rawValues);
         if (obj is PyUrlResult && name is not ("count" or "index" or "__len__") || obj is PyHTTPError
-            || (obj is PyBaseException && name == "add_note"))
+            || (obj is PyBaseException && (name == "add_note" || name == "__init__")))
             return CallValue(PyObject.GetAttr(obj, name), rawArgs, rawNames, rawValues);
         var (args, kwNames, kwValues) = FlattenArgs(rawArgs, rawNames, rawValues);
         if (obj is PyBytes or PyByteArray && name == "translate")

@@ -39,6 +39,9 @@ public static partial class PyObject
                 return Bind(raw, current, super.Self);
             }
         }
+        if (name == "__init__" && super.Self is PyBaseException error
+            && PyExceptionInitializer.TrySuperInitializer(super.Owner, error, out object? nativeInitializer))
+            return nativeInitializer;
         if (super.Owner.TryRootConstructionAttribute(name, super.Self, out object? rootMethod)) return rootMethod;
         throw new PyAttributeError(
             $"'super' object has no attribute '{name}'"
