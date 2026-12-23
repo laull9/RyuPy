@@ -25,7 +25,7 @@ def main():
     ap.add_argument('--correct',action='append',choices=('alias','warm','phase'),default=[])
     ap.add_argument('--onefile',action='store_true');a=ap.parse_args()
     repo=Path(__file__).resolve().parents[3];cli=a.cli.resolve();refs=[a.cp39.resolve(),a.cp312.resolve()]
-    cases={'alias':'native_module_object_graph','warm':'native_resolved_fromlist_retry','phase':'native_default_fromlist_order','hold':'native_module_object_retry','sortedcontainers':None,'tomli':None}
+    cases={'alias':'native_module_object_graph','warm':'native_resolved_fromlist_retry','warm_package':'native_default_warm_package','phase':'native_default_fromlist_order','hold':'native_module_object_retry','sortedcontainers':None,'tomli':None}
     for case,fixture in cases.items():
         with tempfile.TemporaryDirectory(prefix='ryu-default-') as tmp:
             root=Path(tmp);src=root/'source'
@@ -34,11 +34,13 @@ def main():
             entry=src/'entry.py';py=[run([p,'-BS',entry],root) for p in refs]
             assert py[0]==py[1] and py[0][0]==0 and not py[0][2] and py[0][1],(case,py)
             expected=py[0]
-            if case not in a.correct:
+            condition='warm' if case=='warm_package' else case
+            if condition not in a.correct:
                 if case=='alias':expected=(0,expected[1].replace(b'True True False None',b"True False True <module 'saffron.branch'>"),b'')
                 if case=='warm':expected=(0,expected[1].removesuffix(b'False True\n')+b'True True\n',b'')
+                if case=='warm_package':expected=(0,expected[1].replace(b'2 True False',b'2 True True'),b'')
                 if case=='phase':expected=(0,expected[1].replace(b'False True True True',b'True False False True'),b'')
-            if case in ('alias','warm','phase'):assert (expected==py[0])==(case in a.correct)
+            if condition in ('alias','warm','phase'):assert (expected==py[0])==(condition in a.correct)
             for selector in ([],['--native']):
                 got=run([cli,*selector,'run',entry],root)
                 if case=='hold':assert got[0]!=0 and not got[1] and b'E0100' in got[2],(case,got)
