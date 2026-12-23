@@ -1,11 +1,12 @@
 //! 只给默认原生 Legacy 实际选入的用户源码叶子授予星号导入；不能凭 catalog 名单猜测闭包。
+mod composed;
 pub(crate) mod instance;
 use crate::{
     ModuleEnvironmentPolicy, Session,
     module_environments::ModuleEnvironmentPlan,
     modules::{SourceKind, SourceModule},
 };
-use ryupy_hir::legacy_star::{Leaves, edges, facade, plan};
+use ryupy_hir::legacy_star::{Leaves, edges, facade};
 use std::collections::BTreeSet;
 
 fn enabled(sess: &Session) -> bool {
@@ -113,13 +114,11 @@ pub(crate) fn plans(
         .filter(|s| users.contains(&s.name))
         .flat_map(|s| edges(&s.parsed, &s.package).map(|(_, name)| name))
         .collect();
-    let mut leaves: Leaves = sources
-        .iter()
-        .filter(|s| {
+    let mut leaves = composed::leaves(
+        sources.iter().filter(|s| {
             wanted.contains(&s.name) && users.contains(&s.name) && s.kind == SourceKind::ModuleFile
-        })
-        .filter_map(|s| Some((s.name.clone(), plan(&s.parsed)?)))
-        .collect();
+        }),
+    );
     // 包之间仅准入指向直系子包的星号边。子包名以父包名为真前缀，因此逆字典序就是
     // 自底向上的证明顺序；既不递归重扫，也不改变语句或模块的实际执行顺序。
     let mut facades: Vec<_> = sources
