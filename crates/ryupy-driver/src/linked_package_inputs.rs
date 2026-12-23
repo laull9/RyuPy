@@ -17,7 +17,7 @@ use std::{
 
 pub(crate) struct Inputs<'a> {
     pub sources: &'a [SourceModule],
-    pub environments: &'a [ModuleEnvironmentPlan],
+    pub environments: &'a [ModuleEnvironmentPlan<'a>],
     pub roots: &'a [PathBuf],
     pub resources: Option<&'a ResourcePlan>,
 }
