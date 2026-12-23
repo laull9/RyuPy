@@ -8,6 +8,13 @@ public class PyLoggingNullHandlerTests
     private static object? Call(object obj, string name, params object?[] args) =>
         PyOps.CallValue(PyObject.GetAttr(obj, name), args, [], []);
 
+    // 未登记的宿主载体即便声明相同名字也不是原生 logging 类型。
+    private sealed class HostDecoy(string name) : PyNativeObject
+    {
+        public override string TypeName => name;
+        public override object? GetAttr(string attribute) => throw Missing(attribute);
+    }
+
     [Fact]
     public void NativeHierarchyUsesActualSingletonTypesAndCarriers()
     {
@@ -35,6 +42,14 @@ public class PyLoggingNullHandlerTests
         var decoy = (PyClass)PyOps.MakeClass("NullHandler", [], null);
         var impostor = decoy.Invoke([], [], []);
         Assert.False(silent.Accepts(impostor)); Assert.False(handler.Accepts(impostor));
+        // 不改变旧真正流、logger 和其他原生类型的身份路由，全部使用 actual carrier。
+        foreach (string name in new[] { "Filterer", "Handler", "NullHandler", "StreamHandler", "_StderrHandler", "Logger", "RootLogger" })
+        {
+            var fake = new HostDecoy(name);
+            var actual = (PyNativeType)first[name]!;
+            Assert.NotSame(actual, PyObject.TypeOf(fake));
+            Assert.False(actual.Accepts(fake));
+        }
         Assert.Throws<PyNotImplementedError>(() => handler.Invoke([], [], []));
         Assert.Throws<PyNotImplementedError>(() => filterer.Invoke([], [], []));
     }
