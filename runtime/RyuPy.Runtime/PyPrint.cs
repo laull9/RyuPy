@@ -12,17 +12,33 @@ public static partial class PyOps
         if (target is null or PyNone) return PyNone.Instance;
         object? sep = KeywordValue(names, values, "sep");
         object? end = KeywordValue(names, values, "end");
-        string separator = sep is null or PyNone ? " " : PyCast.ToStr(sep);
-        string terminator = end is null or PyNone ? "\n" : PyCast.ToStr(end);
+        object separator = PrintTextOption(sep, "sep", " ");
+        object terminator = PrintTextOption(end, "end", "\n");
         for (int index = 0; index < args.Length; index++)
         {
-            if (index > 0) PySystem.Write(target, separator);
-            PySystem.Write(target, PyRepr.Str(args[index]));
+            if (index > 0) WritePrintOption(target, separator);
+            PySystem.WritePrintedObject(target, args[index]);
         }
-        PySystem.Write(target, terminator);
+        WritePrintOption(target, terminator);
         if (flush) PySystem.Flush(target);
         return PyNone.Instance;
     }
+    // 验证不调用用户 __str__；实际作为一段输出时才取本次 write、运行转换。
+    private static object PrintTextOption(object? value, string name, string defaultValue)
+    {
+        if (value is null or PyNone) return defaultValue;
+        if (value is string or PyStringInstance) return value;
+        // 旧外部标量接口独立保留，不从外部类型名伪造本机字符串子类布局。
+        if (value is IPyForeignObject or PyInstance { ForeignInstance: not null }) return PyCast.ToStr(value);
+        throw new PyTypeError($"{name} must be None or a string, not {PyRepr.TypeName(value)}");
+    }
+
+    private static void WritePrintOption(object? target, object value)
+    {
+        if (value is string text) PySystem.Write(target, text);
+        else PySystem.WritePrintedObject(target, value);
+    }
+
     /// <summary>input读取当前标准输入的一行；EOF与空行不同，输出提示后先刷新。</summary>
     private static object BuiltinInput(object?[] args, string[] names)
     {

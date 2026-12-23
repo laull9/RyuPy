@@ -98,6 +98,17 @@ public static partial class PySystem
         else PyOps.CallValue(PyObject.GetAttr(target, "write"), [text], [], []);
     }
 
+    /// <summary>print 写一个 Python 值：先固定本段 write，再转换，真实字符串对象传给用户。</summary>
+    internal static void WritePrintedObject(object? target, object? value)
+    {
+        if (target is null or PyNone) return;
+        // 封闭的原生标准流没有可替换的 write 描述符；直接写底层文本，无绑定函数或参数数组。
+        if (target is PyStandardStream stream) { stream.Write(PyRepr.Str(value)); return; }
+        object? write = PyObject.GetAttr(target, "write");
+        object result = PyRepr.StrObject(value);
+        PyOps.CallValue(write, [result], [], []);
+    }
+
     /// <summary>刷新显式选择的流。</summary>
     public static void Flush(object? target)
     {
