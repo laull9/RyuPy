@@ -1,0 +1,137 @@
+name: Native run argv boundary on actual hosts
+on:
+  push:
+    branches: [wip/main-run-argv-20261223-v1-check]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '52e66165beb467739772b59126e0adb08f6fbb2b', fetch-depth: 2, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Exact new Linux tree, parser, direct JIT and physical argv
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 52e66165beb467739772b59126e0adb08f6fbb2b
+          test "$(git rev-parse HEAD^{tree})" = 69f1aaa7f6f67bad496fb753c0dc526af84cc8e3
+          test "$(git rev-parse HEAD^)" = 3ee1922ca2614cb9914f92346fdcca661c43866b
+          test "$(git rev-parse HEAD^^{tree})" = 465686442ae707d8f1e8165376255b3ec6fc90c7
+          git diff --exit-code HEAD^ HEAD -- tests/validation/run_argv/entry.py tests/validation/run_argv/probe.py runtime
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          cargo fmt --all --check;cargo test --locked -p ryupy-cli;cargo build --locked -p ryupy-cli
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -v q
+          py39="$(uv python find --managed-python 3.9.25)";py312="$(uv python find --managed-python 3.12.13)"
+          "$py39" --version;"$py312" --version
+          "$py312" -EBS tests/validation/run_argv/probe.py "$PWD/target/debug/ryupy" "$py39" "$py312" "$(command -v dotnet)" "$PWD/tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll" "$PWD/tests/validation/run_argv/entry.py" new
+  macos:
+    needs: [linux]
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '52e66165beb467739772b59126e0adb08f6fbb2b', persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Actual macOS arm64 parser, JIT and moved OneFile
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 52e66165beb467739772b59126e0adb08f6fbb2b
+          test "$(git rev-parse HEAD^{tree})" = 69f1aaa7f6f67bad496fb753c0dc526af84cc8e3
+          test "$(uname -m)" = arm64
+          command -v zstd || brew install zstd
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          uv python install 3.9.25 3.12.13
+          cargo test --locked -p ryupy-cli;cargo build --locked -p ryupy-cli
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -v q
+          py39="$(uv python find --managed-python 3.9.25)";py312="$(uv python find --managed-python 3.12.13)"
+          "$py39" --version;"$py312" --version
+          "$py312" -EBS tests/validation/run_argv/probe.py "$PWD/target/debug/ryupy" "$py39" "$py312" "$(command -v dotnet)" "$PWD/tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll" "$PWD/tests/validation/run_argv/entry.py" new
+  windows:
+    needs: [linux]
+    runs-on: windows-2022
+    timeout-minutes: 65
+    env:
+      CARGO_HOME: 'D:\c'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '52e66165beb467739772b59126e0adb08f6fbb2b', persist-credentials: false}
+      - run: git config --global core.longpaths true
+      - uses: ilammy/msvc-dev-cmd@v1
+        with: {arch: x64}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: '"DOTNET_INSTALL_DIR=$env:RUNNER_TEMP\sdk" >> $env:GITHUB_ENV'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Actual Windows x64 parser, JIT and moved OneFile
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD).Trim() -ne '52e66165beb467739772b59126e0adb08f6fbb2b') { throw 'wrong SHA' }
+          if ((git rev-parse 'HEAD^{tree}').Trim() -ne '69f1aaa7f6f67bad496fb753c0dc526af84cc8e3') { throw 'wrong tree' }
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'requires Windows x64' }
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$env:RUNNER_TEMP"
+          uv python install 3.9.25 3.12.13
+          cargo test --locked -p ryupy-cli
+          cargo build --locked -p ryupy-cli
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -v q
+          $py39 = (uv python find --managed-python 3.9.25).Trim()
+          $py312 = (uv python find --managed-python 3.12.13).Trim()
+          & $py39 --version
+          & $py312 --version
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'target/debug/ryupy.exe'
+          $reader = Join-Path $env:GITHUB_WORKSPACE 'tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll'
+          $entry = Join-Path $env:GITHUB_WORKSPACE 'tests/validation/run_argv/entry.py'
+          $dotnet = (Get-Command dotnet).Source
+          & $py312 -EBS tests/validation/run_argv/probe.py $exe $py39 $py312 $dotnet $reader $entry new
+  full:
+    needs: [linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '52e66165beb467739772b59126e0adb08f6fbb2b', persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Exact whole Linux product gate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 52e66165beb467739772b59126e0adb08f6fbb2b
+          test "$(git rev-parse HEAD^{tree})" = 69f1aaa7f6f67bad496fb753c0dc526af84cc8e3
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          uv python install 3.12.13
+          export PYTHON="$(uv python find --managed-python 3.12.13)"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          make check
