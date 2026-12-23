@@ -70,7 +70,7 @@ mod tests {
                 .iter()
                 .map(|src| module_environments::plan(&sess, src, false))
                 .collect();
-            super::super::plans(&sess, &sources, &selected)
+            super::super::plans(&sess, &sources, &selected, &Default::default())
                 .for_module("__main__")
                 .contains_key("box.outer")
         };
