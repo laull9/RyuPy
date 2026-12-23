@@ -20,6 +20,19 @@ try {
     Set-Acl -LiteralPath $root -AclObject $acl
     $before = Dacl $root
     $plain = [IO.Directory]::CreateDirectory((Join-Path $root 'plain')).FullName
+    $plainAttr = [IO.File]::GetAttributes($plain)
+    $plainAcl = Dacl $plain
+    Reject $plain
+    $sentinel = Join-Path $plain 'untouched.txt'
+    [IO.File]::WriteAllText($sentinel,'must-not-change')
+    $sentinelAcl = Dacl $sentinel
+    Reject $plain
+    Reject $sentinel
+    Check ([IO.File]::GetAttributes($plain) -eq $plainAttr -and (Dacl $plain) -eq $plainAcl) '已有普通目录属性或 ACL 改变'
+    Check ([IO.File]::ReadAllText($sentinel) -eq 'must-not-change' -and (Dacl $sentinel) -eq $sentinelAcl) '已有普通文件内容或 ACL 改变'
+    # NTFS 不允许超长单一分量，不能发布，也不应遗留已标记的暂存目录。
+    Reject (Join-Path $root ('z' * 260))
+    Check ([IO.Directory]::GetDirectories($root, '.ryupy-ntfs-*').Length -eq 0) '发布失败遗留暂存目录'
     $target = Join-Path $root 'new space 中文'
     $actual = & $scriptPath $target
     Check ($actual -eq $target -and [IO.Directory]::Exists($target)) '目标路径错误'
