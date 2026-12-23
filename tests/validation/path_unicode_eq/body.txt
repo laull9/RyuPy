@@ -1,0 +1,16 @@
+pairs=[
+ ('dotted-i','C:/x/\u0130.txt','c:/X/i\u0307.txt'),
+ ('sigma','C:/x/\u03c3.txt','c:/X/\u03c2.txt'),
+ ('ascii','C:/x/A.txt','c:/X/a.txt'),
+ ('same','C:/x/\u0130.txt','C:/x/\u0130.txt'),
+ ('sharp-s','C:/x/\u00df.txt','c:/X/SS.txt'),
+ ('unicode-case','C:/x/\u00c4.txt','c:/X/\u00e4.txt'),
+]
+def observe(cls):
+    for label,x,y in pairs:
+        a=cls(x);b=cls(y)
+        d={a:'left',b:'right'}
+        s={a,b}
+        print(label,str(a),str(b),a==b,b==a,a.__eq__(b),hash(a)==hash(b),len(s),len(d),d[a],d[b])
+observe(Path)
+observe(ConcretePath)
