@@ -350,6 +350,11 @@ public static partial class PyObject
         }
         if (self is PyNativeObject native)
         {
+#if NATIVE_INT_SUBCLASS
+            // 只在既有 native 方法冷路径取真实整数槽；不给普通数值入口新增判断。
+            if (native is PyIntSubclass.Value integer && integer.TryNumericSlot(name, args, out result))
+                return true;
+#endif
             if (!TryGetNativeSpecial(native, name, out object? method)) { result = null; return false; }
             result = PyOps.CallValue(method, args, [], []);
             return true;

@@ -18,9 +18,6 @@ public static partial class PyOps
     /// <summary>排序比较；返回 <c>null</c> 表示不可比较（NaN）或类型不支持（抛 TypeError）。</summary>
     private static int? Order(object a, object b, int op)
     {
-#if NATIVE_INT_SUBCLASS
-        PyIntSubclass.NormalizePair(ref a, ref b);
-#endif
         string symbol = op switch
         {
             Lt => "<",
@@ -74,6 +71,11 @@ public static partial class PyOps
         {
             throw Incomparable(symbol, a, b);
         }
+#if NATIVE_INT_SUBCLASS
+        // 容器字典序递归直接进入 Order，不一定经过外层用户槽。
+        // 只有精确标量、文本快路径未命中，才尝试整数派生的固定载荷。
+        if (PyIntSubclass.TryOrderPayload(ref a, ref b)) return Order(a, b, op);
+#endif
         throw Incomparable(symbol, a, b);
     }
 

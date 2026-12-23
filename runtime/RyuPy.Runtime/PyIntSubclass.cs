@@ -13,7 +13,7 @@ public static partial class PyOps
         PyIntSubclass.Begin(name, bases);
 }
 
-internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
+internal sealed partial class PyIntSubclass : PyNativeObject, IPyNativeCallable
 {
     private static PyType Root => PyType.Get("int");
     private readonly string name;
@@ -115,7 +115,7 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
         Value.Convert(this, args, names, values);
 
     // 不把实例包装成普通 PyInstance，也不保存可重用的装箱引用。
-    internal sealed class Value : PyNativeObject
+    internal sealed partial class Value : PyNativeObject
     {
         internal readonly PyIntSubclass Layout;
         internal readonly BigInteger Bits;
@@ -184,16 +184,6 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
                 : Layout.methods.TryGetValue(key, out var method) ? Bind(method, this) : null;
             return result is not null;
         }
-    }
-
-    // 只对两边都已知无重载的数值操作拆箱，避免改变反射运算和用户回调所见身份。
-    internal static void NormalizePair(ref object a, ref object b)
-    {
-        if (a is not Value && b is not Value) return;
-        if ((!PyInt.IsInt(a) && a is not (Value or double or PyComplex))
-            || (!PyInt.IsInt(b) && b is not (Value or double or PyComplex))) return;
-        if (a is Value left) a = left.Exact();
-        if (b is Value right) b = right.Exact();
     }
 
     private static object Exact(object value) => value switch
