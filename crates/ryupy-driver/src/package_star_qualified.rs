@@ -13,12 +13,14 @@ pub(super) fn check(
         .as_ref()
         .or(s.experimental_origin_native_names.as_ref())
         .or(s.experimental_origin_lineage.as_ref())
+        .or(s.experimental_origin_registry.as_ref())
         .context("无认证根")?;
     ensure!(
         [
             &s.experimental_qualified_origins,
             &s.experimental_origin_native_names,
-            &s.experimental_origin_lineage
+            &s.experimental_origin_lineage,
+            &s.experimental_origin_registry
         ]
         .into_iter()
         .filter(|v| v.is_some())
@@ -69,7 +71,8 @@ pub(super) fn check(
             && record.text == entry.text,
         "入口文件来源不唯一"
     );
-    let structural = s.experimental_origin_lineage.is_some();
+    let registry = s.experimental_origin_registry.is_some();
+    let structural = s.experimental_origin_lineage.is_some() || (registry && name.contains('.'));
     if structural {
         // 在访问子树正文或根外来源以前，即要求每一级已通过原普通包合同，而不是用子树资格补签。
         for (dot, _) in name.match_indices('.') {
@@ -82,8 +85,9 @@ pub(super) fn check(
             );
         }
     }
-    let native = structural || s.experimental_origin_native_names.is_some();
-    let proof = crate::origin_graph::collect(sources, s, &base, name, native, structural)?;
+    let native = registry || structural || s.experimental_origin_native_names.is_some();
+    let proof =
+        crate::origin_graph::collect(sources, s, &base, name, native, structural, registry)?;
     ensure!(
         proof.lineage.iter().all(|i| packages_verified.contains(i)),
         "结构祖先未经独立的默认源码包验证"
@@ -163,9 +167,14 @@ pub(super) fn check(
             },
         );
     }
+    ensure!(
+        !registry || native_sites.values().any(|t| t.contains('.')),
+        "没有可证明的 dotted 原生命名站点"
+    );
     let owner = proof.root;
     let endpoints = dag.keys().copied().filter(|i| *i != owner).collect();
     Ok(Pair {
+        occupied: proof.occupied,
         lineage: proof.lineage,
         native_sites,
         qualified_packages: packages,
@@ -192,6 +201,42 @@ mod tests {
         crate::compile_linked(&mut sess, &path, &[], false, None)
             .unwrap()
             .0
+    }
+    #[test]
+    fn registry_requires_distinct_complete_project_root_and_native_request() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/native_star_registry_package/entry.py")
+            .canonicalize()
+            .unwrap();
+        for edit in ["root", "mode", "shadow", "candidate", "order", "third"] {
+            let mut s = Session {
+                experimental_origin_registry: Some("atlas".into()),
+                ..Default::default()
+            };
+            let (mut p, _, _) = crate::compile_linked(&mut s, &path, &[], false, None).unwrap();
+            ryupy_mir::validate::validate_linked_exports(&p).unwrap();
+            let g = p.package_star_dag.as_mut().unwrap();
+            let occ = g.registry_occupancy.as_mut().unwrap();
+            assert!(occ.iter().any(|v| v == "atlas"));
+            match edit {
+                "root" => occ.retain(|v| v != "atlas"),
+                "mode" => g.registry_occupancy = None,
+                "shadow" => {
+                    occ.push("urllib".into());
+                    occ.sort();
+                }
+                "candidate" => p.candidate_modules.push("collections.hidden".into()),
+                "order" => {
+                    let v = occ[0].clone();
+                    occ.insert(0, v);
+                }
+                _ => *g.native_sites.values_mut().next().unwrap() = "foo.bar.baz".into(),
+            }
+            assert!(
+                ryupy_mir::validate::validate_linked_exports(&p).is_err(),
+                "{edit}"
+            );
+        }
     }
     #[test]
     fn structural_ancestors_are_real_normal_packages_not_endpoint_members() {

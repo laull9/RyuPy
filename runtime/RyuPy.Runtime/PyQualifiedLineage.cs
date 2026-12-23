@@ -32,7 +32,14 @@ public static partial class PyModuleInstances
     }
 
     /// <summary>将已独立签发的普通结构祖先与嵌套限定根区分。绑定过程不会导入模块，也不会查用户属性。</summary>
-    public static void BindQualifiedLineage(string root,string payload)
+    public static void BindQualifiedLineage(string root,string payload)=>BindLineageCore(root,payload,false);
+    /// <summary>独立原生目录/别名请求；没有启动握手和逐站点真注册证明不能消费。</summary>
+    public static void BindQualifiedRegistry(string root,string payload)
+    {
+        if(!PyNativeModules.RegistryPrepared)throw RefuseStar("no registry startup request");
+        if(root.Contains('.'))BindLineageCore(root,payload,true);else BindOriginsCore(root,payload,true,catalog:true);
+    }
+    private static void BindLineageCore(string root,string payload,bool catalog)
     {
         if(PyProvider.Current is not null || payload.Length>1024*1024 || root.Length>4096)throw RefuseStar("invalid structural lineage");
         int slash=payload.IndexOf('/');
@@ -50,7 +57,7 @@ public static partial class PyModuleInstances
             if(ancestor.File!=Path.Combine(parentDir,"__init__.py"))throw RefuseStar("wrong structural ancestor location");
             lineage[i]=ancestor;
         }
-        BindOriginsCore(root,payload[(slash+1)..],true,lineage);
+        BindOriginsCore(root,payload[(slash+1)..],true,lineage,catalog);
     }
 
     // 只读原字典，不会触发 PEP562。祖先可有 __getattr__，但任何站点均不能据此读它的键。

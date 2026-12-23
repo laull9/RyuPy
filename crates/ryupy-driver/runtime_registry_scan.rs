@@ -132,7 +132,11 @@ pub fn registrations(source: &str) -> Vec<(String, usize)> {
                 ) if owner == "PyModules"
                     && matches!(
                         method.as_str(),
-                        "RegisterNative" | "RegisterNativeLazy" | "RegisterBootstrapDictionary"
+                        "RegisterNative"
+                            | "RegisterNativeLazy"
+                            | "RegisterBootstrapDictionary"
+                            | "RegisterDeclaredPackage"
+                            | "RegisterDeclaredChild"
                     )
                     && !name.is_empty()
                     && name

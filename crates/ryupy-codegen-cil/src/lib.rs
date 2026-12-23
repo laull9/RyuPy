@@ -22,6 +22,7 @@ mod generic_callables;
 mod make_function;
 #[cfg(test)]
 mod native_startup_tests;
+mod registry_startup;
 pub use emission_report::{
     DelegateReference, EmissionArtifact, EmissionReport, FunctionEmission, MethodDescriptor,
     ModuleEmission,

@@ -21,6 +21,7 @@ def main():
     ap.add_argument("--graph",action="store_true")
     ap.add_argument("--dag",action="store_true")
     ap.add_argument("--mixed",action="store_true")
+    ap.add_argument("--registry",action="store_true",help="真实包索引与非包预发布别名")
     ap.add_argument("--lineage",action="store_true",help="普通祖先执行与限定子树职责分离")
     ap.add_argument("--interfaces",action="store_true",help="原生字典逐键命名请求独立门控")
     ap.add_argument("--qualified",action="store_true")
@@ -42,6 +43,10 @@ def main():
         import runpy
         runpy.run_path(str(Path(__file__).with_name("lineage_controls.py")))["controls"](cli,refs,FIXTURES,run)
         cases=(("native_star_lineage_hooks","workshop.deck"),("native_star_lineage_chain","harbor.basin.market"),("native_star_lineage_retry","canal.deck"))
+    if args.registry:
+        import runpy
+        runpy.run_path(str(Path(__file__).with_name("registry_package_controls.py")))["controls"](cli,refs,FIXTURES,run)
+        cases=(("native_star_registry_package","atlas"),("native_star_registry_alias","relay"))
     for name,endpoint in cases:
         with tempfile.TemporaryDirectory(prefix="ryupy-package-star-") as tmp:
             root=Path(tmp); source=root/"src"
@@ -50,7 +55,14 @@ def main():
             a,b=[run([cp,"-BS",entry],root) for cp in refs]
             assert a==b and a[0]==0 and a[1] and not a[2],(a,b)
             default=run([cli,"--native","run",entry],root)
-            if args.lineage:
+            if args.registry:
+                if name=="native_star_registry_package":
+                    assert default[0]!=0 and b"__path__" in default[2] and default[1]!=a[1],default
+                else:
+                    assert default[0]!=0 and not default[1] and b"No module named 'posixpath'" in default[2],default
+                old=run([cli,"--native","--experimental-origin-native-names",endpoint,"run",entry],root)
+                assert old[0]!=0 and not old[1] and "根外源".encode() in old[2],old
+            elif args.lineage:
                 if name=="native_star_lineage_retry":
                     assert default==a,default
                 else:
@@ -86,7 +98,7 @@ def main():
                 for flag,names in [("--experimental-package-star",one),("--experimental-package-star-chain",two+","+one),("--experimental-package-star-chain",one+","+one)]:
                     rejected=run([cli,"--native",flag,names,"run",entry],root)
                     assert rejected[0]!=0 and not rejected[1] and ("合同内".encode() in rejected[2] or "不同".encode() in rejected[2]),rejected
-            pref=[cli,"--native","--experimental-origin-lineage" if args.lineage else "--experimental-origin-native-names" if args.interfaces else "--experimental-qualified-origins" if args.qualified else "--experimental-package-star-mixed" if args.mixed else "--experimental-package-star-dag" if args.dag else "--experimental-package-star-graph" if args.graph else "--experimental-package-star-chain" if args.chain else "--experimental-package-star",endpoint]
+            pref=[cli,"--native","--experimental-origin-registry" if args.registry else "--experimental-origin-lineage" if args.lineage else "--experimental-origin-native-names" if args.interfaces else "--experimental-qualified-origins" if args.qualified else "--experimental-package-star-mixed" if args.mixed else "--experimental-package-star-dag" if args.dag else "--experimental-package-star-graph" if args.graph else "--experimental-package-star-chain" if args.chain else "--experimental-package-star",endpoint]
             check=run([*pref,"run",entry],root)
             assert check==a,(check,a)
             if args.qualified:

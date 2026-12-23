@@ -49,6 +49,19 @@ public class NativeRegistryCatalogTests
             Assert.Same(v,grant.Read(target,"x"));target.SetAttr("x",null);Assert.Null(grant.Read(target,"x"));
         }else Assert.Throws<PyNotImplementedError>(()=>grant.Read(target,"x"));
     }
+    [Fact]public void ColdMemberCannotSkipIndexAndCannotPretendToHaveAFile()
+    {
+        string p=N();var q=p+".item";int calls=0;
+        PyModules.RegisterExactCatalogPackage(p,new());PyModules.RegisterExactCatalogChild(p,"item",new(){{"v",1L}},()=>calls++);
+        PyModules.RegisterBootstrapDictionary(p+".foreign",new(){{"v",9L}},initialize:()=>calls++);
+        var parent=PyModules.Import(p);
+        Assert.Throws<PyAttributeError>(()=>parent.GetAttr("__file__"));
+        Assert.Throws<PyNotImplementedError>(()=>PyModules.Import(p+".foreign"));
+        Assert.Throws<PyNotImplementedError>(()=>PyModules.NativeDictionaryNames.BindCore(q,["v"],true).Import());
+        Assert.False(PyModules.TryCached(q,out _));Assert.Equal(0,calls);
+        ((PyList)parent.GetAttr("__path__")!).Append("/changed");
+        Assert.Throws<PyNotImplementedError>(()=>PyModules.Import(q));Assert.Equal(0,calls);
+    }
     [Fact]public void RegistrationTextCannotForgeEitherRole()
     {
         string n=N();PyModules.RegisterBootstrapDictionary(n,new());PyModules.RegisterBootstrapDictionary(n+".part",new(){{"x",1L}});

@@ -74,6 +74,7 @@ public static partial class PyModules
         PyModule INativeNames.Import()=>Import();object? INativeNames.Read(PyModule module,string key)=>Read(module,key);
         internal PyModule Import()
         {
+            if(name.Contains('.'))throw Reject(); // 子项必须经原目录，不得绕开父缓存。
             RegistrationStillOwns();
             var m=Cache.TryGetValue(name,out var warm)?warm:InitializeRegisteredModule(name,null,null,registration);
             Confirm(m);return m;

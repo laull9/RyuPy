@@ -64,7 +64,11 @@ impl Walk<'_> {
                         && self.graph[&target].is_package
                         && site.names.iter().all(|(key, _)| key != "*"
                             && self.bound.get(&target).is_some_and(|d| d.contains(key))),
-                    "活跃祖先尚无明确的先行命名发布，或为普通回边"
+                    "活跃祖先尚无明确的先行命名发布，或为普通回边：{} 第 {} 个导入 → {}；所需键 {:?}",
+                    self.graph[&id].name,
+                    ordinal + 1,
+                    self.graph[&target].name,
+                    site.names.iter().map(|p| &p.0).collect::<Vec<_>>()
                 );
                 self.events.push(Event::ReadActive(
                     id,

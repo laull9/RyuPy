@@ -5,7 +5,7 @@ using System.Collections.Generic;
 namespace RyuPy.Runtime;
 
 /// <summary>原生标准库的显式注册表：只公开已实现API，缺失属性正常抛AttributeError。</summary>
-public static class PyNativeModules
+public static partial class PyNativeModules
 {
     private static bool _registered;
     private static bool baseComplete;
@@ -113,8 +113,8 @@ public static class PyNativeModules
                 throw new PyNotImplementedError("rebinding re.error is not supported");
         });
         PyTextWrap.Register(dedentCompile);
-        PyModules.RegisterBootstrapDictionary("collections", PyCollections.CreateAttributes());
-        PyModules.RegisterBootstrapDictionary("collections.abc", PyAbc.CreateAttributes());
+        PyModules.RegisterDeclaredPackage("collections", PyCollections.CreateAttributes());
+        PyModules.RegisterDeclaredChild("collections.abc", PyAbc.CreateAttributes());
         PyModules.Import("collections.abc");
         // 只登记已闭合的真实类型，不提前导入，保留源码同名模块覆盖和普通属性重绑定。
         PyModules.RegisterBootstrapDictionary("weakref", new Dictionary<string, object?>
@@ -184,16 +184,21 @@ public static class PyNativeModules
         os["unsetenv"] = PyNativeFunctions.Create("unsetenv", ["key"], [null], 1, args =>
         { PyEnvironment.Unset(args[0]); return PyNone.Instance; });
         PyModules.RegisterBootstrapDictionary("os", os);
-        PyModules.RegisterBootstrapDictionary("os.path", PyOsPath.CreateAttributes());
-        // os.path同时是os的公开属性；与import os.path返回同一模块对象。
-        PyModules.Import("os.path");
+        var paths=PyOsPath.CreateAttributes();
+#if RYUPY_NATIVE_ORIGIN
+        if(!PyModules.PublishDeclaredAliasIfRequested("os","path",OperatingSystem.IsWindows()?"ntpath":"posixpath",paths))
+#endif
+        {
+            PyModules.RegisterBootstrapDictionary("os.path",paths);
+            PyModules.Import("os.path");
+        }
         PyModules.RegisterBootstrapDictionary("pathlib", PyPaths.CreateAttributes());
-        PyModules.RegisterBootstrapDictionary("urllib", new Dictionary<string, object?>());
-        PyModules.RegisterBootstrapDictionary("urllib.parse", PyUrlParse.CreateAttributes());
-        PyModules.RegisterBootstrapDictionary("urllib.request", PyHttp.RequestAttributes());
-        PyModules.RegisterBootstrapDictionary("urllib.error", PyHttp.ErrorAttributes());
-        PyModules.RegisterBootstrapDictionary("http", new Dictionary<string, object?>());
-        PyModules.RegisterBootstrapDictionary("http.client", PyHttp.ClientAttributes());
+        PyModules.RegisterDeclaredPackage("urllib", new Dictionary<string, object?>());
+        PyModules.RegisterDeclaredChild("urllib.parse", PyUrlParse.CreateAttributes());
+        PyModules.RegisterDeclaredChild("urllib.request", PyHttp.RequestAttributes());
+        PyModules.RegisterDeclaredChild("urllib.error", PyHttp.ErrorAttributes());
+        PyModules.RegisterDeclaredPackage("http", new Dictionary<string, object?>());
+        PyModules.RegisterDeclaredChild("http.client", PyHttp.ClientAttributes());
         PyModules.RegisterBootstrapDictionary("ssl", PySsl.CreateAttributes());
         PyModules.RegisterBootstrapDictionary("importlib", PyImportlib.CreateAttributes());
         PyImportlibMetadata.Register();

@@ -14,8 +14,8 @@ public static partial class PyModuleInstances
         internal PyCompiledModuleCode[] Lineage=[];
         internal OriginSite[] Sites=[];
     }
-    private sealed record OriginSite(string Target,OriginNode? Source,MixedStep Step,PyModules.NativeDictionaryNames? Native);
-    private sealed record OriginPublication(MixedPublication Proof,PyModules.NativeDictionaryNames? Native=null,WeakReference<PyModule>? Instance=null);
+    private sealed record OriginSite(string Target,OriginNode? Source,MixedStep Step,PyModules.INativeNames? Native);
+    private sealed record OriginPublication(MixedPublication Proof,PyModules.INativeNames? Native=null,WeakReference<PyModule>? Instance=null);
     private sealed class OriginFrame(OriginNode node,PyModuleExecutionContext context,OriginFrame? outer)
     {
         internal readonly OriginNode Node=node;
@@ -35,7 +35,7 @@ public static partial class PyModuleInstances
 
     /// <summary>另一个显式入口接受带标记的原生逐键请求；旧来源模式始终拒绝该记录。</summary>
     public static void BindQualifiedNativeNames(string root,string tape)=>BindOriginsCore(root,tape,true);
-    private static void BindOriginsCore(string root,string tape,bool allowNative,PyCompiledModuleCode[]? lineage=null)
+    private static void BindOriginsCore(string root,string tape,bool allowNative,PyCompiledModuleCode[]? lineage=null,bool catalog=false)
     {
         if(PyProvider.Current is not null || (lineage is null ? root.Contains('.') || !Ident(root) : !root.Contains('.')) || root=="__main__" || tape.Length>1024*1024)
             throw RefuseStar("invalid qualified origin root");
@@ -77,7 +77,8 @@ public static partial class PyModuleInstances
                     var n=parts[0][1..];
                     if(!allowNative || nodes.ContainsKey(n) || step.Star || step.Parent)throw RefuseStar("unexpected native named source");
                     var keys=Array.ConvertAll(step.Names,p=>p.Item1);
-                    node.Sites[i]=new(n,null,step,PyModules.NativeDictionaryNames.Bind(n,keys));continue;
+                    if(n.Contains('.') && (!catalog || !PyNativeModules.HasRegistryRequest(n)))throw RefuseStar("unexpected registry package request");
+                    node.Sites[i]=new(n,null,step,n.Contains('.')?PyModules.BindCatalogNames(n,keys):PyModules.NativeDictionaryNames.Bind(n,keys));continue;
                 }
                 if(!nodes.TryGetValue(parts[0],out var source))throw RefuseStar("unknown qualified site source");
                 if(step.Parent && (!source.Code.IsPackage || !name.StartsWith(parts[0]+".",StringComparison.Ordinal)))throw RefuseStar("not an active structural ancestor");

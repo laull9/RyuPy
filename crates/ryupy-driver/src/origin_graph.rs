@@ -52,6 +52,7 @@ pub struct Origins {
     runtime_verified: bool,
     pub(crate) root: usize,
     pub(crate) lineage: Vec<usize>,
+    pub(crate) occupied: Option<Vec<String>>,
     // 键只在本次真实 resolved SourceModule 图内有效，不是可序列化的代码句柄。
     pub(crate) modules: BTreeMap<usize, Origin>,
     path_events: Vec<schedule::Event>,
@@ -129,7 +130,7 @@ pub fn inspect(entry: &Path, root_name: &str) -> Result<Origins> {
         "加载模块图失败：{}",
         sess.render_diagnostics(false)
     );
-    collect(&sources, &sess, root, root_name, false, false)
+    collect(&sources, &sess, root, root_name, false, false, false)
 }
 pub(crate) fn collect(
     sources: &[SourceModule],
@@ -138,6 +139,7 @@ pub(crate) fn collect(
     root_name: &str,
     native_requests: bool,
     structural: bool,
+    registry: bool,
 ) -> Result<Origins> {
     let mut names = BTreeMap::new();
     let mut file_ids = BTreeSet::new();
@@ -215,7 +217,7 @@ pub(crate) fn collect(
                 ensure!(
                     native_requests
                         && f.level == 0
-                        && !target.contains('.')
+                        && (!target.contains('.') || (registry && target.split('.').count() == 2))
                         && f.names.iter().all(|a| a.name.as_str() != "*")
                         && !names.contains_key(target.as_str())
                         && modules::resolve_in(&[root.to_owned()], &target).is_none(),
@@ -239,9 +241,9 @@ pub(crate) fn collect(
                     disk_names = Some(seen);
                 }
                 ensure!(
-                    !disk_names
-                        .as_ref()
-                        .is_some_and(|d| d.contains(target.as_bytes())),
+                    !disk_names.as_ref().is_some_and(
+                        |d| d.contains(target.split('.').next().unwrap_or_default().as_bytes())
+                    ),
                     "存在同名搜索候选：{target}"
                 );
                 Target::NativeRequest(target)
@@ -285,6 +287,25 @@ pub(crate) fn collect(
         module_effects_verified: false,
         runtime_verified: false,
         root: owner,
+        occupied: if registry {
+            let names: Vec<_> = disk_names
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|v| String::from_utf8(v).ok())
+                .filter(|v| {
+                    !v.is_empty()
+                        && !v.as_bytes()[0].is_ascii_digit()
+                        && v.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                })
+                .collect();
+            ensure!(
+                names.len() <= 8192 && names.iter().map(String::len).sum::<usize>() <= 65536,
+                "项目顶层候选名称超限"
+            );
+            Some(names)
+        } else {
+            None
+        },
         lineage,
         modules,
         path_events,

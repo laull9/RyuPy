@@ -60,7 +60,7 @@ public static partial class PyModules
         var spec=PyModuleSpec.New(p.Name,loader,p.Token,true);
         var path=(PyList)PyModuleSpec.Get(spec,"submodule_search_locations")!;path.Append(p.Token);
         var d=p.Original.Store;d["__path__"]=path;d["__spec__"]=spec;d["__loader__"]=loader;
-        p.Issued=m;p.Path=path;p.Loader=loader;p.Spec=spec;
+        m.RegistryPackageMetadata=true;p.Issued=m;p.Path=path;p.Loader=loader;p.Spec=spec;
     }
     private static PyModule RequireIndexedParent(RegistryPackage p,PyModule? actual)
     {

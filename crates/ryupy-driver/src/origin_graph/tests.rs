@@ -106,12 +106,12 @@ fn differing_source_roles_bytes_aliases_and_reparsed_ast_never_authenticate() {
     let mut s = Session::default();
     let (mut all, _) = modules::load_build_graph(&mut s, &path, &[], true).unwrap();
     let i = all.iter().position(|v| v.name == "pkg.deep.leaf").unwrap();
-    assert!(collect(&all, &s, &r, "pkg", false, false).is_ok());
+    assert!(collect(&all, &s, &r, "pkg", false, false, false).is_ok());
     all[i].package = "pkg".into();
-    assert!(collect(&all, &s, &r, "pkg", false, false).is_err());
+    assert!(collect(&all, &s, &r, "pkg", false, false, false).is_err());
     all[i].package = "pkg.deep".into();
     all[i].parsed = s.parse_python(all[i].parsed.file, "pass").unwrap().0;
-    assert!(collect(&all, &s, &r, "pkg", false, false).is_err());
+    assert!(collect(&all, &s, &r, "pkg", false, false, false).is_err());
     let leaf = r.join("pkg/deep/leaf.py");
     std::fs::hard_link(&leaf, r.join("other.py")).unwrap();
     assert!(inspect(&path, "pkg").is_err());

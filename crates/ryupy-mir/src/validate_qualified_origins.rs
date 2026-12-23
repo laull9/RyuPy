@@ -78,6 +78,21 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
             return None;
         }
     }
+    if let Some(occupied) = &g.registry_occupancy {
+        if occupied.len() > 8192
+            || occupied.iter().map(String::len).sum::<usize>() > 65536
+            || !occupied.iter().all(|n| valid(n))
+            || g.nodes.iter().any(|(id, _, _)| {
+                all.get(id)
+                    .and_then(|m| m.name.split('.').next())
+                    .is_none_or(|top| !occupied.iter().any(|s| s == top))
+            })
+            || occupied.windows(2).any(|s| s[0] >= s[1])
+            || !g.native_sites.values().any(|n| n.contains('.'))
+        {
+            return None;
+        }
+    }
     let mut total = 0usize;
     let mut all_sites = BTreeMap::new();
     for (owner, ord) in g.native_sites.keys() {
@@ -183,10 +198,22 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
                     }
                 }
                 QualifiedTarget::Dictionary(n) => {
-                    if !valid(n)
+                    let first = n.split('.').next()?;
+                    let dotted = n.contains('.');
+                    if (dotted
+                        && (n.split('.').count() != 2
+                            || g.registry_occupancy.is_none()
+                            || !n.split('.').all(valid)))
+                        || (!dotted && !valid(n))
+                        || names.contains_key(first)
+                        || g.registry_occupancy
+                            .as_ref()
+                            .is_some_and(|v| v.iter().any(|k| k == first))
                         || n.starts_with("__")
                         || names.contains_key(n)
-                        || p.candidate_modules.iter().any(|v| v == n)
+                        || p.candidate_modules
+                            .iter()
+                            .any(|v| v.split('.').next() == Some(first))
                         || !matches!(tag, MixedFrom::Named(_))
                         || tag.names().iter().any(|(x, _)| x.starts_with("__"))
                     {

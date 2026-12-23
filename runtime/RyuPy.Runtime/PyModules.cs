@@ -47,6 +47,9 @@ public sealed class PyModule
     // 真正字典存储独立于来源元数据；公开新模块不伪造Metadata来启用槽语义。
     private readonly bool instanceGlobals;
 
+#if RYUPY_NATIVE_ORIGIN
+    internal bool RegistryPackageMetadata;
+#endif
     internal PyModuleMetadata? Metadata { get; set; }
 
     /// <summary>未声明属性的动态字典（子模块、运行时挂载的属性）。</summary>
@@ -121,6 +124,9 @@ public sealed class PyModule
             case "__package__":
                 return fileBackedByGlobal && Metadata is not null ? get(name) : Package;
             case "__file__":
+#if RYUPY_NATIVE_ORIGIN
+                if(RegistryPackageMetadata)return get(name);
+#endif
                 // 编译器明确声明的槽是可写 Python 值；未绑定错误不能被初始路径吞掉。
                 return fileBackedByGlobal ? get(name) : File;
         }
@@ -340,6 +346,8 @@ public static partial class PyModules
 
 #if RYUPY_NATIVE_ORIGIN
         if(RegistryChildren.TryGetValue(registration,out var childOrigin))RequireIndexedChild(childOrigin,parent);
+        else if(parent is not null && CompletedDictionaries.TryGetValue(parent,out var publisher)
+            && RegistryPackages.TryGetValue(publisher,out _))throw CatalogReject("child is not in declared native package search index");
 #endif
         RequireSourceImportPath(name, parent, childName, registration);
         return InitializeRegisteredModule(name, parent, childName, registration);

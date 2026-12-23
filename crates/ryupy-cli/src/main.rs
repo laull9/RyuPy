@@ -87,6 +87,7 @@ fn main() -> ExitCode {
         experimental_qualified_origins: cli.experimental_qualified_origins.clone(),
         experimental_origin_native_names: cli.experimental_origin_native_names.clone(),
         experimental_origin_lineage: cli.experimental_origin_lineage.clone(),
+        experimental_origin_registry: cli.experimental_origin_registry.clone(),
         experimental_package_star_dag: cli.experimental_package_star_dag.clone(),
         experimental_package_star_graph: cli.experimental_package_star_graph.clone(),
         experimental_ordinary_star: cli.experimental_ordinary_star,
