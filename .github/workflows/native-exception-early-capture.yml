@@ -1,0 +1,69 @@
+# 旧/default/显式实验三臂，真实 PE 和源移除搬迁；不做计时也不启用默认 feature。
+name: Verify native exception early capture
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/main-native-exception-early-capture-20261223-check-v1]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/main-native-exception-early-capture-20261223-check-v1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/early-exception-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 三臂真实异常调用、PE、OneFile 和 Runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = "053dda403a696058cc22e9efbce8cf08a8281c19"
+          test "$(git rev-parse HEAD^^)" = "40edb642e692206f7a252c0a9d0180debdde793c"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/native-exception-early-capture.yml"
+          test "$(uname -m)" = x86_64
+          rustfmt --check --edition 2024 --config skip_children=true crates/ryupy-driver/runtime_bundle_build.rs
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          git worktree add --detach "$t/stock" 40edb642e692206f7a252c0a9d0180debdde793c
+          (cd "$t/stock"; cargo build --locked -p ryupy-cli --target-dir "$t/oldtarget")
+          cargo build --locked -p ryupy-cli --target-dir "$t/newtarget"
+          cp "$t/newtarget/debug/ryupy" "$t/default-ryupy"
+          cargo build --locked -p ryupy-cli --features native-exception-early-capture --target-dir "$t/newtarget"
+          export PYTHON="$t/3.12.13/bin/python"
+          "$PYTHON" -IBS tests/aot/exception_early_capture/gate.py "$t/oldtarget/debug/ryupy" "$t/3.9.25/bin/python" "$t/old" old
+          "$PYTHON" -IBS tests/aot/exception_early_capture/gate.py "$t/default-ryupy" "$t/3.9.25/bin/python" "$t/default" default
+          "$PYTHON" -IBS tests/aot/exception_early_capture/gate.py "$t/newtarget/debug/ryupy" "$t/3.9.25/bin/python" "$t/early" early
+          "$PYTHON" -IBS tests/aot/exception_early_capture/pe.py "$t/oldtarget/debug/ryupy" "$t/default-ryupy" "$t/newtarget/debug/ryupy" "$t/pe"
+          "$PYTHON" -IBS tests/aot/exception_notes/gate.py "$t/newtarget/debug/ryupy" "$t/3.9.25/bin/python" "$t/notes" new
+          ln -s "$GITHUB_WORKSPACE/tests" "$t/tests"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --artifacts-path "$t/full-default" -m:1 -nr:false -p:UseSharedCompilation=false
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --artifacts-path "$t/full-early" -m:1 -nr:false -p:UseSharedCompilation=false -p:NativeExceptionEarlyCapture=true
+          cargo test --locked -p ryupy-hir -p ryupy-mir -p ryupy-ty -p ryupy-driver -p ryupy-codegen-cil --lib --target-dir "$t/newtarget"
+          echo NATIVE_EXCEPTION_EARLY_CAPTURE_ACCEPTED
