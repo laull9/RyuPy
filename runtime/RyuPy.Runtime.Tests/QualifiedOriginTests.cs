@@ -15,6 +15,32 @@ public class QualifiedOriginTests
         string file=name.Replace('.','/')+(package?"/__init__.py":".py");
         PyModules.RegisterInstanceSourceLocated(name,owner,System.IO.Path.GetFileName(file),1,"/qualified/"+file,package,init);
     }
+    [Theory][InlineData("ok")][InlineData("parent")][InlineData("issuer")][InlineData("stale")][InlineData("old-binder")]
+    public void ActiveParentRequiresExactNativePublishedGeneration(string change)
+    {
+        string root=Root(),leaf=root+".leaf",lib=Root();
+        var obj=new object();var names=new Dictionary<string,object?>{{"key",obj}};int starts=0;
+        PyModules.RegisterBootstrapDictionary(lib,names,initialize:()=>starts++);
+        Register(root,true,c=>{
+            PyModuleInstances.ImportQualifiedSite(c,root,lib,0,"key~prior");
+            if(change=="parent" && PyModules.TryCached(root,out var p))p.SetAttr("prior",9L);
+            if(change=="issuer")names["key"]=new object();
+            if(change=="stale")((System.Collections.IDictionary)typeof(PyModules).GetField("Cache",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.GetValue(null)!).Remove(lib);
+            PyModuleInstances.ImportQualifiedSite(c,root,leaf,1,"keep~copy");
+        });
+        Register(leaf,false,c=>PyModuleInstances.ImportQualifiedSite(c,leaf,root,0,"@prior~keep"));
+        string tape=$"p|{root}|#{lib}!key~prior,{leaf}!keep~copy;m|{leaf}|{root}!@prior~keep";
+        if(change=="old-binder"){
+            Assert.Throws<PyNotImplementedError>(()=>PyModuleInstances.BindQualifiedOrigins(root,tape));
+            Assert.Equal(0,starts);return;
+        }
+        PyModuleInstances.BindQualifiedNativeNames(root,tape);Assert.Equal(0,starts);
+        if(change=="ok")Assert.Same(obj,PyModules.Import(root).GetAttr("copy"));
+        else{
+            Assert.Throws<PyNotImplementedError>(()=>PyModules.Import(root));Assert.False(PyModules.TryCached(root,out _));Assert.False(PyModules.TryCached(leaf,out _));
+        }
+        Assert.Equal(1,starts);
+    }
     [Theory]
     [InlineData("ok")][InlineData("renamed")][InlineData("forged")][InlineData("unplanned")][InlineData("cache")][InlineData("omitted")]
     public void DeepInitializersUseAuthenticatedParentAndLiveDonor(string change)

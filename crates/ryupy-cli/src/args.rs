@@ -78,6 +78,9 @@ pub(super) struct Cli {
     /// 独立核验真实源码树中的嵌套包、绝对路径和冷事务。
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_qualified_origins: Option<String>,
+    /// 只额外请求来自确切原生字典注册的命名导入。
+    #[arg(long, global = true, hide = true)]
+    pub(super) experimental_origin_native_names: Option<String>,
     /// 显式普通Instance的直接globals冷路；不支持推导式或间接builtin调用
     #[arg(long, global = true, hide = true)]
     pub(super) instance_direct_globals: bool,
@@ -266,6 +269,7 @@ impl Cli {
             &self.experimental_package_star_dag,
             &self.experimental_package_star_mixed,
             &self.experimental_qualified_origins,
+            &self.experimental_origin_native_names,
         ]
         .into_iter()
         .filter(|v| v.is_some())

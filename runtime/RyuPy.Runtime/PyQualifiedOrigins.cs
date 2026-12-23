@@ -11,14 +11,16 @@ public static partial class PyModuleInstances
     {
         internal readonly PyCompiledModuleCode Code=code;
         internal OriginNode? Parent;
-        internal (OriginNode Source,MixedStep Step)[] Sites=[];
+        internal OriginSite[] Sites=[];
     }
+    private sealed record OriginSite(string Target,OriginNode? Source,MixedStep Step,PyModules.NativeDictionaryNames? Native);
+    private sealed record OriginPublication(MixedPublication Proof,PyModules.NativeDictionaryNames? Native=null,WeakReference<PyModule>? Instance=null);
     private sealed class OriginFrame(OriginNode node,PyModuleExecutionContext context,OriginFrame? outer)
     {
         internal readonly OriginNode Node=node;
         internal readonly PyModuleExecutionContext Context=context;
         internal readonly OriginFrame? Outer=outer;
-        internal readonly Dictionary<string,MixedPublication> Writes=new(StringComparer.Ordinal);
+        internal readonly Dictionary<string,OriginPublication> Writes=new(StringComparer.Ordinal);
         internal int Next;
         internal bool Busy,Poison;
     }
@@ -28,7 +30,11 @@ public static partial class PyModuleInstances
     [ThreadStatic] private static OriginFrame? ActiveOrigin;
     // 独立摄入编译器结果，不触碰普通注册。先核验所有来源和父路径，再一次性建立同一组真实代码引用。
     /// <summary>冷绑定同一源码树的真实代码与结构祖先；不执行正文。</summary>
-    public static void BindQualifiedOrigins(string root,string tape)
+    public static void BindQualifiedOrigins(string root,string tape)=>BindOriginsCore(root,tape,false);
+
+    /// <summary>另一个显式入口接受带标记的原生逐键请求；旧来源模式始终拒绝该记录。</summary>
+    public static void BindQualifiedNativeNames(string root,string tape)=>BindOriginsCore(root,tape,true);
+    private static void BindOriginsCore(string root,string tape,bool allowNative)
     {
         if(PyProvider.Current is not null || root.Contains('.') || !Ident(root) || root=="__main__" || tape.Length>1024*1024)
             throw RefuseStar("invalid qualified origin root");
@@ -61,13 +67,20 @@ public static partial class PyModuleInstances
             if(rows[name].Length==0)continue;
             var sites=rows[name].Split(',');total+=sites.Length;
             if(total>1024)throw RefuseStar("too many qualified origin sites");
-            node.Sites=new (OriginNode,MixedStep)[sites.Length];
+            node.Sites=new OriginSite[sites.Length];
             for(int i=0;i<sites.Length;i++){
                 var parts=sites[i].Split('!');
-                if(parts.Length!=2 || !nodes.TryGetValue(parts[0],out var source))throw RefuseStar("unknown qualified site source");
+                if(parts.Length!=2)throw RefuseStar("unknown qualified site source");
                 var step=MixedStep.Decode(parts[1]);
+                if(parts[0].StartsWith('#')){
+                    var n=parts[0][1..];
+                    if(!allowNative || nodes.ContainsKey(n) || step.Star || step.Parent)throw RefuseStar("unexpected native named source");
+                    var keys=Array.ConvertAll(step.Names,p=>p.Item1);
+                    node.Sites[i]=new(n,null,step,PyModules.NativeDictionaryNames.Bind(n,keys));continue;
+                }
+                if(!nodes.TryGetValue(parts[0],out var source))throw RefuseStar("unknown qualified site source");
                 if(step.Parent && (!source.Code.IsPackage || !name.StartsWith(parts[0]+".",StringComparison.Ordinal)))throw RefuseStar("not an active structural ancestor");
-                node.Sites[i]=(source,step);
+                node.Sites[i]=new(parts[0],source,step,null);
             }
         }
         ProveQualifiedCold(nodes[root],nodes.Count);

@@ -130,7 +130,10 @@ pub fn registrations(source: &str) -> Vec<(String, usize)> {
                     Token::Literal(name),
                     Token::Punct(b','),
                 ) if owner == "PyModules"
-                    && matches!(method.as_str(), "RegisterNative" | "RegisterNativeLazy")
+                    && matches!(
+                        method.as_str(),
+                        "RegisterNative" | "RegisterNativeLazy" | "RegisterBootstrapDictionary"
+                    )
                     && !name.is_empty()
                     && name
                         .bytes()
@@ -159,10 +162,15 @@ PyModules . RegisterNativeLazy (
 PyModules.RegisterNative("urllib.parse", attrs);
 PyModules.RegisterNative(name, attrs);
 PyModules.RegisterNative("partial" + suffix, attrs);
+PyModules.RegisterBootstrapDictionary("testiface", attrs);
 "####;
         assert_eq!(
             registrations(source),
-            vec![("sqlite3".into(), 6), ("urllib.parse".into(), 8)]
+            vec![
+                ("sqlite3".into(), 6),
+                ("urllib.parse".into(), 8),
+                ("testiface".into(), 11)
+            ]
         );
     }
 }

@@ -7,6 +7,7 @@ pub(super) enum Event {
     Cached(usize),
     CompletedByAncestor(usize),
     Site(usize, usize),
+    NativeRequest(usize, usize, String),
     ReadActive(usize, usize, Vec<String>),
     Exit(usize),
 }
@@ -41,7 +42,18 @@ impl Walk<'_> {
         self.events.push(Event::Enter(id));
         for (ordinal, site) in self.graph[&id].sites.iter().enumerate() {
             self.events.push(Event::Site(id, ordinal));
-            let target = site.target;
+            let target = match &site.target {
+                Target::Source(t) => *t,
+                Target::NativeRequest(name) => {
+                    self.events
+                        .push(Event::NativeRequest(id, ordinal, name.clone()));
+                    self.bound
+                        .entry(id)
+                        .or_default()
+                        .extend(site.names.iter().map(|(_, a)| a.clone()));
+                    continue;
+                }
+            };
             if self.state.get(&target) == Some(&1) {
                 let mut anc = self.graph[&id].parent;
                 while anc.is_some() && anc != Some(target) {
@@ -61,6 +73,9 @@ impl Walk<'_> {
                 ));
             } else {
                 self.load(target, depth + 1)?;
+            }
+            if site.names.iter().any(|(k, _)| k == "*") {
+                self.bound.entry(id).or_default().clear();
             }
             for (key, alias) in &site.names {
                 if key != "*" {

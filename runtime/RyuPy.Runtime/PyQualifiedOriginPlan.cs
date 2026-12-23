@@ -23,9 +23,13 @@ public static partial class PyModuleInstances
             }
             state.Add(node,1);
             var publications=new HashSet<string>(StringComparer.Ordinal);named.Add(node,publications);
-            foreach(var (source,step) in node.Sites){
+            foreach(var site in node.Sites){
+                var step=site.Step;var source=site.Source;
                 if(++edges>1024)throw RefuseStar("too many scheduled imports");
-                if(step.Parent){
+                if(site.Native is not null){
+                    if(source is not null || step.Star || step.Parent)throw RefuseStar("invalid native site");
+                }else if(source is null)throw RefuseStar("missing source");
+                else if(step.Parent){
                     if(state.GetValueOrDefault(source)!=1)throw RefuseStar("expected a currently initializing parent");
                     foreach(var (key,_) in step.Names)if(!named[source].Contains(key))throw RefuseStar("unproven qualified parent publication");
                 }else Load(source,depth+1);

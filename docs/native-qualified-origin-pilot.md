@@ -18,3 +18,13 @@
 
 `tests/validation/instance_star/package_pair_gate.py --qualified` 对比两版 CPython 与真实 CLI。
 再加 `--onefile` 验证三种删源搬迁；`--qualified-relative-onefile` 则只重新发布一份用裸文件名构建的产物。
+
+## 可选的原生字典命名请求
+
+同一 feature 下另用 `--native --experimental-origin-native-names 包名`，不与原开关混用。
+此模式只额外处理顶层绝对 `from M import k as x` 的实际命名站点。链接图不为库捏造源码 ID；
+若项目中有同名源文件、目录、字节码或扩展候选，则不以原生字典取代它。运行时只认可基础启动时
+登记的原始固定字典、原始键集的请求子集，以及由该注册正常初始化完成的真实缓存对象。
+冷链接不运行模块，绑定在源码站点逐项读当前值，先前取得的别名不会被后续重绑定改写。
+活动父包转交的名字还须能追溯到相同的 donor 代际。缺少证明的回调、缓存、包、缺键及别的源树仍拒绝；
+原生模块存在也不能证明该模块完整兼容。使用 `package_pair_gate.py --interfaces --onefile` 复查。

@@ -144,7 +144,9 @@ pub(crate) fn for_program(
             }
             if program.package_star_dag.as_ref().is_some_and(|g|g.mixed.is_some()){
                 let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime}); let t:MethodType=BaseType::class(t).into();
-                if program.package_star_dag.as_ref().is_some_and(|g|g.qualified){refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindQualifiedOrigins(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));}else{refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindPackageMixedDag(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportMixedSite(object,string,string,long,string)})));}
+                if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && !g.native_sites.is_empty()){
+                    refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindQualifiedNativeNames(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));
+                } else if program.package_star_dag.as_ref().is_some_and(|g|g.qualified){refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindQualifiedOrigins(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));}else{refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindPackageMixedDag(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportMixedSite(object,string,string,long,string)})));}
             } else if program.package_star_dag.is_some(){
                 let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime});let t:MethodType=BaseType::class(t).into();
                 refs.package_dag=Some((res.push_method_reference(method_ref!{static void @t::BindPackageStarDag(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportPackageStarDag(object,string,string,long)})));
@@ -228,9 +230,16 @@ pub(crate) fn bind_ordered_stars(
                         ""
                     },
                     program.modules[*i].name,
-                    s.iter()
+                    d.qualified_targets(*i, s, tags[i].len())
+                        .expect("verified original import identities")
+                        .into_iter()
                         .zip(&tags[i][..])
-                        .map(|(id, k)| format!("{}!{}", program.modules[*id].name, k.tape()))
+                        .map(|(t, k)| match t {
+                            ryupy_mir::QualifiedTarget::Source(id) =>
+                                format!("{}!{}", program.modules[id].name, k.tape()),
+                            ryupy_mir::QualifiedTarget::Dictionary(n) =>
+                                format!("#{n}!{}", k.tape()),
+                        })
                         .collect::<Vec<_>>()
                         .join(",")
                 )

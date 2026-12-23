@@ -31,12 +31,18 @@ pub(crate) struct Origin {
     pub(crate) sites: Vec<Site>,
 }
 #[derive(Debug, Serialize)]
+pub(crate) enum Target {
+    Source(usize),
+    // 只表示磁盘及本次硬源图没找到同名文件；实际注册与键必须稍后由 Runtime 证明。
+    NativeRequest(String),
+}
+#[derive(Debug, Serialize)]
 pub(crate) struct Site {
     pub(crate) statement: usize,
     bytes: [usize; 2],
     pub(crate) level: u32,
     pub(crate) raw: Option<String>,
-    pub(crate) target: usize,
+    pub(crate) target: Target,
     pub(crate) names: Vec<(String, String)>,
 }
 /// 输出只含编译期来源与递归加载轨迹；没有执行凭证，不用于启用导入。
@@ -122,13 +128,14 @@ pub fn inspect(entry: &Path, root_name: &str) -> Result<Origins> {
         "加载模块图失败：{}",
         sess.render_diagnostics(false)
     );
-    collect(&sources, &sess, root, root_name)
+    collect(&sources, &sess, root, root_name, false)
 }
 pub(crate) fn collect(
     sources: &[SourceModule],
     sess: &Session,
     root: &Path,
     root_name: &str,
+    native_requests: bool,
 ) -> Result<Origins> {
     let mut names = BTreeMap::new();
     let mut file_ids = BTreeSet::new();
@@ -153,6 +160,7 @@ pub(crate) fn collect(
     let (owner, r) = get(root_name)?;
     ensure!(r.kind == SourceKind::Package, "需要根包");
     let mut pending = vec![owner];
+    let mut disk_names = None;
     let mut modules = BTreeMap::new();
     while let Some(i) = pending.pop() {
         if modules.contains_key(&i) {
@@ -176,12 +184,45 @@ pub(crate) fn collect(
             let raw = f.module.as_ref().map(|n| n.as_str());
             let target = ryupy_hir::imports::absolute_module(raw, f.level, &m.package)
                 .context("相对导入越过根")?;
-            ensure!(
-                target.split('.').next() == Some(root_name),
-                "站点引用根外源：{target}"
-            );
-            let (j, _) = get(&target)?;
-            pending.push(j);
+            let resolved = if target.split('.').next() == Some(root_name) {
+                let (j, _) = get(&target)?;
+                pending.push(j);
+                Target::Source(j)
+            } else {
+                ensure!(
+                    native_requests
+                        && f.level == 0
+                        && !target.contains('.')
+                        && f.names.iter().all(|a| a.name.as_str() != "*")
+                        && !names.contains_key(target.as_str())
+                        && modules::resolve_in(&[root.to_owned()], &target).is_none(),
+                    "站点引用根外源：{target}"
+                );
+                // 查实际搜索根而非按模块名猜标准库；即使是命名空间、断链或本地扩展也不抢占。
+                if disk_names.is_none() {
+                    let mut seen = BTreeSet::new();
+                    for entry in std::fs::read_dir(root)? {
+                        let file = entry?.file_name();
+                        let bytes = file.as_encoded_bytes();
+                        let head = bytes.split(|c| *c == b'.').next().unwrap_or_default();
+                        if head.len() == bytes.len()
+                            || [b".py".as_slice(), b".pyc", b".pyw", b".so", b".pyd"]
+                                .iter()
+                                .any(|ext| bytes.ends_with(ext))
+                        {
+                            seen.insert(head.to_vec());
+                        }
+                    }
+                    disk_names = Some(seen);
+                }
+                ensure!(
+                    !disk_names
+                        .as_ref()
+                        .is_some_and(|d| d.contains(target.as_bytes())),
+                    "存在同名搜索候选：{target}"
+                );
+                Target::NativeRequest(target)
+            };
             let aliases = f
                 .names
                 .iter()
@@ -198,7 +239,7 @@ pub(crate) fn collect(
                 bytes: [f.range.start().to_usize(), f.range.end().to_usize()],
                 level: f.level,
                 raw: raw.map(str::to_owned),
-                target: j,
+                target: resolved,
                 names: aliases,
             });
         }

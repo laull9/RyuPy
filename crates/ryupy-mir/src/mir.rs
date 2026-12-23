@@ -60,10 +60,42 @@ pub struct PackageStarGraph {
 /// 凭本次硬源实体签发，每个接收方有独立顺序，类能力亦以源证据冻结。
 #[derive(Debug)]
 pub struct PackageStarDag {
+    /// 非源码站点没有伪造的 ModuleId；当前模式仅允许已从实际 AST 证明的绝对命名请求。
+    pub native_sites: std::collections::BTreeMap<(ModuleId, usize), String>,
     pub qualified: bool,
     pub mixed: Option<Vec<(ModuleId, Vec<ryupy_base::mixed_fromlist::MixedFrom>)>>,
     pub root: ModuleId,
     pub nodes: Vec<(ModuleId, Vec<ModuleId>, bool)>,
+}
+
+/// 来源已分类但未授权：注册字典必须在原生运行时核验，不能伪造源模块 ID。
+#[derive(Debug, Clone, Copy)]
+pub enum QualifiedTarget<'a> {
+    Source(ModuleId),
+    Dictionary(&'a str),
+}
+impl PackageStarDag {
+    /// 两个不相交的序列按真实语句位置还原；不能未用完、重复或截短已认证的硬源。
+    pub fn qualified_targets<'a>(
+        &'a self,
+        owner: ModuleId,
+        sources: &[ModuleId],
+        count: usize,
+    ) -> Option<Vec<QualifiedTarget<'a>>> {
+        let mut src = sources.iter().copied();
+        let mut result = Vec::with_capacity(count);
+        for ord in 0..count {
+            result.push(if let Some(name) = self.native_sites.get(&(owner, ord)) {
+                QualifiedTarget::Dictionary(name)
+            } else {
+                QualifiedTarget::Source(src.next()?)
+            });
+        }
+        if src.next().is_some() {
+            return None;
+        }
+        Some(result)
+    }
 }
 
 /// 合并后的程序：所有可达模块 + 入口模块。

@@ -116,6 +116,7 @@ impl<'a> Flow<'a> {
                 {
                     TraceMark
                 }
+                (DynNone, []) => Value,
                 (TracePopTo, [mark]) if self.get(mark) == Some(TraceMark) => Unit,
                 (InstanceCaptureDefinitionContext, [c]) if self.get(c) == Some(Context) => Context,
                 (InstanceDefinitionModule, [c]) if self.get(c) == Some(Context) => Name,

@@ -23,6 +23,7 @@ struct DagNode {
     class: bool,
 }
 pub(super) struct Pair {
+    native_sites: BTreeMap<(usize, usize), String>,
     qualified_packages: BTreeSet<usize>,
     pub(crate) owner: usize,
     endpoints: Vec<usize>,
@@ -39,7 +40,9 @@ impl Pair {
         sources: &[SourceModule],
         roots: &[PathBuf],
     ) -> Result<Option<Self>> {
-        if s.experimental_qualified_origins.is_some() {
+        if s.experimental_qualified_origins.is_some()
+            || s.experimental_origin_native_names.is_some()
+        {
             #[cfg(all(feature = "native-qualified-origins", target_os = "linux"))]
             return qualified::check(s, sources, roots).map(Some);
             #[cfg(not(all(feature = "native-qualified-origins", target_os = "linux")))]
@@ -159,6 +162,7 @@ impl Pair {
                 &mut endpoints,
             )?;
             return Ok(Some(Self {
+                native_sites: Default::default(),
                 qualified_packages: BTreeSet::new(),
                 owner,
                 endpoints,
@@ -224,6 +228,7 @@ impl Pair {
             }
             ensure!(count == nodes.len(), "拒绝循环 DAG");
             return Ok(Some(Self {
+                native_sites: Default::default(),
                 qualified_packages: BTreeSet::new(),
                 owner,
                 endpoints,
@@ -251,6 +256,7 @@ impl Pair {
                 .map(|n| ids.get(n).copied().context("源码站点缺少来源"))
                 .collect::<Result<Vec<_>>>()?;
             return Ok(Some(Self {
+                native_sites: Default::default(),
                 qualified_packages: BTreeSet::new(),
                 owner,
                 endpoints,
@@ -279,6 +285,7 @@ impl Pair {
             leaves.insert(child.to_owned(), site);
         }
         Ok(Some(Self {
+            native_sites: Default::default(),
             qualified_packages: BTreeSet::new(),
             owner,
             endpoints,
@@ -310,6 +317,11 @@ impl Pair {
         if let Some(dag) = &self.dag {
             p.package_star_dag = Some(Box::new(ryupy_mir::PackageStarDag {
                 root: id(self.owner)?,
+                native_sites: self
+                    .native_sites
+                    .iter()
+                    .map(|((i, ord), n)| Ok(((id(*i)?, *ord), n.clone())))
+                    .collect::<Result<_>>()?,
                 qualified: !self.qualified_packages.is_empty(),
                 mixed: if dag[&self.owner].kinds.is_some() {
                     Some(
@@ -346,7 +358,7 @@ impl Pair {
         if let Some(d) = &self.dag {
             for (i, n) in d {
                 let role = if !self.qualified_packages.is_empty() {
-                    Role::QualifiedOrigin(n.sites.len() as u32)
+                    Role::QualifiedOrigin(n.kinds.as_ref().map_or(n.sites.len(), Vec::len) as u32)
                 } else if n.kinds.is_some() {
                     Role::PackageMixedNode(n.sites.len() as u32)
                 } else {
@@ -432,96 +444,8 @@ impl Pair {
     }
 }
 #[cfg(all(test, feature = "native-ordinary-star", target_os = "linux"))]
-mod tests {
-    use super::*;
-    fn setup() -> crate::test_temp::Root {
-        let root = crate::test_temp::Root::new("package-star-pair");
-        std::fs::create_dir(root.join("box")).unwrap();
-        for (file, code) in [
-            ("entry.py", "import box"),
-            (
-                "box/__init__.py",
-                "from .rows import *\ndef state():\n return globals()",
-            ),
-            ("box/rows.py", "v=3\n__all__=['v']"),
-        ] {
-            std::fs::write(root.join(file), code).unwrap();
-        }
-        root
-    }
-    #[test]
-    fn role_tracks_real_package_leaf_and_canonical_source() {
-        let root = setup();
-        let mut session = Session {
-            experimental_package_star: Some("box.rows".into()),
-            ..Default::default()
-        };
-        let (mut p, _, _) =
-            crate::compile_linked(&mut session, &root.join("entry.py"), &[], false, None).unwrap();
-        ryupy_mir::validate::validate_linked_exports(&p).unwrap();
-        let (id, m) = p
-            .modules
-            .iter()
-            .find(|(_, m)| m.name == "box.rows")
-            .unwrap();
-        let init = m.init;
-        p.modules[id].instance_capabilities.stable_star = Role::OrdinarySource;
-        p.functions[init].instance_capabilities.stable_star = Role::OrdinarySource;
-        assert!(ryupy_mir::validate::validate_linked_exports(&p).is_err());
-        std::fs::hard_link(root.join("box/rows.py"), root.join("other.py")).unwrap();
-        assert!(
-            crate::compile_linked(&mut session, &root.join("entry.py"), &[], false, None).is_err()
-        );
-    }
-    #[test]
-    fn two_edges_follow_real_control_flow_and_reject_substituted_sources() {
-        let root = setup();
-        std::fs::write(root.join("box/next.py"), "v=4").unwrap();
-        std::fs::write(
-            root.join("box/__init__.py"),
-            "from .rows import *\nfrom .next import *\ndef space():\n return globals()",
-        )
-        .unwrap();
-        let mut s = Session {
-            experimental_package_star_chain: Some("box.rows,box.next".into()),
-            ..Default::default()
-        };
-        let (mut p, _, _) =
-            crate::compile_linked(&mut s, &root.join("entry.py"), &[], false, None).unwrap();
-        ryupy_mir::validate::validate_linked_exports(&p).unwrap();
-        for (_, m) in p.modules.iter_mut() {
-            let role = match m.instance_capabilities.stable_star {
-                Role::PackageChainLeaf(0) => Role::PackageChainLeaf(1),
-                Role::PackageChainLeaf(1) => Role::PackageChainLeaf(0),
-                _ => continue,
-            };
-            m.instance_capabilities.stable_star = role;
-            p.functions[m.init].instance_capabilities.stable_star = role;
-        }
-        // 实体集合和两条合法调用都存在，只篡改来源在执行路径中的序号。
-        assert!(ryupy_mir::validate::validate_linked_exports(&p).is_err());
-        for body in ["import box\nv=3", "class X:\n pass", "__all__=foreign()"] {
-            std::fs::write(root.join("box/next.py"), body).unwrap();
-            assert!(
-                crate::compile_linked(&mut s, &root.join("entry.py"), &[], false, None).is_err()
-            );
-        }
-    }
-    #[test]
-    fn unproven_child_or_cycle_are_not_authorized() {
-        let root = setup();
-        for bad in ["import box\nv=3", "class X:\n pass", "__all__=foreign()"] {
-            std::fs::write(root.join("box/rows.py"), bad).unwrap();
-            let mut s = Session {
-                experimental_package_star: Some("box.rows".into()),
-                ..Default::default()
-            };
-            assert!(
-                crate::compile_linked(&mut s, &root.join("entry.py"), &[], false, None).is_err()
-            );
-        }
-    }
-}
+#[path = "package_star_pair_tests.rs"]
+mod tests;
 
 #[cfg(all(test, feature = "native-ordinary-star", target_os = "linux"))]
 mod graph_tests {

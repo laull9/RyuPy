@@ -6,9 +6,12 @@ pub(super) fn check(s: &Session, sources: &[SourceModule], roots: &[PathBuf]) ->
     let name = s
         .experimental_qualified_origins
         .as_ref()
+        .or(s.experimental_origin_native_names.as_ref())
         .context("无认证根")?;
     ensure!(
-        roots.len() == 1
+        !(s.experimental_qualified_origins.is_some()
+            && s.experimental_origin_native_names.is_some())
+            && roots.len() == 1
             && crate::module_environments::default_direct_allowed(s)
             && !s.experimental_ordinary_star
             && !s.experimental_package_globals
@@ -53,7 +56,9 @@ pub(super) fn check(s: &Session, sources: &[SourceModule], roots: &[PathBuf]) ->
             && record.text == entry.text,
         "入口文件来源不唯一"
     );
-    let proof = crate::origin_graph::collect(sources, s, &base, name)?;
+    let native = s.experimental_origin_native_names.is_some();
+    let proof = crate::origin_graph::collect(sources, s, &base, name, native)?;
+    let mut native_sites = BTreeMap::new();
     let mut packages = BTreeSet::new();
     let mut dag = BTreeMap::new();
     for (&i, origin) in &proof.modules {
@@ -78,7 +83,16 @@ pub(super) fn check(s: &Session, sources: &[SourceModule], roots: &[PathBuf]) ->
             let ast::Stmt::ImportFrom(stmt) = &m.parsed.module.body[row.statement] else {
                 anyhow::bail!("实际 from 站点消失")
             };
-            let src = &sources[row.target].name;
+            let src = match &row.target {
+                crate::origin_graph::Target::Source(j) => {
+                    sites.push(*j);
+                    &sources[*j].name
+                }
+                crate::origin_graph::Target::NativeRequest(name) => {
+                    native_sites.insert((i, idx), name.clone());
+                    name
+                }
+            };
             let kind = if row.names.len() == 1 && row.names[0].0 == "*" {
                 MixedFrom::Star
             } else if row.level != 0 && row.raw.is_none() {
@@ -99,14 +113,13 @@ pub(super) fn check(s: &Session, sources: &[SourceModule], roots: &[PathBuf]) ->
                 .or_default()
                 .push((stmt.range, idx as u32));
             kinds.push(kind);
-            sites.push(row.target);
         }
         let leaves = ranges
             .into_iter()
             .filter_map(|(k, v)| {
                 Some((
                     k,
-                    ryupy_hir::legacy_star::qualified_sites(&m.name, sites.len() as u32, v)?,
+                    ryupy_hir::legacy_star::qualified_sites(&m.name, origin.sites.len() as u32, v)?,
                 ))
             })
             .collect();
@@ -123,6 +136,7 @@ pub(super) fn check(s: &Session, sources: &[SourceModule], roots: &[PathBuf]) ->
     let owner = proof.root;
     let endpoints = dag.keys().copied().filter(|i| *i != owner).collect();
     Ok(Pair {
+        native_sites,
         qualified_packages: packages,
         owner,
         endpoints,
@@ -147,6 +161,62 @@ mod tests {
         crate::compile_linked(&mut sess, &path, &[], false, None)
             .unwrap()
             .0
+    }
+    #[test]
+    fn native_sites_are_not_source_ids_or_authority_for_other_names() {
+        for damage in ["key", "ordinal", "source", "erase", "inject", "mode"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/native_star_interface_cold/entry.py")
+                .canonicalize()
+                .unwrap();
+            let mut sess = Session {
+                experimental_origin_native_names: Some("works".into()),
+                ..Default::default()
+            };
+            let (mut p, _, _) = crate::compile_linked(&mut sess, &path, &[], false, None).unwrap();
+            ryupy_mir::validate::validate_linked_exports(&p).unwrap();
+            let dag = p.package_star_dag.as_mut().unwrap();
+            let root = dag.root;
+            let child = dag.nodes.iter().find(|(i, _, _)| *i != root).unwrap().0;
+            assert_eq!(dag.native_sites.len(), 1);
+            assert_eq!(dag.native_sites[&(root, 0)], "operator");
+            assert_eq!(
+                dag.nodes
+                    .iter()
+                    .find(|(i, _, _)| *i == root)
+                    .unwrap()
+                    .1
+                    .as_slice(),
+                &[child]
+            );
+            match damage {
+                "key" => {
+                    dag.mixed
+                        .as_mut()
+                        .unwrap()
+                        .iter_mut()
+                        .find(|(i, _)| *i == root)
+                        .unwrap()
+                        .1[0] = MixedFrom::Named(vec![("other".into(), "merge".into())]);
+                }
+                "ordinal" => {
+                    dag.native_sites.insert((root, 2), "operator".into());
+                }
+                "source" => {
+                    dag.native_sites.insert((root, 0), "works".into());
+                }
+                "erase" => dag.native_sites.clear(),
+                "inject" => {
+                    dag.native_sites.insert((child, 0), "operator".into());
+                }
+                "mode" => dag.qualified = false,
+                _ => unreachable!(),
+            }
+            assert!(
+                ryupy_mir::validate::validate_linked_exports(&p).is_err(),
+                "{damage}"
+            );
+        }
     }
     #[test]
     fn link_checks_the_actual_registered_paths_functions_and_recipes() {

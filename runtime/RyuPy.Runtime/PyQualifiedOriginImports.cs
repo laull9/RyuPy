@@ -39,18 +39,35 @@ public static partial class PyModuleInstances
         {a.Poison=true;throw RefuseStar("wrong qualified site");}
         a.Busy=true;
         try{
-            var (src,step)=a.Node.Sites[a.Next];
-            if(src.Code.Name!=target || step.Text!=recipe || PyProvider.Current is not null)throw RefuseStar("qualified site changed");
+            var row=a.Node.Sites[a.Next];var src=row.Source;var step=row.Step;
+            if(row.Target!=target || step.Text!=recipe || PyProvider.Current is not null)throw RefuseStar("qualified site changed");
             var dest=StarGlobals(a.Node.Code,ex.State);ImportGuard(context);
             if(RelativePackage(ex.State)!=a.Node.Code.Package)throw RefuseStar("qualified source package changed");
-            if(step.Parent){
+            if(row.Native is {} authority){
+                if(src is not null || step.Parent || step.Star)throw RefuseStar("wrong native import shape");
+                var module=authority.Import();var generation=new WeakReference<PyModule>(module);
+                if(a.Poison || !ReferenceEquals(dest,StarGlobals(a.Node.Code,ex.State)))throw RefuseStar("native import changed receiver");
+                ImportGuard(context);
+                foreach(var (key,alias) in step.Names){
+                    var v=authority.Read(module,key);
+                    Write(alias,v,new(new(v is null?null:new(v),null,null,key),authority,generation));
+                }
+            }else if(src is null)throw RefuseStar("missing source identity");
+            else if(step.Parent){
                 var parent=a.Outer;
                 while(parent is not null && !ReferenceEquals(parent.Node,src))parent=parent.Outer;
                 if(parent is not {Busy:true,Poison:false} || !PyModules.TryCached(target,out var loaded))throw RefuseStar("no active qualified parent");
                 var values=OriginValues(src,loaded,true);
                 object? Read(string key){
-                    if(!parent.Writes.TryGetValue(key,out var p) || !values.TryGet(key,out var value) || !p.Same(value)
-                      || p.Issuer is not {} issuer || p.Source is null || !p.Source.TryGetTarget(out var old) ||
+                    if(!parent.Writes.TryGetValue(key,out var pub) || !values.TryGet(key,out var value) || !pub.Proof.Same(value))
+                        throw RefuseStar("unpublished or stale active qualified parent binding");
+                    var p=pub.Proof;
+                    if(pub.Native is {} authority){
+                        if(pub.Instance is null || !pub.Instance.TryGetTarget(out var donor) || !ReferenceEquals(authority.Read(donor,p.Key!),value))
+                            throw RefuseStar("changed native publication origin");
+                        return value;
+                    }
+                    if(p.Issuer is not {} issuer || p.Source is null || !p.Source.TryGetTarget(out var old) ||
                       !Origins.TryGetValue(issuer,out var issued) || !PyModules.TryCached(issuer.Name,out var origin) ||
                       !ReferenceEquals(old,OriginValues(issued,origin)) || !old.TryGet(p.Key!,out var live) || !ReferenceEquals(live,value))
                         throw RefuseStar("unpublished or stale active qualified parent binding");
@@ -73,12 +90,12 @@ public static partial class PyModuleInstances
                     foreach(var (key,alias) in step.Names){
                         if(!values.TryGet(key,out _) && PyModules.TryCached(target+"."+key,out _))throw RefuseStar("unknown qualified cached child");
                         var v=PyModules.ReadActualFromList(loaded,values,key);
-                        Write(alias,v,new MixedPublication(v is null?null:new(v),src.Code,new(values),key));
+                        Write(alias,v,new(new(v is null?null:new(v),src.Code,new(values),key)));
                     }
                 }
             }
             a.Next++;
-            void Write(string key,object? value,MixedPublication receipt){
+            void Write(string key,object? value,OriginPublication receipt){
                 if(!dest.TryGet(key,out var old) || NeedsStarWrite(old,value))dest.Set(key,value);
                 a.Writes[key]=receipt;
             }

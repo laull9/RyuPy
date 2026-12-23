@@ -1,6 +1,6 @@
 //! 跨层源链接独立于旧的直系 DAG；逐模块核验已登记实体、来源路径、实际入口及其站点常量。
 use super::*;
-use crate::{ModuleId, PackageStarDag};
+use crate::{ModuleId, PackageStarDag, QualifiedTarget};
 use ryupy_base::mixed_fromlist::MixedFrom;
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) fn check(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> bool {
@@ -39,6 +39,12 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
     }
 
     let mut total = 0usize;
+    let mut all_sites = BTreeMap::new();
+    for (owner, ord) in g.native_sites.keys() {
+        if *ord >= tags.get(owner)?.len() {
+            return None;
+        }
+    }
     let mut parents = BTreeMap::new();
     let mut inits = BTreeSet::new();
     for (&id, &m) in &all {
@@ -53,8 +59,9 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
             continue;
         };
         let keys = tags.get(&id)?;
-        total += sites.len();
-        if sites.len() != keys.len() || total > calls {
+        let resolved = g.qualified_targets(id, sites, keys.len())?;
+        total += keys.len();
+        if total > calls {
             return None;
         }
         let parts: Vec<_> = m.name.split('.').collect();
@@ -86,7 +93,7 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
             || m.execution != ModuleExecutionKind::InstanceGlobals
             || !m.file_backed_by_global
             || p.candidate_modules.contains(&m.name)
-            || c.stable_star != Role::QualifiedOrigin(sites.len() as u32)
+            || c.stable_star != Role::QualifiedOrigin(keys.len() as u32)
             || c.provider_namespace
             || c.entry_namespace
             || c.package_globals != m.is_package
@@ -117,23 +124,38 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
         if kind != actual_kind || expected != std::path::Path::new(actual) {
             return None;
         }
-        for (&target, tag) in sites.iter().zip(keys.iter()) {
-            if !nodes.contains_key(&target)
-                || (!matches!(tag, MixedFrom::Star)
-                    && (tag.names().is_empty()
-                        || tag.names().len() > 256
-                        || !tag
-                            .names()
-                            .iter()
-                            .all(|(n, a)| MixedFrom::permits_key(n) && MixedFrom::permits_key(a))))
+        for (&target, tag) in resolved.iter().zip(keys.iter()) {
+            if !matches!(tag, MixedFrom::Star)
+                && (tag.names().is_empty()
+                    || tag.names().len() > 256
+                    || !tag
+                        .names()
+                        .iter()
+                        .all(|(n, a)| MixedFrom::permits_key(n) && MixedFrom::permits_key(a)))
             {
                 return None;
             }
-            if matches!(tag, MixedFrom::Parent(_))
-                && (!all.get(&target)?.is_package
-                    || !m.name.starts_with(&(all.get(&target)?.name.clone() + ".")))
-            {
-                return None;
+            match target {
+                QualifiedTarget::Source(t) => {
+                    if !nodes.contains_key(&t)
+                        || (matches!(tag, MixedFrom::Parent(_))
+                            && (!all.get(&t)?.is_package
+                                || !m.name.starts_with(&(all.get(&t)?.name.clone() + "."))))
+                    {
+                        return None;
+                    }
+                }
+                QualifiedTarget::Dictionary(n) => {
+                    if !valid(n)
+                        || n.starts_with("__")
+                        || names.contains_key(n)
+                        || p.candidate_modules.iter().any(|v| v == n)
+                        || !matches!(tag, MixedFrom::Named(_))
+                        || tag.names().iter().any(|(x, _)| x.starts_with("__"))
+                    {
+                        return None;
+                    }
+                }
             }
         }
         let f = *functions.get(&m.init)?;
@@ -159,9 +181,12 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
                         callee: Callee::Runtime(RuntimeFn::InstanceImportMixedSite),
                         args,
                     }) => {
-                        let t = all.get(sites.get(ord)?)?;
+                        let t = match resolved.get(ord)? {
+                            QualifiedTarget::Source(id) => all.get(id)?.name.as_str(),
+                            QualifiedTarget::Dictionary(n) => *n,
+                        };
                         let k = keys.get(ord)?;
-                        if !matches!(args.as_slice(),[Operand::Local(ctx),Operand::Const(Constant::Str(o)),Operand::Const(Constant::Str(src)),Operand::Const(Constant::I64(j)),Operand::Const(Constant::Str(recipe))] if Some(*ctx)==f.module_state && o==&m.name && src==&t.name && *j==ord as i64 && recipe==&k.tape())
+                        if !matches!(args.as_slice(),[Operand::Local(ctx),Operand::Const(Constant::Str(o)),Operand::Const(Constant::Str(src)),Operand::Const(Constant::I64(j)),Operand::Const(Constant::Str(recipe))] if Some(*ctx)==f.module_state && o==&m.name && src==t && *j==ord as i64 && recipe==&k.tape())
                         {
                             return None;
                         }
@@ -176,17 +201,18 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
             }
             match b.terminator {
                 Terminator::Goto(next) => block = next,
-                Terminator::Return(None) if ord == sites.len() && seen.len() == bs.len() => break,
+                Terminator::Return(None) if ord == keys.len() && seen.len() == bs.len() => break,
                 _ => return None,
             }
         }
+        all_sites.insert(id, resolved);
     }
     if total != calls {
         return None;
     }
     // 身份与站点取自链接模块，独立于 source AST。冷绑定还会再次核对同一拓扑。
     struct Walk<'a> {
-        rows: &'a BTreeMap<ModuleId, (&'a Vec<ModuleId>, bool)>,
+        rows: &'a BTreeMap<ModuleId, Vec<QualifiedTarget<'a>>>,
         tags: &'a BTreeMap<ModuleId, &'a Vec<MixedFrom>>,
         parents: &'a BTreeMap<ModuleId, Option<ModuleId>>,
         states: BTreeMap<ModuleId, u8>,
@@ -210,14 +236,17 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
             }
             self.states.insert(id, 1);
             self.pubs.insert(id, BTreeSet::new());
-            for (&t, k) in self.rows[&id].0.iter().zip(self.tags[&id].iter()) {
+            for (&target, k) in self.rows[&id].iter().zip(self.tags[&id].iter()) {
                 if matches!(k, MixedFrom::Parent(_)) {
+                    let QualifiedTarget::Source(t) = target else {
+                        return None;
+                    };
                     if self.states.get(&t) != Some(&1)
                         || !k.names().iter().all(|(n, _)| self.pubs[&t].contains(n))
                     {
                         return None;
                     }
-                } else {
+                } else if let QualifiedTarget::Source(t) = target {
                     self.load(t, depth + 1)?;
                 }
                 let pubs = self.pubs.get_mut(&id)?;
@@ -232,7 +261,7 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
         }
     }
     let mut w = Walk {
-        rows: &nodes,
+        rows: &all_sites,
         tags: &tags,
         parents: &parents,
         states: Default::default(),
