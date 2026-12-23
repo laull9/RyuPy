@@ -1,0 +1,48 @@
+name: Reflected dictionary-only · actual runtime parent and storage tests
+on:
+  push:
+    branches: [wip/main-reflected-dictionary-only-runtime-20261223-check-v2]
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BASE: 4ada4087e46dba312903e8fef33b173c7232ca23
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/zip-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact product and native runtime tests
+        run: |
+          set -euxo pipefail
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = f2949bc4aceae66ed0d45a3c57be4d072b3a8f6a
+          printf '%s\n' .github/workflows/reflected-dictionary-only-runtime23.yml | diff - <(git diff --name-only HEAD^ HEAD)
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          export PYTHON="$RUNNER_TEMP/oracle/bin/python"
+          "$PYTHON" -IBS -c 'import sys; assert sys.version_info[:3] == (3,12,13)'
+          git worktree add --detach "$RUNNER_TEMP/product" "$BASE"
+          cd "$RUNNER_TEMP/product"
+          test "$(dotnet --version)" = 10.0.403
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release --nologo -v minimal --filter 'FullyQualifiedName~PyReflectedDictionaryLayoutTests|FullyQualifiedName~PyOrdinarySlotsTests|FullyQualifiedName~PyOrdinaryMiTests'
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release --no-build --no-restore --nologo -v minimal
