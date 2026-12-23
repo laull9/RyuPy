@@ -60,7 +60,8 @@ public sealed partial class PyClass
             if (raw is IPyForeignObject or PyInstance { ForeignInstance: not null } or PyBaseException { ForeignObject: not null }
                 || raw is PyClass rawClass && !rawClass.IsCompletedOrdinaryLexicalBase)
                 throw NameRootError("ordinary __set_name__ does not support foreign or special class values");
-            if (raw is IPyNativeDescriptor
+            // CP3.12 property自身也有命名槽；尚无真实名称状态，不能与用户hook乱序混合。
+            if (raw is PyProperty or IPyNativeDescriptor
                 || NameHookType(raw) is { } type && (type.TryLookup("__set__", out _, out _) || type.TryLookup("__delete__", out _, out _)))
                 incompatible = true;
             if (!TryNameHook(raw, out _, out var hook)) continue;

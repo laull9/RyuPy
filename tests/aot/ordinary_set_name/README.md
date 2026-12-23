@@ -9,7 +9,7 @@
 回调成功之后写入；失败保留旧公开绑定和已逃逸的原 class 实体。
 
 只允许单纯 __set_name__ 用户函数，不扩大任意 callable、自定义数据描述符、
-class cell、缓存属性混合/专用 slot、foreign、typed、metaclass、C3 或反射字典布局。
+class cell、原生 property 或缓存属性混合/专用 slot、foreign、typed、metaclass、C3 或反射字典布局。
 真实原异常追加 3.12 note，失败时 note 自身的真实异常 context 是原异常。
 CP3.9 的 RuntimeError 包装是不同版本语义，独立对照，不声称同样支持。
 默认 GuardCellDescriptors、缓存属性命名、普通类路径与业务 CIL 执行权限保留。

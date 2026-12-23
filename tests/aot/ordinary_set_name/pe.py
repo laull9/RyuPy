@@ -24,16 +24,37 @@ def main():
     assert len(hits)==1,hits
     m,index=hits[0];il=m["IL"];call=il[index]
     assert call["CallArgs"]==1 and call["CallReturns"] is False
-    def local(ins):
+    def slot(ins,prefix):
         op=ins["Op"]
-        if op.startswith("ldloc.") and op[-1].isdigit():return int(op[-1])
-        return ins["Arg"] if op in ("ldloc","ldloc.s") else None
+        if op.startswith(prefix+".") and op[-1].isdigit():return int(op[-1])
+        return ins["Arg"] if op in (prefix,prefix+".s") else None
+    def local(ins):return slot(ins,"ldloc")
     owner=local(il[index-1]);assert owner is not None
-    public=[(j,i) for j,i in enumerate(il) if i["Op"]=="stsfld" and re.search(r"__mv\d+_Owner:",str(i["Arg"]))]
-    assert len(public)==1 and public[0][0]>index,public
-    internal=[(j,i) for j,i in enumerate(il) if j>index and i["Op"]=="stsfld"
+    stores=[(j,i) for j,i in enumerate(il) if i["Op"]=="stsfld" and re.search(r"__mv\d+_Owner:",str(i["Arg"]))]
+    # 源程序无旧Owner值。Legacy入口用CLR null作真实未绑定哨兵，另核实际LoadName读取。
+    before=[(j,i) for j,i in stores if j<index]
+    public=[(j,i) for j,i in stores if j>index]
+    assert len(before)==len(public)==1 and before[0][1]["Arg"]==public[0][1]["Arg"],stores
+    prior=before[0][0]
+    producer=il[prior-1]
+    assert producer["Op"]=="ldnull" and producer["Raw"]=="14",(producer,il[max(0,prior-12):prior+1])
+    # 真实peek()须从同一个字段经真正模块名守卫读取，不是从早写的内部class字段读。
+    field=public[0][1]["Arg"]
+    readers=[]
+    for method in c:
+        ins=method["IL"]
+        for j,i in enumerate(ins):
+            if i["Op"]!="call" or "PyErrors::LoadName[" not in str(i["Arg"]) or j<2:continue
+            if ins[j-1]["Op"]=="ldstr" and ins[j-1]["Arg"]=="Owner" and ins[j-2]["Op"]=="ldsfld" and ins[j-2]["Arg"]==field:
+                assert i["CallArgs"]==2
+                readers.append((method["Name"],i["Offset"]))
+    assert readers,[(method["Name"],[(i["Offset"],i["Op"],i["Arg"]) for i in method["IL"] if i["Arg"]==field or "LoadName[" in str(i["Arg"])]) for method in c]
+    print("公开槽前置写仅CLR null，实际同字段经过PyErrors.LoadName(Owner)",producer["Offset"],"->",before[0][1]["Offset"],readers)
+    internal=[(j,i) for j,i in enumerate(il) if index<j<public[0][0] and i["Op"]=="stsfld"
               and "__class_" in str(i["Arg"]) and local(il[j-1])==owner]
-    assert internal and all(i["Arg"] not in [x["Arg"] for x in il[:index] if x["Op"]=="stsfld"] for _,i in internal),internal
-    assert any(i["Op"]=="call" and "PyOps::SetAttr[" in str(i["Arg"]) for i in il[:index])
+    assert len(internal)==1 and all(i["Arg"] not in [x["Arg"] for x in il[:index] if x["Op"]=="stsfld"] for _,i in internal),internal
+    pubsource=il[public[0][0]-1]
+    assert local(pubsource)==owner or (pubsource["Op"]=="ldsfld" and pubsource["Arg"]==internal[0][1]["Arg"]),pubsource
+    assert any(i["Op"]=="call" and any(f"{owner}::SetAttr[" in str(i["Arg"]) for owner in ("PyOps","PyPic")) for i in il[:index])
     print("实际 PE：owner local",owner,"callback",call["Offset"],"internal",internal[0][1]["Offset"],"public",public[0][1]["Offset"],"严格后置；默认和字面量类 PE 物理不变")
 if __name__=="__main__":main()

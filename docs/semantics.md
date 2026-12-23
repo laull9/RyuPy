@@ -296,7 +296,7 @@ NaN/Inf/±0短结果保符号规则，非零有限值复用固定.NET10显式有
 查已登记真实代码来源的普通函数；回调先于内部类字段和公开模块变量写入。
 失败保留此前公开值和已逃逸的实际类；CP3.12 在真实原异常追加 note，若追加失败其
 新错误 context 为原异常。CP3.9 的包装 RuntimeError 为独立版本对照。
-非本地、任意 callable、混合 cached_property/slot/data descriptor、元类和实验继承
+非本地、任意 callable、混合原生 property/cached_property/slot/data descriptor、元类和实验继承
 布局不扩准入；旧 GuardCellDescriptors 保持。见
 [显式根类验收](../tests/aot/ordinary_set_name/README.md)。
 
