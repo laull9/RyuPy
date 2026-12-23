@@ -1,0 +1,102 @@
+name: 固定 NetworkX 原入口与独立 ABC 语义对照（不更改默认）
+on:
+  push:
+    branches: [wip/main-c3-20261223-networkx-abc-observe]
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      BASE: f6a7c36ac3e10e6d30ab3719e22656e4348bea1a
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: Pin isolated SDK location
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/nx-sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 复核完整原包、原入口与显式 ABC 模式
+        shell: bash
+        run: |
+          set -euo pipefail
+          gate="$GITHUB_WORKSPACE/tests/validation/nx_abc_main_gate.py"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "c9e4bdb6bd2fb0f04aa9e407e62b4d7cee2788f2"
+          root="$RUNNER_TEMP/nx-observe"
+          mkdir "$root"
+          git worktree add --detach "$root/base" "$BASE"
+          cd "$root/base"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test -z "$(git status --porcelain)"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$root"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(cat tests/pinned-python.txt)" = 3.12.13
+          uv venv --managed-python --python 3.12.13 "$root/cp"
+          archive="$root/networkx-3.3.tar.gz"
+          curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -o "$archive" \
+            https://files.pythonhosted.org/packages/04/e6/b164f94c869d6b2c605b5128b7b0cfe912795a87fc90e78533920001f3ec/networkx-3.3.tar.gz
+          echo "0c127d8b2f4865f59ae9cb8aafcd60b5c70f3241ebd66f7defad7c4ab90126c9  $archive" | sha256sum -c -
+          unset RYUPY_RUNTIME_DIR
+          export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+          "$root/cp/bin/python" -ISB "$gate" "$PWD" "$archive" "$root/results"
+          export CARGO_TARGET_DIR="$root/results/cargo-target"
+          cargo test --locked -p ryupy-driver --features native-abc-views --lib native_abc_views | tee "$root/results/driver.tests"
+          grep -Eq 'test result: ok. [1-9][0-9]* passed' "$root/results/driver.tests"
+          cli="$CARGO_TARGET_DIR/debug/ryupy"
+          tmp="$root/independent"
+          mkdir "$tmp"
+          cp tests/aot/ordinary_mi/views.py "$tmp/entry.py"
+          cd "$tmp"
+          "$root/cp/bin/python" -IBS entry.py >"$root/expected" 2>"$root/expected.err"
+          "$cli" --native run entry.py >"$root/actual" 2>"$root/actual.err"
+          cmp "$root/expected" "$root/actual" && cmp "$root/expected.err" "$root/actual.err" && test -s "$root/actual" && test ! -s "$root/actual.err"
+          "$cli" --native build entry.py --onefile -o "$tmp/out" >"$root/results/independent.build.out" 2>"$root/results/independent.build.err"
+          rsp=("$tmp"/out/entry.build/attempt-*/ryupy-aot-*/host/obj/Release/net10.0/linux-x64/native/*.ilc.rsp)
+          test "${#rsp[@]}" = 1 && test -f "${rsp[0]}"
+          grep -F 'entry.dll' "${rsp[0]}" && grep -F 'RyuPy.Runtime.dll' "${rsp[0]}"
+          cp "${rsp[0]}" "$root/results/independent.ilc.rsp"
+          mkdir "$root/moved" "$root/empty"
+          mv "$tmp/out/entry.onefile/entry" "$root/moved/entry"
+          cd "$root/empty"
+          rm -r "$tmp"
+          test ! -e "$tmp" && test -x "$root/moved/entry"
+          env -i HOME="$PWD" TMPDIR="$PWD" PATH='' DOTNET_ROOT=/absent PYTHONHOME=/absent PYTHONPATH=/absent LC_ALL=C.UTF-8 "$root/moved/entry" > "$root/moved.out" 2>"$root/moved.err"
+          cmp "$root/moved.out" "$root/expected" && cmp "$root/moved.err" "$root/expected.err"
+          cp "$root/expected" "$root/results/independent.cp"
+          cp "$root/moved.out" "$root/results/independent.onefile"
+          printf '%s\n' NX_EXPLICIT_ABC_OBSERVED
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: main-networkx-abc-observations
+          path: |
+            ${{ runner.temp }}/nx-observe/results/summary.json
+            ${{ runner.temp }}/nx-observe/results/cp_import_order.json
+            ${{ runner.temp }}/nx-observe/results/*.jsonl
+            ${{ runner.temp }}/nx-observe/results/driver.tests
+            ${{ runner.temp }}/nx-observe/results/independent.*
+            ${{ runner.temp }}/nx-observe/results/*/evidence/*
+          if-no-files-found: error
+          retention-days: 5
