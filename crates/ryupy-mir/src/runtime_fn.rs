@@ -459,6 +459,8 @@ pub enum RuntimeFn {
     DelAttr,
     /// `PyOps.Decorate(int, object) -> object`：应用 property / staticmethod / classmethod。
     Decorate,
+    /// 默认 C3 的真实类域/模块/内建查找，核对当前描述符实物，绝不调用同名替代物。
+    CaptureLinkedDescriptor,
     // ── 模块系统（M2.7）──
     /// `PyModules.Import(string) -> object`：导入并返回模块对象（带缓存与循环处理）。
     ImportModule,

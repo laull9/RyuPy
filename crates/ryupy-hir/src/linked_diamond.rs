@@ -45,7 +45,13 @@ fn candidates(
             continue;
         };
         if excluded.contains(&Name::from(c.name.as_str()))
-            || (plain && !crate::aot_view_layout::plain_dictionary_class(c))
+            || (plain
+                && !crate::aot_view_layout::plain_dictionary_class(c, |key| {
+                    is_descriptor(key)
+                        || aliases
+                            .get(key)
+                            .is_some_and(|(m, n)| m == "builtins" && is_descriptor(n))
+                }))
             || !c.decorator_list.is_empty()
             || c.type_params.is_some()
             || c.arguments
@@ -70,6 +76,10 @@ fn candidates(
         result.push((c.name.to_string(), parents));
     }
     result
+}
+
+fn is_descriptor(key: &str) -> bool {
+    matches!(key, "staticmethod" | "classmethod" | "property")
 }
 
 fn unstable_bindings(package: &str, body: &[ast::Stmt]) -> FxHashSet<Name> {

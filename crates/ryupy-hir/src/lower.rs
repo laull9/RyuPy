@@ -527,6 +527,7 @@ pub fn lower_with_factory(
     }
 
     let mut module = Module {
+        linked_descriptor_names: Default::default(),
         legacy_facade: leaves.get(&info.name).is_some_and(|p| p.facade),
         protected_exports: crate::exception_imports::protected_names(
             &global_scope.exception_imports,

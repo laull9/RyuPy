@@ -80,41 +80,56 @@ fn relative_bindings(body: &[ast::Stmt]) -> FxHashSet<&str> {
 
 #[path = "static_class_namespace.rs"]
 mod static_class_namespace;
-pub(crate) use static_class_namespace::eligible as plain_dictionary_class;
+pub(crate) use static_class_namespace::eligible_with as plain_dictionary_class;
 
 // 两种纯原生类体证明共用方法定义期合同；不会执行或忽略装饰器及动态注解。
 fn safe_method(f: &ast::StmtFunctionDef) -> bool {
-    f.decorator_list.is_empty()
-                    && !f.is_async
-                    && f.type_params.is_none()
-                    // 方法体延迟执行；默认值和注解却能在类体执行期间改变布局或基值。
-                    && f.returns.is_none()
-                    && f.parameters.iter().all(|arg|arg.annotation().is_none())
-                    && f.parameters.iter_non_variadic_params().all(|arg|
-                        arg.default.as_deref().is_none_or(|v|matches!(v,
-                            ast::Expr::StringLiteral(_) | ast::Expr::NumberLiteral(_) |
-                            ast::Expr::BooleanLiteral(_) | ast::Expr::NoneLiteral(_))))
-                    && !matches!(
-                        f.name.as_str(),
-                        "__new__"
-                            | "__init_subclass__"
-                            | "__class_getitem__"
-                            | "__mro_entries__"
-                            | "__prepare__"
-                            | "__set_name__"
-                            | "__classcell__"
-                            | "__getattribute__"
-                            | "__setattr__"
-                            | "__delattr__"
-                            | "__slots__"
-                            | "__bases__"
-                            | "__base__"
-                            | "__mro__"
-                            | "__class__"
-                            | "__metaclass__"
-                            | "__dict__"
-                            | "__weakref__"
-                    )
+    f.decorator_list.is_empty() && safe_method_signature(f)
+}
+
+fn safe_method_signature(f: &ast::StmtFunctionDef) -> bool {
+    let params = &f.parameters;
+    if f.is_async
+        || f.type_params.is_some()
+        || f.returns.is_some()
+        || params.iter().any(|arg| arg.annotation().is_some())
+    {
+        return false;
+    }
+    // 默认值在定义位置执行。此合同只允许无副作用的标量字面量，方法体本身仍正常编译。
+    let defaults_are_simple = params.iter_non_variadic_params().all(|arg| {
+        arg.default.as_deref().is_none_or(|v| {
+            matches!(
+                v,
+                ast::Expr::StringLiteral(_)
+                    | ast::Expr::NumberLiteral(_)
+                    | ast::Expr::BooleanLiteral(_)
+                    | ast::Expr::NoneLiteral(_)
+            )
+        })
+    });
+    defaults_are_simple
+        && !matches!(
+            f.name.as_str(),
+            "__new__"
+                | "__init_subclass__"
+                | "__class_getitem__"
+                | "__mro_entries__"
+                | "__prepare__"
+                | "__set_name__"
+                | "__classcell__"
+                | "__getattribute__"
+                | "__setattr__"
+                | "__delattr__"
+                | "__slots__"
+                | "__bases__"
+                | "__base__"
+                | "__mro__"
+                | "__class__"
+                | "__metaclass__"
+                | "__dict__"
+                | "__weakref__"
+        )
 }
 
 fn layout(c: &ast::StmtClassDef, mut slots: FxHashSet<String>) -> Option<FxHashSet<String>> {

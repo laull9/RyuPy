@@ -1,0 +1,44 @@
+using Xunit;
+
+namespace RyuPy.Runtime.Tests;
+
+[Collection("生成器帧栈")]
+public sealed class PyLinkedDescriptorTests
+{
+    [Theory]
+    [InlineData("builtin")]
+    [InlineData("module-first")]
+    [InlineData("class-first")]
+    [InlineData("decoy")]
+    [InlineData("dynamic-shadow")]
+    public void CapturesTheObjectAtTheDefinitionNotAnOperationByItsSpelling(string mode)
+    {
+        string module = "desc_" + Guid.NewGuid().ToString("N");
+        object realProperty = PyOps.BuiltinFunction("property"), realClass = PyOps.BuiltinFunction("classmethod");
+        var decoy = new PyBuiltinFunction("property"); // 同展示名字，不是规范对象。
+        object? exported = mode is "module-first" or "class-first" ? realClass
+            : mode == "decoy" ? decoy : null;
+        object? Get(string key) => key == "__name__" ? module
+            : key == "property" && exported is not null ? exported : throw new PyAttributeError(key);
+        PyModuleGet get = Get;
+        var code = PyTraceback.CreateCodeSource(module, module + ".py", get);
+        PyModules.Register(module, "", module + ".py", () =>
+        {
+            var owner = PyTraceback.CreateModuleExecutionSourceWithCode(code, null);
+            long cookie = PyTraceback.PushFrameWithOrigin(module + ".py", "<module>", owner);
+            try
+            {
+                var cls = (PyClass)PyOps.PrepareSiblingClass("Root", [], "@linked:@live:" + module + "#Root");
+                if (mode == "class-first") cls.SetAttr("property", realProperty);
+                if (mode == "dynamic-shadow") PyModules.Import(module).DynamicAttributes["property"] = decoy;
+                if (mode is "decoy" or "dynamic-shadow")
+                    Assert.Throws<PyNotImplementedError>(() => PyOps.CaptureLinkedDescriptor(cls, "property"));
+                else Assert.Same(mode == "module-first" ? realClass : realProperty, PyOps.CaptureLinkedDescriptor(cls, "property"));
+                PyOps.FinalizeOrdinaryClass(cls);
+                Assert.Throws<PyNotImplementedError>(() => PyOps.CaptureLinkedDescriptor(cls, "property"));
+            }
+            finally { PyTraceback.PopTo(cookie); }
+        }, get, (_, _, _) => throw new InvalidOperationException());
+        PyModules.Import(module);
+    }
+}

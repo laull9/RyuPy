@@ -8,7 +8,7 @@ enum Value {
     Function,
 }
 
-pub(crate) fn eligible(c: &ast::StmtClassDef) -> bool {
+pub(crate) fn eligible_with(c: &ast::StmtClassDef, descriptor_name: impl Fn(&str) -> bool) -> bool {
     if c.type_params.is_some() {
         return false;
     }
@@ -17,7 +17,12 @@ pub(crate) fn eligible(c: &ast::StmtClassDef) -> bool {
         match stmt {
             ast::Stmt::Pass(_) => {}
             ast::Stmt::Expr(e) if matches!(&*e.value, ast::Expr::StringLiteral(_)) => {}
-            ast::Stmt::FunctionDef(f) if super::safe_method(f) => {
+            ast::Stmt::FunctionDef(f)
+                if super::safe_method_signature(f)
+                    && (f.decorator_list.is_empty()
+                        || matches!(f.decorator_list.as_slice(),
+                        [d] if matches!(&d.expression, ast::Expr::Name(n) if descriptor_name(n.id.as_str())))) =>
+            {
                 if locals.insert(f.name.as_str(), Value::Function).is_some() {
                     return false;
                 }
@@ -89,7 +94,7 @@ mod tests {
             let ast::Stmt::ClassDef(class) = &module.module.body[0] else {
                 panic!("class")
             };
-            assert_eq!(eligible(class), yes, "{src}");
+            assert_eq!(eligible_with(class, |_| false), yes, "{src}");
         }
     }
 }

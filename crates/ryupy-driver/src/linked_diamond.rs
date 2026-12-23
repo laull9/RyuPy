@@ -1,5 +1,8 @@
 //! 编译期闭图：四个不同源码单元，两个稳定导入的普通单基共同指向同一根。
 use std::collections::BTreeMap;
+#[path = "linked_descriptors.rs"]
+mod linked_descriptors;
+pub(crate) use linked_descriptors::mark_descriptors;
 type Key = (String, String);
 type Plans = BTreeMap<String, BTreeMap<String, String>>;
 

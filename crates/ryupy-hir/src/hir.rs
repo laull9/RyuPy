@@ -77,6 +77,8 @@ pub struct ModuleVar {
 
 #[derive(Debug)]
 pub struct Module {
+    /// 严格 AOT 已选跨源码类中，需在 def 位置读取真实名字的单个描述符装饰器。
+    pub linked_descriptor_names: rustc_hash::FxHashMap<FuncId, Name>,
     /// 经认证的纯导入包：显式导入与子模块挂接共用模块 setter，保留首次发布顺序。
     pub legacy_facade: bool,
     /// 被静态模块异常 handler 使用的稳定导入别名；外部重绑定明确拒绝。
