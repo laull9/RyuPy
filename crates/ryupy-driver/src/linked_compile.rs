@@ -425,7 +425,6 @@ pub(super) fn compile_linked_traced(
             },
         ));
     }
-    #[cfg(any(feature = "native-linked-diamond", feature = "native-declared-slots"))]
     anyhow::ensure!(linked_classes.is_empty(), "普通类图中存在未发射的源码");
     trace.mark("begin", "link", "-");
     let emitted_entry = if automatic {
