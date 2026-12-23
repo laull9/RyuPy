@@ -36,6 +36,7 @@ pub fn runtime_licenses() -> &'static str {
 mod dump;
 pub use dump::dump;
 mod default_aot;
+mod default_package_globals;
 mod legacy_star;
 mod linked_compile;
 mod native_locales;
@@ -157,7 +158,7 @@ fn compile_module(
     ),
     trace: &stage_trace::StageTrace,
     trace_request: trace_product::Request,
-    generic_defaults: bool,
+    (generic_defaults, fromlist): (bool, &ryupy_hir::NativeFromListTargets),
 ) -> Result<CompiledModule> {
     let info = ryupy_hir::ModuleInfo {
         stock_thin_functions: sess.experimental_stock_thin_functions,
@@ -178,7 +179,7 @@ fn compile_module(
         .map(|bank| bank.sites(module, &info))
         .transpose()?
         .flatten();
-    let (hir, diags) = ryupy_hir::lower::lower_with_factory(
+    let (mut hir, diags) = ryupy_hir::lower::lower_with_factory(
         direct,
         #[cfg(feature = "native-forward")]
         sites,
@@ -189,6 +190,7 @@ fn compile_module(
         leaves,
         package_key_guards,
     );
+    hir.native_fromlist_targets = fromlist.clone();
     sess.diagnostics.extend(diags);
     stop_if_errors(sess)?;
     if (plan.automatic || plan.capabilities.provider_namespace) && !hir.protected_exports.is_empty()

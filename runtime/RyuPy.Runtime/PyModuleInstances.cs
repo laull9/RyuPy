@@ -41,8 +41,17 @@ internal sealed class PyModuleInstanceState
     { if (NativeGlobals is { } native) native.Set(name, value); else ForeignGlobals!.Set(name, value); }
     internal bool DeleteIfPresent(string name) => NativeGlobals is { } native
         ? native.DeleteIfPresent(name) : ForeignGlobals!.DeleteIfPresent(name);
-    internal object? GetAttr(string name) => name == "__dict__" ? View
-        : TryGet(name, out var value) ? value : throw MissingAttr(name);
+    internal bool IsNativePackage => NativeGlobals is not null &&
+        Code is { IsPackage: true, StockEntry: false, StockModule: false };
+    internal object? GetAttr(string name)
+    {
+        if (name == "__dict__") return View;
+        if (TryGet(name, out var value)) return value;
+        // PEP 562：只有对象属性读取回退；函数体全局读取仍直接查字典及其 builtins。
+        if (IsNativePackage && TryGet("__getattr__", out var hook))
+            return PyOps.CallValue(hook, [name], [], []);
+        throw MissingAttr(name);
+    }
     internal PyAttributeError MissingAttr(string name) => new(
         TryGet("__name__", out var current) && current is string moduleName
             ? $"module '{moduleName}' has no attribute '{name}'" : $"module has no attribute '{name}'");
@@ -64,6 +73,21 @@ internal sealed record PyModuleExecutionContext(PyModuleInstanceState State, obj
 public static partial class PyModuleInstances
 {
     private static readonly ConditionalWeakTable<PyModule, PyModuleInstanceState> States = new();
+
+    // 只有原登记的同一不可变代码才能消费该目录的编译期缺失证明；sys.modules 替换不能冒领。
+    internal static bool OwnsNativePackageCode(PyModule module, PyCompiledModuleCode code) =>
+        States.TryGetValue(module, out var state) && state.IsNativePackage && ReferenceEquals(state.Code, code);
+
+    internal static bool TryNativePackageGlobals(PyModule module, out PyDict globals)
+    {
+        if (States.TryGetValue(module, out var state) && state.IsNativePackage)
+        {
+            globals = state.NativeGlobals!;
+            return true;
+        }
+        globals = null!;
+        return false;
+    }
 
     /// <summary>从当前注册的不可变代码描述创建未缓存、未执行的独立实例。</summary>
     public static PyModule Create(string registeredName) => PyModules.CreateRegisteredInstance(registeredName);

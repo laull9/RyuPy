@@ -13,7 +13,7 @@ pub fn validate_instance_aot_direct_globals(
     parsed: &ParsedModule,
     direct_globals: bool,
 ) -> Vec<Diagnostic> {
-    validate_profile(parsed, direct_globals, false, None, false)
+    validate_profile(parsed, direct_globals, false, None, Scope::Ordinary)
 }
 
 /// 显式inspect provider只放开急切注解语法；driver随后必须验证真实Dynamic ABI与context无逃逸。
@@ -21,7 +21,7 @@ pub fn validate_instance_aot_inspect_profile(
     parsed: &ParsedModule,
     direct_globals: bool,
 ) -> Vec<Diagnostic> {
-    validate_profile(parsed, direct_globals, true, None, false)
+    validate_profile(parsed, direct_globals, true, None, Scope::Ordinary)
 }
 
 #[doc(hidden)]
@@ -29,12 +29,23 @@ pub fn validate_instance_factory_aot(
     parsed: &ParsedModule,
     site: crate::instance_factory::Site<'_>,
 ) -> Vec<Diagnostic> {
-    validate_profile(parsed, false, false, Some(site), false)
+    validate_profile(parsed, false, false, Some(site), Scope::Ordinary)
 }
 
-/// driver 实际已证显式模块角色；除逐站点顶层 exec 外沿用完整普通 AOT 检查。
+/// 默认包允许急切推导式继承定义点环境，不借用 provider 或普通实例的类放行门。
+pub fn validate_package_aot_direct_globals(parsed: &ParsedModule) -> Vec<Diagnostic> {
+    validate_profile(parsed, true, false, None, Scope::Package)
+}
+
+/// 主动签发的普通模块 exec 与依赖图认证的包是不同权限，不能互借。
 pub fn validate_instance_module_top(parsed: &ParsedModule) -> Vec<Diagnostic> {
-    validate_profile(parsed, true, false, None, true)
+    validate_profile(parsed, true, false, None, Scope::ModuleTopExec)
+}
+
+enum Scope {
+    Ordinary,
+    Package,
+    ModuleTopExec,
 }
 
 fn validate_profile(
@@ -42,18 +53,19 @@ fn validate_profile(
     direct_globals: bool,
     introspection_profile: bool,
     direct: Option<crate::instance_factory::Site<'_>>,
-    module_top_exec: bool,
+    scope: Scope,
 ) -> Vec<Diagnostic> {
+    let package_globals = matches!(scope, Scope::Package);
     let mut errors = crate::instance_globals::validate_profile(
         &parsed.module.body,
         parsed.file,
         ryupy_base::InstanceCapabilities {
-            module_top_exec,
+            module_top_exec: matches!(scope, Scope::ModuleTopExec),
             stable_star: Default::default(),
-            package_globals: false,
+            package_globals,
             provider_namespace: false,
             entry_namespace: false,
-            aot_class_guards: true,
+            aot_class_guards: !package_globals,
             direct_globals,
             ordinary_name_handlers: true,
             relative_from_import: true,

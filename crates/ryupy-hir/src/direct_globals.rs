@@ -12,3 +12,78 @@ pub(crate) fn record(body: &mut Body, source: &ast::Expr, id: ExprId) {
         body.direct_globals_calls.push((id, *callee));
     }
 }
+
+/// 只在原本未绑定的零参直接调用需要模块字典时自动换 ABI；名字相同的局部回调仍留旧路。
+/// 整个普通模块须满足同一份 AOT 语法合同，JIT 不额外扩张。
+pub fn ordinary_direct_globals_required(parsed: &ryupy_syntax::ParsedModule) -> bool {
+    demand(parsed) && crate::validate_instance_aot_direct_globals(parsed, true).is_empty()
+}
+
+/// 包角色及部署来源另由 driver 证明；语法准入只额外允许已有的包急切推导式环境。
+pub fn package_direct_globals_required(parsed: &ryupy_syntax::ParsedModule) -> bool {
+    demand(parsed) && crate::validate_package_aot_direct_globals(parsed).is_empty()
+}
+
+fn demand(parsed: &ryupy_syntax::ParsedModule) -> bool {
+    use ryupy_syntax::ast::visitor::Visitor;
+    let mut demand = Demand::default();
+    demand.visit_body(&parsed.module.body);
+    demand.direct && !demand.conflict
+}
+
+#[derive(Default)]
+struct Demand {
+    direct: bool,
+    conflict: bool,
+}
+
+impl<'a> ast::visitor::Visitor<'a> for Demand {
+    fn visit_expr(&mut self, expr: &'a ast::Expr) {
+        match expr {
+            ast::Expr::Call(c)
+                if c.arguments.args.is_empty()
+                    && c.arguments.keywords.is_empty()
+                    && matches!(&*c.func, ast::Expr::Name(n) if n.id.as_str() == "globals") =>
+            {
+                self.direct = true;
+                return;
+            }
+            // 裸读、写入和删除都不是本切片可判定的唯一内建需求。
+            ast::Expr::Name(n) if n.id.as_str() == "globals" => self.conflict = true,
+            ast::Expr::Lambda(_) => self.conflict = true,
+            _ => {}
+        }
+        ast::visitor::walk_expr(self, expr);
+    }
+
+    fn visit_stmt(&mut self, stmt: &'a ast::Stmt) {
+        match stmt {
+            ast::Stmt::FunctionDef(f) => self.conflict |= f.name.as_str() == "globals",
+            // class / 模式捕获 / 类型参数有自己的名字空间；暂不授予这个普通函数模块合同。
+            ast::Stmt::ClassDef(_) | ast::Stmt::Match(_) | ast::Stmt::TypeAlias(_) => {
+                self.conflict = true
+            }
+            _ => {}
+        }
+        ast::visitor::walk_stmt(self, stmt);
+    }
+
+    fn visit_parameter(&mut self, param: &'a ast::Parameter) {
+        self.conflict |= param.name.as_str() == "globals";
+        ast::visitor::walk_parameter(self, param);
+    }
+
+    fn visit_alias(&mut self, alias: &'a ast::Alias) {
+        self.conflict |= alias.name.as_str() == "*"
+            || alias.asname.as_ref().map_or_else(
+                || alias.name.as_str().split('.').next() == Some("globals"),
+                |name| name.as_str() == "globals",
+            );
+    }
+
+    fn visit_except_handler(&mut self, handler: &'a ast::ExceptHandler) {
+        let ast::ExceptHandler::ExceptHandler(h) = handler;
+        self.conflict |= h.name.as_ref().is_some_and(|n| n.as_str() == "globals");
+        ast::visitor::walk_except_handler(self, handler);
+    }
+}

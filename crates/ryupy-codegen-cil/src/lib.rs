@@ -51,6 +51,7 @@ mod locals_refs;
 #[cfg(feature = "native-exec-units")]
 mod module_exec_refs;
 mod modules;
+mod native_fromlist_refs;
 mod origin_refs;
 mod owned_function_refs;
 mod provider_refs;

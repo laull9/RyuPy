@@ -31,6 +31,7 @@ mod build_expr_context;
 mod build_flow;
 mod build_generic_range;
 mod build_loops;
+mod build_native_fromlist;
 mod build_params;
 mod build_print;
 mod build_product_trace;

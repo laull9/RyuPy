@@ -190,7 +190,7 @@ pub struct RuntimeRefs {
     pub py_function_get_env: MethodRefIndex,
     // ── 模块系统（M2.7）──
     pub import_module: MethodRefIndex,
-    pub import_attr: MethodRefIndex,
+    pub fromlist: crate::native_fromlist_refs::NamedImportRefs,
     pub import_star: MethodRefIndex,
     pub module_register: MethodRefIndex,
     pub module_metadata: MethodRefIndex,
