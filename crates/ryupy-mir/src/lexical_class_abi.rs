@@ -26,6 +26,7 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
             (&[Dynamic, Str], Dynamic)
         }
         RuntimeFn::PublishLinkedFunction => (&[Dynamic, Str], Unit),
+        RuntimeFn::CaptureLinkedQualifiedBase => (&[Dynamic, Str, Str], Dynamic),
         RuntimeFn::CaptureLinkedFunctionValue => (&[Dynamic, Str, Str, Str], Dynamic),
         RuntimeFn::CaptureLinkedDescriptor => (&[Dynamic, Str, Bool], Dynamic),
         RuntimeFn::LexicalNamespaceSet => (&[Dynamic, Str, Dynamic], Unit),

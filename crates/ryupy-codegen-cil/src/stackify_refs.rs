@@ -266,6 +266,10 @@ pub(crate) fn runtime_method(callee: RuntimeFn, refs: &RuntimeRefs) -> MethodRef
             .class_cells
             .publish_function
             .expect("selected native definition"),
+        RuntimeFn::CaptureLinkedQualifiedBase => refs
+            .class_cells
+            .qualified_base
+            .expect("verified module base"),
         RuntimeFn::CaptureLinkedFunctionValue => refs
             .class_cells
             .function

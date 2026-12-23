@@ -482,6 +482,7 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         | RuntimeFn::PrepareRuntimeDerivedClass
         | RuntimeFn::DelAttr
         | RuntimeFn::PublishLinkedFunction
+        | RuntimeFn::CaptureLinkedQualifiedBase
         | RuntimeFn::CaptureLinkedFunctionValue
         | RuntimeFn::CaptureLinkedNamespaceValue
         | RuntimeFn::CaptureLinkedDescriptor

@@ -194,6 +194,7 @@ fn compile_module(
     stop_if_errors(sess)?;
     if let Some(family) = linked {
         ordinary_mi::linked_diamond::mark_descriptors(module, &mut hir, family)?;
+        ordinary_mi::linked_diamond::qualified::mark(module, &mut hir, family)?;
     }
     if let Some(sites) = functions {
         ordinary_mi::linked_diamond::functions::mark(&mut hir, sites)?;
@@ -222,6 +223,9 @@ fn compile_module(
     };
     sess.diagnostics.extend(diags);
     stop_if_errors(sess)?;
+    if !hir.linked_class_sites.qualified_bases.is_empty() {
+        ordinary_mi::linked_diamond::qualified::finish(&hir, &mir)?;
+    }
     trace.mark("end", "mir-build", &module.name);
     // A folded branch must not turn an uncertified declaration into a signed site.
     #[cfg(feature = "native-type-factory")]

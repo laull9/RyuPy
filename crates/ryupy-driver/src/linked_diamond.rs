@@ -2,6 +2,8 @@
 use std::collections::BTreeMap;
 #[path = "linked_descriptors.rs"]
 mod linked_descriptors;
+#[path = "linked_qualified.rs"]
+pub(crate) mod qualified;
 pub(crate) use linked_descriptors::mark_descriptors;
 #[path = "linked_function_sites.rs"]
 pub(crate) mod functions;

@@ -296,6 +296,9 @@ impl<'a> ExprBuilder<'a> {
                 Operand::Local(dest)
             }
             ExprKind::Attribute { base, name } => {
+                if let Some(value) = self.capture_qualified_base(*base, expr.range) {
+                    return value;
+                }
                 let base_op = self.build_attribute_base(*base);
                 let base_ty = self.ty_of(*base);
                 // 静态字段访问要求操作数是局部变量（codegen 从这里读字段类型）；

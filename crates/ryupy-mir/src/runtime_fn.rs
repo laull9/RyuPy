@@ -467,6 +467,7 @@ pub enum RuntimeFn {
     PublishLinkedFunction,
     /// 合法类域外层名字读取，普通 def 还须核指定源模块及其已提交的当次对象。
     CaptureLinkedFunctionValue,
+    CaptureLinkedQualifiedBase,
     // ── 模块系统（M2.7）──
     /// `PyModules.Import(string) -> object`：导入并返回模块对象（带缓存与循环处理）。
     ImportModule,

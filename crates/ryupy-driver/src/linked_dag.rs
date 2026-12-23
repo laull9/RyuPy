@@ -16,7 +16,9 @@ fn named_bases(c: &ast::StmtClassDef) -> Option<&[ast::Expr]> {
     let args = c.arguments.as_ref().map_or(&[][..], |a| a.args.as_ref());
     if c.arguments.as_ref().is_some_and(|a| !a.keywords.is_empty())
         || args.len() > ryupy_hir::ORDINARY_GRAPH_BASE_LIMIT
-        || args.iter().any(|a| !matches!(a, ast::Expr::Name(_)))
+        || args
+            .iter()
+            .any(|a| !matches!(a, ast::Expr::Name(_) | ast::Expr::Attribute(_)))
     {
         return None;
     }
@@ -32,8 +34,17 @@ fn hints<'a>(
 ) {
     let mut has_class = false;
     let mut bindings = BTreeMap::new();
+    let mut modules = BTreeMap::new();
     for stmt in &s.parsed.module.body {
         match stmt {
+            ast::Stmt::Import(_) => {
+                for r in ryupy_hir::imports::collect_imports(std::slice::from_ref(stmt), &s.package)
+                {
+                    if !r.bind_root && !r.module.contains('.') {
+                        modules.insert(r.bind, r.module);
+                    }
+                }
+            }
             ast::Stmt::ImportFrom(_) => {
                 for r in ryupy_hir::imports::collect_imports(std::slice::from_ref(stmt), &s.package)
                 {
@@ -49,6 +60,14 @@ fn hints<'a>(
                     && let Some(parents) = args
                         .iter()
                         .map(|a| {
+                            if let ast::Expr::Attribute(a) = a
+                                && let ast::Expr::Name(n) = a.value.as_ref()
+                            {
+                                return Some((
+                                    modules.get(n.id.as_str())?.clone(),
+                                    a.attr.to_string(),
+                                ));
+                            }
                             let ast::Expr::Name(n) = a else { return None };
                             bindings.get(n.id.as_str()).cloned()
                         })
