@@ -33,6 +33,9 @@ public sealed partial class PyClass
     private static void CheckUtf8Member(string name, object? value)
     {
         if (name is "__doc__" or "__qualname__" or "__module__" or "__annotations__") return;
+#if NATIVE_UTF8_BUFFER_INIT
+        if (name == "__init__" && value is (null or PyFunction)) return;
+#endif
         bool protocol = name.StartsWith("__", StringComparison.Ordinal) && name.EndsWith("__", StringComparison.Ordinal);
         if (protocol || PyUtf8Buffer.Reserved(name) ||
             value is not (null or PyNone or bool or long or int or string or double or PyFunction))
@@ -43,8 +46,12 @@ public sealed partial class PyClass
 internal sealed partial class PyUtf8Buffer
 {
     internal static bool NativeDomain => PyProvider.Current is null && PyForeignClassBridge.Current is null;
-    internal static bool TryClassAttribute(string name, out object? value)
+    internal static bool TryClassAttribute(PyClass cls, string name, out object? value)
     {
+#if NATIVE_UTF8_BUFFER_INIT
+        if (name == "__new__") { value = PyBaseObjectMethods.Unbound(name); return true; }
+        if (name == "__init__") { value = cls.Attributes.TryGetValue(name, out var init) ? init : TextInitializer.Unbound; return true; }
+#endif
         if (name == "__base__") { value = PyTextStreamIdentity.Type; return true; }
         if (name is "__dict__" or "__mro__" or "mro" or "__new__" or "__init__" or "__del__"
             or "__reduce__" or "__reduce_ex__" or "__getstate__" || Reserved(name))
@@ -62,9 +69,21 @@ internal sealed partial class PyUtf8Buffer
     {
         cls.RequireUtf8Ready();
         // 完整验证实参并取得真实存储后才发布子类身份；错误不转移 buffer 所有权。
+#if NATIVE_UTF8_BUFFER_INIT
+        var stream = Allocate(cls);
+        if (cls.Attributes.TryGetValue("__init__", out var handler))
+        {
+            object? returned = PyObject.InvokeBound(handler, cls, stream, args, names, values);
+            if (returned is not (null or PyNone))
+                throw new PyTypeError($"__init__() should return None, not '{PyRepr.TypeName(returned)}'");
+        }
+        else stream.Initialize(args, names, values);
+        return stream;
+#else
         var stream = (PyUtf8Buffer)Create(args, names, values)!;
         stream.Subtype = cls;
         return stream;
+#endif
     }
     // 含尚未开放的根方法，防止任意字段隐藏实际 C 槽或改变 close/detach 的虚调度。
     internal static bool Reserved(string name) => name is "encoding" or "errors" or "buffer" or "closed" or "newlines"

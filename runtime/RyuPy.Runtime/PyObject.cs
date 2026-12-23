@@ -520,7 +520,7 @@ public static partial class PyObject
     {
         cls.RequireLexicalFactoryReady();
 #if NATIVE_UTF8_BUFFER_SUBCLASS
-        if (cls.HasUtf8Layout && PyUtf8Buffer.TryClassAttribute(name, out var attr)) return attr;
+        if (cls.HasUtf8Layout && PyUtf8Buffer.TryClassAttribute(cls, name, out var attr)) return attr;
 #endif
         if (cls.TryForeignGetClassAttr(name, out object? foreignValue)) return foreignValue;
         if (PyTypingGenericMetadata.ClassAttribute(cls, name, out object? genericValue)) return genericValue;

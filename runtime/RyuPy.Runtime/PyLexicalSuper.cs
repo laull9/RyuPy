@@ -58,6 +58,10 @@ public static class PyLexicalSuper
             && ReferenceEquals(PyModuleConstructor.ActualType(module), start))
             return new PySuper(start, receiver);
 #endif
+#if NATIVE_UTF8_BUFFER_INIT
+        if (start.HasUtf8Layout && receiver is PyUtf8Buffer text && ReferenceEquals(text.Subtype, start))
+            return new PySuper(start, receiver);
+#endif
         bool dictReceiver = receiver is PyInstance { Class.HasDictC3Layout: true } or PyClass { HasDictC3Layout: true };
         GuardOrdinaryClass(start, dictReceiver);
         // CP将真实None首参解释为未绑定super；本切不开放未绑定代理。

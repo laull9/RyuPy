@@ -8,9 +8,15 @@ namespace RyuPy.Runtime;
 
 internal sealed partial class PyUtf8Buffer : PyNativeObject
 {
+#if NATIVE_UTF8_BUFFER_INIT
+    private string? encoding;
+    private string? newline;
+    private bool lineBuffering, through, initialized;
+#else
     private readonly string encoding;
     private readonly string? newline;
     private readonly bool lineBuffering, through;
+#endif
     private static readonly UTF8Encoding Strict = new(false, true);
     private const int Chunk = 8192;
     private PyIOBinary? owner;
@@ -18,6 +24,15 @@ internal sealed partial class PyUtf8Buffer : PyNativeObject
     private readonly MemoryStream writes = new();
     private readonly PyUtf8BufferReader reader = new();
 
+#if NATIVE_UTF8_BUFFER_INIT
+    private PyUtf8Buffer() { }
+    internal static object? Create(object?[] args, string[] names, object?[] values)
+    {
+        var result = new PyUtf8Buffer();
+        result.Initialize(args, names, values);
+        return result;
+    }
+#else
     private PyUtf8Buffer(PyIOBinary owner, MemoryStream raw, string encoding, string? newline, bool lines, bool through)
     { this.owner = owner; this.raw = raw; this.encoding = encoding; this.newline = newline; lineBuffering = lines; this.through = through; }
 
@@ -40,10 +55,17 @@ internal sealed partial class PyUtf8Buffer : PyNativeObject
         });
     internal static object? Create(object?[] args, string[] names, object?[] values) =>
         PyIO.Guard(() => Constructor.Invoke(args, names, values));
+#endif
 
     private static PyNotImplementedError OutOfScope(string why) => new("native UTF-8 buffer: " + why);
     private static PyValueError Closed() => new("I/O operation on closed file.");
-    private PyIOBinary Attached() => owner ?? throw new PyValueError("underlying buffer has been detached");
+    private PyIOBinary Attached()
+    {
+#if NATIVE_UTF8_BUFFER_INIT
+        CheckInitialized();
+#endif
+        return owner ?? throw new PyValueError("underlying buffer has been detached");
+    }
     private MemoryStream Open() => !Attached().Closed ? raw! : throw Closed();
     private void Flush(MemoryStream stream)
     {
@@ -111,7 +133,13 @@ internal sealed partial class PyUtf8Buffer : PyNativeObject
     public override object? GetAttr(string name) => name switch
 #endif
     {
-        "__class__" => PyTextStreamIdentity.Type, "encoding" => encoding, "errors" => "strict",
+        "__class__" => PyTextStreamIdentity.Type,
+#if NATIVE_UTF8_BUFFER_INIT
+        "__init__" => new TextInitializer(this), "__new__" => PyBaseObjectMethods.Unbound("__new__"),
+        "encoding" => (object?)encoding ?? PyNone.Instance, "errors" => CheckInitialized(),
+#else
+        "encoding" => encoding, "errors" => "strict",
+#endif
         "buffer" => (object?)owner ?? PyNone.Instance, "closed" => Attached().Closed,
         "newlines" => Newlines(),
         "line_buffering" => lineBuffering, "write_through" => through,

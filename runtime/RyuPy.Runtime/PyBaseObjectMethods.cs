@@ -35,6 +35,9 @@ internal static class PyBaseObjectMethods
             "__name__" => name,
             "__qualname__" => "object." + name,
             "__objclass__" when name != "__new__" => PyBaseObject.Type,
+#if NATIVE_UTF8_BUFFER_INIT
+            "__self__" when name == "__new__" && receiver is null => PyBaseObject.Type,
+#endif
             "__self__" when receiver is not null => receiver,
             "__class__" => PyType.Get(TypeName),
             _ => throw Missing(attribute),
@@ -116,6 +119,10 @@ internal static class PyBaseObjectMethods
         {
             if (args.Length == 0) throw new PyTypeError("object.__new__(): not enough arguments");
             object? cls = args[0];
+#if NATIVE_UTF8_BUFFER_INIT
+            if (ReferenceEquals(cls, PyTextStreamIdentity.Type)) return PyUtf8Buffer.Allocate(null);
+            if (cls is PyClass { HasUtf8Layout: true } textClass) return PyUtf8Buffer.Allocate(textClass);
+#endif
             if (cls is PyClass userClass)
                 return userClass.AllocateFromObject(args.Length - 1, names.Length, args, names, values);
             if (cls is IPyForeignObject foreignClass && PyForeignClassBridge.IsType(foreignClass))

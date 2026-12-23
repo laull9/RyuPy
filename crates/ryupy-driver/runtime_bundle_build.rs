@@ -88,6 +88,11 @@ pub(crate) fn build() {
         } else {
             "-p:NativeTypeFactory=false"
         })
+        .arg(if cfg!(feature = "native-utf8-buffer-init") {
+            "-p:NativeUtf8BufferInit=true"
+        } else {
+            "-p:NativeUtf8BufferInit=false"
+        })
         .arg(if cfg!(feature = "native-utf8-buffer-subclass") {
             "-p:NativeUtf8BufferSubclass=true"
         } else {

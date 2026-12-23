@@ -6,6 +6,11 @@ public static partial class PyObject
     private static object? GetSuperAttr(PySuper super, string name)
     {
         PyLexicalClassGuard.Receiver(super.Self);
+#if NATIVE_UTF8_BUFFER_INIT
+        if (super.Owner.HasUtf8Layout && super.Self is PyUtf8Buffer text && ReferenceEquals(text.Subtype, super.Owner))
+            return name == "__init__" ? new PyUtf8Buffer.TextInitializer(text)
+                : throw new PyNotImplementedError("native UTF-8 subclass super descriptor: " + name);
+#endif
         if (name == "__class__") return PyLexicalSuper.Type;
         if (super.IsForeignBacked) return super.ReadForeign(name);
 #if NATIVE_MODULE_SUBCLASS

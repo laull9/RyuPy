@@ -66,6 +66,10 @@ public sealed class PyNativeType
     /// <summary>读取类型名或显式登记的类方法。</summary>
     public object? GetAttr(string name) => name switch
     {
+#if NATIVE_UTF8_BUFFER_INIT
+        "__new__" when ReferenceEquals(this, PyTextStreamIdentity.Type) => PyBaseObjectMethods.Unbound(name),
+        "__init__" when ReferenceEquals(this, PyTextStreamIdentity.Type) => PyUtf8Buffer.TextInitializer.Unbound,
+#endif
         "mro" or "__dict__" or "__flags__" or "__text_signature__" when ReferenceEquals(this, PyOrderedDict.Type)
             => throw PyOrderedDict.Unsupported("type reflection " + name),
         "__class__" when ReferenceEquals(this, PyLexicalSuper.Type) => PyType.Get("type"),

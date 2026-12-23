@@ -6,6 +6,7 @@
     <DefineConstants Condition="'$(NativeTypeFactory)' == 'true'">$(DefineConstants);NATIVE_TYPE_FACTORY</DefineConstants>
     <DefineConstants Condition="'$(NativeModuleSubclass)' == 'true'">$(DefineConstants);NATIVE_MODULE_SUBCLASS</DefineConstants>
     <Nullable>enable</Nullable>
+    <DefineConstants Condition="'$(NativeUtf8BufferInit)' == 'true'">$(DefineConstants);NATIVE_UTF8_BUFFER_INIT;NATIVE_UTF8_BUFFER_SUBCLASS;NATIVE_UTF8_BUFFER</DefineConstants>
     <DefineConstants Condition="'$(NativeUtf8BufferSubclass)' == 'true'">$(DefineConstants);NATIVE_UTF8_BUFFER_SUBCLASS;NATIVE_UTF8_BUFFER</DefineConstants>
     <DefineConstants Condition="'$(NativeUtf8Buffer)' == 'true'">$(DefineConstants);NATIVE_UTF8_BUFFER</DefineConstants>
     <IsPackable>false</IsPackable>
