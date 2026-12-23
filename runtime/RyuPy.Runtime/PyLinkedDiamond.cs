@@ -74,7 +74,7 @@ public static partial class PyModules
             throw InvalidLinked();
         _ = ValidateLinked(owner, name, bases, plan);
         PyClass cls;
-        if (bases.Length == 2)
+        if (bases.Length >= 2 || bases is [PyClass { HasMultipleInheritance: true }])
         {
             cls = new PyClass(name);
             cls.PrepareMultipleBases(bases);
@@ -123,10 +123,15 @@ public static partial class PyModules
     private static LinkedExecution ValidateLinked(ModuleExecutionSource owner, string name, object?[] bases, string plan)
     {
         string[] keys = PlanKeys(plan, out bool live);
-        if (bases.Length > 2 || keys.Length != bases.Length + 1 || owner.Source is not { } source
+        if (bases.Length > (live ? 8 : 2) || keys.Length != bases.Length + 1 || owner.Source is not { } source
             || keys[0] != source.InitialName + "#" + name) throw InvalidLinked();
         var current = CurrentLinked(source.InitialName, owner);
         if (current.Classes.ContainsKey(name)) throw InvalidLinked();
+        if (live)
+        {
+            ValidateLinkedDag(current, keys, bases);
+            return current;
+        }
         for (int i = 0; i < bases.Length; i++)
             RequireParent(keys[i + 1], source.InitialName, bases[i], bases.Length == 1, live);
         if (bases is [PyClass left, PyClass right] && (ReferenceEquals(left, right)
@@ -139,6 +144,7 @@ public static partial class PyModules
         string plan, PyClass cls)
     {
         var current = ValidateLinked(owner, name, bases, plan);
+        if (plan.StartsWith("@live:", StringComparison.Ordinal)) RequirePlainDagLayout(cls);
         PyLexicalClassFactory.ValidateFamily(cls);
         cls.ValidateMiStructuralMetadata();
         if (!current.Classes.TryAdd(name, new LinkedMember(cls, bases, plan))) throw InvalidLinked();

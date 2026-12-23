@@ -107,8 +107,8 @@ mod linked_diamond;
 pub use aot_view_layout::candidates as aot_view_layout_candidates;
 mod ordinary_mi;
 pub use linked_diamond::{
-    declared_slot_candidates, linked_cached_aliases, linked_ordinary_candidates,
-    static_linked_candidates,
+    ORDINARY_GRAPH_BASE_LIMIT, declared_slot_candidates, linked_cached_aliases,
+    linked_graph_candidates, linked_ordinary_candidates, static_linked_candidates,
 };
 mod sibling_diamond;
 pub use ordinary_mi::{aot_abc_candidates, native_view_candidates};
