@@ -1,0 +1,75 @@
+# 先确认独立候选真能构建和执行；完整AOT搬迁门独立在此之后，不把烟测当作验收。
+name: Probe ordinary root set-name
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/main-ordinary-set-name-20261223-smoke-v1]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/main-ordinary-set-name-20261223-smoke-v1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/ordinary-set-name-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 显式实际编译和根类用例
+        shell: bash
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = "2ee4668e98dce5c4dbaac51199e64d17c06e22f7"
+          test "$(git rev-parse HEAD^^)" = "40edb642e692206f7a252c0a9d0180debdde793c"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/ordinary-set-name-smoke.yml"
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          cargo build --locked -p ryupy-cli --features native-ordinary-set-name --target-dir "$t/target"
+          export PYTHON="$t/3.12.13/bin/python"
+          export CLI="$t/target/debug/ryupy"
+          "$PYTHON" -IBS - <<'PY'
+          import os, subprocess, tempfile, shutil, pathlib
+          src=pathlib.Path("tests/aot/ordinary_set_name")
+          negative={
+              "refuse":b"ordinary __set_name__ requires a local compiled descriptor function",
+              "mixed":b"ordinary __set_name__ cannot mix unverified descriptor or slot layouts",
+              "cell_guard":b"name '__class__' is not defined",
+          }
+          for case in ("main","mutation","failure","bad_notes","override_note","control","literal","refuse","mixed","cell_guard"):
+              with tempfile.TemporaryDirectory() as d:
+                  entry=pathlib.Path(d)/"main.py";shutil.copyfile(src/(case+".py"),entry)
+                  cp=subprocess.run([os.environ["PYTHON"],"-IBS",entry],capture_output=True,cwd=d)
+                  assert cp.returncode==0 and not cp.stderr,(case,cp.stderr)
+                  for mode in ("0","1"):
+                      a=subprocess.run([os.environ["CLI"],"--native","run",entry],cwd=d,capture_output=True,env=dict(os.environ,RYUPY_PIC=mode),timeout=120)
+                      if case in negative: assert a.returncode==1 and not a.stdout and negative[case] in a.stderr,(case,mode,a.stdout,a.stderr)
+                      else: assert (a.returncode,a.stdout,a.stderr)==(0,cp.stdout,b""),(case,mode,a.stdout,a.stderr,cp.stdout)
+                  print(case,"confirmed smoke",len(cp.stdout),flush=True)
+          PY
+          ln -s "$GITHUB_WORKSPACE/tests" "$t/tests"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --artifacts-path "$t/scoped" -m:1 -nr:false -p:UseSharedCompilation=false -p:NativeOrdinarySetName=true --filter FullyQualifiedName~PyOrdinarySetNameRootTests
+          cargo test --locked -p ryupy-mir --features native-ordinary-set-name --lib named_root_finalizes_real_local_before_public_class_and_module_storage --target-dir "$t/target"
+          echo ORDINARY_SET_NAME_SMOKE
