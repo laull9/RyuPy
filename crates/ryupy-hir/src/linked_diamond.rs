@@ -8,6 +8,22 @@ pub fn linked_ordinary_candidates(
     package: &str,
     body: &[ast::Stmt],
 ) -> Vec<(String, Vec<(String, String)>)> {
+    candidates(package, body, false)
+}
+
+/// 默认能力只接受隐式字典布局：不把装饰类/自定义槽/描述符或带定义期副作用的签名升格。
+pub fn static_linked_candidates(
+    package: &str,
+    body: &[ast::Stmt],
+) -> Vec<(String, Vec<(String, String)>)> {
+    candidates(package, body, true)
+}
+
+fn candidates(
+    package: &str,
+    body: &[ast::Stmt],
+    plain: bool,
+) -> Vec<(String, Vec<(String, String)>)> {
     if has_open_bindings(body) {
         return vec![];
     }
@@ -29,6 +45,7 @@ pub fn linked_ordinary_candidates(
             continue;
         };
         if excluded.contains(&Name::from(c.name.as_str()))
+            || (plain && !crate::aot_view_layout::plain_dictionary_class(c))
             || !c.decorator_list.is_empty()
             || c.type_params.is_some()
             || c.arguments

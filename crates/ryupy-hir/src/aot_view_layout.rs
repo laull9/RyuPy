@@ -78,6 +78,12 @@ fn relative_bindings(body: &[ast::Stmt]) -> FxHashSet<&str> {
     rel.0
 }
 
+/// 跨源码普通菱形的默认域不支持固定槽或类体字段；仅共享方法声明的求值证明。
+pub(crate) fn plain_dictionary_class(c: &ast::StmtClassDef) -> bool {
+    c.body.iter().all(|s| !matches!(s, ast::Stmt::Assign(_)))
+        && layout(c, FxHashSet::default()).is_some()
+}
+
 fn layout(c: &ast::StmtClassDef, mut slots: FxHashSet<String>) -> Option<FxHashSet<String>> {
     if c.type_params.is_some() {
         return None;

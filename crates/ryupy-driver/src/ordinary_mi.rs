@@ -268,7 +268,6 @@ pub(crate) fn lexical_dict_markers(module: &ryupy_hir::Module) -> bool {
     found
 }
 
-#[cfg(any(feature = "native-linked-diamond", feature = "native-declared-slots"))]
 #[path = "linked_diamond.rs"]
 pub(crate) mod linked_diamond;
 
