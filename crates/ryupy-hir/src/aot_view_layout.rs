@@ -120,7 +120,7 @@ fn layout(c: &ast::StmtClassDef, mut slots: FxHashSet<String>) -> Option<FxHashS
                             | "__dict__"
                             | "__weakref__"
                     )
-                    && methods.insert(f.name.as_str()) => (),
+                    && methods.insert(f.name.as_str()) => {}
             ast::Stmt::Assign(a)
                 if !explicit
                     && matches!(a.targets.as_slice(),
