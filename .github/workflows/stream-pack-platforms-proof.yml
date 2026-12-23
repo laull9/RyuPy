@@ -1,5 +1,5 @@
 # 仅运行精确产品提交：Linux 完整检查，macOS/Windows 真实同宿主打包与输入删除搬迁。
-name: Live NTFS fresh-output A/B with qualified capacity and rollback checks
+name: Verify opt-in NTFS root helper on real repeat builds
 on:
   push:
     branches: [wip/main-perf-20261223-stream-platforms-v2]
@@ -32,8 +32,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e674b20a7b2d587909583af6896379bdc37720a9
+          ref: fb4385d0e2e6bd6df1468f1a08799e4fbdeda2a4
           persist-credentials: false
+      - name: 独占新根、ACL、既有目录拒绝与两进程竞争
+        run: |
+          & ./tests/windows/test_ntfs_aot_root.ps1
       - name: Short Cargo paths (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -68,9 +71,9 @@ jobs:
           import json, os, platform, subprocess as sp, sys
           from pathlib import Path
           assert sys.version_info[:3]==(3,12,13)
-          assert sp.check_output(['git','rev-parse','HEAD'],text=True).strip()=='e674b20a7b2d587909583af6896379bdc37720a9'
+          assert sp.check_output(['git','rev-parse','HEAD'],text=True).strip()=='fb4385d0e2e6bd6df1468f1a08799e4fbdeda2a4'
           h=sp.check_output(['git','cat-file','-p','HEAD'],text=True)
-          assert 'parent f6a7c36ac3e10e6d30ab3719e22656e4348bea1a\n' in h
+          assert 'parent e674b20a7b2d587909583af6896379bdc37720a9\n' in h
           win=os.environ['EXPECT_RID']=='win-x64'
           assert (sys.platform=='win32' and platform.machine().lower() in ('amd64','x86_64')) if win else (sys.platform=='darwin' and platform.machine()=='arm64')
           sdk={'sdk':{'version':'10.0.403','rollForward':'disable'}}
@@ -135,9 +138,13 @@ jobs:
           def strict_stamp(path):
               return {p.relative_to(path).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in path.rglob('*') if p.is_file()}
           def setnew(root,tag):
-              root.mkdir()
-              tool=Path(os.environ['SystemRoot'])/'System32'/'compact.exe'
-              sp.run([tool,'/c' if tag else '/u',root],capture_output=True,check=True)
+              if tag:
+                  helper=Path.cwd()/'scripts/new_ntfs_aot_root.ps1'
+                  got=sp.run(['pwsh','-NoProfile','-NonInteractive','-File',helper,root],capture_output=True,check=True)
+                  assert str(root).casefold() in got.stdout.decode('utf-8-sig').casefold(),got.stdout
+              else:
+                  root.mkdir();tool=Path(os.environ['SystemRoot'])/'System32'/'compact.exe'
+                  sp.run([tool,'/u',root],capture_output=True,check=True)
               assert bool(root.stat().st_file_attributes&0x800)==tag and not list(root.iterdir())
           def calibrate(top):
               paths=[]
@@ -170,7 +177,7 @@ jobs:
               def build(out,*extra):
                   return sp.run([str(cli),'--native','build',str(entry),'--onefile','-I',str(inc),'-o',str(out),*extra],cwd=work,env=env,capture_output=True,timeout=600)
               calibrate(top);products=[];samples={}
-              for arm,tag in (('A',False),('B',True)):
+              for arm,tag in (('B',True),):
                   out=work/arm;setnew(out,tag)
                   previous={}
                   for n in (1,2):
@@ -197,9 +204,6 @@ jobs:
                   finally:entry.write_bytes(source)
                   assert before==(strict_stamp(dist),strict_stamp(one)) and list(hist.rglob('build-error.log'))
                   print('NTFS_LIVE_ROLLBACK',arm,'old public artifacts byte-identical; failure log preserved',flush=True)
-              for n in (1,2):
-                  a=samples['A',n]['build'];b=samples['B',n]['build']
-                  assert a['files']==b['files'] and .98<=a['logical_B']/b['logical_B']<=1.02,(a,b)
               shutil.rmtree(work);assert not work.exists()
               for binary in products:
                   tmp=top/(binary.parent.name+'-tmp');tmp.mkdir()
@@ -207,6 +211,6 @@ jobs:
                   runenv.update(PATH='',TMP=str(tmp),TEMP=str(tmp))
                   result=sp.run([binary],cwd=tmp,env=runenv,capture_output=True,timeout=60)
                   assert (result.returncode,result.stdout,result.stderr)==(0,cp.stdout,cp.stderr) and not list(tmp.iterdir())
-              print('NTFS_LIVE_ACCEPTED 4 moved CPython 3.12.13 exact, 2 failed builds preserved prior distributions',flush=True)
+              print('NTFS_ROOT_DIRECT_ACCEPTED 2 moved CPython 3.12.13 exact, failed build preserved both prior public artifacts',flush=True)
           '@ | & $env:PYTHON_BIN -B -
           exit $LASTEXITCODE
