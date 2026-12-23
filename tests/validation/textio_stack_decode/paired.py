@@ -103,9 +103,15 @@ clis={arm:p/'target/release/ryupy' for arm,p in products.items()}
 actual_runtime={}
 for arm,p in products.items():
     assert invoke(['git','rev-parse','HEAD'],p,env,30).stdout.strip().decode()==os.environ['STOCK' if arm=='stock' else 'CANDIDATE']
-    runtime=p/'runtime/RyuPy.Runtime/bin/Release/net10.0/RyuPy.Runtime.dll'
-    assert runtime.is_file()
+    payload,=list((p/'target/release/build').glob('ryupy-driver-*/out/runtime_payload.rs'))
+    declarations=payload.read_text(encoding='utf-8').splitlines()
+    declaration,=[line for line in declarations if line.startswith('("RyuPy.Runtime.dll", include_bytes!(')]
+    embedded_path=json.loads(declaration.removeprefix('("RyuPy.Runtime.dll", include_bytes!(').removesuffix(')),'))
+    runtime=P(embedded_path)
+    assert runtime.resolve()==(payload.parent/'dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll').resolve()
+    assert runtime.is_file() and runtime.is_relative_to(p/'target/release/build')
     actual_runtime[arm]=H(runtime.read_bytes())
+    print('AB_CARGO_EMBEDDED_RUNTIME',arm,str(runtime.relative_to(p)),actual_runtime[arm],flush=True)
 assert actual_runtime['stock']!=actual_runtime['candidate']
 assert (candidate_root/'tests/projects/lock.tsv').read_bytes()==(root/'tests/projects/lock.tsv').read_bytes()
 print('AB_RUNTIME_IDENTITY',actual_runtime,flush=True)
