@@ -1,5 +1,6 @@
 import history
-from builtins import exec as actual
+import builtins as native
+actual=native.exec
 history.held.append(actual)
 def f():
     return 1
