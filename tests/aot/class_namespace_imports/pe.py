@@ -27,11 +27,11 @@ def main():
         if op.startswith(prefix+".") and op[-1].isdigit():return int(op[-1])
         return ins["Arg"] if op in (prefix,prefix+".s") else None
     owner=slot(il[finish-1],"ldloc");assert owner is not None
-    imports=[j for j,i in enumerate(il) if is_call(i,"::ImportModule[")]
+    imports=[j for j,i in enumerate(il) if is_call(i,"PyModules::Import[")]
     assert len(imports)==1 and imports[0]<finish and il[imports[0]-1]["Op"]=="ldstr" and il[imports[0]-1]["Arg"]=="math",imports
     writes=[j for j,i in enumerate(il) if any(is_call(i,f"{target}::SetAttr[") for target in ("PyOps","PyPic")) and any(x["Op"]=="ldstr" and x["Arg"]=="local" for x in il[max(0,j-8):j])]
     assert len(writes)==1 and imports[0]<writes[0]<finish,writes
-    guards=[j for j,i in enumerate(il) if is_call(i,"::InstanceClassCellGuard[")]
+    guards=[j for j,i in enumerate(il) if is_call(i,"PyModuleInstances::ClassCellGuard[")]
     assert len(guards)==1 and finish<guards[0] and slot(il[guards[0]-1],"ldloc")==owner,guards
     stores=[(j,i) for j,i in enumerate(il) if i["Op"]=="stsfld" and re.search(r"__mv\d+_Owner:",str(i["Arg"]))]
     oldstores=[(j,i) for j,i in stores if j<guards[0]]
