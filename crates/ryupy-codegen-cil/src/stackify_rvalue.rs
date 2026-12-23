@@ -41,6 +41,11 @@ fn is_f64_operand(op: &Operand, locals: &la_arena::Arena<ryupy_mir::LocalDecl>) 
 }
 
 pub(crate) fn lower_rvalue(rval: &Rvalue, ins: &mut Vec<Instruction>, ctx: &LowerCtx<'_>) {
+    #[cfg(feature = "native-exec-units")]
+    if let Some(op) = crate::static_exec_refs::callable_value(rval) {
+        lower_operand(op, ins, ctx.param_slots, ctx.local_slots, ctx.runtime_refs);
+        return;
+    }
     match rval {
         Rvalue::Use(op) => {
             lower_operand(op, ins, ctx.param_slots, ctx.local_slots, ctx.runtime_refs)

@@ -102,6 +102,54 @@ impl ExprLowerCtx<'_> {
         Some(self.body.exprs[result].kind.clone())
     }
 
+    pub(crate) fn lower_scoped_name(&mut self, expr: &ast::ExprName) -> Option<ExprKind> {
+        #[cfg(feature = "native-exec-units")]
+        if expr.id.as_str() == "exec"
+            && let Some(kind) = self.exec_callable_value(expr, &Name::from("exec"))
+        {
+            return Some(kind);
+        }
+        self.lower_lexical_name(expr)
+    }
+    // 仅真实的普通模块裸名读取签发身份标记，局部/闭包/类体继续原词法路径。
+    // 保留真实模块槽，运行时逐次解析，不能把读取直接折叠成固定的内建对象。
+    #[cfg(feature = "native-exec-units")]
+    pub(crate) fn exec_callable_value(
+        &mut self,
+        expr: &ast::ExprName,
+        name: &Name,
+    ) -> Option<ExprKind> {
+        if name.as_str() != "exec"
+            || expr.ctx != ast::ExprContext::Load
+            || !self.global_scope.exec_values_enabled
+            || self.class_names.is_some()
+            || self.func_scope.locals.contains_key(name)
+            || self.func_scope.free.contains_key(name)
+            || self.global_scope.names.contains_key(name)
+        {
+            return None;
+        }
+        #[cfg(feature = "native-forward")]
+        if self
+            .global_scope
+            .forward_sites
+            .as_ref()
+            .is_some_and(|s| s.exec == expr.start().to_usize())
+        {
+            return None;
+        }
+        let got = self.module_vars.get(name).map_or_else(
+            || ExprKind::UnresolvedGlobal(name.clone()),
+            |slot| ExprKind::ModuleVar(*slot),
+        );
+        let target = self.body.exprs.alloc(Expr {
+            kind: got,
+            range: expr.range,
+        });
+        let site = self.static_exec_call("@exec-callable-value", vec![target], expr.range);
+        Some(self.body.exprs[site].kind.clone())
+    }
+
     #[cfg(feature = "native-exec-units")]
     pub(crate) fn exec_unit_site(&mut self, call: &ast::ExprCall) -> Option<ExprKind> {
         if !self.global_scope.exec_units_enabled {

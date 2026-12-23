@@ -378,7 +378,7 @@ impl<'a> ExprLowerCtx<'a> {
             return ExprKind::Literal(Literal::Bool(true));
         }
         let name = Name::from(name_expr.id.as_str());
-        if let Some(kind) = self.lower_lexical_name(name_expr) {
+        if let Some(kind) = self.lower_scoped_name(name_expr) {
             return kind;
         }
         if let Some(scope) = self.class_names

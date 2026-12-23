@@ -49,6 +49,18 @@ pub(crate) fn append(
                     else {
                         continue;
                     };
+                    if op == "@exec-callable-value" {
+                        ensure!(
+                            !trace
+                                && sess.cpython_provider.is_none()
+                                && sess.cpython_provider_state.plan.is_none()
+                                && matches!(pos.as_slice(), [Operand::Local(_)])
+                                && kw.is_empty()
+                                && vals.is_empty(),
+                            "未准入域或参数形状的 exec 对象读取"
+                        );
+                        continue;
+                    }
                     if op != "@exec-unit" {
                         continue;
                     }

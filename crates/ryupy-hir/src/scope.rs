@@ -30,6 +30,8 @@ pub enum Resolution {
 pub struct GlobalScope {
     #[cfg(feature = "native-exec-units")]
     pub(crate) exec_units_enabled: bool,
+    #[cfg(feature = "native-exec-units")]
+    pub(crate) exec_values_enabled: bool,
     #[cfg(feature = "native-forward")]
     pub(crate) forward_sites: Option<crate::lower::ForwardSites>,
     pub(crate) package_key_guards: bool,

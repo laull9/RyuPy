@@ -11,6 +11,8 @@ pub(crate) fn for_program(
         f.body.blocks.iter().any(|(_, b)|
             b.stmts.iter().any(|stmt| {
                 let (Statement::Assign {value, ..} | Statement::Eval(value)) = stmt else { return false; };
+                #[cfg(feature="native-exec-units")]
+                if callable_value(value).is_some() {return true;}
                 matches!(value, Rvalue::Call{callee: Callee::Runtime(RuntimeFn::DynBuiltin),args}
                     if matches!(args.first(), Some(Operand::Const(Constant::Str(name))) if matches!(name.as_str(), "@exec-begin" | "@exec-unit" | "@exec-unit-syntax" | "@exec-unit-refused")))
             })));
@@ -20,4 +22,74 @@ pub(crate) fn for_program(
     let owner = res.push_type_reference(type_ref! { RyuPy.Runtime.PyStaticExec in #runtime });
     let owner: MethodType = BaseType::class(owner).into();
     Some(res.push_method_reference(method_ref! {static void @owner::AdmitCompiledSites()}))
+}
+
+/// HIR 的已解析模块槽只求值一次。标记既用于入口登记，也在发射时还原为原操作数，
+/// 没有额外动态调用/分配，不把普通名称字符串当资格。
+#[cfg(feature = "native-exec-units")]
+pub(crate) fn callable_value(value: &Rvalue) -> Option<&Operand> {
+    let Rvalue::Call {
+        callee: Callee::Runtime(RuntimeFn::DynBuiltin),
+        args,
+    } = value
+    else {
+        return None;
+    };
+    let [
+        Operand::Const(Constant::Str(op)),
+        Operand::Array(pos),
+        Operand::Array(k),
+        Operand::Array(v),
+    ] = args.as_slice()
+    else {
+        return None;
+    };
+    let [got @ Operand::Local(_)] = pos.as_slice() else {
+        return None;
+    };
+    (op == "@exec-callable-value" && k.is_empty() && v.is_empty()).then_some(got)
+}
+
+#[cfg(all(test, feature = "native-exec-units"))]
+mod alias_tests {
+    use super::*;
+    #[test]
+    fn marker_only_admits_one_snapshotted_value_and_no_keywords() {
+        let mut p = crate::exact_i64_tests::program();
+        let id = p.modules[p.entry].init;
+        let local = p.functions[id].body.locals.alloc(ryupy_mir::LocalDecl {
+            ty: ryupy_mir::MirType::Dynamic,
+            name: None,
+            is_cell: false,
+        });
+        let make = |name: &str, arg: Operand, key: Vec<Operand>| Rvalue::Call {
+            callee: Callee::Runtime(RuntimeFn::DynBuiltin),
+            args: vec![
+                Operand::Const(Constant::Str(name.into())),
+                Operand::Array(vec![arg]),
+                Operand::Array(key),
+                Operand::Array(vec![]),
+            ],
+        };
+        assert!(
+            matches!(callable_value(&make("@exec-callable-value",Operand::Local(local),vec![])),Some(Operand::Local(got)) if *got==local)
+        );
+        assert!(callable_value(&make("repr", Operand::Local(local), vec![])).is_none());
+        assert!(
+            callable_value(&make(
+                "@exec-callable-value",
+                Operand::Const(Constant::Str("exec".into())),
+                vec![]
+            ))
+            .is_none()
+        );
+        assert!(
+            callable_value(&make(
+                "@exec-callable-value",
+                Operand::Local(local),
+                vec![Operand::Const(Constant::Str("key".into()))]
+            ))
+            .is_none()
+        );
+    }
 }

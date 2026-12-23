@@ -91,6 +91,10 @@ pub fn lower_with_factory(
             && !parsed.module.body.iter().any(|stmt| {
                 matches!(stmt, ast::Stmt::ImportFrom(v) if v.module.as_ref().is_some_and(|m| m.as_str() == "__future__"))
             }),
+        // 读取真实的内建对象本身不会编译文本，也不继承 future 标志。
+        #[cfg(feature="native-exec-units")]
+        exec_values_enabled:info.resolve_file_at_runtime && !info.instance_globals && !info.stock_thin_functions
+            && !info.foreign_class_construction && !info.instance_capabilities.provider_namespace,
         instance_globals: info.instance_globals,
         provider_namespace: info.instance_capabilities.provider_namespace,
         foreign_class_construction: info.foreign_class_construction,
