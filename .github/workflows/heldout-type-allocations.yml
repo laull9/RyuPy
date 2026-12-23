@@ -1,32 +1,38 @@
-name: Measure staged text and regex allocations on same public inputs
+name: Verify regex identity coordinates on end-to-end workloads
 on:
   push:
     branches: [wip/main-perf-20261223-holdout-object-profile]
 permissions:
   contents: read
 jobs:
-  Linux-holdout:
+  paired:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     env:
       RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
       UseSharedCompilation: 'false'
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 434f4fdf3aa44dc5404795ce6f23f3025005c701
-          fetch-depth: 2
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 3467c364d6c8ac95401cde2a50c7626f25a19406
           path: stock
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          path: harness
+          ref: 59bdf539e5b62567bae1b1fa5fcfbfd08713de70
+          path: candidate
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
         with:
           toolchain: '1.99.1'
-      - name: 固定 SDK 路径
+      - name: 固定 SDK 目录
         run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/pinned-dotnet" >> "$GITHUB_ENV"
       - uses: actions/setup-dotnet@v4
         with:
@@ -35,19 +41,67 @@ jobs:
         with:
           version: '0.13.4'
           enable-cache: false
-      - name: 构建精确产品、复核固定依赖和运行资料
-        working-directory: stock
+      - name: 同宿主工具与 CPython
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 434f4fdf3aa44dc5404795ce6f23f3025005c701
           sudo apt-get update
           sudo apt-get install -y clang zlib1g-dev patchelf binutils
           dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$GITHUB_WORKSPACE"
           dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
           uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
-          "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py
-          make runtime
-          cargo build --locked --release -p ryupy-cli
-      - name: 完整原始输入；精确区域计数，不收样本或耗时
-        working-directory: stock
-        run: '"$RUNNER_TEMP/cp/bin/python" -B ../harness/tests/validation/heldout_types/attribute.py'
+      - name: 独立冻结两份构建工具
+        run: |
+          set -euo pipefail
+          test "$(git -C stock rev-parse HEAD)" = 3467c364d6c8ac95401cde2a50c7626f25a19406
+          test "$(git -C candidate rev-parse HEAD)" = 59bdf539e5b62567bae1b1fa5fcfbfd08713de70
+          (cd stock && make runtime && cargo build --locked --release -p ryupy-cli)
+          (cd candidate && make runtime && cargo build --locked --release -p ryupy-cli)
+          (cd stock && "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py)
+      - name: 原样持出业务、交错分配和 CPython 坐标对照
+        run: '"$RUNNER_TEMP/cp/bin/python" -B harness/tests/validation/heldout_types/compare.py'
+      - name: 独立坐标预言及极值；仅在专项测试阶段加入相同测试文件
+        run: |
+          set -euo pipefail
+          for p in stock candidate; do
+            cp harness/tests/validation/heldout_types/CoordinatesTests.cs "$p/runtime/RyuPy.Runtime.Tests/AttributionRegexCoordinatesTests.cs"
+            (cd "$p" && dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter FullyQualifiedName~AttributionRegexCoordinatesTests)
+          done
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 59bdf539e5b62567bae1b1fa5fcfbfd08713de70
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: Native test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Release tag guard and portable download regressions
+        run: |
+          python -B scripts/test_release_tag.py
+          python -B tests/cpython/test_portable.py
+      - name: Check source and runtime
+        # 差分oracle要求绝对解释器路径；make在无uv时的python3回退不满足该合同。
+        env:
+          PYTHON: ${{ steps.python.outputs.python-path }}
+          RYUPY_FOREACH_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: make check
