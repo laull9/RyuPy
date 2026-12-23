@@ -33,7 +33,7 @@ public sealed class PyBytes
         {
             throw new PyIndexError("index out of range");
         }
-        return (long)Bytes[normalized];
+        return BoxLifetime.Original(16,Bytes[normalized]);
     }
 
     /// <summary>取切片。</summary>
@@ -98,7 +98,7 @@ public sealed partial class PyByteArray
         {
             throw new PyIndexError("bytearray index out of range");
         }
-        return (long)Bytes[(int)normalized];
+        return BoxLifetime.Original(17,Bytes[(int)normalized]);
     }
 
     /// <summary>按下标写字节。</summary>

@@ -54,6 +54,7 @@ public static class PyStats
     /// <summary>记录入口模块开始执行；由 <see cref="PyModules.RunMain"/> 调用。</summary>
     public static void MarkMainStart()
     {
+        BoxLifetime.Started = true;
         if (OutputPath is not null)
         {
             _mainStart = Stopwatch.GetTimestamp();
@@ -81,6 +82,7 @@ public static class PyStats
         try
         {
             File.WriteAllText(path, json.ToString());
+            BoxLifetime.Write();
         }
         catch (IOException)
         {

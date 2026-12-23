@@ -79,7 +79,7 @@ internal static class PyInt
     {
         if (value >= long.MinValue && value <= long.MaxValue)
         {
-            return (long)value;
+            return BoxLifetime.Original(1, (long)value);
         }
         return value;
     }
@@ -144,7 +144,8 @@ internal static class PyInt
     public static object Box(long value)
     {
         ulong offset = unchecked((ulong)(value - SmallMin));
-        return offset <= (ulong)(SmallMax - SmallMin) ? SmallInts[offset] : value;
+        if (offset <= (ulong)(SmallMax - SmallMin)) { BoxLifetime.Reused(); return SmallInts[offset]; }
+        return BoxLifetime.Original(0, value);
     }
 
     /// <summary>该值是否落在小整数缓存范围（<c>is</c> 判断用）。</summary>
@@ -227,7 +228,7 @@ internal static class PyInt
     {
         if (TryI64(a, out long x))
         {
-            return x == long.MinValue ? Normalize(-new BigInteger(x)) : -x;
+            return x == long.MinValue ? Normalize(-new BigInteger(x)) : BoxLifetime.Original(2, -x);
         }
         return Normalize(-ToBigInteger(a));
     }
@@ -236,7 +237,7 @@ internal static class PyInt
     {
         if (TryI64(a, out long x))
         {
-            return x == long.MinValue ? Normalize(BigInteger.Abs(new BigInteger(x))) : Math.Abs(x);
+            return x == long.MinValue ? Normalize(BigInteger.Abs(new BigInteger(x))) : BoxLifetime.Original(3, Math.Abs(x));
         }
         return Normalize(BigInteger.Abs(ToBigInteger(a)));
     }
@@ -258,7 +259,7 @@ internal static class PyInt
                 {
                     quotient--;
                 }
-                return quotient;
+                return BoxLifetime.Original(4, quotient);
             }
         }
         BigInteger divisor = ToBigInteger(b);
@@ -280,14 +281,14 @@ internal static class PyInt
             }
             if (x == long.MinValue && y == -1)
             {
-                return 0L;
+                return BoxLifetime.Original(5, 0L);
             }
             long remainder = x % y;
             if (remainder != 0 && ((remainder < 0) != (y < 0)))
             {
                 remainder += y;
             }
-            return remainder;
+            return BoxLifetime.Original(5, remainder);
         }
         BigInteger divisor = ToBigInteger(b);
         if (divisor.IsZero)
@@ -335,7 +336,7 @@ internal static class PyInt
     {
         if (TryI64(a, out long x) && TryI64(b, out long y))
         {
-            return x & y;
+            return BoxLifetime.Original(6, x & y);
         }
         return Normalize(ToBigInteger(a) & ToBigInteger(b));
     }
@@ -344,7 +345,7 @@ internal static class PyInt
     {
         if (TryI64(a, out long x) && TryI64(b, out long y))
         {
-            return x | y;
+            return BoxLifetime.Original(7, x | y);
         }
         return Normalize(ToBigInteger(a) | ToBigInteger(b));
     }
@@ -353,7 +354,7 @@ internal static class PyInt
     {
         if (TryI64(a, out long x) && TryI64(b, out long y))
         {
-            return x ^ y;
+            return BoxLifetime.Original(8, x ^ y);
         }
         return Normalize(ToBigInteger(a) ^ ToBigInteger(b));
     }
@@ -362,7 +363,7 @@ internal static class PyInt
     {
         if (TryI64(a, out long x))
         {
-            return ~x;
+            return BoxLifetime.Original(9, ~x);
         }
         return Normalize(~ToBigInteger(a));
     }
@@ -375,7 +376,7 @@ internal static class PyInt
             // 左移没有 overflow 检查：先判断结果能否落回 i64，能则走快路径
             if (count < 64 && x <= (long.MaxValue >> count) && x >= (long.MinValue >> count))
             {
-                return x << count;
+                return BoxLifetime.Original(10, x << count);
             }
         }
         return Normalize(ToBigInteger(a) << count);
@@ -387,7 +388,7 @@ internal static class PyInt
         if (TryI64(a, out long x))
         {
             // Python 的 >> 对负数按无限位补码右移；count >= 64 时结果为 -1 / 0
-            return count >= 64 ? (x < 0 ? -1L : 0L) : (x >> count);
+            return BoxLifetime.Original(11, count >= 64 ? (x < 0 ? -1L : 0L) : (x >> count));
         }
         return Normalize(ToBigInteger(a) >> count);
     }

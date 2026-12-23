@@ -112,7 +112,7 @@ public sealed class PyRangeIter : IPyIterator
     }
 
     /// <inheritdoc/>
-    public object? Current() => _current;
+    public object? Current() => BoxLifetime.Original(12, _current);
 }
 
 /// <summary>`enumerate(iterable, start)` 的迭代器。</summary>
@@ -165,7 +165,7 @@ public sealed class PyEnumerateIter : IPyIterator
     /// <inheritdoc/>
     public object? Current() => new PyTuple([CurrentIndex(), CurrentValue()]);
     // 精确游标快路分别读取同一次推进取得的两个分量。
-    internal object CurrentIndex() => _index - 1;
+    internal object CurrentIndex() => BoxLifetime.Original(13, _index - 1);
     internal object? CurrentValue() => _current;
 }
 

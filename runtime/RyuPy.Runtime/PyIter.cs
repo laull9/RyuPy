@@ -169,7 +169,7 @@ public sealed class PyIter : IPyIterator
                 {
                     return false;
                 }
-                _current = (long)bytes.Bytes[(int)_cursor];
+                _current = BoxLifetime.Original(14, bytes.Bytes[(int)_cursor]);
                 _cursor++;
                 return true;
             case PyByteArray array:
@@ -177,7 +177,7 @@ public sealed class PyIter : IPyIterator
                 {
                     return false;
                 }
-                _current = (long)array.Bytes[(int)_cursor];
+                _current = BoxLifetime.Original(15, array.Bytes[(int)_cursor]);
                 _cursor++;
                 return true;
             default:
