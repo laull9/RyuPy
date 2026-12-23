@@ -191,7 +191,8 @@ fn compile_module(
         && !plan.instance_globals()
         && let Some(sites) = named_sites
     {
-        hir.hard_named_sites = sites.clone();
+        hir.hard_named_sites = sites.named.clone();
+        hir.hard_dotted_aliases = sites.dotted.clone();
     }
     sess.diagnostics.extend(diags);
     stop_if_errors(sess)?;

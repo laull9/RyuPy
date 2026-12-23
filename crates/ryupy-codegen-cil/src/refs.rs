@@ -603,7 +603,12 @@ pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs,
 pub(crate) fn hard_named_refs(
     res: &mut Resolution<'static>,
     runtime: AssemblyRefIndex,
-) -> (MethodRefIndex, MethodRefIndex, MethodRefIndex) {
+) -> (
+    MethodRefIndex,
+    MethodRefIndex,
+    MethodRefIndex,
+    MethodRefIndex,
+) {
     let m = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModules in #runtime });
     let m: MethodType = BaseType::class(m).into();
     let i = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleInit in #runtime });
@@ -616,5 +621,6 @@ pub(crate) fn hard_named_refs(
             method_ref! {static object @m::ReadHardNamedFromList(object,string)},
         ),
         res.push_method_reference(method_ref! {static void @m::SealHardNamedSource(string,@i)}),
+        res.push_method_reference(method_ref! {static object @m::ImportHardDottedAlias(string)}),
     )
 }

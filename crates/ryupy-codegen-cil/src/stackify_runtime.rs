@@ -422,6 +422,12 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         )),
         RuntimeFn::OpenFacade => ins.push(Instruction::call(ctx.runtime_refs.bindings.open_facade)),
         RuntimeFn::ImportStar => ins.push(Instruction::call(ctx.runtime_refs.import_star)),
+        RuntimeFn::ImportHardDottedAlias => ins.push(Instruction::call(
+            ctx.runtime_refs
+                .hard_named
+                .expect("validated dotted source alias")
+                .3,
+        )),
         RuntimeFn::PrepareHardNamedFromList => ins.push(Instruction::call(
             ctx.runtime_refs
                 .hard_named

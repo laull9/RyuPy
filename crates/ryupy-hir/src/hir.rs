@@ -87,6 +87,8 @@ pub struct Module {
     /// 经认证的纯导入包：显式导入与子模块挂接共用模块 setter，保留首次发布顺序。
     pub legacy_facade: bool,
     /// 实际绝对命名语句范围映射到已证缺少的源子项；仅链接器填入。
+    /// 经当前完整物理链验证的点分别名；以单一 alias 范围而非整条语句作键。
+    pub hard_dotted_aliases: std::collections::BTreeMap<(usize, usize), String>,
     pub hard_named_sites: std::collections::BTreeMap<(usize, usize), HardNamedSite>,
     /// 被静态模块异常 handler 使用的稳定导入别名；外部重绑定明确拒绝。
     pub protected_exports: Vec<String>,

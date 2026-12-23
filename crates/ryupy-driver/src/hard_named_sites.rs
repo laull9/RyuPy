@@ -1,6 +1,10 @@
 //! 精确绝对语句的资格由物理模块图提供。类内与相对、星号语句保持旧路。
 use std::collections::{BTreeMap, BTreeSet};
-pub(super) type Sites = BTreeMap<(usize, usize), ryupy_hir::HardNamedSite>;
+#[derive(Default)]
+pub(super) struct Sites {
+    pub(super) named: BTreeMap<(usize, usize), ryupy_hir::HardNamedSite>,
+    pub(super) dotted: BTreeMap<(usize, usize), String>,
+}
 #[derive(Default)]
 pub(super) struct Plan {
     pub(super) callers: BTreeMap<String, Sites>,
@@ -15,7 +19,12 @@ use ryupy_syntax::ast::{
 };
 #[cfg(target_os = "linux")]
 #[derive(Default)]
-struct Scan<'a>(Vec<&'a ast::StmtImportFrom>);
+struct Scan<'a>(Vec<Raw<'a>>);
+#[cfg(target_os = "linux")]
+pub(super) enum Raw<'a> {
+    Named(&'a ast::StmtImportFrom),
+    Dotted(&'a ast::Alias),
+}
 #[cfg(target_os = "linux")]
 impl<'a> Visitor<'a> for Scan<'a> {
     fn visit_stmt(&mut self, s: &'a ast::Stmt) {
@@ -27,8 +36,14 @@ impl<'a> Visitor<'a> for Scan<'a> {
                     && f.names.len() > 1
                     && f.names.iter().all(|a| a.name.as_str() != "*") =>
             {
-                self.0.push(f)
+                self.0.push(Raw::Named(f))
             }
+            ast::Stmt::Import(f) => self.0.extend(
+                f.names
+                    .iter()
+                    .filter(|n| n.asname.is_some() && n.name.as_str().contains('.'))
+                    .map(Raw::Dotted),
+            ),
             _ => {}
         }
         walk_stmt(self, s);
@@ -43,7 +58,7 @@ fn scan(s: &SourceModule) -> Scan<'_> {
     out
 }
 #[cfg(target_os = "linux")]
-pub(super) fn collect(sources: &[SourceModule]) -> Vec<(&str, &ast::StmtImportFrom)> {
+pub(super) fn collect(sources: &[SourceModule]) -> Vec<(&str, Raw<'_>)> {
     if sources.len() < 3 || !sources.iter().any(|s| s.kind == SourceKind::Package) {
         return vec![];
     }
@@ -55,7 +70,7 @@ pub(super) fn collect(sources: &[SourceModule]) -> Vec<(&str, &ast::StmtImportFr
 #[cfg(target_os = "linux")]
 pub(super) fn analyze(
     sources: &[SourceModule],
-    raw: Vec<(&str, &ast::StmtImportFrom)>,
+    raw: Vec<(&str, Raw<'_>)>,
     selected: Option<&BTreeSet<usize>>,
 ) -> Plan {
     let mut plan = Plan::default();
@@ -65,7 +80,35 @@ pub(super) fn analyze(
         .map(|i| (sources[*i].name.as_str(), &sources[*i]))
         .collect();
     let mut dirs = crate::hard_package_locations::DirectoryIndex::default();
-    for (caller, site) in raw {
+    for (caller, raw) in raw {
+        let site = match raw {
+            Raw::Named(f) => f,
+            Raw::Dotted(a) => {
+                let full = a.name.as_str();
+                // 查的是真实位置计划，任何前缀、真实文件或包约束失配均保持旧路。
+                let chain = std::iter::successors(Some(full), |p| p.rsplit_once('.').map(|x| x.0))
+                    .collect::<Vec<_>>();
+                if chain.len() >= 2
+                    && chain.iter().all(|&n| {
+                        owned
+                            .get(n)
+                            .is_some_and(|src| n == full || src.kind == SourceKind::Package)
+                    })
+                {
+                    plan.participants
+                        .extend(chain.into_iter().map(str::to_owned));
+                    plan.callers
+                        .entry(caller.to_string())
+                        .or_default()
+                        .dotted
+                        .insert(
+                            (a.range.start().to_usize(), a.range.end().to_usize()),
+                            full.to_owned(),
+                        );
+                }
+                continue;
+            }
+        };
         let name = site.module.as_ref().unwrap().as_str();
         let Some(owner) = owned.get(name).filter(|o| o.kind == SourceKind::Package) else {
             continue;
@@ -99,18 +142,22 @@ pub(super) fn analyze(
         }
         plan.participants.insert(name.to_owned());
         plan.participants.extend(participants);
-        plan.callers.entry(caller.to_owned()).or_default().insert(
-            (site.range.start().to_usize(), site.range.end().to_usize()),
-            ryupy_hir::HardNamedSite {
-                module: name.to_owned(),
-                members: site
-                    .names
-                    .iter()
-                    .map(|a| a.name.as_str().to_owned())
-                    .collect(),
-                absent: absent.into_iter().collect(),
-            },
-        );
+        plan.callers
+            .entry(caller.to_owned())
+            .or_default()
+            .named
+            .insert(
+                (site.range.start().to_usize(), site.range.end().to_usize()),
+                ryupy_hir::HardNamedSite {
+                    module: name.to_owned(),
+                    members: site
+                        .names
+                        .iter()
+                        .map(|a| a.name.as_str().to_owned())
+                        .collect(),
+                    absent: absent.into_iter().collect(),
+                },
+            );
     }
     plan
 }

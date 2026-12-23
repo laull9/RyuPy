@@ -123,7 +123,26 @@ impl FunctionBuilder<'_> {
                     self.build_provider_import(&module, bind, bind_root);
                 } else {
                     self.guard_instance_import();
-                    self.build_import(&module, bind, bind_root);
+                    if !bind_root
+                        && self.module_state.is_none()
+                        && self
+                            .hir
+                            .hard_dotted_aliases
+                            .get(&(stmt.range.start().to_usize(), stmt.range.end().to_usize()))
+                            == Some(&module)
+                    {
+                        let v = self.alloc_temp(MirType::Dynamic);
+                        self.push_stmt(Statement::Assign {
+                            dest: v,
+                            value: Rvalue::Call {
+                                callee: Callee::Runtime(RuntimeFn::ImportHardDottedAlias),
+                                args: vec![Operand::Const(Constant::Str(module))],
+                            },
+                        });
+                        self.store_import_binding(bind, Operand::Local(v));
+                    } else {
+                        self.build_import(&module, bind, bind_root);
+                    }
                 }
             }
             StmtKind::ImportFrom {

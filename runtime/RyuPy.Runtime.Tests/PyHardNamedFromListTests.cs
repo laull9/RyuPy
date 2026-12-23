@@ -68,6 +68,25 @@ public class PyHardNamedFromListTests
         Assert.IsType<PyModule>(PyModules.ReadHardNamedFromList(site,"child")); Assert.Equal("late",s.Parent["v"]);
     }
     [Fact]
+    public void DottedAliasChecksRegistrationAfterRunningParentBeforeRunningChild()
+    {
+        using var s=new Scope();int old=0,replaced=0;
+        s.Add(s.Root,true,s.Parent,()=>s.Add(s.Root+".tail",false,new(),()=>replaced++,seal:false));
+        s.Add(s.Root+".tail",false,new(),()=>old++);
+        Assert.Throws<PyNotImplementedError>(()=>PyModules.ImportHardDottedAlias(s.Root+".tail"));
+        Assert.Equal(0,old);Assert.Equal(0,replaced);Assert.False(PyModules.TryCached(s.Root+".tail",out _));
+    }
+    [Fact]
+    public void DottedAliasLoadsAuthenticChildBeforeReadingCurrentPublicValue()
+    {
+        using var s=new Scope();int calls=0;
+        s.Add(s.Root,true,s.Parent);s.Add(s.Root+".tail",false,new(),()=>calls++);
+        Assert.IsType<PyModule>(PyModules.ImportHardDottedAlias(s.Root+".tail"));
+        s.Parent["tail"]=PyNone.Instance;
+        Assert.Same(PyNone.Instance,PyModules.ImportHardDottedAlias(s.Root+".tail"));
+        Assert.Equal(1,calls);
+    }
+    [Fact]
     public void NewPhysicalCandidateNeverBecomesProvenNegative()
     {
         using var s=new Scope();s.Add(s.Root,true,s.Parent,()=>s.Parent["v"]=3L);

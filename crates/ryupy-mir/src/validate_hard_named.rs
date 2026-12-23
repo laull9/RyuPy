@@ -45,6 +45,20 @@ pub(super) fn step<'a>(
         return true;
     };
     match op {
+        RuntimeFn::ImportHardDottedAlias => {
+            let [Operand::Const(Constant::Str(full))] = args.as_slice() else {
+                return false;
+            };
+            matches!(statement, Statement::Assign { .. })
+                && full.contains('.')
+                && std::iter::successors(Some(full.as_str()), |p| p.rsplit_once('.').map(|x| x.0))
+                    .all(|n| {
+                        p.hard_named_sources.contains(n)
+                            && p.modules
+                                .iter()
+                                .any(|(_, m)| m.name == n && (n == full || m.is_package))
+                    })
+        }
         RuntimeFn::PrepareHardNamedFromList => {
             let Statement::Assign { dest, .. } = statement else {
                 return false;
