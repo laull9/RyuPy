@@ -203,6 +203,9 @@ public static partial class PyOps
             (PyGenerator, "__iter__" or "__next__" or "close") => (0, 0),
             (PyGenerator, "send" or "throw") => (1, 1),
             (PyProperty, "getter" or "setter" or "deleter") => (1, 1),
+            // 只允许真实已登记的原生类型与已审定的声明类mro方法进入现有签名检查。
+            (PyNativeType native, "mro") when native.HasExactHierarchy => (0, 0),
+            (PyClass declaration, "mro") when PyNativeTextDeclaration.IsDeclaration(declaration) => (0, 0),
             _ => throw new PyRuntimeError("missing prepared method signature"),
         };
         if (count < min || count > max)

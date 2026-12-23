@@ -20,6 +20,11 @@ public class PyNativeIoDeclarationTests
         Assert.Equal(4, mro.Length);
         Assert.Same(physical, mro.Items[1]);
         Assert.Same(PyBaseObject.Type, mro.Items[3]);
+        var method = root.GetAttr("mro");
+        var list = Assert.IsType<PyList>(PyOps.CallValue(method, [], [], []));
+        Assert.NotSame(list, PyOps.CallValue(method, [], [], []));
+        Assert.Same(physical, list.Items[1]);
+        Assert.Throws<PyTypeError>(() => PyOps.CallValue(method, [1L], [], []));
         Assert.True(root.IsSubclassOf(abc));
         Assert.False(physical.IsSubclassOf(abc));
         Assert.Throws<PyNotImplementedError>(() => PyRuntimeBases.Validate(root));
@@ -47,6 +52,8 @@ public class PyNativeIoDeclarationTests
         Assert.Same(child, child.MroTuple().Items[0]);
         Assert.Same(parent, child.MroTuple().Items[1]);
         Assert.Same(root, child.MroTuple().Items[2]);
+        var childList = Assert.IsType<PyList>(PyOps.CallValue(PyObject.GetAttr(child, "mro"), [], [], []));
+        Assert.Same(parent, childList.Items[1]);
         Assert.True(child.IsSubclassOf(parent));
         Assert.True(PyNativeTextDeclaration.IsSubclass(child, root));
         var fake = new PyClass("TextIOWrapper");

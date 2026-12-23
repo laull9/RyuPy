@@ -52,6 +52,7 @@ public sealed class PyNativeType
         _attributes["__mro__"] = new PyTuple(nodes.ToArray());
     }
     internal bool IsIdentitySubclassOf(PyClass root) => _identityBase?.IsSubclassOf(root) == true;
+    internal bool HasExactHierarchy => _exactAncestors is not null;
 
     // 物理MRO和额外虚拟ABC边各自由明确的原生注册签发，不把虚拟边写入__mro__。
     internal void ConfigureExactHierarchy(object?[] bases, object?[] mro, PyNativeType[] virtualBases)
