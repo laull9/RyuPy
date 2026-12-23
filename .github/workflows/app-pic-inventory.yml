@@ -1,40 +1,39 @@
-# 仅测试精确产品父提交；不触发 main/dev 或日常 workflow，不评分耗时。
-name: Observe whole-application allocation and existing PIC side-table occupancy
+name: Verify lazy super storage on whole applications
 on:
   push:
     branches: [wip/main-perf-20261223-app-evidence]
 permissions:
   contents: read
 jobs:
-  linux-x64:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arm: stock
-            product: 3467c364d6c8ac95401cde2a50c7626f25a19406
-          - arm: inventory
-            product: 01a068eacf4917789c491b915d2a99eb5b925224
+  paired:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 50
     env:
-      ARM: ${{ matrix.arm }}
-      PRODUCT: ${{ matrix.product }}
       RUSTUP_TOOLCHAIN: '1.99.1'
       MSBUILDDISABLENODEREUSE: '1'
       DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
       UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@v4
         with:
+          path: harness
           persist-credentials: false
-          ref: ${{ matrix.product }}
+      - uses: actions/checkout@v4
+        with:
+          ref: 3467c364d6c8ac95401cde2a50c7626f25a19406
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 767a48e5f75c8456dc49ac822fe63986a25b436a
+          path: candidate
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
         with:
           toolchain: '1.99.1'
-          components: rustfmt
-      - name: 设置独立 SDK 位置
-        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/onefile-dotnet" >> "$GITHUB_ENV"
+      - name: 固定 SDK 目录
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/pinned-dotnet" >> "$GITHUB_ENV"
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.403'
@@ -42,79 +41,110 @@ jobs:
         with:
           version: '0.13.4'
           enable-cache: false
-      - name: 固定 SDK、解释器与上游归档
+      - name: 同宿主工具与 CPython
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y clang zlib1g-dev patchelf binutils
-          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$GITHUB_WORKSPACE"
           dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
-          uv venv --managed-python --python "$(cat tests/pinned-python.txt)" "$RUNNER_TEMP/cp"
-          "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py
-          "$RUNNER_TEMP/cp/bin/python" -B tests/test_projects_onefile.py
-          "$RUNNER_TEMP/cp/bin/python" -B tests/test_project_cost.py
-          git status --porcelain
-          test -z "$(git status --porcelain)"
-          test "$(dotnet --version)" = 10.0.403
-          test "$(git rev-parse HEAD)" = "$PRODUCT"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
+      - name: 独立冻结两份构建工具
+        run: |
+          set -euo pipefail
+          test "$(git -C stock rev-parse HEAD)" = 3467c364d6c8ac95401cde2a50c7626f25a19406
+          test "$(git -C candidate rev-parse HEAD)" = 767a48e5f75c8456dc49ac822fe63986a25b436a
+          (cd stock && make runtime && cargo build --locked --release -p ryupy-cli)
+          (cd candidate && make runtime && cargo build --locked --release -p ryupy-cli)
+          (cd stock && "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py)
+          gcc -O2 -Wall -Werror harness/tests/validation/super_wait_one.c -o "$RUNNER_TEMP/wait-one"
+          gcc -O2 -Wall -Werror harness/tests/validation/super_pages.c -o "$RUNNER_TEMP/touch-pages"
+      - name: 原样真实业务、ABBA/BAAB 与独立 RSS 精度门
+        run: '"$RUNNER_TEMP/cp/bin/python" -B harness/tests/validation/super_app_pair.py'
+  marker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 384cf035a5b450f68cfa92f083ac45f0a30bc380
+          path: marker
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: 固定 SDK 目录
+        run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/pinned-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 同宿主工具与 CPython
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cp"
+      - name: 正负触发及重绑定
+        working-directory: marker
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 384cf035a5b450f68cfa92f083ac45f0a30bc380
           make runtime
           cargo build --locked --release -p ryupy-cli
-      - name: 原样真实业务、确切 JIT/native 分配、只读库存；不强制 GC、不计时
+          "$RUNNER_TEMP/cp/bin/python" -B tests/fetch_projects.py
+          "$RUNNER_TEMP/cp/bin/python" -B ../harness/tests/validation/super_app_marker.py
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 767a48e5f75c8456dc49ac822fe63986a25b436a
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: Native test prerequisites
         run: |
-          "$RUNNER_TEMP/cp/bin/python" -B - <<'PY'
-          import hashlib,json,os,pathlib,shutil,subprocess as sp,sys,tempfile
-          from types import SimpleNamespace
-          P=pathlib.Path;sys.path.insert(0,'tests')
-          from run_projects_onefile import ROOT,source_dirs,load_inputs,audit_sources,verified_native
-          _,rows=load_inputs(ROOT); arm=os.environ['ARM']; product=os.environ['PRODUCT']; assert sp.check_output(['git','rev-parse','HEAD'],text=True).strip()==product
-          assert sys.version_info[:3]==(3,12,13)
-          top=P(os.environ['RUNNER_TEMP'])/'app-pic';top.mkdir()
-          cli=ROOT/'target/release/ryupy';packages=ROOT/'third_party/projects';records=[]
-          def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
-          def execution(cmd,cwd,env,oracle):
-              got=sp.run(cmd,cwd=cwd,env=env,capture_output=True,timeout=120)
-              assert (got.returncode,got.stdout,got.stderr)==oracle,(cmd[0],got.returncode,got.stdout[-500:],got.stderr[-900:],oracle)
-          def measure(cmd,env,folder,oracle,mode):
-              runs=[]; aux=[]
-              execution(cmd,folder,env,oracle)
-              for i in range(4):
-                  private=P(tempfile.mkdtemp(prefix='stat-',dir=folder.parent));stat=private/'stats';inventory=private/'inventory'
-                  e=dict(env,RYUPY_STATS=str(stat),RYUPY_TEST_PIC_INVENTORY=str(inventory))
-                  execution(cmd,folder,e,oracle);data=json.loads(stat.read_bytes())
-                  assert stat.stat().st_nlink==1 and data['alloc_bytes']>0 and data['main_ms']>0 and (data['jit_methods']==0 if mode=='aot' else data['jit_methods']>0),data
-                  runs.append(data['alloc_bytes'])
-                  if arm=='inventory':
-                      assert inventory.exists() and inventory.stat().st_nlink==1
-                      fact=[int(x) for x in inventory.read_text().strip().split(',')];assert len(fact)==9 and fact[7]==4096
-                      aux.append(fact)
-                  else:assert not inventory.exists()
-                  shutil.rmtree(private)
-              return dict(alloc_B=runs,aux=aux)
-          for ident in ('tomli','sortedcontainers','pyfiglet','tabulate'):
-              env={k:v for k,v in os.environ.items() if not k.startswith('RYUPY_')}
-              row=next(r for r in rows if r['id']==ident); case=top/ident;case.mkdir();work=case/'inputs';work.mkdir()
-              try:
-                  src=work/'locked';(src/'_dist').mkdir(parents=True);pack=f"{row['pypi']}-{row['version']}";arc=pack+'.tar.gz'
-                  shutil.copytree(packages/pack,src/pack);shutil.copyfile(packages/'_dist'/arc,src/'_dist'/arc);audit_sources(ROOT,src,[row])
-                  includes=source_dirs([row],src);entry=work/P(row['entry']).name;shutil.copyfile(ROOT/'tests/projects'/row['entry'],entry)
-                  cp=sp.run([sys.executable,'-BS',entry],cwd=work,env=dict(env,PYTHONPATH=os.pathsep.join(includes),PYTHONHASHSEED='0'),capture_output=True,check=True)
-                  oracle=(0,cp.stdout,cp.stderr);assert cp.stdout and not cp.stderr
-                  args=[k for inc in includes for k in ('-I',str(inc))];run=case/'cwd';run.mkdir();out=work/'aot-build'
-                  jit=measure([cli,'--native','run',entry,*args],env,run,oracle,'jit')
-                  built=sp.run([cli,'--native','build',entry,'--aot','-o',out,*args],cwd=work,env=env,capture_output=True,timeout=600)
-                  assert built.returncode==0,built.stderr[-2000:]
-                  native=verified_native(out,SimpleNamespace(name=entry.stem),built.stderr);dist=out/(entry.stem+'.dist')
-                  relative=native.relative_to(dist);assert not any(p.name=='cpython-provider.json' or p.name.lower().startswith('libpython') for p in dist.rglob('*'))
-                  rsps=[p for p in out.rglob('*.ilc.rsp') if b'RyuPy.Runtime.dll' in p.read_bytes() and (entry.stem+'.dll').encode() in p.read_bytes()]
-                  assert rsps,'未实际执行 ILC'
-                  move=case/'moved';shutil.copytree(dist,move);exe=move/relative
-                  source_sha=sha(entry);shutil.rmtree(work);assert not work.exists()
-                  temp=case/'temp';temp.mkdir()
-                  aot=measure([exe],{'PATH':'','LC_ALL':'C.UTF-8','HOME':str(run),'TMPDIR':str(temp)},run,oracle,'aot')
-                  record=dict(id=ident,project=row['version'],arm=arm,product=product,source=source_sha,oracle=hashlib.sha256(cp.stdout).hexdigest(),native=sha(exe),jit=jit,aot=aot)
-                  print('APP_PIC_RECORD',json.dumps(record,sort_keys=True),flush=True);records.append(record)
-              except Exception as exc:
-                  print('APP_PIC_FRONTIER',arm,ident,repr(exc),flush=True)
-          assert len(records)>=2,(arm,'fewer than two independent projects passed both execution modes')
-          print('APP_PIC_ACCEPTED',arm,product,len(records),'whole-process allocation only; no wall/CPU/RSS scoring',flush=True)
-          PY
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Release tag guard and portable download regressions
+        run: |
+          python -B scripts/test_release_tag.py
+          python -B tests/cpython/test_portable.py
+      - name: Check source and runtime
+        # 差分oracle要求绝对解释器路径；make在无uv时的python3回退不满足该合同。
+        env:
+          PYTHON: ${{ steps.python.outputs.python-path }}
+          RYUPY_FOREACH_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: make check
