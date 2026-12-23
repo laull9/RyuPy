@@ -1,72 +1,212 @@
-name: Calibrate closed NTFS allocation counters
+# 仅运行精确产品提交：Linux 完整检查，macOS/Windows 真实同宿主打包与输入删除搬迁。
+name: Live NTFS fresh-output A/B with qualified capacity and rollback checks
 on:
   push:
     branches: [wip/main-perf-20261223-stream-platforms-v2]
 permissions:
   contents: read
+env:
+  CARGO_TERM_COLOR: always
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: utf-8
+  RUSTUP_TOOLCHAIN: '1.99.1'
+
 jobs:
-  control:
-    runs-on: windows-2022
-    timeout-minutes: 8
+  portable:
+    name: Stream pack (${{ matrix.rid }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            rid: win-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
     steps:
-      - name: 只在临时目录验证可压缩和不可压缩对照，未改产品或已有目录
+      - uses: actions/checkout@v4
+        with:
+          ref: e674b20a7b2d587909583af6896379bdc37720a9
+          persist-credentials: false
+      - name: Short Cargo paths (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          "CARGO_HOME=D:\c" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          git config --global core.longpaths true
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - name: 准备仓库冻结的 CPython 3.12.13 PBS 20260623
+        id: cp
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_OS -eq 'Windows') {
+            python -B tests/cpython/standalone_prepare.py --destination "$env:RUNNER_TEMP/stream-pbs" --github-env "$env:GITHUB_ENV"
+          } else {
+            python3 -B tests/cpython/standalone_prepare.py --destination "$env:RUNNER_TEMP/stream-pbs" --github-env "$env:GITHUB_ENV"
+          }
+      - name: 核对独立 SDK、平台、产品父提交并构建 CLI
+        env:
+          EXPECT_RID: ${{ matrix.rid }}
+        run: |
           @'
-          import ctypes, json, msvcrt, os, pathlib, subprocess as sp, tempfile, time
+          import json, os, platform, subprocess as sp, sys
+          from pathlib import Path
+          assert sys.version_info[:3]==(3,12,13)
+          assert sp.check_output(['git','rev-parse','HEAD'],text=True).strip()=='e674b20a7b2d587909583af6896379bdc37720a9'
+          h=sp.check_output(['git','cat-file','-p','HEAD'],text=True)
+          assert 'parent f6a7c36ac3e10e6d30ab3719e22656e4348bea1a\n' in h
+          win=os.environ['EXPECT_RID']=='win-x64'
+          assert (sys.platform=='win32' and platform.machine().lower() in ('amd64','x86_64')) if win else (sys.platform=='darwin' and platform.machine()=='arm64')
+          sdk={'sdk':{'version':'10.0.403','rollForward':'disable'}}
+          for path in (Path.cwd().parent,Path(os.environ['RUNNER_TEMP'])):
+              f=(path/'global.json'); assert not f.exists(); f.write_text(json.dumps(sdk))
+              assert sp.check_output(['dotnet','--version'],cwd=path,text=True).strip()=='10.0.403'
+          print('STREAM_PLATFORM_ENV',os.environ['EXPECT_RID'],platform.machine(),sys.version,flush=True)
+          '@ | & $env:PYTHON_BIN -B -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $linker=(Get-Command link.exe -ErrorAction Stop).Source
+          if ($linker -notmatch 'VC\\Tools\\MSVC') { throw "错误的链接器: $linker" }
+          $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          cargo build --locked --release -p ryupy-cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 原版 tomli 两次原生构建，历史临时副本精确逐文件比较
+        env:
+          EXPECT_RID: ${{ matrix.rid }}
+        run: |
+          @'
+          import hashlib, os, platform, shutil, subprocess as sp, sys, tarfile, tempfile, urllib.request
+          from pathlib import Path
+          root=Path.cwd(); rid=os.environ['EXPECT_RID']; win=rid=='win-x64'; ext='.exe' if win else ''
+          assert sys.version_info[:3] == (3,12,13)
+          sys.path.insert(0,str(root/'tests/aot'))
+          from manifest_verify import image_header
+          sys.path.insert(0,str(root/'tests'))
+          from fetch_projects import package_root
+          cli=(root/'target/release'/('ryupy'+ext)).resolve(strict=True)
+          line,=[x for x in (root/'tests/projects/lock.tsv').read_text().splitlines() if x.startswith('tomli\t2.0.1\t')]
+          _,_,filename,digest,url=line.split('\t')
+          import collections, ctypes, msvcrt
           from ctypes import wintypes as W
-          P=pathlib.Path
-          k=ctypes.WinDLL('kernel32',use_last_error=True)
-          k.GetCompressedFileSizeW.argtypes=[W.LPCWSTR,ctypes.POINTER(W.DWORD)];k.GetCompressedFileSizeW.restype=W.DWORD
-          class Comp(ctypes.Structure):
-              _fields_=[('size',ctypes.c_longlong),('fmt',W.WORD),('unit',ctypes.c_ubyte),('chunk',ctypes.c_ubyte),('cluster',ctypes.c_ubyte),('res',ctypes.c_ubyte*3)]
-          class Std(ctypes.Structure):
-              _fields_=[('alloc',ctypes.c_longlong),('eof',ctypes.c_longlong),('links',W.DWORD),('delp',ctypes.c_byte),('dir',ctypes.c_byte)]
-          def observe(f):
-              hi=W.DWORD();ctypes.set_last_error(0);lo=k.GetCompressedFileSizeW(str(f),ctypes.byref(hi))
-              assert lo!=0xffffffff or not ctypes.get_last_error()
-              with f.open('rb') as fp:
-                  h=W.HANDLE(msvcrt.get_osfhandle(fp.fileno()));d=Std();c=Comp()
-                  for code,o in ((1,d),(8,c)):
-                      assert k.GetFileInformationByHandleEx(h,code,ctypes.byref(o),ctypes.sizeof(o)),ctypes.WinError(ctypes.get_last_error())
-              return dict(logical=d.eof,standard_alloc=d.alloc,ntfs_size=hi.value*(2**32)+lo,compressed_info=c.size,format=c.fmt,flag=bool(f.stat().st_file_attributes & 0x800))
-          def run(bin,*args):
-              r=sp.run([bin,*map(str,args)],capture_output=True,check=True)
-              return (r.stdout+r.stderr).decode(errors='replace').strip()
-          with tempfile.TemporaryDirectory(prefix='ntfs-cal-',dir=os.environ['RUNNER_TEMP']) as td:
-              root=P(td); tool=os.path.join(os.environ['SystemRoot'],'System32','compact.exe')
-              fs=ctypes.create_unicode_buffer(256);flags=W.DWORD()
-              assert k.GetVolumeInformationW(W.LPCWSTR(root.anchor),None,0,None,None,ctypes.byref(flags),fs,256)
-              print('FS_VOLUME',root.anchor,fs.value,'supports file compression',bool(flags.value&0x10),flush=True)
-              assert fs.value=='NTFS' and flags.value&0x10
-              roots={}; fixtures={'repeated':(b'metadata-BLOCK!'*1048576)[:8*1024*1024], 'noise':os.urandom(8*1024*1024),'zero':bytes(8*1024*1024)}
-              for label in ('plain','inherit','post'):
-                  folder=root/label;folder.mkdir();roots[label]=folder
-                  run(tool,'/C' if label=='inherit' else '/U',folder)
-                  for key,data in fixtures.items():
-                      dst=folder/(key+'.dat')
-                      with dst.open('xb') as f:
-                          for off in range(0,len(data),65536): f.write(data[off:off+65536])
+          kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+          class Standard(ctypes.Structure):
+              _fields_=[('AllocationSize',ctypes.c_longlong),('EndOfFile',ctypes.c_longlong),('NumberOfLinks',W.DWORD),('DeletePending',ctypes.c_byte),('Directory',ctypes.c_byte)]
+          class Compression(ctypes.Structure):
+              _fields_=[('CompressedFileSize',ctypes.c_longlong),('CompressionFormat',W.WORD),('CompressionUnitShift',ctypes.c_ubyte),('ChunkShift',ctypes.c_ubyte),('ClusterShift',ctypes.c_ubyte),('Reserved',ctypes.c_ubyte*3)]
+          def query(path):
+              with path.open('rb') as f:
+                  h=W.HANDLE(msvcrt.get_osfhandle(f.fileno()))
+                  std=Standard(); comp=Compression()
+                  for t,val in ((1,std),(8,comp)):
+                      assert kernel.GetFileInformationByHandleEx(h,t,ctypes.byref(val),ctypes.sizeof(val)),ctypes.WinError(ctypes.get_last_error())
+                  return std.EndOfFile,std.AllocationSize,comp.CompressedFileSize,comp.CompressionFormat
+          kernel.GetCompressedFileSizeW.argtypes=[W.LPCWSTR,ctypes.POINTER(W.DWORD)]
+          kernel.GetCompressedFileSizeW.restype=W.DWORD
+          def metric(tree):
+              count=collections.Counter()
+              for p in tree.rglob('*'):
+                  assert not p.is_symlink()
+                  if not p.is_file():continue
+                  logical,alloc,compressed,fmt=query(p)
+                  hi=W.DWORD();ctypes.set_last_error(0);lo=kernel.GetCompressedFileSizeW(str(p),ctypes.byref(hi))
+                  assert lo!=0xffffffff or not ctypes.get_last_error()
+                  disk=(hi.value<<32)|lo
+                  assert disk==compressed and logical==p.stat().st_size,(p,disk,compressed,logical)
+                  count.update(files=1,logical_B=logical,standard_allocation_B=alloc,compressed_size_B=compressed,allocated_data_B=disk if fmt else alloc,compression_format_files=int(bool(fmt)))
+              return dict(count)
+          def resources(tree):
+              return {p.relative_to(tree).as_posix():(p.stat().st_size,p.stat().st_mtime_ns) for p in tree.rglob('*') if p.is_file()}
+          def strict_stamp(path):
+              return {p.relative_to(path).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in path.rglob('*') if p.is_file()}
+          def setnew(root,tag):
+              root.mkdir()
+              tool=Path(os.environ['SystemRoot'])/'System32'/'compact.exe'
+              sp.run([tool,'/c' if tag else '/u',root],capture_output=True,check=True)
+              assert bool(root.stat().st_file_attributes&0x800)==tag and not list(root.iterdir())
+          def calibrate(top):
+              paths=[]
+              dat=(b'compressible-AOT'*65536)[:1048576];noise=os.urandom(len(dat))
+              for n,tag in enumerate((False,True)):
+                  d=top/('control'+str(n));setnew(d,tag)
+                  stats=[]
+                  for num,data in enumerate((dat,noise,bytes(len(dat)))):
+                      p=d/str(num)
+                      with p.open('xb') as f:
+                          for i in range(0,len(data),65536):f.write(data[i:i+65536])
                           f.flush();os.fsync(f)
-                      if label=='post': print('NTFS_POST',key,run(tool,'/c','/f',dst),flush=True)
-                      assert dst.read_bytes()==data
-              observed={}
-              for tick in range(2):
-                  for label,folder in roots.items():
-                      for key in fixtures:
-                          path=folder/(key+'.dat')
-                          z=observe(path); observed[label,key]=z
-                          print('NTFS_CAL',tick,label,key,json.dumps(z),flush=True)
-                          if tick==1: print('NTFS_QUERY',label,key,run(tool,path),flush=True)
-                  if not tick: time.sleep(3)
-              for label in ('inherit','post'):
-                  for key in fixtures:
-                      assert observed[label,key]['ntfs_size']>=0
-                      assert observed[label,key]['flag'] and not observed['plain',key]['flag']
-                  print('QUALIFIED_STORAGE_PROBE',label,
-                        observed[label,'repeated']['ntfs_size']<observed['plain','repeated']['ntfs_size']/8
-                        and observed[label,'zero']['ntfs_size']<observed['plain','zero']['ntfs_size']/8
-                        and observed[label,'noise']['ntfs_size']>=observed['plain','noise']['ntfs_size']*0.95,flush=True)
-          
-          '@ | python -B -
+                      assert p.read_bytes()==data
+                      stats.append(query(p)[2])
+                  paths.append(stats)
+              assert paths[1][0]<paths[0][0]//8 and paths[1][1]>=paths[0][1]*.95 and paths[1][2]<paths[0][2]//8,paths
+              print('NTFS_LIVE_CAL',paths,flush=True)
+          with tempfile.TemporaryDirectory(prefix='ntfs-',dir=os.environ['RUNNER_TEMP']) as d:
+              top=Path(d); work=top/'inputs'; work.mkdir()
+              archive=work/filename; archive.write_bytes(urllib.request.urlopen(url,timeout=60).read())
+              assert hashlib.sha256(archive.read_bytes()).hexdigest()==digest
+              sources=work/'src';sources.mkdir()
+              with tarfile.open(archive) as tf: tf.extractall(sources,filter='data')
+              inc=package_root(sources)
+              entry=work/'entry.py'; shutil.copyfile(root/'tests/projects/entries/tomli_sample.py',entry)
+              env={k:v for k,v in os.environ.items() if not k.startswith(('RYUPY_', 'PYTHON'))}
+              env.update(PYTHONUTF8='1',PYTHONHASHSEED='0')
+              cp=sp.run([sys.executable,'-BS',str(entry)],env=dict(env,PYTHONPATH=str(inc)),cwd=work,capture_output=True,check=True)
+              assert cp.stdout and not cp.stderr
+              def build(out,*extra):
+                  return sp.run([str(cli),'--native','build',str(entry),'--onefile','-I',str(inc),'-o',str(out),*extra],cwd=work,env=env,capture_output=True,timeout=600)
+              calibrate(top);products=[];samples={}
+              for arm,tag in (('A',False),('B',True)):
+                  out=work/arm;setnew(out,tag)
+                  previous={}
+                  for n in (1,2):
+                      got=build(out);assert got.returncode==0,(arm,n,got.stdout[-1000:],got.stderr[-4000:])
+                      hist=out/'entry.build';dist=out/'entry.dist';one=out/'entry.onefile'
+                      inner=dist/'entry.exe';outer=one/'entry.exe'
+                      image_header(outer,rid);image_header(inner,rid)
+                      assert not any(p.name.lower().startswith(('libpython','ryupy.cpython')) for p in dist.rglob('*'))
+                      attempts={p.name:p for p in hist.glob('attempt-*')};assert len(attempts)==n
+                      for key,state in previous.items(): assert resources(attempts[key])==state
+                      rsps=[f for f in hist.rglob('*.ilc.rsp') if b'RyuPy.Runtime.dll' in f.read_bytes() and b'entry.dll' in f.read_bytes()]
+                      assert len(rsps)>=n
+                      previous={key:resources(p) for key,p in attempts.items()}
+                      stats={label:metric(t) for label,t in [('build',hist),('dist',dist),('onefile',one)]}
+                      assert bool(stats['build']['compression_format_files'])==tag
+                      samples[arm,n]=stats
+                      print('NTFS_LIVE',arm,n,stats,flush=True)
+                      dest=top/(arm+str(n));dest.mkdir();binary=dest/'entry.exe';shutil.copy2(outer,binary);products.append(binary)
+                  # 该失败只针对同次临时工作树，旧公开产物不可改变，失败诊断要保留。
+                  before=(strict_stamp(dist),strict_stamp(one)); source=entry.read_bytes()
+                  try:
+                      entry.write_bytes(b'def broken(:\n')
+                      fail=build(out);assert fail.returncode!=0
+                  finally:entry.write_bytes(source)
+                  assert before==(strict_stamp(dist),strict_stamp(one)) and list(hist.rglob('build-error.log'))
+                  print('NTFS_LIVE_ROLLBACK',arm,'old public artifacts byte-identical; failure log preserved',flush=True)
+              for n in (1,2):
+                  a=samples['A',n]['build'];b=samples['B',n]['build']
+                  assert a['files']==b['files'] and .98<=a['logical_B']/b['logical_B']<=1.02,(a,b)
+              shutil.rmtree(work);assert not work.exists()
+              for binary in products:
+                  tmp=top/(binary.parent.name+'-tmp');tmp.mkdir()
+                  runenv={k:v for k,v in os.environ.items() if k.upper() in ('SYSTEMROOT','WINDIR','COMSPEC','USERPROFILE','LOCALAPPDATA','HOMEDRIVE','HOMEPATH')}
+                  runenv.update(PATH='',TMP=str(tmp),TEMP=str(tmp))
+                  result=sp.run([binary],cwd=tmp,env=runenv,capture_output=True,timeout=60)
+                  assert (result.returncode,result.stdout,result.stderr)==(0,cp.stdout,cp.stderr) and not list(tmp.iterdir())
+              print('NTFS_LIVE_ACCEPTED 4 moved CPython 3.12.13 exact, 2 failed builds preserved prior distributions',flush=True)
+          '@ | & $env:PYTHON_BIN -B -
           exit $LASTEXITCODE
