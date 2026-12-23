@@ -70,10 +70,9 @@ fn wrapper_site(hir: &Module, wrapper: FuncId) -> Option<(HirLocalId, ExprId, St
             && !file.is_empty()
             && file.len() <= 1024
             && file.bytes().all(|b| (32..127).contains(&b))
+            && site.replace((id, *input, file.to_string())).is_some()
         {
-            if site.replace((id, *input, file.to_string())).is_some() {
-                return None;
-            }
+            return None;
         }
     }
     let (compile_site, input, filename) = site?;

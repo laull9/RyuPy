@@ -9,7 +9,7 @@ publish.workspace = true
 [features]
 # 有限原生生成来源独立实验，不改变普通compile-unit或默认产品。
 native-source-generator-proof = ["native-compile-units", "ryupy-mir/native-source-generator-proof"]
-native-source-companion = ["native-source-generator-proof", "ryupy-mir/native-source-companion"]
+native-source-companion = ["native-source-generator-proof", "ryupy-mir/native-source-companion", "dep:sha2"]
 native-compile-units = ["native-exec-units", "ryupy-mir/native-compile-units"]
 native-exec-units = ["ryupy-mir/native-exec-units"]
 # 整数派生布局使用独立的冷发布入口，默认关闭。
@@ -31,6 +31,7 @@ la-arena.workspace = true
 rustc-hash.workspace = true
 dotnetdll.workspace = true
 thiserror.workspace = true
+sha2 = { workspace = true, optional = true }
 
 [dev-dependencies]
 insta.workspace = true

@@ -1040,6 +1040,7 @@ dependencies = [
  "rustc-hash",
  "ryupy-base",
  "ryupy-mir",
+ "sha2",
  "thiserror",
 ]
 
