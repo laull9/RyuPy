@@ -5,10 +5,10 @@
 //! 2. 将源码中的类型标注（如 `int`、`float`、`bool` 等）解析为 [`TypeRef`]；
 //! 3. 无法证明的标注保留运行时语义，不据此增加参数类型限制。
 
-use ryupy_base::{Diagnostic, FileId};
+use ryupy_base::{Diagnostic, FileId, Ranged};
 use ryupy_syntax::ast;
 
-use crate::hir::{BinOp, BoolOp, CmpOp, Name, TypeRef, UnaryOp};
+use crate::hir::{BinOp, BoolOp, CmpOp, Expr, ExprKind, Name, TypeRef, UnaryOp};
 use crate::scope::{GlobalScope, Resolution};
 
 /// 映射二元算术与位运算符。
@@ -91,5 +91,29 @@ pub fn lower_type_ref(
         },
         ast::Expr::NoneLiteral(_) => TypeRef::None,
         _ => TypeRef::Runtime,
+    }
+}
+
+impl crate::expr::ExprLowerCtx<'_> {
+    pub(crate) fn lower_bool_op(&mut self, b: &ast::ExprBoolOp) -> ExprKind {
+        let op = map_bool_op(b.op);
+        if b.values.is_empty() {
+            return ExprKind::Missing;
+        }
+        if b.values.len() == 1 {
+            let single = self.lower_expr(&b.values[0]);
+            return self.body.exprs[single].kind.clone();
+        }
+
+        // 多元布尔左结合展开：a and b and c => (a and b) and c
+        let mut cur = self.lower_expr(&b.values[0]);
+        for val_expr in &b.values[1..] {
+            let rhs = self.lower_expr(val_expr);
+            cur = self.body.exprs.alloc(Expr {
+                kind: ExprKind::BoolOp { op, lhs: cur, rhs },
+                range: b.range(),
+            });
+        }
+        self.body.exprs[cur].kind.clone()
     }
 }

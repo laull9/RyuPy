@@ -20,6 +20,8 @@ mod await_context;
 mod expr_types;
 mod fstring;
 pub use await_context::AwaitContext;
+#[cfg(feature = "native-compile-units")]
+mod builtins_alias;
 mod chain_assign;
 pub mod class;
 mod class_bases;

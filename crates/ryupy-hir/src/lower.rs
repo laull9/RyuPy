@@ -97,6 +97,8 @@ pub fn lower_with_factory(
         #[cfg(feature="native-exec-units")]
         exec_values_enabled:info.resolve_file_at_runtime && !info.instance_globals && !info.stock_thin_functions
             && !info.foreign_class_construction && !info.instance_capabilities.provider_namespace,
+        #[cfg(feature="native-compile-units")]
+        builtin_aliases: crate::builtins_alias::Aliases::collect(&parsed.module.body),
         instance_globals: info.instance_globals,
         provider_namespace: info.instance_capabilities.provider_namespace,
         foreign_class_construction: info.foreign_class_construction,
@@ -562,31 +564,7 @@ pub fn lower_with_factory(
         default_exprs: all_default_exprs,
     };
 
-    // await 的合法位置由 HIR 函数身份决定，不能让普通函数留下暂停边。
-    for (_, function) in module.functions.iter() {
-        if function.is_async_generator && info.introspection_profile {
-            diagnostics.push(
-                Diagnostic::error(
-                    Span::new(parsed.file, function.range),
-                    "异步生成器不支持 inspect profile",
-                )
-                .with_code("E0100"),
-            );
-        }
-        if !function.is_coroutine {
-            for (_, expression) in function.body.exprs.iter() {
-                if matches!(expression.kind, crate::ExprKind::Await { .. }) {
-                    diagnostics.push(
-                        Diagnostic::error(
-                            Span::new(parsed.file, expression.range),
-                            "await 只能出现在 async 函数体内",
-                        )
-                        .with_code("E0100"),
-                    );
-                }
-            }
-        }
-    }
+    entry::validate_async_frames(&module, info, parsed.file, &mut diagnostics);
     #[cfg(feature = "native-forward")]
     if needs_forward_sites {
         let mut counts = [0_u32; 3];

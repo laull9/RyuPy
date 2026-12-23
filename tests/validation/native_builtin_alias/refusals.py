@@ -12,3 +12,12 @@ try:
     consumer.implicit()
 except NotImplementedError:
     print("implicit rejected")
+
+try:
+    producer.freeze("value="+str(0),"order-rule.py","exec")
+except NotImplementedError:
+    print("dynamic compile rejected")
+try:
+    consumer.evaluate("quantity+8",g,l)
+except NotImplementedError:
+    print("dynamic eval rejected")

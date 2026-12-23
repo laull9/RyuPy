@@ -18,7 +18,7 @@ use ryupy_base::{Diagnostic, FileId, Ranged, Span, TextRange};
 use ryupy_syntax::ast;
 
 use crate::hir::{Body, Expr, ExprId, ExprKind, FuncId, Literal, ModuleVarId, Name, UnaryOp};
-use crate::operator::{map_bin_op, map_bool_op, map_unary_op};
+use crate::operator::{map_bin_op, map_unary_op};
 use crate::scope::{FunctionScope, GlobalScope, Resolution, resolve_builtin};
 
 pub struct ExprLowerCtx<'a> {
@@ -43,6 +43,10 @@ pub struct ExprLowerCtx<'a> {
 
 impl<'a> ExprLowerCtx<'a> {
     pub fn lower_expr(&mut self, expr: &ast::Expr) -> ExprId {
+        #[cfg(feature = "native-compile-units")]
+        if let Some(id) = self.imported_builtin_value(expr) {
+            return id;
+        }
         let range = expr.range();
         let kind = match expr {
             ast::Expr::Await(value) if cfg!(feature = "native-coroutines") => ExprKind::Await {
@@ -466,28 +470,6 @@ impl<'a> ExprLowerCtx<'a> {
         } else {
             ExprKind::UnresolvedGlobal(name)
         }
-    }
-
-    fn lower_bool_op(&mut self, b: &ast::ExprBoolOp) -> ExprKind {
-        let op = map_bool_op(b.op);
-        if b.values.is_empty() {
-            return ExprKind::Missing;
-        }
-        if b.values.len() == 1 {
-            let single = self.lower_expr(&b.values[0]);
-            return self.body.exprs[single].kind.clone();
-        }
-
-        // 多元布尔左结合展开：a and b and c => (a and b) and c
-        let mut cur = self.lower_expr(&b.values[0]);
-        for val_expr in &b.values[1..] {
-            let rhs = self.lower_expr(val_expr);
-            cur = self.body.exprs.alloc(Expr {
-                kind: ExprKind::BoolOp { op, lhs: cur, rhs },
-                range: b.range(),
-            });
-        }
-        self.body.exprs[cur].kind.clone()
     }
 
     /// 调用实参完整保留四种形态：位置、`*args`、关键字、`**kwargs`。

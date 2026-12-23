@@ -34,6 +34,8 @@ pub struct GlobalScope {
     pub(crate) module_top_sites: FxHashSet<TextRange>,
     #[cfg(feature = "native-exec-units")]
     pub(crate) exec_values_enabled: bool,
+    #[cfg(feature = "native-compile-units")]
+    pub(crate) builtin_aliases: crate::builtins_alias::Aliases,
     #[cfg(feature = "native-forward")]
     pub(crate) forward_sites: Option<crate::lower::ForwardSites>,
     pub(crate) package_key_guards: bool,

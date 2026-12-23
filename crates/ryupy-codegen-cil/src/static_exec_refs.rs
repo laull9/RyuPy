@@ -31,7 +31,7 @@ pub(crate) fn for_program(
                 #[cfg(feature="native-exec-units")]
                 if callable_value(value).is_some() {
                     #[cfg(feature="native-compile-units")]
-                    if super::eval_code_refs::requested(value) {return false;}
+                    if super::eval_code_refs::requested(value) || imported_value(value).is_some() {return false;}
                     return true;
                 }
                 matches!(value, Rvalue::Call{callee: Callee::Runtime(RuntimeFn::DynBuiltin),args}
@@ -72,11 +72,31 @@ pub(crate) fn callable_value(value: &Rvalue) -> Option<&Operand> {
         || (cfg!(feature = "native-compile-units")
             && matches!(
                 op.as_str(),
-                "@compile-callable-value" | "@eval-callable-value"
+                "@compile-callable-value"
+                    | "@eval-callable-value"
+                    | "@imported-exec-value"
+                    | "@imported-compile-value"
+                    | "@imported-eval-value"
             )))
         && k.is_empty()
         && v.is_empty())
     .then_some(got)
+}
+
+#[cfg(feature = "native-compile-units")]
+fn imported_value(v: &Rvalue) -> Option<&Operand> {
+    let Rvalue::Call {
+        callee: Callee::Runtime(RuntimeFn::DynBuiltin),
+        args,
+    } = v
+    else {
+        return None;
+    };
+    if !matches!(args.first(),Some(Operand::Const(Constant::Str(op))) if matches!(op.as_str(),"@imported-exec-value"|"@imported-compile-value"|"@imported-eval-value"))
+    {
+        return None;
+    }
+    callable_value(v)
 }
 
 #[cfg(all(test, feature = "native-exec-units"))]

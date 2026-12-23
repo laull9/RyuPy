@@ -123,3 +123,37 @@ pub(super) fn reject_instance_profile(
     }
     None
 }
+
+pub(super) fn validate_async_frames(
+    module: &Module,
+    info: &ModuleInfo,
+    file: ryupy_base::FileId,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    use ryupy_base::Span;
+    // await 的合法位置由 HIR 函数身份决定，不能让普通函数留下暂停边。
+    for (_, function) in module.functions.iter() {
+        if function.is_async_generator && info.introspection_profile {
+            diagnostics.push(
+                Diagnostic::error(
+                    Span::new(file, function.range),
+                    "异步生成器不支持 inspect profile",
+                )
+                .with_code("E0100"),
+            );
+        }
+        if !function.is_coroutine {
+            for (_, expression) in function.body.exprs.iter() {
+                if matches!(expression.kind, crate::ExprKind::Await { .. }) {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            Span::new(file, expression.range),
+                            "await 只能出现在 async 函数体内",
+                        )
+                        .with_code("E0100"),
+                    );
+                }
+            }
+        }
+    }
+}

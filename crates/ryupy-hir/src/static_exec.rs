@@ -6,6 +6,10 @@ use ryupy_syntax::ast;
 
 impl ExprLowerCtx<'_> {
     pub(crate) fn static_exec(&mut self, call: &ast::ExprCall) -> Option<ExprKind> {
+        #[cfg(feature = "native-compile-units")]
+        if self.imported_builtin_kind(&call.func).is_some() {
+            return None;
+        }
         let ast::Expr::Name(target) = &*call.func else {
             return None;
         };
@@ -161,10 +165,8 @@ impl ExprLowerCtx<'_> {
         if !self.global_scope.exec_units_enabled {
             return None;
         }
-        let ast::Expr::Name(callee) = &*call.func else {
-            return None;
-        };
-        if self.global_scope.module_top_sites.contains(&call.range())
+        if let ast::Expr::Name(callee) = &*call.func
+            && self.global_scope.module_top_sites.contains(&call.range())
             && let [ast::Expr::StringLiteral(lit)] = &*call.arguments.args
         {
             let at = call.range();
@@ -195,35 +197,46 @@ impl ExprLowerCtx<'_> {
         if !source.is_ascii() || source.len() > 16384 || source.contains(['\r', '\0']) {
             return None;
         }
-        let name = Name::from(callee.id.as_str());
-        let builtin = name.as_str() == "exec"
-            && !self.global_scope.names.contains_key(&name)
-            && !self.func_scope.locals.contains_key(&name)
-            && !self.func_scope.free.contains_key(&name);
-        // 其它可调用对象只守卫参数；模块中的大批普通字符串调用不进入冻结集合。
-        if !builtin
-            && !self
-                .func_scope
-                .locals
-                .get(&name)
-                .is_some_and(|id| self.body.locals[*id].is_param)
-        {
-            return None;
-        }
-        let target = if builtin {
-            self.module_vars.get(&name).map_or_else(
-                || ExprKind::UnresolvedGlobal(name.clone()),
-                |slot| ExprKind::ModuleVar(*slot),
-            )
-        } else {
-            self.lower_name(callee)
-        };
+        #[cfg(feature = "native-compile-units")]
+        let imported = self.imported_builtin_kind(&call.func) == Some("exec");
+        #[cfg(not(feature = "native-compile-units"))]
+        let imported = false;
         let at = call.range();
+        let target = if imported {
+            self.lower_expr(&call.func)
+        } else {
+            let ast::Expr::Name(callee) = &*call.func else {
+                return None;
+            };
+            let name = Name::from(callee.id.as_str());
+            let builtin = name.as_str() == "exec"
+                && !self.global_scope.names.contains_key(&name)
+                && !self.func_scope.locals.contains_key(&name)
+                && !self.func_scope.free.contains_key(&name);
+            // 其它可调用对象只守卫参数；模块中的大批普通字符串调用不进入冻结集合。
+            if !builtin
+                && !self
+                    .func_scope
+                    .locals
+                    .get(&name)
+                    .is_some_and(|id| self.body.locals[*id].is_param)
+            {
+                return None;
+            }
+            let target = if builtin {
+                self.module_vars.get(&name).map_or_else(
+                    || ExprKind::UnresolvedGlobal(name.clone()),
+                    |slot| ExprKind::ModuleVar(*slot),
+                )
+            } else {
+                self.lower_name(callee)
+            };
+            self.body.exprs.alloc(Expr {
+                kind: target,
+                range: call.func.range(),
+            })
+        };
         let token = self.static_exec_literal(Literal::Str(source.into()), at);
-        let target = self.body.exprs.alloc(Expr {
-            kind: target,
-            range: call.func.range(),
-        });
         let raw = self.static_exec_literal(Literal::Str(source.into()), at);
         let mut args = vec![token, target, raw];
         for value in rest {
@@ -249,9 +262,6 @@ impl ExprLowerCtx<'_> {
         {
             return None;
         }
-        let ast::Expr::Name(expr) = &*call.func else {
-            return None;
-        };
         let [
             body,
             ast::Expr::StringLiteral(file),
@@ -270,33 +280,40 @@ impl ExprLowerCtx<'_> {
         {
             return None;
         }
-        let name = Name::from(expr.id.as_str());
-        let is_builtin = name.as_str() == "compile"
-            && !self.global_scope.names.contains_key(&name)
-            && !self.func_scope.locals.contains_key(&name)
-            && !self.func_scope.free.contains_key(&name);
-        if !is_builtin
-            && !self
-                .func_scope
-                .locals
-                .get(&name)
-                .is_some_and(|id| self.body.locals[*id].is_param)
-        {
-            return None;
-        }
-        let target = if is_builtin {
-            self.module_vars.get(&name).map_or_else(
-                || ExprKind::UnresolvedGlobal(name.clone()),
-                |slot| ExprKind::ModuleVar(*slot),
-            )
-        } else {
-            self.lower_name(expr)
-        };
         let range = call.range();
-        let target = self.body.exprs.alloc(Expr {
-            kind: target,
-            range: call.func.range(),
-        });
+        let target = if self.imported_builtin_kind(&call.func) == Some("compile") {
+            self.lower_expr(&call.func)
+        } else {
+            let ast::Expr::Name(expr) = &*call.func else {
+                return None;
+            };
+            let name = Name::from(expr.id.as_str());
+            let is_builtin = name.as_str() == "compile"
+                && !self.global_scope.names.contains_key(&name)
+                && !self.func_scope.locals.contains_key(&name)
+                && !self.func_scope.free.contains_key(&name);
+            if !is_builtin
+                && !self
+                    .func_scope
+                    .locals
+                    .get(&name)
+                    .is_some_and(|id| self.body.locals[*id].is_param)
+            {
+                return None;
+            }
+            let target = if is_builtin {
+                self.module_vars.get(&name).map_or_else(
+                    || ExprKind::UnresolvedGlobal(name.clone()),
+                    |slot| ExprKind::ModuleVar(*slot),
+                )
+            } else {
+                self.lower_name(expr)
+            };
+            self.body.exprs.alloc(Expr {
+                kind: target,
+                range: call.func.range(),
+            })
+        };
         let source = self.lower_expr(body);
         let path = self.static_exec_literal(Literal::Str(filename.into()), range);
         let mode = self.static_exec_literal(Literal::Str(mode.value.to_str().into()), range);

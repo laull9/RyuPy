@@ -5,7 +5,7 @@ use ryupy_mir::{
 
 pub(super) fn requested(v: &Rvalue) -> bool {
     matches!(v,Rvalue::Call{callee:Callee::Runtime(RuntimeFn::DynBuiltin),args}
-        if matches!(args.first(),Some(Operand::Const(Constant::Str(s))) if s=="@eval-callable-value"))
+        if matches!(args.first(),Some(Operand::Const(Constant::Str(s))) if matches!(s.as_str(),"@eval-callable-value"|"@imported-eval-value")))
         && super::static_exec_refs::callable_value(v).is_some()
 }
 pub(super) fn admitted(p: &LinkedProgram) -> bool {

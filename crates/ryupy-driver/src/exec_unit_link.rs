@@ -26,6 +26,7 @@ pub(crate) fn append(
     let mut plans = BTreeMap::<(String, String, bool), Site>::new();
     let mut append = Vec::new();
     let mut total = 0;
+    let competing_builtin_source = modules.iter().any(|(_, meta)| meta.name == "builtins");
     for (program, meta) in modules.iter_mut() {
         for (id, f) in program.functions.iter_mut() {
             for (_, block) in f.body.blocks.iter_mut() {
@@ -53,7 +54,11 @@ pub(crate) fn append(
                         || (cfg!(feature = "native-compile-units")
                             && matches!(
                                 op.as_str(),
-                                "@compile-callable-value" | "@eval-callable-value"
+                                "@compile-callable-value"
+                                    | "@eval-callable-value"
+                                    | "@imported-exec-value"
+                                    | "@imported-compile-value"
+                                    | "@imported-eval-value"
                             ))
                     {
                         ensure!(
@@ -65,6 +70,18 @@ pub(crate) fn append(
                                 && vals.is_empty(),
                             "未准入域或参数形状的 exec 对象读取"
                         );
+                        if matches!(
+                            op.as_str(),
+                            "@imported-exec-value"
+                                | "@imported-compile-value"
+                                | "@imported-eval-value"
+                        ) {
+                            ensure!(
+                                !competing_builtin_source
+                                    && meta.execution == ModuleExecutionKind::LegacySingleton,
+                                "内建导入别名缺少唯一原生闭图来源：存在同名源码或非普通静态执行域"
+                            );
+                        }
                         continue;
                     }
                     let compiling = cfg!(feature = "native-compile-units") && op == "@compile-unit";

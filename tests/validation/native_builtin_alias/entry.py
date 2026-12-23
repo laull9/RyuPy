@@ -32,7 +32,7 @@ try:
     consumer.native=proxy
     producer.native=proxy
     consumer.direct(g,l)
-    print("proxy",producer.prepare_sensor(),proxy.seen[-2:])
+    print("proxy",producer.prepare_sensor(),proxy.seen[-2:],proxy.__name__==builtins.__name__)
 finally:
     consumer.native=old_module
     producer.native=old_producer
