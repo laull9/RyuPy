@@ -72,6 +72,7 @@ pub(crate) fn finish(
     selected: &[usize],
     mapping: Vec<Option<u32>>,
     resources: &crate::resources::ResourcePlan,
+    hard_families: bool,
 ) -> Result<(String, Audit)> {
     let plan = &sess.default_source_state.plan;
     ensure!(sources.len() == mapping.len(), "默认AOT索引表长度不符");
@@ -82,9 +83,19 @@ pub(crate) fn finish(
     let mut deferred = Vec::new();
     let mut automatic = Vec::new();
     for (i, source) in sources.iter().enumerate() {
-        let path = resources
-            .module_location(i as u32)
-            .ok_or_else(|| anyhow::anyhow!("默认AOT缺锚"))?;
+        let Some(path) = resources.module_location(i as u32) else {
+            // 旧 catalog/candidate/deferred 模式仍要求每个模块均有锚。
+            ensure!(
+                hard_families
+                    && source.hard
+                    && !source.candidate
+                    && source.catalog.is_none()
+                    && mapping[i].is_some()
+                    && !selected.contains(&i),
+                "默认AOT缺锚"
+            );
+            continue;
+        };
         let registration = if mapping[i].is_none() {
             "deferred"
         } else if source.candidate {
@@ -127,7 +138,7 @@ pub(crate) fn finish(
     let audit = Audit {
         source_to_emitted: mapping,
         manifest: json!({"schema_version":1,
-        "mode":"automatic_locations","candidate_payload_sha256":crate::manifest_files::hash_bytes(payload.as_bytes()),
+        "mode":if hard_families {"closed_hard_package_families"} else {"automatic_locations"},"candidate_payload_sha256":crate::manifest_files::hash_bytes(payload.as_bytes()),
         "automatic_instance_modules":automatic,"deferred_sources":deferred}),
     };
     Ok((payload, audit))

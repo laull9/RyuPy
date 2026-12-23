@@ -344,6 +344,9 @@ pub(crate) fn discover(
 }
 
 impl Inventory {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.modules.is_empty() && self.evidence.is_empty()
+    }
     pub(crate) fn plan(self, sources: &[SourceModule]) -> Result<Option<ResourcePlan>> {
         if self.modules.is_empty() {
             return Ok(None);

@@ -49,7 +49,21 @@ pub(super) fn compile_linked_traced(
     crate::source_probe::write(sess, entry, &roots, &sources)?;
     // 加载函数返回不等于无语法诊断：沿用原有逐模块 stop_if_errors 边界。
     trace.mark("end", "graph-load", "-");
-    let automatic = default_aot::needed(sess, &sources);
+    let prior_automatic = default_aot::needed(sess, &sources);
+    #[cfg(target_os = "linux")]
+    let hard_locations = if aot_locations
+        && resource_request.is_none()
+        && !prior_automatic
+        && inventory.is_empty()
+    {
+        hard_package_locations::plan(sess, &sources, &roots, entry_index)
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "linux"))]
+    let hard_locations: Option<resources::ResourcePlan> = None;
+    let hard_active = hard_locations.is_some();
+    let automatic = prior_automatic || hard_active;
     anyhow::ensure!(
         !sess.native_aot_package || !automatic,
         "显式包不能复用自动来源计划"
@@ -86,7 +100,9 @@ pub(super) fn compile_linked_traced(
     } else {
         Vec::new()
     };
-    if automatic {
+    if let Some(plan) = hard_locations {
+        resource_plan = Some(plan);
+    } else if automatic {
         if let Some(plan) = resource_plan.as_mut() {
             plan.add_automatic_locations(&sources)?;
         } else {
@@ -426,7 +442,8 @@ pub(super) fn compile_linked_traced(
     linked.candidate_modules = candidate_names;
     linked.optional_sources = if automatic {
         let plan = resource_plan.as_mut().context("自动位置计划丢失")?;
-        let (payload, audit) = default_aot::finish(sess, &sources, &selected, mapping, plan)?;
+        let (payload, audit) =
+            default_aot::finish(sess, &sources, &selected, mapping, plan, hard_active)?;
         plan.automatic = Some(audit);
         sess.default_source_state.plan.generated_payload = Some(payload.clone());
         Some(payload)
