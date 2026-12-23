@@ -126,6 +126,7 @@ public static class PyNativeModules
             ["MappingProxyType"] = PyMappingProxy.Type,
             ["TracebackType"] = PyNativeTraceback.Type,
             ["ModuleType"] = PyModuleIdentity.Root,
+            ["MethodType"] = PyType.Get("method"),
         });
         PyModules.RegisterNative("itertools", PyItertools.CreateAttributes());
         PyModules.RegisterNative("functools", PyFunctools.CreateAttributes());

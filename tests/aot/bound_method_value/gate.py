@@ -44,7 +44,7 @@ def main():
             expected=a.stdout
             if case=="limits":
                 assert expected==b"constructor True True True ['eq', 'hash', 'hash']\n"
-                expected=b"constructor absent []\n"
+                if o.stock: expected=b"constructor absent []\n"
             def check(arm,row):
                 out,err=native.streams(proof,arm)
                 assert not row["failure"]
@@ -76,5 +76,5 @@ def main():
             result,one=native.build(o.cli,source,[],root/"build",proof,env); assert one is not None,(case,result)
             row,streams=native.relocate(one,root,proof)
             assert not row["failure"] and row["exit"]==0 and streams==(expected,b""),(case,row,streams)
-            print(case,"CLI/双 PIC/PE/删源搬迁 OneFile","构造器明确未支持" if case=="limits" else "与双 CP 完全一致",len(expected),"字节",flush=True)
+            print(case,"CLI/双 PIC/PE/删源搬迁 OneFile","与双 CP 完全一致",len(expected),"字节",flush=True)
 if __name__=="__main__": main()

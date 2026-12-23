@@ -10,6 +10,7 @@ public static partial class PyObject
         if (value is PyIntSubclass) { callable = null; return false; }
 #endif
         // _local 的实例字典即使显式写入同名属性也不提供隐式协议。
+        if (value is PyExplicitMethod bound) return bound.TrySpecial(name, out callable);
         if (value is PyThreadLocal) { callable = null; return false; }
         if (value is PyTypingTypeVar variable) return variable.TryGetSpecial(name, out callable);
         try { callable = value is PyGeneratorContext context ? context.GetTypeMethod(name) : value.GetAttr(name); return true; }
