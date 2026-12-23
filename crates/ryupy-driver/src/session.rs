@@ -74,6 +74,8 @@ pub struct Session {
     pub experimental_ordinary_star: bool,
     /// 显式真实 package → 普通子模块的星号边。
     pub experimental_package_star: Option<String>,
+    /// 有序包星号试点，独立于旧的单边。
+    pub experimental_package_star_chain: Option<String>,
     /// 精确的有序来源请求；只在硬源码图逐点验证后生效。
     pub experimental_instance_star_plan: Option<Vec<String>>,
     /// 与实验 JIT 包分离的单包、单根、显式资源闭图模式。

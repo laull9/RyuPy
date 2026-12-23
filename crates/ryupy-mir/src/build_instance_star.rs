@@ -4,7 +4,7 @@ impl FunctionBuilder<'_> {
     pub(super) fn build_instance_star(&mut self, state: crate::LocalId, module: &str) {
         self.push_stmt(Statement::Eval(Rvalue::Call {
             callee: Callee::Runtime(match self.hir.info.instance_capabilities.stable_star {
-                ryupy_base::StableStarRole::PackagePairOwner => {
+                ryupy_base::StableStarRole::PackagePairOwner | ryupy_base::StableStarRole::PackageChainOwner => {
                     RuntimeFn::InstanceImportPackagePairStar
                 }
                 ryupy_base::StableStarRole::OrdinaryOwner => RuntimeFn::InstanceImportOrdinaryStar,

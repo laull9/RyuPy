@@ -256,17 +256,13 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
     {
         errors.push("实例安全覆盖只允许一个原生有向边".into());
     }
-    if (package_calls != 0
-        || program.modules.iter().any(|(_, m)| {
-            matches!(
-                m.instance_capabilities.stable_star,
-                Role::PackagePairOwner | Role::PackagePairLeaf
-            )
-        }))
-        && !ordinary_star::validate(program, package_calls, true)
-    {
-        errors.push("包星号无法验证真实实体、父子关系与操作".into());
-    }
+    let single=program.modules.iter().any(|(_,m)|matches!(m.instance_capabilities.stable_star,Role::PackagePairOwner|Role::PackagePairLeaf));
+    let chain=program.modules.iter().any(|(_,m)|matches!(m.instance_capabilities.stable_star,Role::PackageChainOwner|Role::PackageChainLeaf(_)));
+    if (single || chain || package_calls!=0) && !match (single,chain) {
+        (true,false)=>ordinary_star::validate(program,package_calls,true),
+        (false,true)=>ordinary_star::chain(program,package_calls),
+        _=>false,
+    } {errors.push("包星号无法验证实际实体、子模块顺序或操作".into());}
     if (ordinary_calls != 0
         || program.modules.iter().any(|(_, m)| {
             matches!(

@@ -10,7 +10,7 @@ use ryupy_hir::legacy_star::Leaves;
 use std::path::{Path, PathBuf};
 pub(super) struct Pair {
     pub(crate) owner: usize,
-    leaf: usize,
+    endpoints: Vec<usize>,
     leaves: Leaves,
 }
 impl Pair {
@@ -19,9 +19,13 @@ impl Pair {
         sources: &[SourceModule],
         roots: &[PathBuf],
     ) -> Result<Option<Self>> {
-        let Some(from) = s.experimental_package_star.as_deref() else {
-            return Ok(None);
+        let chosen: Vec<&str> = match (s.experimental_package_star.as_deref(),s.experimental_package_star_chain.as_deref()) {
+            (None,None)=>return Ok(None),
+            (Some(one),None)=>vec![one],
+            (None,Some(text))=>{let v:Vec<_>=text.split(',').collect();ensure!(v.len()==2 && v[0]!=v[1],"必须给出两个不同的有序直系端点");v},
+            _=>anyhow::bail!("有序两边和单边不能混用"),
         };
+        let from=chosen[0];
         ensure!(
             cfg!(all(feature = "native-ordinary-star", target_os = "linux"))
                 && roots.len() == 1
@@ -86,28 +90,34 @@ impl Pair {
             Ok((idx, m))
         };
         let (owner, dest) = endpoint(name, SourceKind::Package)?;
-        let (leaf, src) = endpoint(from, SourceKind::ModuleFile)?;
-        let site = ryupy_hir::legacy_star::package_pair(&dest.parsed, name, &src.parsed, from)
-            .context("真实包星号语句或来源 AST 不在显式合同内")?;
-        Ok(Some(Self {
-            owner,
-            leaf,
-            leaves: [(from.to_owned(), site)].into(),
-        }))
+        let mut leaves=Leaves::new();
+        let mut endpoints=Vec::new();
+        for (index, child) in chosen.iter().copied().enumerate(){
+            ensure!(child.rsplit_once('.').is_some_and(|(p,k)|p==name && !k.is_empty()), "要求同一实际包的直接子模块");
+            let (id,src)=endpoint(child,SourceKind::ModuleFile)?;
+            let site=ryupy_hir::legacy_star::package_site(&dest.parsed,name,&src.parsed,&chosen,index)
+                .context("真实包星号语句或来源 AST 不在显式合同内")?;
+            endpoints.push(id);
+            leaves.insert(child.to_owned(),site);
+        }
+        Ok(Some(Self {owner, endpoints, leaves}))
     }
     pub(super) fn shape(&self, plans: &mut [ModuleEnvironmentPlan]) {
-        plans[self.owner].capabilities.stable_star = Role::PackagePairOwner;
-        plans[self.leaf] = ModuleEnvironmentPlan {
+        let two=self.endpoints.len()==2;
+        plans[self.owner].capabilities.stable_star = if two {Role::PackageChainOwner} else {Role::PackagePairOwner};
+        for (index, id) in self.endpoints.iter().copied().enumerate(){
+        plans[id] = ModuleEnvironmentPlan {
             execution: ryupy_mir::ModuleExecutionKind::InstanceGlobals,
             automatic: false,
             reason: "explicit-package-star-leaf".into(),
             capabilities: ryupy_base::InstanceCapabilities {
-                stable_star: Role::PackagePairLeaf,
+                stable_star: if two{Role::PackageChainLeaf(index as u8)} else {Role::PackagePairLeaf},
                 relative_from_import: true,
                 ordinary_name_handlers: true,
                 ..Default::default()
             },
         };
+        }
     }
     // 对两个端点的注册相对锚点再核验一次，不能从目录或同名用户资源重新取得源码身份。
     pub(super) fn deployment(
@@ -117,7 +127,7 @@ impl Pair {
     ) -> Result<()> {
         let plan = plan.context("包星号 AOT 缺冻结来源")?;
         ensure!(plan.claims.is_empty(), "包星号试点不附加外部资源");
-        for i in [self.owner, self.leaf] {
+        for i in std::iter::once(self.owner).chain(self.endpoints.iter().copied()) {
             let m = &sources[i];
             ensure!(
                 plan.source_files.get(i) == Some(&m.resolved_source_path)
@@ -179,6 +189,25 @@ mod tests {
         assert!(
             crate::compile_linked(&mut session, &root.join("entry.py"), &[], false, None).is_err()
         );
+    }
+    #[test]
+    fn two_edges_follow_real_control_flow_and_reject_substituted_sources() {
+        let root=setup();
+        std::fs::write(root.join("box/next.py"),"v=4").unwrap();
+        std::fs::write(root.join("box/__init__.py"),"from .rows import *\nfrom .next import *\ndef space():\n return globals()").unwrap();
+        let mut s=Session{experimental_package_star_chain:Some("box.rows,box.next".into()), ..Default::default()};
+        let (mut p,_,_)=crate::compile_linked(&mut s,&root.join("entry.py"),&[],false,None).unwrap();
+        ryupy_mir::validate::validate_linked_exports(&p).unwrap();
+        for (_,m) in p.modules.iter_mut(){
+            let role=match m.instance_capabilities.stable_star {Role::PackageChainLeaf(0)=>Role::PackageChainLeaf(1),Role::PackageChainLeaf(1)=>Role::PackageChainLeaf(0),_=>continue};
+            m.instance_capabilities.stable_star=role;p.functions[m.init].instance_capabilities.stable_star=role;
+        }
+        // 实体集合和两条合法调用都存在，只篡改来源在执行路径中的序号。
+        assert!(ryupy_mir::validate::validate_linked_exports(&p).is_err());
+        for body in ["import box\nv=3","class X:\n pass","__all__=foreign()"]{
+            std::fs::write(root.join("box/next.py"),body).unwrap();
+            assert!(crate::compile_linked(&mut s,&root.join("entry.py"),&[],false,None).is_err());
+        }
     }
     #[test]
     fn unproven_child_or_cycle_are_not_authorized() {

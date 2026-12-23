@@ -19,6 +19,38 @@ pub(super) fn validate(p: &LinkedProgram, calls: usize, package: bool) -> bool {
             RuntimeFn::InstanceImportOrdinaryStar,
         )
     };
+    calls==1 && edge(p,owner,source,op,package)
+}
+/// 两个具体的操作分别消耗只属于一个序号的实际模块；不能用重复的同名调用占满计数。
+pub(super) fn chain(p:&LinkedProgram,calls:usize)->bool {
+    calls==2 && straight_chain(p) && !p.modules.iter().any(|(_,m)|matches!(m.instance_capabilities.stable_star,Role::PackageChainLeaf(2..)))
+      && [0,1].into_iter().all(|i|edge(p, Role::PackageChainOwner,Role::PackageChainLeaf(i),RuntimeFn::InstanceImportPackagePairStar,true))
+}
+/// 按 CFG 正常边逐句核对；不按 BlockId/模块登记顺序假定哪一个先执行。
+fn straight_chain(p:&LinkedProgram)->bool {
+    let pick=|role|p.modules.iter().find_map(|(_,m)|(m.instance_capabilities.stable_star==role).then_some(m));
+    let (Some(owner),Some(a),Some(b))=(pick(Role::PackageChainOwner),pick(Role::PackageChainLeaf(0)),pick(Role::PackageChainLeaf(1))) else{return false};
+    let Some((_,init))=p.functions.iter().find(|(id,_)|*id==owner.init) else{return false};
+    if !init.body.regions.is_empty() || a.init==b.init{return false;}
+    let wanted=[&a.name,&b.name];let mut next=0;
+    let mut visited=rustc_hash::FxHashSet::default();let mut block=init.body.entry;
+    loop {
+        let Some((_,bb))=init.body.blocks.iter().find(|(id,_)|*id==block) else{return false;};
+        if !visited.insert(block){return false;}
+        for stmt in &bb.stmts{
+            if let Statement::Eval(Rvalue::Call{callee:Callee::Runtime(RuntimeFn::InstanceImportPackagePairStar),args})=stmt{
+                if !matches!(args.get(2),Some(Operand::Const(Constant::Str(name))) if wanted.get(next)==Some(&name)){return false;}
+                next+=1;
+            }
+        }
+        match bb.terminator{
+            crate::Terminator::Goto(to)=>block=to,
+            crate::Terminator::Return(None)=>return next==2 && visited.len()==init.body.blocks.len(),
+            _=>return false,
+        }
+    }
+}
+fn edge(p:&LinkedProgram,owner:Role,source:Role,op:RuntimeFn,package:bool)->bool {
     let mut owners = p
         .modules
         .iter()
@@ -30,8 +62,7 @@ pub(super) fn validate(p: &LinkedProgram, calls: usize, package: bool) -> bool {
     let (Some((dst_id, dst)), Some((src_id, src))) = (owners.next(), sources.next()) else {
         return false;
     };
-    if calls != 1
-        || owners.next().is_some()
+    if owners.next().is_some()
         || sources.next().is_some()
         || p.external_provider.is_some()
         || dst_id == src_id

@@ -132,6 +132,10 @@ pub(crate) fn for_program(
                 refs.ordinary_star=Some((res.push_method_reference(method_ref!{static void @t::BindOrdinaryStar(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportOrdinaryStar(object,string,string)})));
             }
             if program.modules.iter().any(|(_,m)|m.instance_capabilities.stable_star==ryupy_base::StableStarRole::PackagePairOwner) {let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime}); let t:MethodType=BaseType::class(t).into(); refs.package_star=Some((res.push_method_reference(method_ref!{static void @t::BindPackageStarPair(string,string)}), res.push_method_reference(method_ref!{static void @t::ImportPackageStarPair(object,string,string)})));}
+            if program.modules.iter().any(|(_,m)|m.instance_capabilities.stable_star==ryupy_base::StableStarRole::PackageChainOwner) {
+                let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime}); let t:MethodType=BaseType::class(t).into();
+                refs.package_star=Some((res.push_method_reference(method_ref!{static void @t::BindPackageStarChain(string,string,string)}),res.push_method_reference(method_ref!{static void @t::ImportPackageStarChain(object,string,string)})));
+            }
             // 普通实例程序不新增引用或改变现有 token。
             if program.functions.iter().any(|(_, f)| {
                 f.instance_capabilities.package_globals && f.body.blocks.iter().any(|(_, b)| {
@@ -198,7 +202,10 @@ pub(crate) fn bind_ordered_stars(
         ins.push(Instruction::call(bind));
     }
     if let Some((bind, _)) = refs.and_then(|r| r.package_star) {
-        for role in [Role::PackagePairOwner, Role::PackagePairLeaf] {
+        let single=[Role::PackagePairOwner,Role::PackagePairLeaf];
+        let chain=[Role::PackageChainOwner,Role::PackageChainLeaf(0),Role::PackageChainLeaf(1)];
+        let roles:&[_]=if program.modules.iter().any(|(_,m)|m.instance_capabilities.stable_star==Role::PackageChainOwner){&chain}else{&single};
+        for &role in roles {
             let (_, m) = program
                 .modules
                 .iter()
