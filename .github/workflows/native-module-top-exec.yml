@@ -1,0 +1,58 @@
+name: 固定原包的表达式源码实际来源盘点
+on:
+  push:
+    branches: [wip/main-exec-20261223-expression-original-corpus-check]
+permissions: {contents: read}
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: 'e875cfce80b7d923efd2e33ae489cfa0cac8485c', path: product, persist-credentials: false}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 原始源码只读扫描，不把词法候选当运行通过
+        run: |
+          set -euo pipefail
+          test "$(git -C product rev-parse HEAD)" = 'e875cfce80b7d923efd2e33ae489cfa0cac8485c'
+          uv python install 3.12.13
+          "$(uv python find --managed-python 3.12.13)" -IBS - "$PWD/product" "$RUNNER_TEMP/corpus" <<'PY'
+          import ast,sys,pathlib,hashlib,collections
+          root,out=map(pathlib.Path,sys.argv[1:]);out.mkdir()
+          sys.path.insert(0,str(root/"tests"));from fetch_projects import download,extract,package_root
+          sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          def freeze(d):
+              h=hashlib.sha256()
+              for p in sorted(d.rglob("*.py")):h.update(p.relative_to(d).as_posix().encode()+b"\0"+bytes.fromhex(sha(p)))
+              return h.hexdigest()
+          def finite(x):
+              return isinstance(x,ast.Constant) and isinstance(x.value,str) or isinstance(x,ast.IfExp) and finite(x.body) and finite(x.orelse)
+          all_counts=collections.Counter()
+          for row in (root/"tests/projects/lock.tsv").read_text().splitlines():
+              if not row or row.startswith("#"):continue
+              name,version,archive,digest,url=row.split("\t")
+              a=out/archive;assert download(url,a)==digest
+              d=out/(name+"-"+version);extract(a,d);d=package_root(d);before=freeze(d)
+              counts=collections.Counter()
+              for file in sorted(d.rglob("*.py")):
+                  try:tree=ast.parse(file.read_bytes())
+                  except SyntaxError:
+                      counts["syntax_unread"]+=1;continue
+                  counts["files"]+=1
+                  for node in ast.walk(tree):
+                      if not isinstance(node,ast.Call) or not isinstance(node.func,ast.Name):continue
+                      func=node.func.id
+                      if func=="eval" and node.args:
+                          kind="literal" if finite(node.args[0]) else type(node.args[0]).__name__
+                          counts["eval:"+kind]+=1
+                          print("EVAL_SITE",name,file.relative_to(d),node.lineno,kind)
+                      if func=="compile" and len(node.args)>=3 and isinstance(node.args[2],ast.Constant) and node.args[2].value=="eval":
+                          kind="finite" if finite(node.args[0]) else type(node.args[0]).__name__
+                          counts["compile-eval:"+kind]+=1
+                          print("COMPILE_EVAL_SITE",name,file.relative_to(d),node.lineno,kind)
+              assert freeze(d)==before
+              print("ORIGINAL_CORPUS",name,version,digest,before,sorted(counts.items()))
+              all_counts.update(counts)
+          print("TOTAL_LEXICAL_ONLY",sorted(all_counts.items()))
+          PY
