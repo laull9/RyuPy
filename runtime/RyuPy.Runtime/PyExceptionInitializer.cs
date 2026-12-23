@@ -82,6 +82,9 @@ internal static class PyExceptionInitializer
     }
 
     // 与普通super入口隔离：先验证实际接收者与起点，再发物理代理；只根__init__冷查找新增能力。
+    internal static bool IsBoundOwner(PyClass owner, PyBaseException receiver) =>
+        ReceiverRoot(receiver, owner, out bool related) is not null && related;
+
     internal static bool TryCreateSuper(PyClass start, PyBaseException receiver, out PySuper? result)
     {
         if (ReceiverRoot(receiver, start, out bool related) is null) { result = null; return false; }

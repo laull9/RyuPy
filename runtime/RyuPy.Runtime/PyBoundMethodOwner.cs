@@ -15,12 +15,14 @@ internal static class PyBoundMethodOwner
             : new PyAttributeError($"'{PyRepr.TypeName(value)}' object has no attribute '{name}'");
 
     private static bool Accepts(PyBoundMethod method) =>
-        method.Target is PyFunction && Local(method.Owner) && method.Self switch
-        {
-            PyClass cls => Local(cls),
-            PyInstance item when item.GetType() == typeof(PyInstance) && item.ForeignInstance is null => Local(item.Class),
-            _ => false,
-        };
+        method.Target is PyFunction && (method.Self is PyBaseException error
+            ? PyExceptionInitializer.IsBoundOwner(method.Owner, error)
+            : Local(method.Owner) && (method.Self switch
+            {
+                PyClass cls => Local(cls),
+                PyInstance item when item.GetType() == typeof(PyInstance) && item.ForeignInstance is null => Local(item.Class),
+                _ => false,
+            }));
 
     // 外部真实对象、固有布局及标准库特有协议保留原有归属，不以展示名称来认证。
     private static bool Local(PyClass cls) => cls.ForeignClass is null && !cls.HasForeignHierarchy

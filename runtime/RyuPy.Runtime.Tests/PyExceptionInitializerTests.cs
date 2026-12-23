@@ -79,6 +79,15 @@ public sealed class PyExceptionInitializerTests
         object? root = PyObject.GetAttr(Root, "__init__");
         object? captured = PyObject.GetAttr(error, "__init__");
         Call(captured, "certified");
+        var function = PyNativeFunctions.Create("read", ["self"], [null], 1, args => args[0]);
+        cls.SetAttr("read", function);
+        var ordinaryBound = PyObject.GetAttr(error, "read");
+        Assert.Same(error, PyObject.GetAttr(ordinaryBound, "__self__"));
+        Assert.Same(function, PyObject.GetAttr(ordinaryBound, "__func__"));
+        Assert.Equal("readonly attribute", Assert.Throws<PyAttributeError>(
+            () => PyObject.SetAttr(ordinaryBound, "__self__", null)).PyMessage);
+        var unrelated = new PyClass("LocalFault");
+        Assert.Throws<PyAttributeError>(() => PyObject.GetAttr(new PyBoundMethod(unrelated, error, function), "__self__"));
         var old = error.Args;
 
         // 真实本地Class字段变更后仍保存的旧wrapper不能保留已失效的native权限。
@@ -87,6 +96,7 @@ public sealed class PyExceptionInitializerTests
         Assert.Throws<PyNotImplementedError>(() => Call(root, error, "wrong"));
         Assert.Throws<PyNotImplementedError>(() => Call(captured, "wrong"));
         Assert.Throws<PyNotImplementedError>(() => Call(PyLexicalSuper.Type, cls, error));
+        Assert.Throws<PyAttributeError>(() => PyObject.GetAttr(ordinaryBound, "__self__"));
         Assert.Same(old, error.Args);
         Assert.Equal("certified", Assert.Single(old));
         Assert.Equal(1, constructs);
