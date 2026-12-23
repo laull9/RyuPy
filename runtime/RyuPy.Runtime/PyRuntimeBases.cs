@@ -11,6 +11,10 @@ public static class PyRuntimeBases
     /// <returns>通过验证的原类对象。</returns>
     public static object Validate(object? value) => Validate(value, allowDataclass: true);
 
+    /// <summary>真实编译延后发布的单基类冷路；不扩大普通实例/任意类型工厂的校验。</summary>
+    public static object ValidatePreparedSingleBase(object? value) =>
+        PyNativeTextDeclaration.IsPreparedBase(value) ? value! : Validate(value);
+
     internal static object Validate(object? value, bool allowDataclass)
     {
         if (ReferenceEquals(value, PyType.Get("SyntaxError")) || ReferenceEquals(value, PyType.Get("ParseError")))

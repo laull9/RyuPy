@@ -102,6 +102,7 @@ public sealed partial class PyClass
 
     private void GuardSlotClassMutation(string name, object? replacement = null)
     {
+        if (IsNativeRuntimeClass) PyNativeTextDeclaration.GuardMutation(this, name, replacement);
 #if NATIVE_MODULE_SUBCLASS
         if (HasModuleLayout) CheckModuleMember(name, replacement);
 #endif

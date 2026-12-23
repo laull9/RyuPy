@@ -74,6 +74,12 @@ public static partial class PyOps
                 case PyClass { IsPublishedType: true }:
                     throw new PyNotImplementedError("metaclass selection requires a verified namespace");
 #endif
+                case PyNativeType native when ReferenceEquals(native, PyNativeIoHierarchy.Wrapper):
+                case PyClass nativeChild when PyNativeTextDeclaration.IsDeclaration(nativeChild):
+                    if (!captureAmbientMetadata || !allowDeferredMi || factory is not null)
+                        throw PyNativeTextDeclaration.Refuse("requires a compiler prepared single-base class");
+                    PyNativeTextDeclaration.Prepare(cls, baseValue!);
+                    break;
                 case PyClass baseClass:
                     if (baseClass.HasMultipleInheritance)
                         throw new PyNotImplementedError("MI base requires a compiled deferred-publication class definition");

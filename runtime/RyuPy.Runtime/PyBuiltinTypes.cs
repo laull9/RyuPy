@@ -195,6 +195,8 @@ public static partial class PyOps
         (IPyForeignObject foreignChild, PyNativeType native) when ReferenceEquals(native, PyLexicalSuper.Type) =>
             PyForeignClassBridge.IsSubclass(foreignChild, native),
         // 普通真实类不能继承有独立native载体的类型；无关系不是非法class参数。
+        (PyClass declaration, PyNativeType target) when PyNativeTextDeclaration.IsDeclaration(declaration)
+            => PyNativeTextDeclaration.IsSubclass(declaration, target),
         (PyClass, PyNativeType) => false,
         (PyClass derived, PyClass baseClass) => derived.IsSubclassOf(baseClass),
         (PyClass derived, IPyForeignObject foreignParent) =>

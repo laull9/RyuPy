@@ -69,6 +69,7 @@ public static partial class PyOps
         if (current is not PyClass cls) throw new PyTypeError("dataclass decorator requires a class");
         // 普通带注解的类仍可 Declare；真正装饰前拒绝，不能留下字段或快计划半变更。
         if (cls.IsTypingIoFamily) throw PyTypingIo.Unsupported("dataclass on typing IO classes is not supported");
+        if (PyNativeTextDeclaration.IsDeclaration(cls)) throw PyNativeTextDeclaration.Refuse("dataclass layout decoration");
         PyNamedTupleLayout.GuardMutation(cls);
         if (cls.HasStringLayout) throw new PyNotImplementedError("dataclass on str subclass is not supported");
         if (cls.HasListLayout) throw new PyNotImplementedError("dataclass on list subclass is not supported");

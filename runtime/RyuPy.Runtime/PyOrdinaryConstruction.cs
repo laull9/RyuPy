@@ -50,7 +50,11 @@ public sealed partial class PyClass
             if (slots.CustomNew)
                 throw (PyBaseException)PyErrors.PrepareRaise(new PyNotImplementedError("custom __new__ for special class layouts is not supported"));
             // 私壳无其它布局早返，必经此special分支；普通调用不新加独立入口判断。
-            if (IsNativeRuntimeClass) PyTypingNamedTupleShell.RejectPending(this);
+            if (IsNativeRuntimeClass)
+            {
+                PyTypingNamedTupleShell.RejectPending(this);
+                PyNativeTextDeclaration.RefuseAllocation(this);
+            }
         }
         return slots;
     }

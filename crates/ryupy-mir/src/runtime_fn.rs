@@ -417,7 +417,7 @@ pub enum RuntimeFn {
     TypedDictBegin,
     /// 合并TypedDict字段元数据，返回可公开的真实类型。
     TypedDictFinish,
-    /// `PyRuntimeBases.Validate(object) -> object`：检查真实普通类与整个祖先链。
+    /// `PyRuntimeBases.ValidatePreparedSingleBase(object) -> object`：检查普通类、整个祖先链或受限原生声明。
     ValidateOrdinaryBase,
     /// 大字典逐对插入：先拒绝非精确标量键，不调用用户hash/eq。
     DictSetScalarKey,

@@ -539,10 +539,12 @@ public static partial class PyObject
 #if NATIVE_MODULE_SUBCLASS
                 if (cls.HasModuleLayout) return PyModuleIdentity.Root;
 #endif
+                if (PyNativeTextDeclaration.IsDeclaration(cls)) return PyNativeTextDeclaration.Base(cls);
                 return (object?)cls.BaseClass ?? (cls.BuiltinBase is { } baseName
                     ? PyType.Get(baseName) : PyBaseObject.Type);
             case "__dict__":
                 {
+                    if (PyNativeTextDeclaration.IsDeclaration(cls)) throw PyNativeTextDeclaration.Refuse("class dictionary reflection");
                     var dict = new PyDict();
                     foreach (var (key, value) in cls.Attributes)
                     {
@@ -560,6 +562,8 @@ public static partial class PyObject
 #endif
             // ABCMeta 的方法仅在实际类对象查找失败后参与，不进入 Mapping.__dict__ 或实例。
             if (name == "register" && PyAbc.TryRegistration(cls, out object? registration)) return registration;
+            if (cls.IsNativeRuntimeClass && PyNativeTextDeclaration.IsDeclaration(cls)
+                && PyNativeTextDeclaration.TryInherited(cls, name, out var nativeMember)) return nativeMember;
             if (cls.TryRootConstructionAttribute(name, null, out object? rootMethod)) return rootMethod;
             throw new PyAttributeError(
                 $"type object '{(cls.IsTypingGenericRoot ? "typing.Generic" : cls.Name)}' has no attribute '{name}'"

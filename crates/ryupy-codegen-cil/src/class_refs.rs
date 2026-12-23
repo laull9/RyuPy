@@ -89,7 +89,7 @@ impl ClassRefs {
                 method_ref! { static object @ops::CaptureTypeKeyword(object, string, object) },
             ),
             validate: res
-                .push_method_reference(method_ref! { static object @ty::Validate(object) }),
+                .push_method_reference(method_ref! { static object @ty::ValidatePreparedSingleBase(object) }),
             namespace_contains: res.push_method_reference(
                 method_ref! { static bool @ops::ClassNamespaceContains(object, string) },
             ),
