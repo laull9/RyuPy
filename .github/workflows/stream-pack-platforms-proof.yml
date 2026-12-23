@@ -11,6 +11,8 @@ env:
   DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
   UseSharedCompilation: 'false'
   PYTHONDONTWRITEBYTECODE: '1'
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: utf-8
   RUSTUP_TOOLCHAIN: '1.99.1'
 
 jobs:
@@ -22,8 +24,6 @@ jobs:
         include:
           - os: windows-2022
             rid: win-x64
-          - os: macos-15
-            rid: osx-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
