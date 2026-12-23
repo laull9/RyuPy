@@ -134,6 +134,12 @@ pub fn lower_with_factory(
         &mut vars,
         &mut module_var_ids,
     );
+    // 已认证的旧式星号发布对隐式 exec 保留原来的拒绝规则；不能借裸名资格越过该证明。
+    // 只读取本次实际准入的星号边，不靠包名、源码中出现 '*' 或运行期字符串猜测。
+    #[cfg(feature = "native-exec-units")]
+    if !global_scope.star_imports.is_empty() {
+        global_scope.exec_values_enabled = false;
+    }
     crate::named_module::register(
         parsed,
         info,
