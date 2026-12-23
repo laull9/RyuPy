@@ -108,6 +108,13 @@ pub struct LinkedClassSites {
     pub values: rustc_hash::FxHashMap<TextRange, Name>,
 }
 
+/// 非授予性语句收据：MIR 复核真实绝对模块、成员顺序与同一源范围，再使用目录缺失事实。
+#[derive(Debug, Clone)]
+pub struct HardNamedSite {
+    pub module: String,
+    pub members: Vec<String>,
+    pub absent: Vec<String>,
+}
 #[derive(Debug)]
 pub struct Module {
     /// 同图可选入两阶段命名导入的原生包目标；未选中的模块不改变既有调用成本。
@@ -115,6 +122,8 @@ pub struct Module {
     pub linked_class_sites: LinkedClassSites,
     /// 经认证的纯导入包：显式导入与子模块挂接共用模块 setter，保留首次发布顺序。
     pub legacy_facade: bool,
+    /// 实际绝对命名语句范围映射到已证缺少的源子项；仅链接器填入。
+    pub hard_named_sites: std::collections::BTreeMap<(usize, usize), HardNamedSite>,
     /// 被静态模块异常 handler 使用的稳定导入别名；外部重绑定明确拒绝。
     pub protected_exports: Vec<String>,
     pub file: FileId,

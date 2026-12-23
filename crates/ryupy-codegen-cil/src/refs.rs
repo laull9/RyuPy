@@ -556,6 +556,7 @@ pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs,
         py_function_get_env,
         import_module,
         fromlist,
+        hard_named: None,
         import_star: res.push_method_reference(method_ref! { static void @py_modules_type::ImportStar(string, string, string, bool, object[]) }),
         module_register,
         module_metadata,
@@ -593,5 +594,24 @@ pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs,
             report_clr,
             clr_exc_type,
         },
+    )
+}
+
+pub(crate) fn hard_named_refs(
+    res: &mut Resolution<'static>,
+    runtime: AssemblyRefIndex,
+) -> (MethodRefIndex, MethodRefIndex, MethodRefIndex) {
+    let m = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModules in #runtime });
+    let m: MethodType = BaseType::class(m).into();
+    let i = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleInit in #runtime });
+    let i: MethodType = BaseType::class(i).into();
+    (
+        res.push_method_reference(
+            method_ref! {static object @m::PrepareHardNamedFromList(string,object[],object[])},
+        ),
+        res.push_method_reference(
+            method_ref! {static object @m::ReadHardNamedFromList(object,string)},
+        ),
+        res.push_method_reference(method_ref! {static void @m::SealHardNamedSource(string,@i)}),
     )
 }

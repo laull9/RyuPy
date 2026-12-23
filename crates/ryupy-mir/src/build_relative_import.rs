@@ -71,3 +71,37 @@ impl FunctionBuilder<'_> {
         }
     }
 }
+
+impl FunctionBuilder<'_> {
+    pub(crate) fn build_hard_named_fromlist(
+        &mut self,
+        owner: &str,
+        names: &[(String, ryupy_hir::Binding)],
+        absent: &[String],
+    ) {
+        let text = |s: &str| Operand::Const(Constant::Str(s.to_owned()));
+        let result = self.alloc_temp(MirType::Dynamic);
+        self.push_stmt(Statement::Assign {
+            dest: result,
+            value: Rvalue::Call {
+                callee: Callee::Runtime(RuntimeFn::PrepareHardNamedFromList),
+                args: vec![
+                    text(owner),
+                    Operand::Array(names.iter().map(|(k, _)| text(k)).collect()),
+                    Operand::Array(absent.iter().map(|k| text(k)).collect()),
+                ],
+            },
+        });
+        for (key, target) in names {
+            let v = self.alloc_temp(MirType::Dynamic);
+            self.push_stmt(Statement::Assign {
+                dest: v,
+                value: Rvalue::Call {
+                    callee: Callee::Runtime(RuntimeFn::ReadHardNamedFromList),
+                    args: vec![Operand::Local(result), text(key)],
+                },
+            });
+            self.store_import_binding(*target, Operand::Local(v));
+        }
+    }
+}

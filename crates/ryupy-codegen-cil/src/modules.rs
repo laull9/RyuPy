@@ -365,6 +365,21 @@ pub(crate) fn append_module_registration(
         } else {
             refs.module_register
         }));
+        if program.hard_named_sources.contains(&module.name) {
+            let seal = refs
+                .hard_named
+                .expect("validated named source references")
+                .2;
+            instructions.push(Instruction::load_string(module.name.clone()));
+            instructions.push(Instruction::LoadNull);
+            instructions.push(Instruction::LoadMethodPointer(MethodSource::User(
+                UserMethod::Definition(fn_indices[&module.init]),
+            )));
+            instructions.push(Instruction::NewObject(UserMethod::Reference(
+                refs.module_init_ctor,
+            )));
+            instructions.push(Instruction::call(seal));
+        }
     }
     if let Some(warm) = warm {
         for (p, c) in &program.warm_source_pairs {

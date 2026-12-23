@@ -570,6 +570,7 @@ pub fn lower_with_file_role(
     let mut module = Module {
         native_fromlist_targets: Default::default(),
         linked_class_sites: Default::default(),
+        hard_named_sites: Default::default(),
         legacy_facade: leaves.get(&info.name).is_some_and(|p| p.facade),
         protected_exports: crate::exception_imports::protected_names(
             &global_scope.exception_imports,

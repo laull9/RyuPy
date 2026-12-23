@@ -32,6 +32,9 @@ pub use dump::dump;
 mod default_aot;
 mod default_package_globals;
 mod escaping_initialization;
+mod hard_named_sites;
+#[cfg(target_os = "linux")]
+mod hard_package_locations;
 mod legacy_star;
 mod linked_compile;
 mod native_locales;
@@ -149,6 +152,7 @@ type CompileModuleInputs<'a> = (
     Option<&'a std::collections::BTreeMap<String, String>>,
     Option<&'a ordinary_mi::linked_diamond::functions::FunctionSites>,
     Option<&'a ordinary_mi::linked_diamond::transits::Sites>,
+    Option<&'a hard_named_sites::Sites>,
 );
 
 /// 运行前端 + 中端，返回 MIR。任何阶段出错都在阶段边界停止。
@@ -157,7 +161,7 @@ fn compile_module(
     sess: &mut Session,
     module: &modules::SourceModule,
     native_exceptions: &[&str],
-    (plan, leaves, package_key_guards, direct, linked, functions, package_captures): CompileModuleInputs<'_>,
+    (plan, leaves, package_key_guards, direct, linked, functions, package_captures, named_sites): CompileModuleInputs<'_>,
     trace: &stage_trace::StageTrace,
     trace_request: trace_product::Request,
     (generic_defaults, fromlist): (bool, &ryupy_hir::NativeFromListTargets),
@@ -202,6 +206,12 @@ fn compile_module(
         native_script,
     );
     hir.native_fromlist_targets = fromlist.clone();
+    if !hir.legacy_facade
+        && !plan.instance_globals()
+        && let Some(sites) = named_sites
+    {
+        hir.hard_named_sites = sites.clone();
+    }
     sess.diagnostics.extend(diags);
     stop_if_errors(sess)?;
     if let Some(sites) = package_captures {

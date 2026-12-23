@@ -128,6 +128,7 @@ fn candidates(
     let excluded = unstable_bindings(package, body);
     let cached = linked_cached_aliases(body);
     let stable_builtins = !excluded.contains(&Name::from("__builtins__"));
+    let postponed = local_module.is_some() && crate::future_imports::annotations(body);
     let mut locals = FxHashSet::default();
     let modules = if local_module.is_some() {
         qualified_modules(package, body, &excluded)
@@ -163,6 +164,7 @@ fn candidates(
             || (plain
                 && !crate::aot_view_layout::plain_dictionary_class(
                     c,
+                    postponed,
                     |key| {
                         if !stable_builtins {
                             return None;
@@ -468,6 +470,47 @@ mod descriptor_tests {
                 yes,
                 "{source}"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod postponed_signatures {
+    use super::*;
+    #[test]
+    fn only_true_future_and_existing_canonical_annotation_subset_qualify() {
+        for (front, annot, expected) in [
+            (
+                "from __future__ import annotations\n",
+                "x: int, y: list[Missing] | None = None",
+                true,
+            ),
+            (
+                "'module'\nfrom __future__ import annotations as saved\n",
+                "x: Unknown",
+                true,
+            ),
+            ("", "x: int", false),
+            ("import __future__\n", "x: int", false),
+            (
+                "from __future__ import annotations\n",
+                "x: factory()",
+                false,
+            ),
+            ("from __future__ import annotations\n", "x: 0.25", false),
+        ] {
+            let src =
+                format!("{front}class Base:\n    def f(self,{annot})->Unknown: return self\n");
+            let mut db = ryupy_base::SourceDb::default();
+            let id = db.add("file.py", &src);
+            let (parsed, diags) = ryupy_syntax::parse(id, &src);
+            assert!(diags.is_empty());
+            assert_eq!(
+                linked_graph_candidates("file", "", &parsed.module.body).len() == 1,
+                expected,
+                "{src}"
+            );
+            assert!(static_linked_candidates("", &parsed.module.body).is_empty());
         }
     }
 }

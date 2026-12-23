@@ -63,13 +63,54 @@ pub(super) fn compile_linked_traced(
                 .then_some(i)
         })
         .collect();
-    let needs_glob_locations = aot_locations
-        && (!direct_globals.is_empty()
-            || !escaped.is_empty()
-            || !cycles.is_empty()
-            || !retries.is_empty()
-            || !reflections.is_empty());
-    let automatic = default_aot::needed(sess, &sources);
+    let has_auto_owner = !direct_globals.is_empty()
+        || !escaped.is_empty()
+        || !cycles.is_empty()
+        || !retries.is_empty()
+        || !reflections.is_empty();
+    let needs_glob_locations = aot_locations && has_auto_owner;
+    let prior_automatic = default_aot::needed(sess, &sources);
+    #[cfg(target_os = "linux")]
+    let hard_locations = if aot_locations
+        && resource_request.is_none()
+        && !prior_automatic
+        && !has_auto_owner
+        && inventory.is_empty()
+    {
+        hard_package_locations::plan(sess, &sources, &roots, entry_index)
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "linux"))]
+    let hard_locations: Option<resources::ResourcePlan> = None;
+    #[cfg(target_os = "linux")]
+    let raw_named = hard_named_sites::collect(&sources);
+    #[cfg(target_os = "linux")]
+    let mut named_plan = if !raw_named.is_empty()
+        && !prior_automatic
+        && !has_auto_owner
+        && resource_request.is_none()
+    {
+        let jit_locations = if !aot_locations {
+            hard_package_locations::candidates(sess, &sources, &roots, entry_index)
+        } else {
+            None
+        };
+        hard_named_sites::analyze(
+            &sources,
+            raw_named,
+            hard_locations
+                .as_ref()
+                .map(|p| &p.selected)
+                .or(jit_locations.as_ref()),
+        )
+    } else {
+        hard_named_sites::Plan::default()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let mut named_plan = hard_named_sites::Plan::default();
+    let hard_active = hard_locations.is_some();
+    let automatic = prior_automatic || hard_active;
     anyhow::ensure!(
         !sess.native_aot_package || !automatic,
         "显式包不能复用自动来源计划"
@@ -117,14 +158,23 @@ pub(super) fn compile_linked_traced(
             .collect();
         selected.extend(owned.into_iter().filter(|i| !direct_globals.contains(i)));
     }
-    if automatic || needs_glob_locations {
+    if let Some(plan) = hard_locations {
+        resource_plan = Some(plan);
+    } else if automatic || needs_glob_locations {
         if let Some(plan) = resource_plan.as_mut() {
             plan.add_automatic_locations(&sources)?;
         } else {
             resource_plan = Some(resources::ResourcePlan::automatic(&sources)?);
         }
     }
-    let validated_aot = if automatic || needs_glob_locations {
+    let validated_aot = if hard_active {
+        // 此路无 Instance。原 validate_indices 还要求额外硬源包均有锚；它属于 Instance 的闭图合同。
+        anyhow::ensure!(
+            selected.is_empty() && sess.instance_modules.is_empty(),
+            "普通包家族混入实例选择"
+        );
+        None
+    } else if prior_automatic || needs_glob_locations {
         instance_modules::validate_indices(
             sess,
             &sources,
@@ -179,6 +229,19 @@ pub(super) fn compile_linked_traced(
         })
         .collect();
     let fromlist = packages.fromlist(&sources);
+    anyhow::ensure!(
+        !hard_active
+            || plans
+                .iter()
+                .all(|p| p.execution == ryupy_mir::ModuleExecutionKind::LegacySingleton),
+        "普通包家族不能代替实例 AOT 验证"
+    );
+    if plans
+        .iter()
+        .any(|p| p.execution != ryupy_mir::ModuleExecutionKind::LegacySingleton)
+    {
+        named_plan = hard_named_sites::Plan::default();
+    }
     module_environments::record(sess, &sources, &plans);
     let candidate_names = sources
         .iter()
@@ -222,7 +285,12 @@ pub(super) fn compile_linked_traced(
                 sources: &sources,
                 environments: &plans,
                 roots: &roots,
-                resources: resource_plan.as_ref(),
+                // 新包家族的位置只服务当前命名导入，不扩大已有C3包转发资格。
+                resources: if hard_active {
+                    None
+                } else {
+                    resource_plan.as_ref()
+                },
             },
             &mut package_captures,
         )
@@ -277,7 +345,16 @@ pub(super) fn compile_linked_traced(
                 sess,
                 &stub,
                 &native_exceptions,
-                (&plan, &Default::default(), false, None, None, None, None),
+                (
+                    &plan,
+                    &Default::default(),
+                    false,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ),
                 trace,
                 trace_request,
                 (sources.len() > 1, &fromlist),
@@ -296,6 +373,7 @@ pub(super) fn compile_linked_traced(
                         linked_classes.get(&module.name),
                         linked_functions.get(&module.name),
                         package_captures.get(&module.name),
+                        named_plan.callers.get(&module.name),
                     ),
                     trace,
                     trace_request,
@@ -526,9 +604,11 @@ pub(super) fn compile_linked_traced(
     linked.distribution_metadata = sess.default_source_state.plan.payload.clone();
     linked.candidate_modules = candidate_names;
     linked.warm_source_pairs = warm_source_pairs::plan(sess, &sources, &linked);
+    linked.hard_named_sources = named_plan.participants;
     linked.optional_sources = if automatic {
         let plan = resource_plan.as_mut().context("自动位置计划丢失")?;
-        let (payload, audit) = default_aot::finish(sess, &sources, &selected, mapping, plan)?;
+        let (payload, audit) =
+            default_aot::finish(sess, &sources, &selected, mapping, plan, hard_active)?;
         plan.automatic = Some(audit);
         sess.default_source_state.plan.generated_payload = Some(payload.clone());
         Some(payload)

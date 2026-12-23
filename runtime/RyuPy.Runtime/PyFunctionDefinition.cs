@@ -52,6 +52,10 @@ internal static class PyFunctionDefinition
         && info.LexicalQualname is not null && info.FirstLine > 0
         && info.Source is { IsInstance: false, LexicalStaticV1: true };
 
+    // 真正静态发射的普通 Python 定义；纯原生辅助、未认证签名和实例/外来 owner 不据名字冒领。
+    internal static bool OwnsOrdinaryGetDescriptor(PyFunction function) =>
+        function.Body.Target is null && IsOrdinarySourceDefinition(function.Signature);
+
     internal static CompiledCodeSource? Source(PySignature signature) =>
         Definitions.TryGetValue(signature, out DefinitionInfo? info) ? info.Source : null;
 

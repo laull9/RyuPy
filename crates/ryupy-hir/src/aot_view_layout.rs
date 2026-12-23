@@ -84,15 +84,18 @@ pub(crate) use static_class_namespace::eligible_with as plain_dictionary_class;
 
 // 两种纯原生类体证明共用方法定义期合同；不会执行或忽略装饰器及动态注解。
 fn safe_method(f: &ast::StmtFunctionDef) -> bool {
-    f.decorator_list.is_empty() && safe_method_signature(f)
+    f.decorator_list.is_empty() && safe_method_signature(f, false)
 }
 
-fn safe_method_signature(f: &ast::StmtFunctionDef) -> bool {
+fn safe_method_signature(f: &ast::StmtFunctionDef, postponed: bool) -> bool {
     let params = &f.parameters;
     if f.is_async
         || f.type_params.is_some()
-        || f.returns.is_some()
-        || params.iter().any(|arg| arg.annotation().is_some())
+        || f.returns
+            .as_deref()
+            .into_iter()
+            .chain(params.iter().filter_map(|arg| arg.annotation()))
+            .any(|value| !postponed || !crate::annotation_format::supports(value))
     {
         return false;
     }

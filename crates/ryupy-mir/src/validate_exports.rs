@@ -1,12 +1,17 @@
 //! 链接后模块导出协议验证：在进入 CIL 字段索引之前拒绝无效或自相矛盾的元数据。
 use crate::{ExportGuard, LinkedProgram, MirType};
 
+#[path = "validate_hard_named.rs"]
+mod hard_named;
 #[path = "validate_ordered_star.rs"]
 mod ordered_star;
 
 /// 验证导出槽与绑定守卫。错误由 driver 在阶段边界报告，不留给后端索引 panic。
 pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
+    if !hard_named::owners(program) {
+        errors.push("绝对具名导入缺少真实普通源签发方".into());
+    }
     let ordered_calls = validate_stable_star(program, &mut errors);
     // 校验真实链接 ID（包含未发射、候选及替代来源负例），不是后端按点分名猜路径。
     if !program.warm_source_pairs.is_empty() {
@@ -179,10 +184,14 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
     let mut calls = 0;
     for (id, f) in program.functions.iter() {
         for (_, b) in f.body.blocks.iter() {
+            let mut named = None;
             for s in &b.stmts {
                 let (Statement::Eval(v) | Statement::Assign { value: v, .. }) = s else {
                     continue;
                 };
+                if !hard_named::step(program, s, v, &mut named) {
+                    errors.push("具名导入准备或读取协议不符".into());
+                }
                 if matches!(
                     v,
                     Rvalue::Call {
@@ -245,6 +254,9 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
                 {
                     errors.push("实例安全覆盖与实际链接模块或入口不一致".into());
                 }
+            }
+            if named.is_some() {
+                errors.push("具名导入收据未在同一基本块完整顺序消费".into());
             }
         }
     }

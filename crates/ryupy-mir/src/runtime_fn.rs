@@ -485,6 +485,8 @@ pub enum RuntimeFn {
     ReadNativeFromList,
     FrozenRelativeFromList,
     ReadFrozenRelative,
+    PrepareHardNamedFromList,
+    ReadHardNamedFromList,
     /// 在已运行的目标模块上，校验导出形状后逐项活读写回。
     ImportStar,
     OpenFacade,
