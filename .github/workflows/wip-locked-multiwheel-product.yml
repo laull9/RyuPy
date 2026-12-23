@@ -1,0 +1,80 @@
+name: Locked multiple wheels exact source and combined native AOT
+on:
+  push:
+    branches: [wip/main-perf-20261223-locked-multiwheel-product]
+permissions:
+  contents: read
+jobs:
+  classify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      PRODUCT: 0026f1aa00b2d1bcfedf8a6ddc071a3d20fcc3ec
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0026f1aa00b2d1bcfedf8a6ddc071a3d20fcc3ec
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Native build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Original locked archive and actual dual CP/NativeAOT relocated evidence
+        working-directory: stock
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$PRODUCT"
+          export WORKROOT="$(mktemp -d /tmp/ryu-wh-XXXXXXXX)"
+          mkdir "$WORKROOT/tmp"; export TMPDIR="$WORKROOT/tmp"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$WORKROOT"
+          test "$(dotnet --version)" = 10.0.403
+          uv venv --managed-python --python 3.12.13 "$WORKROOT/c3"
+          uv venv --managed-python --python 3.9.25 "$WORKROOT/c9"
+          export CP39="$WORKROOT/c9/bin/python"
+          cargo build --locked --release -p ryupy-cli
+          cargo test --locked -p ryupy-driver --lib lock_versions_do_not_merge_ambiguous_or_duplicate_fields
+          cargo test --locked -p ryupy-driver --lib resolved_source_must_match_audited_name_path_and_bytes
+          "$WORKROOT/c3/bin/python" -B ../harness/tests/validation/locked_multiwheel_product/check.py
+  format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0026f1aa00b2d1bcfedf8a6ddc071a3d20fcc3ec
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt
+      - name: Exact source formatting
+        run: cargo fmt --all --check
+      - name: Formatting receipt
+        if: failure()
+        run: |
+          cargo fmt --all
+          echo 'FMT_DIFF_BEGIN'
+          git diff --no-color -- crates
+          echo 'FMT_DIFF_END'
