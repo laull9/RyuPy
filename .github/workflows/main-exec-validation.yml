@@ -1,0 +1,105 @@
+# 仅本验收分支触发；分别编译新 main 和候选，验收结果不视为主分支门禁。
+name: 核对静态 exec 的定义模块、字典与单文件
+on:
+  push:
+    branches: [wip/main-exec-20261223-v2-check]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: 'f6a7c36ac3e10e6d30ab3719e22656e4348bea1a', path: old, persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '05d5e38d8279de3bc32cc84caceb091b077f202d', path: candidate, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 两个固定 CPython 对照和编译器身份
+        run: |
+          set -euo pipefail
+          test "$(git -C old rev-parse HEAD)" = 'f6a7c36ac3e10e6d30ab3719e22656e4348bea1a'
+          test "$(git -C candidate rev-parse HEAD^{tree})" = 'f702f8c386aed36edf59c1017e473a28ff8b336d'
+          test "$(git -C candidate rev-parse HEAD)" = '05d5e38d8279de3bc32cc84caceb091b077f202d'
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          mkdir -p "$RUNNER_TEMP/subject/fixtures"
+          cat candidate/tests/e2e/phase3/{aot_exec_static_namespace,aot_exec_capability_lifetime}.py > "$RUNNER_TEMP/subject/entry.py"
+          cp candidate/tests/e2e/phase3/fixtures/{__init__,exec_slot_owner}.py "$RUNNER_TEMP/subject/fixtures/"
+          for ver in 3.9.25 3.12.13; do
+            py="$(uv python find --managed-python "$ver")"
+            test "$("$py" -c 'import platform;print(platform.python_version())')" = "$ver"
+            "$py" -EBS "$RUNNER_TEMP/subject/entry.py" > "$RUNNER_TEMP/$ver.out" 2>"$RUNNER_TEMP/$ver.err"
+            test ! -s "$RUNNER_TEMP/$ver.err"
+          done
+          cmp "$RUNNER_TEMP"/{3.9.25,3.12.13}.out
+          test "$(sha256sum "$RUNNER_TEMP/3.12.13.out" | cut -d' ' -f1)" = 56556e7828e013c67ca8ea79224391ba663b714909d4b26451875f173b0824f9
+          for location in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
+            (cd "$location" && dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable)
+          done
+      - name: 原版实际拒绝与候选常驻回归
+        run: |
+          set -euo pipefail
+          cd old
+          cargo build --locked -p ryupy-cli
+          set +e
+          target/debug/ryupy --native run "$RUNNER_TEMP/subject/entry.py" > "$RUNNER_TEMP/old.out" 2>"$RUNNER_TEMP/old.err"
+          code=$?
+          set -e
+          test "$code" = 1 && test ! -s "$RUNNER_TEMP/old.out"
+          grep -F 'exec' "$RUNNER_TEMP/old.err" | head -4
+          grep -Fq 'E0100' "$RUNNER_TEMP/old.err"
+          cd ../candidate
+          cargo fmt --all --check
+          cargo test --locked -p ryupy-hir --lib
+          PYTHON="$(uv python find --managed-python 3.12.13)" dotnet test runtime/RyuPy.Runtime.Tests -c Release
+          cargo build --locked -p ryupy-cli
+      - name: 原生 JIT、源码和构建输入删除后的搬迁 OneFile
+        run: |
+          set -euo pipefail
+          cli="$GITHUB_WORKSPACE/candidate/target/debug/ryupy"
+          cd "$RUNNER_TEMP/subject"
+          unset RYUPY_RUNTIME_DIR PYTHONHOME PYTHONPATH VIRTUAL_ENV
+          "$cli" --native run entry.py > "$RUNNER_TEMP/jit.out" 2>"$RUNNER_TEMP/jit.err"
+          cmp "$RUNNER_TEMP/jit.out" "$RUNNER_TEMP/3.12.13.out"
+          test ! -s "$RUNNER_TEMP/jit.err"
+          "$cli" --native build entry.py --onefile -o "$PWD/out"
+          grep -lE '(^|[/\\])RyuPy[.]Runtime[.]dll"?$' out/entry.build/attempt-*/ryupy-aot-*/host/obj/Release/net10.0/linux-x64/native/*.ilc.rsp
+          find out/entry.build -name '*.ilc.rsp' -exec grep -H -E '(^|[/\\])entry[.]dll"?$' {} +
+          file out/entry.onefile/entry | grep 'ELF 64-bit'
+          mkdir -p "$RUNNER_TEMP/moved/only" "$RUNNER_TEMP/moved/cwd" "$RUNNER_TEMP/moved/home" "$RUNNER_TEMP/moved/tmp"
+          cp out/entry.onefile/entry "$RUNNER_TEMP/moved/only/app"
+          test "$(ls -A out/entry.onefile | wc -l)" = 1
+          sha256sum "$RUNNER_TEMP/moved/only/app"
+          cd "$RUNNER_TEMP/moved/cwd"
+          rm -r "$RUNNER_TEMP/subject"
+          test ! -e "$RUNNER_TEMP/subject"
+          env -i PATH= HOME="$RUNNER_TEMP/moved/home" TMPDIR="$RUNNER_TEMP/moved/tmp" LC_ALL=C.UTF-8 DOTNET_ROOT=/missing PYTHONHOME=/missing PYTHONPATH=/missing LD_DEBUG=libs LD_DEBUG_OUTPUT="$RUNNER_TEMP/exec-loader" "$RUNNER_TEMP/moved/only/app" >"$RUNNER_TEMP/moved.out" 2>"$RUNNER_TEMP/moved.err"
+          cmp "$RUNNER_TEMP/moved.out" "$RUNNER_TEMP/3.12.13.out"
+          test ! -s "$RUNNER_TEMP/moved.err"
+          test "$(find "$RUNNER_TEMP" -maxdepth 1 -name 'exec-loader.*' -size +0c | wc -l)" -ge 2
+          if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$RUNNER_TEMP"/exec-loader.*; then exit 1; fi
+          echo STATIC_EXEC_CALLER_BINDINGS_NATIVE_ACCEPTED
+      - name: 运行新 main 的全部常规门禁（保留其原有跳过项）
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          export PYTHON="$(uv python find --managed-python 3.12.13)"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          make check
