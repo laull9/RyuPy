@@ -1,0 +1,88 @@
+name: 普通根类局部导入真实差分
+on:
+  push:
+    branches: [wip/main-class-namespace-import-gate-20261223-v1]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/class-import-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 固定真实旧树与新产品、双CP和编译器
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = b3949640daad20ea4c1c2944dcf946fb996684d0
+          test "$(git rev-parse HEAD^^)" = c982a4afd443ae038703d096ae5f2990f437b920
+          test "$(git rev-parse HEAD^^^)" = 48adc1f314f9d61fb9b41f180229919fd2bde859
+          test "$(git rev-parse HEAD^^^^{tree})" = 9b96d3ef5c69325b96312e66d6df4e19bd6cb38c
+          test "$(git rev-parse HEAD^^{tree})" = f1b9e17beb96bf2399d1952652dcbe7536df848c
+          test "$(git rev-parse HEAD^:"tests/aot/class_namespace_imports/ordinary/main.py")" = f2c13af0ffa9e112192ba7b7522bece358d21a60
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          test "$(dotnet --version)" = 10.0.404
+          git worktree add --detach "$t/old" 48adc1f314f9d61fb9b41f180229919fd2bde859
+          echo "CARGO_TARGET_DIR=$t/target" >> "$GITHUB_ENV"
+          echo "CP=$t/3.12.13/bin/python" >> "$GITHUB_ENV"
+          echo "CP39=$t/3.9.25/bin/python" >> "$GITHUB_ENV"
+          mkdir "$t/receipts"
+      - name: 真实旧JIT/PE/OneFile与源诊断
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          (cd "$t/old"; cargo build --locked -p ryupy-cli)
+          cp "$t/target/debug/ryupy" "$t/old-cli"
+          sha256sum "$t/old-cli"
+          "$CP" -IBS tests/aot/class_namespace_imports/gate.py "$t/old-cli" "$CP39" "$t/receipts/old" old
+      - name: 新产品编译与Hir全量、Rust源门
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo test --locked -p ryupy-hir --lib class_if_tests
+          cargo build --locked -p ryupy-cli
+          sha256sum "$CARGO_TARGET_DIR/debug/ryupy"
+          "$CP" -IBS tests/aot/class_namespace_imports/gate.py "$CARGO_TARGET_DIR/debug/ryupy" "$CP39" "$RUNNER_TEMP/receipts/new" new
+          "$CP" -IBS tests/aot/class_namespace_imports/pe.py "$RUNNER_TEMP/old-cli" "$CARGO_TARGET_DIR/debug/ryupy" "$RUNNER_TEMP/receipts/actual-pe"
+      - name: 完整Rust及Runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --workspace --exclude ryupy-e2e
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release -nologo -v q
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: class-namespace-import-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/receipts/**/inputs.log
+            ${{ runner.temp }}/receipts/**/evidence/*.stdout
+            ${{ runner.temp }}/receipts/**/evidence/*.stderr
