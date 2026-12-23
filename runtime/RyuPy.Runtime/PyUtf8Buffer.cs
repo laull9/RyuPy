@@ -98,8 +98,18 @@ internal sealed partial class PyUtf8Buffer : PyNativeObject
         return stream.Position;
     }
 
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+    public override string TypeName => Subtype?.Name ?? "TextIOWrapper";
+    public override object? GetAttr(string name)
+    {
+        if (Subtype is not null && TrySubtypeAttr(name, out var result)) return result;
+        return RootAttr(name);
+    }
+    private object? RootAttr(string name) => name switch
+#else
     public override string TypeName => "TextIOWrapper";
     public override object? GetAttr(string name) => name switch
+#endif
     {
         "__class__" => PyTextStreamIdentity.Type, "encoding" => encoding, "errors" => "strict",
         "buffer" => (object?)owner ?? PyNone.Instance, "closed" => Attached().Closed,

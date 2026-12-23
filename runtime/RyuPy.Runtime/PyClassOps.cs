@@ -74,6 +74,15 @@ public static partial class PyOps
                 case PyClass { IsPublishedType: true }:
                     throw new PyNotImplementedError("metaclass selection requires a verified namespace");
 #endif
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+                case PyNativeType text when ReferenceEquals(text, PyTextStreamIdentity.Type):
+                    if (!PyUtf8Buffer.NativeDomain) throw new PyNotImplementedError("external text-stream layout");
+                    cls.HasUtf8Layout = true;
+                    cls.IsNativeRuntimeClass = true;
+                    break;
+                case PyClass { HasUtf8Layout: true }:
+                    throw new PyNotImplementedError("indirect native UTF-8 stream subclass");
+#endif
                 case PyClass baseClass:
                     if (baseClass.HasMultipleInheritance)
                         throw new PyNotImplementedError("MI base requires a compiled deferred-publication class definition");

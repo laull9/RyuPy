@@ -55,6 +55,10 @@ public static class PyNativeModules
                 value => value is PyIOTextMemory, "TextIOBase", "IOBase"),
             ["BytesIO"] = new PyNativeType("BytesIO", "_io", PyIO.CreateBytesIO,
                 value => value is PyIOBinary binary && binary.TypeName == "BytesIO", "BufferedIOBase", "IOBase"),
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+            ["IOBase"] = PyUtf8Buffer.IoBase,
+            ["TextIOBase"] = PyUtf8Buffer.TextBase,
+#else
             ["IOBase"] = new PyNativeType("IOBase", "io", null, value => value is PyIOStream or PyStandardStream
 #if NATIVE_UTF8_BUFFER
                 or PyUtf8Buffer
@@ -62,6 +66,7 @@ public static class PyNativeModules
             ),
             ["TextIOBase"] = new PyNativeType("TextIOBase", "io", null,
                 value => value is PyIOTextMemory || PyTextStreamIdentity.Accepts(value), "IOBase"),
+#endif
             ["BufferedIOBase"] = new PyNativeType("BufferedIOBase", "io", null,
                 value => value is PyIOBinary binary && binary.TypeName != "FileIO", "IOBase"),
             ["TextIOWrapper"] = PyTextStreamIdentity.Type,

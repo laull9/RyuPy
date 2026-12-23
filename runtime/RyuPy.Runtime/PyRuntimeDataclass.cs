@@ -42,6 +42,9 @@ public static partial class PyOps
     public static void DeclareDataclass(object cls, object?[] fieldNames, bool frozen)
     {
         if (cls is not PyClass target) throw new PyTypeError("dataclass declaration requires a class");
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+        if (target.HasUtf8Layout) throw new PyNotImplementedError("dataclass over native UTF-8 stream layout");
+#endif
         if (target.NamedTupleLayout is { IsTyped: true }) return;
         if (target.IsNativeRuntimeClass) PyTypingNamedTupleShell.RejectPending(target);
         PyNamedTupleLayout.GuardMutation(target);

@@ -28,6 +28,10 @@ public static class PyRuntimeBases
         if (ReferenceEquals(value, PyModuleIdentity.Root) && PyProvider.Current is null)
             return PyModuleIdentity.Root;
 #endif
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+        if (ReferenceEquals(value, PyTextStreamIdentity.Type) && PyUtf8Buffer.NativeDomain)
+            return value!;
+#endif
         if (ReferenceEquals(value, PyBaseObject.Type)) return PyBaseObject.Type;
         if (ReferenceEquals(value, PyType.Get("str")) || ReferenceEquals(value, PyType.Get("list"))
             || ReferenceEquals(value, PyType.Get("dict"))) return value!;

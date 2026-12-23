@@ -2161,3 +2161,14 @@ buffer 身份、二进制游标、8 KiB 写缓冲、line_buffering/write_through
 分块读仍有未消费内容时不生成不透明 tell cookie；迭代、readline、truncate 与
 reconfigure 不在本门，不能把拒绝算作 CPython 对等。跨平台、吞吐与整包 Click 均未验收。
 通用回归与未改 TOML 消费者见 `tests/aot/utf8_buffer/`；不更改默认构建或固定 20 项分母。
+
+### 4.27 实验：直接继承原生 UTF-8 文本流
+
+`native-utf8-buffer-subclass` 单独开启，保留上一节根构造的全部限制。仅认证真实
+`io.TextIOWrapper` 的一个直接、未装饰普通子类；继承原构造器，真实文本流本身承载
+子类型、独立用户字段和方法绑定，close/detach 后仍保留该身份。类体可定义普通方法及
+简单标量属性，实例字段可遮蔽普通类项。不借助 Python 解释器，不按第三方名称选代码。
+
+自定义 __init__/__new__/__del__、改绑原生 I/O 方法、任意缓冲、间接继承、外来
+provider、类/实例字典及未认证的物理 MRO、原生未绑定描述符不开放。定义失败仍保留
+已发生的类体副作用。Click 的原始包装类需要自定义构造和析构，不能据此计为通过。

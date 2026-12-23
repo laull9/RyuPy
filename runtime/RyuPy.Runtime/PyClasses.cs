@@ -393,6 +393,9 @@ public sealed partial class PyClass
 #if NATIVE_MODULE_SUBCLASS
         if (HasModuleLayout) return PyModuleConstructor.CreateSubclass(this, args, kwNames, kwValues);
 #endif
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+        if (HasUtf8Layout) return PyUtf8Buffer.CreateSubtype(this, args, kwNames, kwValues);
+#endif
         if (HasStringLayout) return PyStringLayout.Construct(this, args, kwNames, kwValues);
         if (HasListLayout) return PyListLayout.Construct(this, args, kwNames, kwValues);
         if (HasDictLayout) return PyDictLayout.Construct(this, args, kwNames, kwValues);

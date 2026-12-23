@@ -59,6 +59,9 @@ public static partial class PyObject
         PyIntSubclass.Value integer => integer.Layout,
         PyIntSubclass => PyType.Get("type"),
 #endif
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+        PyUtf8Buffer { Subtype: { } subtype } => subtype,
+#endif
         PyNativeObject native => native is PyTypingTypeVar ? PyTypingTypeVar.Type
             : native is PyCycle ? PyCycle.Type
             : native is PyStarMap ? PyStarMap.Type
@@ -135,6 +138,9 @@ public static partial class PyObject
         PyList or PyTuple or PyDict or PySet or PyFrozenSet or PyDictView or PyByteArray or PyBytes or string or PyGenerator
             => PyOps.PrepareMethod(obj, name),
         // 方法和包装的真实底层身份优先于函数普通字典中可伪装的同名属性。
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+        PyBoundMethod method when name == "__self__" && method.Self is PyUtf8Buffer { Subtype: not null } => method.Self,
+#endif
         PyBoundMethod method when name == "__func__" => method.Target,
         PyBoundMethod method when name == "__self__" && PyAbc.IsRegistration(method.Target) => method.Self,
         PyStaticMethod method when name == "__func__" => method.Value,
@@ -414,6 +420,9 @@ public static partial class PyObject
             cls.IsTypeSubclass && ReferenceEquals(item.PublishedMetaclass, cls),
         _ when cls.IsPublishedType && value is not PyInstance => false,
 #endif
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+        PyUtf8Buffer wrapper => ReferenceEquals(wrapper.Subtype, cls),
+#endif
         PyNamedTupleInstance instance => instance.Class.IsSubclassOf(cls),
         PyInstance instance => instance.Class.IsSubclassOf(cls),
         IPyForeignObject foreign => PyForeignClassBridge.IsInstance(foreign, cls),
@@ -510,6 +519,9 @@ public static partial class PyObject
     private static object? GetClassAttr(PyClass cls, string name)
     {
         cls.RequireLexicalFactoryReady();
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+        if (cls.HasUtf8Layout && PyUtf8Buffer.TryClassAttribute(name, out var attr)) return attr;
+#endif
         if (cls.TryForeignGetClassAttr(name, out object? foreignValue)) return foreignValue;
         if (PyTypingGenericMetadata.ClassAttribute(cls, name, out object? genericValue)) return genericValue;
         if (PyTypingIo.TryClassMetadata(cls, name, out object? ioValue)) return ioValue;

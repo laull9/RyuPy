@@ -169,6 +169,9 @@ public sealed partial class PyClass
 #if NATIVE_TYPE_FACTORY
         : _publishedType is not null ? RequirePublished(duringInit: true).Bases
 #endif
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+        : HasUtf8Layout ? Utf8Bases
+#endif
         : _miBasesTuple is { } bases ? bases
         : BaseClass is { } parent ? new PyTuple([parent])
         : ForeignBase is { } foreign ? new PyTuple([foreign])
@@ -183,6 +186,9 @@ public sealed partial class PyClass
         if (ForeignClass is { } fc) return ToPyTuple(PyObject.GetAttr(fc, "__mro__"));
 #if NATIVE_MODULE_SUBCLASS
         if (HasModuleLayout) return ModuleMro;
+#endif
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+        if (HasUtf8Layout) throw new PyNotImplementedError("native UTF-8 physical base MRO reflection");
 #endif
         if (!HasOrdinaryLexicalLayout && !HasDictC3Layout) throw new PyNotImplementedError("special-layout MRO reflection");
         return _miMroTuple ?? new PyTuple(FullOrdinaryMro().ToArray());

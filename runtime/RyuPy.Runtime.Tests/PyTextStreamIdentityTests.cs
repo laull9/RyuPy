@@ -29,7 +29,11 @@ public sealed class PyTextStreamIdentityTests
 #else
         Assert.Throws<PyNotImplementedError>(() => root.Invoke([], [], []));
 #endif
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+        Assert.Same(root, PyRuntimeBases.Validate(root));
+#else
         Assert.Throws<PyNotImplementedError>(() => PyRuntimeBases.Validate(root));
+#endif
     }
 
     [Theory]

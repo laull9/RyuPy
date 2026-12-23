@@ -105,6 +105,9 @@ public sealed partial class PyClass
 #if NATIVE_MODULE_SUBCLASS
         if (HasModuleLayout) CheckModuleMember(name, replacement);
 #endif
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+        if (HasUtf8Layout) GuardUtf8Member(name, replacement);
+#endif
         // 已经创建的数组实例和未参与词法能力守卫的旧布局不接受后置 setter，防止赋值静默绕过回调。
         if (_slotLayoutReady && (!HasSlotLayout || !IsLexicalFactoryFamily) && PySetterDescriptor.Supports(replacement))
             throw new PyNotImplementedError("late setter descriptor requires a guarded instance layout");

@@ -28,6 +28,9 @@ public sealed partial class PyClass
 #if NATIVE_MODULE_SUBCLASS
         if (HasModuleLayout) { FinalizeModuleLayout(); return; }
 #endif
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+        if (HasUtf8Layout) { FinalizeUtf8Layout(); return; }
+#endif
         if (HasStringLayout) { FinalizeStringConstruction(); return; }
         if (HasListLayout) { FinalizeListConstruction(); return; }
         if (HasDictLayout) { FinalizeDictConstruction(); return; }
