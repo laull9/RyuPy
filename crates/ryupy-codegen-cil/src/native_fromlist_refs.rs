@@ -2,6 +2,7 @@
 use dotnetdll::prelude::*;
 pub(crate) struct NamedImportRefs {
     pub legacy: MethodRefIndex,
+    pub linked: MethodRefIndex,
     pub prepare: MethodRefIndex,
     pub read: MethodRefIndex,
 }
@@ -12,6 +13,7 @@ impl NamedImportRefs {
             legacy: res.push_method_reference(
                 method_ref! { static object @modules::ImportAttr(string, string) },
             ),
+            linked: res.push_method_reference(method_ref! { static object @modules::ReadLinkedPackageMember(string, string) }),
             prepare: res.push_method_reference(
                 method_ref! { static object @modules::PrepareFrozenFromList(string, object[], object[]) },
             ),

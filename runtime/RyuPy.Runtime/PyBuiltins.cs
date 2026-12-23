@@ -93,6 +93,7 @@ public static partial class PyOps
         "staticmethod" => BuiltinDescriptorWrapper(args, kwNames, "staticmethod", static v => new PyStaticMethod(v)),
         "classmethod" => BuiltinDescriptorWrapper(args, kwNames, "classmethod", static v => new PyClassMethod(v)),
         "super" => PyLexicalSuper.LegacyConstruct(args, kwNames),
+        "vars" => BuiltinVars(args, kwNames),
         "getattr" => BuiltinGetAttr(args, kwNames),
         "hasattr" => BuiltinHasAttr(args, kwNames),
         "setattr" => BuiltinSetAttr(args, kwNames),

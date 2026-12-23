@@ -304,6 +304,11 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         RuntimeFn::EnumAuto => ins.push(Instruction::call(ctx.runtime_refs.enum_auto)),
         RuntimeFn::EnumCreate => ins.push(Instruction::call(ctx.runtime_refs.enum_create)),
         RuntimeFn::EnumFinalize => ins.push(Instruction::call(ctx.runtime_refs.enum_finalize)),
+        RuntimeFn::FinalizeReflectedOrdinaryClass => ins.push(Instruction::call(
+            ctx.runtime_refs
+                .function_objects
+                .finalize_reflected_ordinary_class,
+        )),
         RuntimeFn::FinalizeOrdinaryClass => ins.push(Instruction::call(
             ctx.runtime_refs.function_objects.finalize_ordinary_class,
         )),
@@ -430,6 +435,9 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         )),
         RuntimeFn::OpenFacade => ins.push(Instruction::call(ctx.runtime_refs.bindings.open_facade)),
         RuntimeFn::ImportStar => ins.push(Instruction::call(ctx.runtime_refs.import_star)),
+        RuntimeFn::ReadLinkedPackageMember => {
+            ins.push(Instruction::call(ctx.runtime_refs.fromlist.linked))
+        }
         RuntimeFn::ImportAttr => ins.push(Instruction::call(ctx.runtime_refs.fromlist.legacy)),
         RuntimeFn::PrepareNativeFromList => {
             ins.push(Instruction::call(ctx.runtime_refs.fromlist.prepare))

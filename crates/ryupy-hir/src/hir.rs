@@ -94,6 +94,8 @@ pub type NativeFromListTargets =
 /// 默认闭合类体的源位置证据；空集合不影响其他模块或 JIT。
 #[derive(Debug, Default)]
 pub struct LinkedClassSites {
+    /// 仅在实际选中类父链上，且精确匹配顶层单成员语句时签发。
+    pub package_members: rustc_hash::FxHashMap<TextRange, (String, String)>,
     /// 仅在已认证源模块中的真实顶层定义执行点签发。
     pub issued: rustc_hash::FxHashSet<FuncId>,
     /// 单个外层名字读取所允许的准确源模块与词法定义名。

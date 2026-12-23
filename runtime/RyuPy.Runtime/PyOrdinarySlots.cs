@@ -12,6 +12,27 @@ public sealed partial class PyClass
     private readonly Dictionary<string, PyClass> _fixedSlotOwners = new(StringComparer.Ordinal);
     // 三参 type 的普通实例也要求真实可变 __dict__，但不伪造 __slots__ 声明。
     internal bool MaterializeTypeDictionary { get; init; }
+    // 编译器已选该普通实例布局；只在实际类对象的冷终结前设定。
+    private bool MaterializeReflectedDictionary { get; set; }
+    internal void RequestReflectedInstanceDictionary()
+    {
+        if (_ordinaryFinalized || _slotLayoutReady || HasMultipleInheritance ||
+            !HasOrdinaryLexicalLayout || HasForeignHierarchy || Template is not null)
+            throw new PyNotImplementedError("reflected ordinary instance dictionary requires a new ordinary class");
+        foreach (var actual in MroClasses())
+        {
+            if (!actual.HasOrdinaryLexicalLayout || actual.HasForeignHierarchy || actual.HasMultipleInheritance ||
+                actual.Template is not null || actual.Attributes.ContainsKey("__slots__") ||
+                actual.Attributes.ContainsKey("__dict__") || actual.Attributes.ContainsKey("__class__") ||
+                actual.Attributes.ContainsKey("__getattribute__") || actual.Attributes.ContainsKey("__getattr__") ||
+                actual.Attributes.ContainsKey("__setattr__") || actual.Attributes.ContainsKey("__delattr__") ||
+                actual.Attributes.ContainsKey("__new__") || actual.Attributes.ContainsKey("__init_subclass__") ||
+                actual.Attributes.ContainsKey("__weakref__"))
+                throw new PyNotImplementedError("reflected dictionary is not available for this instance layout");
+        }
+        PyLexicalClassFactory.ValidateDefinition(this);
+        MaterializeReflectedDictionary = true;
+    }
     internal bool HasSlotLayout { get; private set; }
     internal bool HasInstanceDictionary { get; private set; } = true;
 
@@ -83,7 +104,7 @@ public sealed partial class PyClass
             cached = true;
         }
         // 只写描述符的回调可以直接修改实例字典；空 slots 本身不因此获得字典。
-        HasSlotLayout = own || inherited || cached || setter || MaterializeTypeDictionary;
+        HasSlotLayout = own || inherited || cached || setter || MaterializeTypeDictionary || MaterializeReflectedDictionary;
         if (HasSlotLayout)
         {
             if (Attributes.ContainsKey("__dict__")) throw new PyNotImplementedError("slot class __dict__ override is not supported");
@@ -109,6 +130,8 @@ public sealed partial class PyClass
         if (_slotLayoutReady && (!HasSlotLayout || !IsLexicalFactoryFamily) && PySetterDescriptor.Supports(replacement))
             throw new PyNotImplementedError("late setter descriptor requires a guarded instance layout");
         // 不支持的后置钩子绝不能变成表面改绑成功、实例仍走旧协议的静默错误。
+        if (_slotLayoutReady && MaterializeReflectedDictionary && name is ("__class__" or "__getattribute__" or "__getattr__" or "__setattr__" or "__delattr__" or "__new__" or "__init_subclass__" or "__weakref__"))
+            throw new PyNotImplementedError("reflected instance layout protocol mutation is not supported");
         if (MaterializeTypeDictionary && UnsupportedDataclassHook(name))
             throw new PyNotImplementedError("dynamic type protocol mutation is not supported");
         if ((DataclassSlotsReplacement || InheritsSlotDataclass) && UnsupportedDataclassHook(name))

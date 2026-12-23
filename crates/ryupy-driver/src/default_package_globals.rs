@@ -118,7 +118,11 @@ pub(super) fn select(
     )
 }
 
-fn unique_source(src: &SourceModule, roots: &[PathBuf], owners: &BTreeMap<PathBuf, usize>) -> bool {
+pub(crate) fn unique_source(
+    src: &SourceModule,
+    roots: &[PathBuf],
+    owners: &BTreeMap<PathBuf, usize>,
+) -> bool {
     let Some((path, SourceKind::Package)) = modules::resolve_in(roots, &src.name) else {
         return false;
     };

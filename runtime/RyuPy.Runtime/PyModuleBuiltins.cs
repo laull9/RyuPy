@@ -7,7 +7,7 @@ internal static class PyModuleBuiltins
     internal static bool IsUnsupported(string name) => (name == "exec" && !StaticExecAdmitted) || name is
         "aiter" or "anext" or "breakpoint" or "compile" or
         "credits" or "copyright" or "eval" or
-        "help" or "license" or "vars" or "BaseExceptionGroup" or "ExceptionGroup" or
+        "help" or "license" or "BaseExceptionGroup" or "ExceptionGroup" or
         "BlockingIOError" or "BrokenPipeError" or "ChildProcessError" or "ConnectionAbortedError" or
         "ConnectionError" or "ConnectionRefusedError" or "ConnectionResetError" or "EncodingWarning" or
         "InterruptedError" or "ProcessLookupError" or "StopAsyncIteration" or
@@ -137,6 +137,7 @@ internal static class PyModuleBuiltins
         values.Set("classmethod", PyOps.BuiltinFunction("classmethod"));
         values.Set("super", PyOps.BuiltinFunction("super"));
         values.Set("id", PyOps.BuiltinFunction("id"));
+        values.Set("vars", PyOps.BuiltinFunction("vars"));
         values.Set("getattr", PyOps.BuiltinFunction("getattr"));
         values.Set("setattr", PyOps.BuiltinFunction("setattr"));
         values.Set("delattr", PyOps.BuiltinFunction("delattr"));

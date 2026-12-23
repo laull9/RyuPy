@@ -153,6 +153,9 @@ public static partial class PyObject
         {
             case PyBaseException { ForeignObject: PyNativeObject origin } error:
                 origin.SetAttr(name, value); error.ForeignObject.SynchronizeException(error, false); return;
+            case PyBaseException exception when PyExceptionNotes.IsName(name):
+                PyExceptionNotes.Write(exception, name, value);
+                return;
             case PyBaseException when name == "__traceback__":
                 throw new PyNotImplementedError("native exception traceback assignment is not supported");
             case PyComplex when name is "real" or "imag":
@@ -560,6 +563,7 @@ public static partial class PyObject
 #endif
             // ABCMeta 的方法仅在实际类对象查找失败后参与，不进入 Mapping.__dict__ 或实例。
             if (name == "register" && PyAbc.TryRegistration(cls, out object? registration)) return registration;
+            if (name == "add_note" && PyExceptionMatch.IsLocalExceptionClass(cls)) return PyExceptionNotes.Unbound;
             if (cls.TryRootConstructionAttribute(name, null, out object? rootMethod)) return rootMethod;
             throw new PyAttributeError(
                 $"type object '{(cls.IsTypingGenericRoot ? "typing.Generic" : cls.Name)}' has no attribute '{name}'"

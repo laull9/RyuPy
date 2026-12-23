@@ -1,4 +1,4 @@
-//! 普通类图的静态转发索引：仅解释封闭硬源码内的直属具名导入，不替换任何实际导入、类基求值或登记。
+//! 普通类图的静态转发索引：仅解释封闭硬源码内的直属具名导入，普通文件保留原导入；已认证包单成员由独立冷协议读取，类基仍从实际对象求值。
 //! 最终票据仍指向真正类定义的执行，运行时用消费位置实际冻结的每一个对象核对。
 use super::Key;
 use crate::modules::SourceModule;
@@ -91,6 +91,50 @@ impl<'a> Reexports<'a> {
             key.clone_from(next);
         }
         None
+    }
+    /// 普通文件转发链未到达任何源码包时，不启动路径认证或第二轮 AST 扫描。
+    pub(super) fn reaches_package(&mut self, key: &Key, packages: &BTreeSet<&str>) -> bool {
+        self.origin(key.clone())
+            .is_some_and(|end| packages.contains(end.0.as_str()))
+    }
+    pub(super) fn requirements(
+        &self,
+        from: &str,
+        bases: &[Key],
+        packages: &BTreeSet<&str>,
+        sources: &BTreeMap<&str, &SourceModule>,
+    ) -> Option<(super::super::transits::Captures, bool)> {
+        let mut captures = super::super::transits::Captures::new();
+        let mut absolute = true;
+        for base in bases {
+            let mut current = base;
+            let mut receiver = from;
+            for _ in 0..=MAX_HOPS {
+                let source = *sources.get(receiver)?;
+                // 同模块真实类定义是唯一无需具名导入的位置；显式自导入不能借此通过。
+                if receiver != current.0
+                    || super::super::transits::inputs::imports_key(source, current)
+                {
+                    let site = super::super::transits::inputs::site(source, current);
+                    absolute &= site.is_some();
+                    if packages.contains(current.0.as_str()) {
+                        let site = site?;
+                        captures
+                            .entry(receiver.to_owned())
+                            .or_default()
+                            .insert(site.0, site.1);
+                    }
+                }
+                match self.edges.get(current) {
+                    None => break,
+                    Some(next) => {
+                        receiver = &current.0;
+                        current = next;
+                    }
+                }
+            }
+        }
+        Some((captures, absolute))
     }
     pub(super) fn origins(&mut self, keys: Vec<Key>) -> Option<Vec<Key>> {
         if self.edges.is_empty() && self.pending.is_empty() {

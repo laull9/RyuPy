@@ -66,6 +66,7 @@ pub(super) fn fixed_abi(callee: RuntimeFn) -> bool {
             | RuntimeFn::FunctionLocalsEnsure
             | RuntimeFn::FunctionLocalsSync
             | RuntimeFn::FinalizeOrdinaryClass
+            | RuntimeFn::FinalizeReflectedOrdinaryClass
             | RuntimeFn::FunctionModule
             | RuntimeFn::FunctionDefaults
             | RuntimeFn::FunctionDefaultsUnobserved
@@ -178,7 +179,9 @@ pub(super) fn validate_call(
             }
             RuntimeFn::ExceptionMatch => Some(&[MirType::Dynamic, MirType::Dynamic]),
             RuntimeFn::UnpackEx => Some(&[MirType::Dynamic, MirType::I64, MirType::I64]),
-            RuntimeFn::FinalizeOrdinaryClass => Some(&[MirType::Dynamic]),
+            RuntimeFn::FinalizeOrdinaryClass | RuntimeFn::FinalizeReflectedOrdinaryClass => {
+                Some(&[MirType::Dynamic])
+            }
             RuntimeFn::StockThinLoadGlobal => Some(&[MirType::Dynamic, MirType::Str]),
             RuntimeFn::FunctionModule => Some(&[MirType::Dynamic, MirType::Dynamic]),
             RuntimeFn::FunctionDefaultsUnobserved => Some(&[MirType::Dynamic, MirType::Dynamic]),
@@ -370,6 +373,7 @@ pub(super) fn validate_destination(
                     | RuntimeFn::CheckModuleDelete
                     | RuntimeFn::CheckModuleDeleteValue
                     | RuntimeFn::FinalizeOrdinaryClass
+                    | RuntimeFn::FinalizeReflectedOrdinaryClass
                     | RuntimeFn::FunctionModule
                     | RuntimeFn::FunctionLocalsValidate
                     | RuntimeFn::FunctionLocalsSync

@@ -8,6 +8,7 @@ impl FunctionBuilder<'_> {
         module: &str,
         names: &[(String, Binding)],
         facade: Option<Operand>,
+        cold_package: bool,
     ) {
         // IMPORT_NAME 从定义图内冻结目标取得一次真实对象并处理全名表；不能边预检边写别名。
         let proof = self
@@ -51,6 +52,8 @@ impl FunctionBuilder<'_> {
                 value: Rvalue::Call {
                     callee: Callee::Runtime(if prepared.is_some() {
                         RuntimeFn::ReadNativeFromList
+                    } else if cold_package {
+                        RuntimeFn::ReadLinkedPackageMember
                     } else {
                         RuntimeFn::ImportAttr
                     }),

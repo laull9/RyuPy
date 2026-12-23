@@ -49,6 +49,7 @@ impl FunctionBuilder<'_> {
         }
         let class_global = self.hir_class_globals.get(&cls_id).copied();
         let cls = &self.hir.classes[cls_id];
+        let materialize_dictionary = cls.materialize_instance_dictionary && !self.trace_product;
         let name = cls.name.as_str().to_owned();
         let base = cls.base;
         let mi_bases = cls.ordinary_mi_bases.clone();
@@ -65,6 +66,8 @@ impl FunctionBuilder<'_> {
         // 冷发布合同不代表实际布局：动态单基由独立运行时入口保留旧单继承能力。
         let template = cls.dataclass_template.clone();
         let deferred_publication = ordinary_mi || deferred_runtime_base || template.is_some();
+        // 已请求的真实实例字典布局必须在类可被用户构造前冻结。
+        let publish_after_finalize = deferred_publication || materialize_dictionary;
         let is_exception = cls.is_exception;
         let items = cls.body.clone();
         let mir_cls = self.class_map[&cls_id];
@@ -209,7 +212,7 @@ impl FunctionBuilder<'_> {
                 args,
             },
         });
-        if let Some(global) = class_global.filter(|_| !deferred_publication) {
+        if let Some(global) = class_global.filter(|_| !publish_after_finalize) {
             self.push_stmt(Statement::SetGlobal {
                 dest: global,
                 value: Operand::Local(dest),
@@ -263,7 +266,11 @@ impl FunctionBuilder<'_> {
             && !matches!(base, Some(ClassBase::TypedDict { .. }))
         {
             self.push_stmt(Statement::Eval(Rvalue::Call {
-                callee: Callee::Runtime(RuntimeFn::FinalizeOrdinaryClass),
+                callee: Callee::Runtime(if materialize_dictionary {
+                    RuntimeFn::FinalizeReflectedOrdinaryClass
+                } else {
+                    RuntimeFn::FinalizeOrdinaryClass
+                }),
                 args: vec![class_object.clone()],
             }));
         }
@@ -284,7 +291,7 @@ impl FunctionBuilder<'_> {
                 args: vec![class_object.clone()],
             }));
         }
-        if deferred_publication && let Some(global) = class_global {
+        if publish_after_finalize && let Some(global) = class_global {
             self.push_stmt(Statement::SetGlobal {
                 dest: global,
                 value: class_object.clone(),

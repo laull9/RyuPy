@@ -187,6 +187,7 @@ pub(super) fn compile_linked_traced(
         .collect();
     let stars =
         instance_star.unwrap_or_else(|| legacy_star::plans(sess, &sources, &plans, &packages));
+    let mut package_captures = ordinary_mi::linked_diamond::transits::Captures::new();
     let mut linked_classes = if (aot_locations
         || cfg!(any(
             feature = "native-linked-diamond",
@@ -213,6 +214,17 @@ pub(super) fn compile_linked_traced(
                     ))
                 .then_some(source)
             }),
+            #[cfg(not(any(
+                feature = "native-linked-diamond",
+                feature = "native-declared-slots"
+            )))]
+            &ordinary_mi::linked_diamond::transits::inputs::Inputs {
+                sources: &sources,
+                environments: &plans,
+                roots: &roots,
+                resources: resource_plan.as_ref(),
+            },
+            &mut package_captures,
         )
     } else {
         Default::default()
@@ -265,7 +277,7 @@ pub(super) fn compile_linked_traced(
                 sess,
                 &stub,
                 &native_exceptions,
-                (&plan, &Default::default(), false, None, None, None),
+                (&plan, &Default::default(), false, None, None, None, None),
                 trace,
                 trace_request,
                 (sources.len() > 1, &fromlist),
@@ -283,6 +295,7 @@ pub(super) fn compile_linked_traced(
                         direct,
                         linked_classes.get(&module.name),
                         linked_functions.get(&module.name),
+                        package_captures.get(&module.name),
                     ),
                     trace,
                     trace_request,
@@ -319,6 +332,9 @@ pub(super) fn compile_linked_traced(
                 );
                 stop_if_errors(sess)?;
             }
+        }
+        if let Some(sites) = package_captures.remove(&module.name) {
+            ordinary_mi::linked_diamond::transits::finish(&sites, &program)?;
         }
         if let Some(sites) = linked_functions.remove(&module.name) {
             let instance_issuer = aot_locations
@@ -474,6 +490,7 @@ pub(super) fn compile_linked_traced(
             },
         ));
     }
+    anyhow::ensure!(package_captures.is_empty(), "类图的包读取未发射");
     ordinary_mi::linked_diamond::finish_plan(&linked_classes)?;
     anyhow::ensure!(
         linked_functions.is_empty(),

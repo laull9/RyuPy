@@ -426,6 +426,7 @@ pub fn resolve_builtin(name: &str) -> Option<Builtin> {
         "super" => Builtin::Dynamic("super"),
         "id" => Builtin::Dynamic("id"),
         "__import__" => Builtin::Dynamic("__import__"),
+        "vars" => Builtin::Dynamic("vars"),
         "getattr" => Builtin::Dynamic("getattr"),
         "setattr" => Builtin::Dynamic("setattr"),
         "delattr" => Builtin::Dynamic("delattr"),
