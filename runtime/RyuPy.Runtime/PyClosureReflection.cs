@@ -32,7 +32,10 @@ internal static class PyClosureReflection
 
     internal static object Read(PyFunction f)
     {
-        if (f.Body.Target is PyFunctionOwner || !PyFunctionDefinition.IsOrdinarySourceDefinition(f.Signature))
+        // 原显式实例/owner的域与错误合同不变；不能从真实Legacy资格推断该域已经开启。
+        if (f.Body.Target is PyFunctionOwner)
+            throw new PyNotImplementedError("instance function closure reflection is not supported");
+        if (!PyFunctionDefinition.IsOrdinarySourceDefinition(f.Signature))
             throw new PyNotImplementedError("function closure reflection requires a verified ordinary definition");
         if (!Layouts.TryGetValue(f.Signature,out var layout))
         {
