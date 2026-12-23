@@ -1,0 +1,87 @@
+name: Frozen package fromlist · authority, full Runtime and relocated OneFile
+on:
+  push:
+    branches: [wip/main-frozen-fromlist-20261223-check-v1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      BASE: 083d4c555ed68ace133d8540488dd55dd9b3b218
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/zip-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pin exact product and both CPython oracles
+        run: |
+          set -euxo pipefail
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = a996bf0e39c313e661f9758a6e2970bba324e6fe
+          git diff --name-only HEAD^ HEAD | LC_ALL=C sort > "$RUNNER_TEMP/harness-changes"
+          printf '%s\n' .github/workflows/main-frozen-fromlist23.yml tools/main-frozen-fromlist23/check.py  | diff - "$RUNNER_TEMP/harness-changes"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/oracle39"
+          "$RUNNER_TEMP/oracle/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,12,13)'
+          "$RUNNER_TEMP/oracle39/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,9,25)'
+      - name: Build pinned previous and candidate products, and check HIR
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          test "$(git rev-parse "$BASE^")" = 98a1ebb0f5de2f18f45162ec5222ee845383a62a
+          git worktree add --detach "$t/previous" "$BASE^"
+          (cd "$t/previous" && CARGO_TARGET_DIR="$t/target-old" cargo build --locked --release -p ryupy-cli)
+          cp "$t/target-old/release/ryupy" "$t/old-ryupy"
+          git worktree add --detach "$t/product" "$BASE"
+          (
+            cd "$t/product"
+            test "$(dotnet --version)" = 10.0.403
+            cargo fmt --all --check
+            CARGO_TARGET_DIR="$t/target-product" cargo test --locked --release -p ryupy-driver --lib default_package_globals
+            CARGO_TARGET_DIR="$t/target-product" cargo build --locked --release -p ryupy-cli
+          )
+          find "$t/target-product/release/build" -path '*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll' -exec sha256sum {} + | cut -d' ' -f1 | sort -u > "$t/product.sha256"
+          test "$(wc -l < "$t/product.sha256")" = 1
+      - name: Prove previous two unchanged Runtime failures and complete candidate suite
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          export PYTHON="$t/oracle/bin/python"
+          cd "$t/previous"
+          if dotnet test runtime/RyuPy.Runtime.Tests -c Release --artifacts-path "$PWD/target/old-relative" -p:UseSharedCompilation=false -p:NuGetAudit=false --filter 'FullyQualifiedName~NonPackageMissingExportDiffersFromUnknownPackageDiscovery|FullyQualifiedName~SharedNameReadHasNoneDefaultAndRejectsDescriptorsWithoutCallbacks' --nologo -v:q > "$t/old-runtime.log" 2>&1; then cat "$t/old-runtime.log"; exit 1; fi
+          cat "$t/old-runtime.log"
+          grep -Eq 'Failed:[[:space:]]+2, Passed:[[:space:]]+0' "$t/old-runtime.log"
+          cd "$t/product"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --artifacts-path "$PWD/target/verified-runtime" -p:UseSharedCompilation=false -p:NuGetAudit=false --nologo -v:q | tee "$t/full-runtime.log"
+          grep -Eq 'Failed:[[:space:]]+0, Passed:[[:space:]]+3864, Skipped:[[:space:]]+3, Total:[[:space:]]+3867' "$t/full-runtime.log"
+      - name: Compare old failure, two CPython references, native JIT and relocated source-free OneFile
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          unset RYUPY_RUNTIME_DIR
+          "$t/oracle/bin/python" -IBS tools/main-frozen-fromlist23/check.py "$t/target-product/release/ryupy" "$t/oracle39/bin/python" "$(cut -d' ' -f1 "$t/product.sha256")" "$t/old-ryupy"
