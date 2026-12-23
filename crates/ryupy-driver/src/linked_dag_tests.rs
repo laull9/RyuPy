@@ -152,7 +152,7 @@ fn ambiguous_conditional_factory_star_and_an_import_cycle_are_not_named_exports(
 }
 
 #[test]
-fn linked_class_identity_keeps_ordinary_layout_without_disabling_reflection_elsewhere() {
+fn linked_class_identity_preserves_actual_root_dictionary_and_unrelated_reflection() {
     let temp = crate::test_temp::Root::new("linked-dictionary-layout");
     for (name, text) in [
         (
@@ -217,7 +217,7 @@ fn linked_class_identity_keeps_ordinary_layout_without_disabling_reflection_else
                 }
             }
         }
-        assert_eq!(dictionaries, if aot { 1 } else { 2 });
+        assert_eq!(dictionaries, 2);
         let other = program
             .modules
             .iter()

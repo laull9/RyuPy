@@ -15,9 +15,9 @@ type Key = (String, String);
 mod dag;
 type Plans = BTreeMap<String, BTreeMap<String, String>>;
 
-/// 新普通反射布局与默认 C3 的单一字典布局合同暂不兼容。
-/// 保留本次已选普通类图的旧布局，不让非执行分支中的字典需求消除本来可构造的类。
-/// 只抑制该次真实源码声明的自动反射选择；JIT、其它类和现有布局守卫均不改变。
+/// 只保留既有选择器已证明的普通根实际字典需求。根必须先冻结无槽字典布局，之后 C3 由运行时验证真实继承。
+/// 暂不为直接 MI、自身有基类的派生类或未知布局扩大新的字典签发位置。
+/// 仍按本次真实源码声明核销；JIT、其它类和现有未证明的布局守卫均不改变。
 pub(crate) fn preserve_linked_dictionary_layout(
     source: &crate::modules::SourceModule,
     hir: &mut ryupy_hir::Module,
@@ -57,7 +57,10 @@ pub(crate) fn preserve_linked_dictionary_layout(
             .next()
             .ok_or_else(|| anyhow::anyhow!("普通类图的字典布局未匹配真实定义"))?;
         anyhow::ensure!(ids.next().is_none(), "普通类图的字典布局匹配不唯一");
-        hir.classes[id].materialize_instance_dictionary = false;
+        let actual = &mut hir.classes[id];
+        if actual.base.is_some() || actual.ordinary_mi_bases.is_some() {
+            actual.materialize_instance_dictionary = false;
+        }
     }
     anyhow::ensure!(
         checked.len()

@@ -118,6 +118,7 @@ public sealed partial class PyClass
             foreach (string name in _fixedSlotOwners.Keys) GetOrAddInstanceSlot(name);
         }
         _slotLayoutReady = true;
+        FreezeReflectedDictionaryOnlyLayout(parents, own, cached, setter);
         return setter;
     }
 
@@ -133,6 +134,9 @@ public sealed partial class PyClass
         // 不支持的后置钩子绝不能变成表面改绑成功、实例仍走旧协议的静默错误。
         if (_slotLayoutReady && MaterializeReflectedDictionary && name is ("__class__" or "__getattribute__" or "__getattr__" or "__setattr__" or "__delattr__" or "__new__" or "__init_subclass__" or "__weakref__"))
             throw new PyNotImplementedError("reflected instance layout protocol mutation is not supported");
+        if (_linkedReflectedDictionaryProtected && (BreaksReflectedDictionaryProtocol(name)
+            || replacement is IPyNativeDescriptor || PySetterDescriptor.Supports(replacement)))
+            throw new PyNotImplementedError("linked reflected dictionary layout protocol mutation is not supported");
         if (MaterializeTypeDictionary && UnsupportedDataclassHook(name))
             throw new PyNotImplementedError("dynamic type protocol mutation is not supported");
         if ((DataclassSlotsReplacement || InheritsSlotDataclass) && UnsupportedDataclassHook(name))

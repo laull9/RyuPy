@@ -8,7 +8,8 @@ public static partial class PyModules
 {
     private static void RequirePlainDagLayout(PyClass cls)
     {
-        if (!cls.IsCompletedOrdinaryLexicalBase || cls.HasForeignHierarchy || cls.HasSlotLayout
+        if (!cls.IsCompletedOrdinaryLexicalBase || cls.HasForeignHierarchy
+            || (cls.HasSlotLayout && (!cls.HasReflectedDictionaryOnlyLayout || !cls.VerifyReflectedDictionaryOnlyLayout()))
             || !cls.HasInstanceDictionary || cls.HasDictC3Layout || cls.IsSealedLocalDataclass || PyAbc.IsAbc(cls))
             throw InvalidLinked();
     }
