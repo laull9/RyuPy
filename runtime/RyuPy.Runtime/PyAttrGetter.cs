@@ -104,8 +104,8 @@ internal sealed class PyAttrGetter : PyNativeObject, IPyNativeCallable
             // 类元数据和已知原生描述符交由统一查找；不把返回的任意实例误当描述符。
             object? value = PyObject.GetAttr(cls, name);
             if (value is PyInstance && cls.TryLookup(name, out _, out object? original)
-                && ReferenceEquals(original, value) && Descriptor(value, out var slot))
-                return Get(slot, PyNone.Instance, cls);
+                && ReferenceEquals(original, value) && PyUserGetter.TryResolve(value, out var slot))
+                return slot.Invoke(PyNone.Instance, cls, "operator.attrgetter requires a function for a custom __get__");
             return value;
         }
         if (receiver is not PyInstance { ForeignInstance: null } instance)
@@ -119,7 +119,7 @@ internal sealed class PyAttrGetter : PyNativeObject, IPyNativeCallable
 
         // 数据描述符先于已有实例值；非数据描述符可被字段遮蔽。仅在真正消费描述符时
         // 进入特殊方法，不能先经过普通查找再重试用户 getter。
-        bool custom = Descriptor(raw, out var descriptor);
+        bool custom = PyUserGetter.TryResolve(raw, out var descriptor);
         if (custom)
         {
             bool data = descriptor.Instance.Class.TryLookup("__set__", out _, out _)
@@ -130,7 +130,7 @@ internal sealed class PyAttrGetter : PyNativeObject, IPyNativeCallable
         else if (raw is not PyProperty) return PyObject.GetAttr(instance, name);
         try
         {
-            return custom ? Get(descriptor, instance, actual) : PyObject.GetAttr(instance, name);
+            return custom ? descriptor.Invoke(instance, actual, "operator.attrgetter requires a function for a custom __get__") : PyObject.GetAttr(instance, name);
         }
         catch (PyAttributeError)
         {
@@ -139,28 +139,6 @@ internal sealed class PyAttrGetter : PyNativeObject, IPyNativeCallable
                 return fallback;
             throw;
         }
-    }
-
-    private readonly record struct Getter(PyInstance Instance, PyClass Owner, object? Method);
-
-    private static bool Descriptor(object? value, out Getter result)
-    {
-        if (value is PyInstance { ForeignInstance: null } instance
-            && instance.Class.TryLookup("__get__", out PyClass owner, out object? method))
-        {
-            result = new Getter(instance, owner, method);
-            return true;
-        }
-        result = default;
-        return false;
-    }
-
-    private static object? Get(Getter slot, object receiver, PyClass type)
-    {
-        slot.Instance.Class.GuardInheritedGenericProtocol("__get__");
-        if (slot.Method is not PyFunction)
-            throw Own(new PyNotImplementedError("operator.attrgetter requires a function for a custom __get__"));
-        return PyObject.InvokeBound(slot.Method, slot.Owner, slot.Instance, [receiver, type], [], []);
     }
 
     // 实例显式 __call__ 与类上的槽共用正文；getter 自身放入用户类时不绑定 self。

@@ -3,10 +3,21 @@ use ryupy_mir::{Callee, Constant, Operand, RuntimeFn, Rvalue, Statement};
 use std::collections::BTreeSet;
 
 fn proof_for(nodes: &str, tail: &str, aot: bool) -> anyhow::Result<BTreeSet<String>> {
+    proof_files(
+        &[
+            ("base.py", nodes),
+            ("leaf.py", tail),
+            ("entry.py", "import leaf\n"),
+        ],
+        aot,
+    )
+}
+
+fn proof_files(files: &[(&str, &str)], aot: bool) -> anyhow::Result<BTreeSet<String>> {
     let temp = crate::test_temp::Root::new("linked-dag");
-    std::fs::write(temp.join("base.py"), nodes)?;
-    std::fs::write(temp.join("leaf.py"), tail)?;
-    std::fs::write(temp.join("entry.py"), "import leaf\n")?;
+    for (name, source) in files {
+        std::fs::write(temp.join(name), source)?;
+    }
     let mut session = crate::Session::default();
     let (linked, _, _) =
         crate::compile_linked_locations(&mut session, &temp.join("entry.py"), &[], aot, None, aot)?;
@@ -79,5 +90,63 @@ fn unproved_decorated_keyword_and_special_roots_fail_closed() {
             .is_err(),
             "{class}"
         );
+    }
+}
+
+#[test]
+fn forwarding_graph_retains_order_and_only_issues_actual_definition_sites() {
+    let files = [
+        ("red.py", "class Base: pass\n"),
+        ("blue.py", "class Base: pass\n"),
+        (
+            "a.py",
+            "from red import Base as A\nfrom blue import Base as B\n",
+        ),
+        (
+            "b.py",
+            "from a import B as Right,A as Left\n__all__=['Left']\n",
+        ),
+        ("c.py", "from a import A as Side\n"),
+        (
+            "leaf.py",
+            "from b import Right\nfrom c import Side\nclass First(Right,Side): pass\nclass Deep(First): pass\n",
+        ),
+        ("entry.py", "from leaf import Deep\n"),
+    ];
+    let expected = [
+        "red#Base",
+        "blue#Base",
+        "leaf#First,blue#Base,red#Base",
+        "leaf#Deep,leaf#First",
+    ];
+    assert_eq!(
+        proof_files(&files, true).unwrap(),
+        expected.map(str::to_owned).into_iter().collect()
+    );
+    assert!(proof_files(&files, false).unwrap().is_empty());
+}
+
+#[test]
+fn ambiguous_conditional_factory_star_and_an_import_cycle_are_not_named_exports() {
+    for relay in [
+        "from red import Base as A\nfrom blue import Base as A\n",
+        "if True:\n    from red import Base as A\n",
+        "from red import Base\ndef make(): return Base\nA=make()\n",
+        "from names import *\n",
+        "from other import Back as A\n",
+    ] {
+        let files = [
+            ("red.py", "class Base: pass\n"),
+            ("blue.py", "class Base: pass\n"),
+            ("names.py", "from red import Base as A\n"),
+            ("other.py", "from relay import A as Back\n"),
+            ("relay.py", relay),
+            (
+                "leaf.py",
+                "from relay import A\nfrom blue import Base\nclass Join(A,Base): pass\n",
+            ),
+            ("entry.py", "from leaf import Join\n"),
+        ];
+        assert!(proof_files(&files, true).is_err(), "{relay}");
     }
 }
