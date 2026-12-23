@@ -169,6 +169,7 @@ public sealed partial class PyClass
 #if NATIVE_TYPE_FACTORY
         : _publishedType is not null ? RequirePublished(duringInit: true).Bases
 #endif
+        : PyNativeTextDeclaration.IsDeclaration(this) ? PyNativeTextDeclaration.Bases(this)
         : _miBasesTuple is { } bases ? bases
         : BaseClass is { } parent ? new PyTuple([parent])
         : ForeignBase is { } foreign ? new PyTuple([foreign])
@@ -184,6 +185,7 @@ public sealed partial class PyClass
 #if NATIVE_MODULE_SUBCLASS
         if (HasModuleLayout) return ModuleMro;
 #endif
+        if (PyNativeTextDeclaration.IsDeclaration(this)) return PyNativeTextDeclaration.Mro(this);
         if (!HasOrdinaryLexicalLayout && !HasDictC3Layout) throw new PyNotImplementedError("special-layout MRO reflection");
         return _miMroTuple ?? new PyTuple(FullOrdinaryMro().ToArray());
     }

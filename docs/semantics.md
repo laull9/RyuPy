@@ -207,6 +207,9 @@ CPython 一致的消息。
   精确字符串。`str` 仅已证明精确值的单普通位置参数保旧快路，其余完整求值并绑定，不漏多参
   或星号。`ord` 读原文本；`int`/`float` 保各自用户转换、`__index__`、原文本解析的有限优先级，
   `int(text, base)` 不以用户 `__int__` 替代原文本解析。
+- 原生 `ascii(value)` 注册真实内建，复用模板!a的一次真实repr及码点转义；ASCII-only保返回的
+  原字符串子类身份，非ASCII转义为精确str，独立代理项不合并。参数绑定先于用户槽，
+  用户异常/返回类型错误原样传播；不改普通repr/typed文本快路。
 
 当前边界（不能据本节推断完整 `str` 子类兼容）：
 - 创建期及后续修改明确拒自定义 `__new__`、布局/属性拦截槽、任意自定义描述符，以及覆盖
@@ -898,6 +901,16 @@ ADR-0201修复精确tuple相等比较的共同前缀规则：`(a,) == (b,c)`仍�
 只有 `codecs.lookup("utf-8")` 的引导缓存被授权；其他拼写及冷查找显式拒绝。
 本门不认证任意编码器、流和代理，不改变默认路线。
 
+### 4.24.1 默认原生 I/O 的类级声明合同
+
+原生 `io.TextIOWrapper`、`StringIO`、`BytesIO` 按真实驻留对象建立物理
+`__bases__`/`__mro__`，与 `io.TextIOBase`、`BufferedIOBase`、`IOBase`
+的虚拟注册边分开；实际物理祖先不冒充虚拟 ABC。编译器已延后发布的单基类声明可保留
+TextIOWrapper 的真实基身份及继承链。类体的实际普通函数、纯实值属性和类级身份读取
+可用；未认证的描述符回调、类字典反射、实例构造、原生描述符借用、继承布局装饰以及
+混合布局仍明确拒绝。任何此类对象分配都不能退回普通 PyInstance，也不模拟 GC 或
+CPython 的析构时点。未实现的流构造仍按能力边界拒绝，不把仅声明算成流协议通过。
+
 ### 4.25 原生 itertools.tee 的游标边界
 
 非零份数时依 CPython 3.12.13 先取原迭代器，再对结果取一次迭代器；两次
@@ -1466,6 +1479,18 @@ codecs 当前候选仅提供十四个 BOM 名称及五个不可变 bytes 对象�
 未交付的 encode/decode/lookup 等成员沿原 AttributeError/ImportError，不导出假函数。
 完整编解码、registry、错误处理器、增量与流接口另切；UTF8 encode/decode/lookup 合法正例保持 pending。仅注册冷路新增对象和映射，
 不改变旧编解码热路；首次四项运行时与两项CP/JIT差分通过，正常完整门禁1651C#/228CP/202e2e+30原ignored通过；未新增项目、AOT 或性能结论，详见 ADR0095。
+
+### 原生标准 codec registry 的有限真实编码器
+
+普通 codecs 注册公开真实 lookup/encode/decode 和 CodecInfo，而 BOM 工厂及别名身份仍独立。
+已实现 UTF-8、ASCII、Latin-1：规范化原始查找键各驻留一个对象，别名族共享真实方法、设备类型与
+四元组槽，不共享实例的可变公开字段；通用 encode/decode 调原始不可变槽，重绑字段不能改缓存执行。
+复用文本编码器既有 strict/ignore/replace/xmlcharrefreplace 实现，按失败位置解析处理器；原生解码器
+支撑完整与增量 strict/ignore/replace、准确错误字段、UTF-8待续字节提交/失败恢复；流仅接收真实
+原生二进制 I/O，有限 read/write/seek/reset ，不支持任意用户流、firstline 或编码设备子类协议。
+已知标准编码未实现、未知编码及动态 registry 分开拒绝；不执行外部搜索或业务解释，不开放 BOM
+自动探测、其他编码/自定义错误处理器、完整流协议。新对象仅在冷注册或真实 lookup 中建立；
+未作性能或所有平台等价承诺。原始 pending 保留，专项见 tests/validation/native_codec_registry/。
 
 ### bytes 正则可变 subject 阶段A候选
 

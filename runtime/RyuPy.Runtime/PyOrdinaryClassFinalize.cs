@@ -25,6 +25,7 @@ public sealed partial class PyClass
         if (IsNativeRuntimeClass) PyTypingNamedTupleShell.RejectPending(this);
         if (Attributes.TryGetValue("__qualname__", out object? qualname))
             PyClassNamespaceMetadata.ValidateQualname(this, qualname, typed: false);
+        if (PyNativeTextDeclaration.IsDeclaration(this)) { PyNativeTextDeclaration.Finish(this); return; }
 #if NATIVE_MODULE_SUBCLASS
         if (HasModuleLayout) { FinalizeModuleLayout(); return; }
 #endif

@@ -11,6 +11,7 @@ public static partial class PyObject
         PyAttributeDeletion.Guard(obj, name, fromObject);
         switch (obj)
         {
+            case PyCodecInfo info: info.Update(name, null, true); return;
             case PyBaseException { ForeignObject: PyNativeObject origin } error:
                 origin.DelAttr(name); error.ForeignObject.SynchronizeException(error, false); return;
             case PyBaseException exception when PyExceptionNotes.IsName(name):

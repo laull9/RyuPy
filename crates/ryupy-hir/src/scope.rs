@@ -397,6 +397,7 @@ pub fn resolve_builtin(name: &str) -> Option<Builtin> {
         "sorted" => Builtin::Dynamic("sorted"),
         "hash" => Builtin::Dynamic("hash"),
         "repr" => Builtin::Dynamic("repr"),
+        "ascii" => Builtin::Dynamic("ascii"),
         "format" => Builtin::Dynamic("format"),
         "dir" => Builtin::Dynamic("dir"),
         "Ellipsis" => Builtin::Dynamic("Ellipsis"),

@@ -12,7 +12,7 @@ internal static class PyModuleBuiltins
         "ConnectionError" or "ConnectionRefusedError" or "ConnectionResetError" or "EncodingWarning" or
         "InterruptedError" or "ProcessLookupError" or "StopAsyncIteration" or
         "IndentationError" or "TabError" or "TimeoutError" or "UnicodeTranslateError" or "MemoryError" or
-        "ReferenceError" or "SystemError" or "FloatingPointError" or "ascii" or "bin";
+        "ReferenceError" or "SystemError" or "FloatingPointError" or "bin";
 
     // 单个生成应用的入口在任何用户代码之前调用；后续删除/重绑定不得被下一次 exec 恢复。
     private static bool StaticExecAdmitted;
@@ -110,6 +110,7 @@ internal static class PyModuleBuiltins
         values.Set("sorted", PyOps.BuiltinFunction("sorted"));
         values.Set("hash", PyOps.BuiltinFunction("hash"));
         values.Set("repr", PyOps.BuiltinFunction("repr"));
+        values.Set("ascii", PyOps.BuiltinFunction("ascii"));
         values.Set("format", PyOps.BuiltinFunction("format"));
         values.Set("dir", PyOps.BuiltinFunction("dir"));
         values.Set("Ellipsis", PyOps.BuiltinFunction("Ellipsis"));

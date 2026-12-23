@@ -95,6 +95,47 @@ public sealed partial class PyStringTemplateTests
     }
 
     [Fact]
+    public void AsciiBuiltinSharesTrueReprAndKeepsAsciiResultIdentity()
+    {
+        var value = Value(_ => throw new Exception("unexpected format"));
+        int calls = 0; object returned = Text("ASCII\n");
+        value.Class.SetAttr("__repr__", Fn("__repr__", _ => { calls++; return returned; }));
+        object? Call() => PyOps.CallBuiltin("ascii", [value], [], []);
+        Assert.Same(returned, Call()); Assert.Equal(1, calls);
+        returned = Text("é😀\ud800");
+        Assert.Equal("\\xe9\\U0001f600\\ud800", Assert.IsType<string>(Call())); Assert.Equal(2, calls);
+        var sentinel = new PyRuntimeError("repr sentinel");
+        value.Class.SetAttr("__repr__", Fn("__repr__", _ => throw sentinel));
+        Assert.Same(sentinel, Assert.Throws<PyRuntimeError>(() => Call()));
+        Assert.Equal("ascii() takes exactly one argument (0 given)",
+            Assert.Throws<PyTypeError>(() => PyOps.CallBuiltin("ascii", [], [], [])).PyMessage);
+        Assert.Equal("ascii() takes no keyword arguments",
+            Assert.Throws<PyTypeError>(() => PyOps.CallBuiltin("ascii", [value], ["value"], [value])).PyMessage);
+        Assert.Same(PyOps.BuiltinFunction("ascii"), PyModuleBuiltins.Default.Get("ascii"));
+    }
+
+    [Fact]
+    public void AsciiAndTemplateKeepIndependentSurrogatesDistinctFromAstral()
+    {
+        string split = PyUnicodePoints.Concat("\ud800", "\udc00");
+        string astral = "\U00010000";
+        Assert.Equal(split, astral); // 相同CLR字节，Python码点身份不同。
+        Assert.Equal(2L, PyText.Length(split)); Assert.Equal(1L, PyText.Length(astral));
+        var value = Value(_ => throw new Exception("unexpected format"));
+        foreach (var item in new[] { (Raw: split, Escaped: "\\ud800\\udc00"),
+                     (Raw: astral, Escaped: "\\U00010000") })
+        {
+            foreach (object returned in new[] { (object)item.Raw, Text(item.Raw) })
+            {
+                value.Class.SetAttr("__repr__", Fn("__repr__", _ => returned));
+                Assert.Same(returned, PyRepr.ReprObject(value));
+                Assert.Equal(item.Escaped, PyOps.CallBuiltin("ascii", [value], [], []));
+                Assert.Equal(item.Escaped, Render("{0!a}", value));
+            }
+        }
+    }
+
+    [Fact]
     public void ConversionReturningOrdinaryStringSubclassUsesInheritedValueFormat()
     {
         object returned = Text("value"); var value = Value(_ => returned);

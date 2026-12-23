@@ -49,27 +49,16 @@ public static class PyNativeModules
                     ? throw new PyNotImplementedError($"builtin '{key}' is not implemented")
                     : throw new PyAttributeError($"module 'builtins' has no attribute '{key}'"),
             static (_, _, _) => throw new PyNotImplementedError("rebinding the builtins module is not supported"));
-        PyModules.RegisterNative("io", new Dictionary<string, object?>
-        {
-            ["StringIO"] = new PyNativeType("StringIO", "_io", PyIO.CreateStringIO,
-                value => value is PyIOTextMemory, "TextIOBase", "IOBase"),
-            ["BytesIO"] = new PyNativeType("BytesIO", "_io", PyIO.CreateBytesIO,
-                value => value is PyIOBinary binary && binary.TypeName == "BytesIO", "BufferedIOBase", "IOBase"),
-            ["IOBase"] = new PyNativeType("IOBase", "io", null, value => value is PyIOStream or PyStandardStream),
-            ["TextIOBase"] = new PyNativeType("TextIOBase", "io", null,
-                value => value is PyIOTextMemory || PyTextStreamIdentity.Accepts(value), "IOBase"),
-            ["BufferedIOBase"] = new PyNativeType("BufferedIOBase", "io", null,
-                value => value is PyIOBinary binary && binary.TypeName != "FileIO", "IOBase"),
-            ["TextIOWrapper"] = PyTextStreamIdentity.Type,
-            ["open"] = Forward("open", PyIO.Open),
-            ["UnsupportedOperation"] = PyType.Get("UnsupportedOperation"),
-        }, (key, _) =>
+        var io = PyNativeIoHierarchy.Attributes();
+        io["open"] = Forward("open", PyIO.Open);
+        io["UnsupportedOperation"] = PyType.Get("UnsupportedOperation");
+        PyModules.RegisterNative("io", io, (key, _) =>
         {
             if (key == "UnsupportedOperation") throw new PyNotImplementedError("rebinding io.UnsupportedOperation is not supported");
         });
         PyErrno.Register();
         PyStat.Register();
-        PyModules.RegisterNative("codecs", PyCodecs.CreateAttributes());
+        PyModules.RegisterNative("codecs", PyCodecRegistry.Bind(PyCodecs.CreateAttributes()));
         PyModules.RegisterNative("zlib", PyCompression.ZlibAttributes());
         PyModules.RegisterNative("gzip", PyCompression.GzipAttributes());
 

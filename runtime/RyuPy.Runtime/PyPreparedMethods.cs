@@ -9,6 +9,8 @@ public sealed class PyBuiltinMethod
 
     // 仅本轮实现的长度槽使用method-wrapper身份，不按所有dunder名称泛化。
     internal bool IsMethodWrapper => _name == "__len__";
+    private bool IsExactMro => _name == "mro" && (_receiver is PyNativeType { HasExactHierarchy: true }
+        || _receiver is PyClass cls && PyNativeTextDeclaration.IsDeclaration(cls));
 
     /// <inheritdoc />
     public override string ToString() => IsMethodWrapper
@@ -28,6 +30,8 @@ public sealed class PyBuiltinMethod
         "__self__" => _receiver, "__name__" => _name,
         "__qualname__" when _name == "from_bytes" && PyOps.IsByteIntegerOwner(_receiver) => PyObject.GetAttr(_receiver, "__qualname__") + ".from_bytes",
         "__class__" when _name == "from_bytes" && PyOps.IsByteIntegerOwner(_receiver) => PyType.Get("builtin_function_or_method"),
+        "__qualname__" when IsExactMro => PyObject.GetAttr(_receiver, "__qualname__") + ".mro",
+        "__class__" when IsExactMro => PyType.Get("builtin_function_or_method"),
         "__qualname__" => (_receiver is PyNamedTupleInstance ? "tuple" : PyRepr.TypeName(_receiver)) + "." + _name,
         "__module__" when !IsMethodWrapper => PyNone.Instance,
         "__objclass__" when IsMethodWrapper => _receiver is PyNamedTupleInstance ? PyType.Get("tuple") : PyObject.TypeOf(_receiver),
@@ -130,6 +134,7 @@ public static partial class PyOps
         // 精确dict的下标方法与dict根描述符共用绑定器，保存后仍读取原字典的活存储。
         if (receiver is PyDict dictionary && name == "__getitem__")
             return PyDictDescriptors.Bind(dictionary, name);
+        if (receiver is PyCodecInfo info && (name is not ("count" or "index" or "__len__") || info.Fields.Contains(name))) return info.Attribute(name);
         if (receiver is PyUrlResult url && name is not ("count" or "index" or "__len__")) return url.Attribute(name);
         if (receiver is PyNamedTupleInstance || receiver is PyClass { NamedTupleLayout: not null })
             return CaptureModuleTarget(receiver, name);
@@ -206,6 +211,9 @@ public static partial class PyOps
             (PyProperty, "getter" or "setter" or "deleter") => (1, 1),
             // 备注根方法自己校验关键字、参数顺序及实际接收者的名称。
             (PyBaseException, "add_note") => (0, int.MaxValue),
+            // 只允许真实已登记的原生类型与已审定的声明类mro方法进入现有签名检查。
+            (PyNativeType native, "mro") when native.HasExactHierarchy => (0, 0),
+            (PyClass declaration, "mro") when PyNativeTextDeclaration.IsDeclaration(declaration) => (0, 0),
             _ => throw new PyRuntimeError("missing prepared method signature"),
         };
         if (count < min || count > max)

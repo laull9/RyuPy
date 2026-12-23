@@ -75,7 +75,6 @@ pub(crate) fn unsupported_builtin(name: &str) -> bool {
             | "ReferenceError"
             | "SystemError"
             | "FloatingPointError"
-            | "ascii"
             | "bin"
             | "slice"
             | "Ellipsis"

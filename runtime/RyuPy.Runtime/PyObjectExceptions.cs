@@ -112,6 +112,7 @@ public static partial class PyObject
 #endif
             _ when exception is PySyntaxError syntax => syntax.Field(name),
             _ when exception is PyTextEncoder.Failure encoding => encoding.Field(name),
+            _ when exception is PyCodecDecoder.Failure decoding => decoding.Field(name),
             _ when exception is PyGetoptError getopt => getopt.Field(name),
             _ when exception is PyOptParseError error => error.Field(name),
             _ when exception is PyURLError error => error.Attribute(name),

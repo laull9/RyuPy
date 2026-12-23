@@ -35,6 +35,7 @@ public static partial class PyRepr
         PyComplex => "complex",
         double or float => "float",
         string => "str",
+        PyCodecInfo => "CodecInfo",
         PyUrlResult result => result.Parsed ? "ParseResult" : "SplitResult",
         PyNamedTupleInstance instance => instance.Class.Name,
         PyTuple => "tuple",
@@ -86,6 +87,7 @@ public static partial class PyRepr
         // str(异常) 是消息本身，不含类型名（与 CPython 一致）
         PyBaseException exception => StrException(exception),
         PyNamedTupleInstance instance => PyStringLayout.RequireRaw(NamedTupleObject(instance, true)),
+        PyCodecInfo info => info.Display(),
         PyUrlResult result => result.Repr(),
         PyTuple tuple => ReprTuple(tuple),
         PyList list => ReprList(list),
@@ -122,6 +124,7 @@ public static partial class PyRepr
         string s => Quote(s),
         PyBaseException exception => ReprException(exception),
         PyNamedTupleInstance instance => PyStringLayout.RequireRaw(NamedTupleObject(instance, false)),
+        PyCodecInfo info => info.Display(),
         PyUrlResult result => result.Repr(),
         PyTuple tuple => ReprTuple(tuple),
         PyList list => ReprList(list),

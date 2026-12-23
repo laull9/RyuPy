@@ -477,6 +477,7 @@ public partial class PyInstance
 
     private protected PyInstance(PyClass cls, bool skipSlots)
     {
+        if (cls.IsNativeRuntimeClass) PyNativeTextDeclaration.RefuseAllocation(cls);
         Class = cls;
         if (skipSlots) return;
         int count = cls.InstanceSlotCount;

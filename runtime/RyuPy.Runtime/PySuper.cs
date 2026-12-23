@@ -28,7 +28,13 @@ public sealed class PySuper
     internal object? ReadForeign(string name) => ((ForeignTarget)target).Read(name);
 
     /// <summary>构造本地词法代理；其实际接收者可具有完整外部层级。</summary>
-    public PySuper(PyClass owner, object? self) { target = owner; Self = self; }
+    public PySuper(PyClass owner, object? self)
+    {
+        if (PyNativeTextDeclaration.IsDeclaration(owner)
+            || self is PyClass cls && PyNativeTextDeclaration.IsDeclaration(cls))
+            throw PyNativeTextDeclaration.Refuse("native-root super descriptor");
+        target = owner; Self = self;
+    }
     private PySuper(IPyForeignObject foreign, Func<string, object?> readForeign)
     { target = new ForeignTarget(null, foreign, readForeign); }
 

@@ -48,7 +48,7 @@
 | `closefd/opener` | 路径打开且 `closefd=True`、`opener=None` | 路径配 `closefd=False` 为 `ValueError`；自定义 opener 明确拒绝 |
 | `io.StringIO(initial_value='', newline='\n')` | 码点游标的可变文本内存流，支持 `getvalue()` | 不开放完整 CPython 内部缓冲/编码属性；宿主字符串的既有代理项表示边界仍适用 |
 | `io.BytesIO(initial_bytes=None)` | bytes / bytearray 初始化；可变字节内存流，支持 `getvalue()` | memoryview / 可导出缓冲区协议未实现 |
-| 类型对象 | `StringIO/BytesIO` 为真实原生类型；`IOBase/TextIOBase/BufferedIOBase/TextIOWrapper` 有明确支持的类型关系 | 基类与 `TextIOWrapper` 不能任意构造；未列出的 `RawIOBase/FileIO/BufferedReader/BufferedWriter/BufferedRandom` 模块构造 API 未开放；不支持继承原生流类型 |
+| 类型对象 | `StringIO/BytesIO` 为真实原生类型；`IOBase/TextIOBase/BufferedIOBase/TextIOWrapper` 有明确支持的类型关系 | 基类与 `TextIOWrapper` 不能任意构造；未列出的 `RawIOBase/FileIO/BufferedReader/BufferedWriter/BufferedRandom` 模块构造 API 未开放；TextIOWrapper 的真实单基类声明与类级继承开放，未经认证的实例布局与析构仍拒绝 |
 
 默认 UTF-8 读写无 BOM 自动插入；`newline=None` 读取通用换行并归一成 LF，写入将 LF 转宿主行尾；
 `newline=''` 读取识别通用行尾但保留原字符，写入不转换；明确行尾值按该终止符处理。
@@ -150,3 +150,11 @@ SimpleNamespace 的可写字段/实现元数据协议。
 
 
 受限新模块别名的键域、注册/初始化守卫、原身份与完整pending见[ADR0131](adr/0131-module-cache-aliases.md)和[验收报告](module-cache-alias-slice.md)。
+
+
+## codecs：有限标准注册表
+
+十四个 BOM 常量之外，原生登记支持 UTF-8、ASCII、Latin-1 的 lookup/encode/decode，
+真实 CodecInfo 四元组、同族编码方法与独立别名缓存，以及原生二进制流/增量设备的有限操作。
+strict/ignore/replace 原生解码，编码复用现有文本错误策略。其他已知编码、动态注册和自定义
+错误处理器未实现，真正未知编码报 LookupError；不使用 CPython 执行业务。

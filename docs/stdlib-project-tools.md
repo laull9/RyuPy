@@ -240,7 +240,7 @@ kwargs 旧两个直接返回快路保留，既有展开慢路增加 O(k) 的 CLR
 
 31项代理专项与3项旧Enum、四项公共源应用逐项及结构1项已通过，首失败及修复记录见 [ADR0086](adr/0086-mapping-proxy.md)。首次完整门禁1497C#/228CP/202e2e+30原ignored通过；不宣称新 tomli 项目入口、AOT 或性能通过，也不改写历史固定项目通过率。
 
-## codecs：BOM 常量有限候选
+## codecs：历史 BOM 常量有限候选
 
 仅提供十四个 BOM 名称、五个不可变 bytes 对象及真实运行端序别名；不代表完整 codecs。
 BOM_LE/BE 与 BOM32_LE/BE 是 UTF16 对象的别名，BOM64_LE/BE 是 UTF32 对象的别名。
@@ -248,6 +248,10 @@ BOM/BOM_UTF16 与 BOM_UTF32 按运行机器端序选择；模块重绑定不联�
 同名源码继续沿真实模块解析处理。encode/decode/lookup、CodecInfo、registry、错误处理器、
 增量和流接口未交付，不提供占位，合法 CP 正例保 pending。首次四项运行时与两项CP/JIT差分通过，正常完整门禁1651C#/228CP/202e2e+30原ignored通过，
 具体合同、受控 CP 源码遮蔽条件与初始化成本见 [ADR0095](adr/0095-codecs-bom.md)。
+
+后继独立原生候选新增 UTF-8/ASCII/Latin-1 的真实 lookup/encode/decode、CodecInfo 元组槽/字段、
+别名缓存、有限原生增量与二进制流设备；BOM 工厂原合同保留，完整动态registry及其他编码未开放。
+精准范围见 docs/semantics.md 与 tests/validation/native_codec_registry/，不代表完整模块支持。
 
 ## textwrap.dedent（有限源码候选，未验收）
 

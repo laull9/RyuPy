@@ -59,6 +59,7 @@ public static partial class PyObject
         PyIntSubclass.Value integer => integer.Layout,
         PyIntSubclass => PyType.Get("type"),
 #endif
+        PyCodecDevice device => device.Kind,
         PyNativeObject native => native is PyTypingTypeVar ? PyTypingTypeVar.Type
             : native is PyCycle ? PyCycle.Type
             : native is PyStarMap ? PyStarMap.Type
@@ -67,6 +68,7 @@ public static partial class PyObject
             : NativeInstanceType(native),
         PyNativeType => PyType.Get("type"),
         PySuper => PyLexicalSuper.Type,
+        PyCodecInfo => PyCodecInfo.Type,
         PyUrlResult result => PyNativeType.LookupByName(result.Parsed ? "ParseResult" : "SplitResult")!,
         PyNamedTupleInstance instance => instance.Class,
         PyInstance instance => instance.Class,
@@ -114,6 +116,7 @@ public static partial class PyObject
         PyNativeType native => native.GetAttr(name),
         PyNativeObject native => native.GetAttr(name),
         PyModule module => module.GetAttr(name),
+        PyCodecInfo info => info.Attribute(name),
         PyUrlResult result => result.Attribute(name),
         PyNamedTupleInstance instance => PyNamedTupleLayout.GetInstanceAttribute(instance, name),
         PyInstance instance => GetInstanceAttr(instance, name),
@@ -168,6 +171,7 @@ public static partial class PyObject
             case PyType type when ReferenceEquals(type, PySlice.Type):
                 PySliceMembers.RejectTypeMutation(name, deleting: false);
                 return;
+            case PyCodecInfo info: info.Update(name, value, false); return;
             case PyNamedTupleInstance namedTuple:
                 if (PyTypingNamedTupleMembers.TryWriteProperty(namedTuple, name, value, deleting: false)) return;
                 PyNamedTupleLayout.RejectInstanceMutation(namedTuple, name, deleting: false);
@@ -542,10 +546,12 @@ public static partial class PyObject
 #if NATIVE_MODULE_SUBCLASS
                 if (cls.HasModuleLayout) return PyModuleIdentity.Root;
 #endif
+                if (PyNativeTextDeclaration.IsDeclaration(cls)) return PyNativeTextDeclaration.Base(cls);
                 return (object?)cls.BaseClass ?? (cls.BuiltinBase is { } baseName
                     ? PyType.Get(baseName) : PyBaseObject.Type);
             case "__dict__":
                 {
+                    if (PyNativeTextDeclaration.IsDeclaration(cls)) throw PyNativeTextDeclaration.Refuse("class dictionary reflection");
                     var dict = new PyDict();
                     foreach (var (key, value) in cls.Attributes)
                     {
@@ -564,6 +570,8 @@ public static partial class PyObject
             // ABCMeta 的方法仅在实际类对象查找失败后参与，不进入 Mapping.__dict__ 或实例。
             if (name == "register" && PyAbc.TryRegistration(cls, out object? registration)) return registration;
             if (name == "add_note" && PyExceptionMatch.IsLocalExceptionClass(cls)) return PyExceptionNotes.Unbound;
+            if (cls.IsNativeRuntimeClass && PyNativeTextDeclaration.IsDeclaration(cls)
+                && PyNativeTextDeclaration.TryInherited(cls, name, out var nativeMember)) return nativeMember;
             if (cls.TryRootConstructionAttribute(name, null, out object? rootMethod)) return rootMethod;
             throw new PyAttributeError(
                 $"type object '{(cls.IsTypingGenericRoot ? "typing.Generic" : cls.Name)}' has no attribute '{name}'"
