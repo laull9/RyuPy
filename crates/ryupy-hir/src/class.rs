@@ -290,47 +290,27 @@ pub fn parse_class_def(
     } else {
         crate::class_bases::parse_base(class_def, file, globals, classes, diags)
     };
-    let base = match parsed_base {
-        Some(ClassBase::User(id)) if classes[id].decorated_binding.is_some() => {
-            if classes[id].is_exception
-                || classes[id].is_dataclass
-                || classes[id].enum_members.is_some()
-            {
-                diags.push(
-                    Diagnostic::error(
-                        Span::new(file, class_def.range),
-                        "暂不支持以装饰后的异常类、dataclass或已定义Enum作为基类",
-                    )
-                    .with_code("E0100"),
-                );
-                None
-            } else {
-                class_def
-                    .arguments
-                    .as_ref()
-                    .and_then(|args| args.args.first())
-                    .map(|expr| {
-                        let value = lower_class_expr(
-                            None,
-                            file,
-                            globals,
-                            module_vars,
-                            nested_funcs,
-                            nested_defaults,
-                            main_body,
-                            diags,
-                            expr,
-                        );
-                        if matches!(classes[id].base, Some(ClassBase::Runtime(_))) {
-                            ClassBase::Runtime(value)
-                        } else {
-                            ClassBase::Expr(value)
-                        }
-                    })
-            }
-        }
-        base => base,
-    };
+    let base = crate::class_bases::resolve_decorated(
+        parsed_base,
+        class_def,
+        classes,
+        globals.instance_globals,
+        file,
+        diags,
+        |expr, diags| {
+            lower_class_expr(
+                None,
+                file,
+                globals,
+                module_vars,
+                nested_funcs,
+                nested_defaults,
+                main_body,
+                diags,
+                expr,
+            )
+        },
+    );
 
     // 基类如果是 dataclass：字段布局会变化，暂不支持继承数据类。
     if let Some(ClassBase::User(base_id)) = base

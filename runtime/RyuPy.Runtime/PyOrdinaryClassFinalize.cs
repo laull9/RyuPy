@@ -41,6 +41,8 @@ public sealed partial class PyClass
             if (slots.CustomNew) throw new PyNotImplementedError("custom __new__ for special class layouts is not supported");
             if (BaseClass is { } parent && (parent.DataclassSlotsReplacement || parent.InheritsSlotDataclass))
                 FinalizeSlotDataclassChild(parent);
+            else if (BaseClass is { DataclassActive: true, Template: null } data && Template is null)
+                FinalizePlainDataclassChild(data);
             return; // 已有TestCase等合法专用链不包装、不标普通完成、不改变其mutation规则。
         }
         // 先验证所有最终值；验证失败不包装、不标完成、不改变版本。

@@ -33,7 +33,7 @@ public static partial class PyModuleInstances
         if (hook is not PyClassMethod { Value: PyFunction { UsesSuper: false } fn }
             || fn.Body.Target is not PyFunctionOwner)
             throw UnsupportedSubclassHook();
-        PyRuntimeBases.Validate(cls);
+        PyRuntimeBases.Validate(cls, allowDataclass: false);
         for (PyClass? current = cls; current is not null; current = current.BaseClass)
             if (!current.IsCompletedOrdinaryLexicalBase || current.HasSlotLayout
                 || current.HasForeignHierarchy || current.HasMultipleInheritance || current.IsLexicalFactoryFamily)

@@ -70,6 +70,7 @@ public sealed partial class PyClass
     // 专用类无custom new时保持原兜底分配/初始化语义；其快计划仍在Invoke更前面。
     private object? ConstructLegacySpecial(ConstructionSlots slots, object?[] args, string[] names, object?[] values)
     {
+        if (InheritsPlainDataclass) return ConstructOrdinary(slots, args, names, values);
         var instance = new PyInstance(this);
         if (slots.InitOwner is not null) PyObject.InvokeBound(slots.Init, slots.InitOwner, instance, args, names, values);
         else if (args.Length != 0 || names.Length != 0) throw new PyTypeError($"{Name}() takes no arguments");
