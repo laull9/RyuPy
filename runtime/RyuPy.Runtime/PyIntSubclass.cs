@@ -54,7 +54,14 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
         if (phase != expected) throw Reject();
     }
 
-    internal void Finish() { Require(Phase.Pending); phase = Phase.Finalized; }
+    // 只在类体完成时解析一次槽，普通整数子类的构造不再反复查字典。
+    private PyFunction? allocator;
+    internal void Finish()
+    {
+        Require(Phase.Pending);
+        methods.TryGetValue("__new__", out allocator);
+        phase = Phase.Finalized;
+    }
     internal void Publish() { Require(Phase.Finalized); phase = Phase.Ready; }
     internal bool Contains(string key)
     {
@@ -77,7 +84,7 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
             return;
         }
         // 只允许真实函数；绝不把一个任意可调用对象变成特权数值槽。
-        if ((key.StartsWith("__", StringComparison.Ordinal) && key != "__reduce__") || key == "type"
+        if ((key.StartsWith("__", StringComparison.Ordinal) && key is not ("__reduce__" or "__new__")) || key == "type"
             || value is not PyFunction { UsesSuper: false, Env: null } fn || fn.Name != key)
             throw Reject();
         for (int i = 0; i < fn.Signature.HasDefault.Length; i++)
@@ -114,8 +121,15 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
         _ => throw new PyNotImplementedError("int subclass does not expose " + key),
     };
 
-    public object Invoke(object?[] args, string[] names, object?[] values) =>
-        Value.Convert(this, args, names, values);
+    public object? Invoke(object?[] args, string[] names, object?[] values)
+    {
+        Require(Phase.Ready);
+        // type.__call__ 向真实静态 __new__ 传入类一次；其返回值可能不是本类实例。
+        // 此布局仍拒绝自定义 __init__，不合成初始化，也不对返回值再次做整数转换。
+        return allocator is not null
+            ? allocator.Invoke([this, ..args], names, values)
+            : Value.Convert(this, args, names, values);
+    }
 
     // 不把实例包装成普通 PyInstance，也不保存可重用的装箱引用。
     internal sealed class Value : PyNativeObject
@@ -153,7 +167,9 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
             if (key == "__class__") return Layout;
             if (key == "__dict__") return fields ??= new PyDict();
             if (fields is not null && fields.TryGet(key, out var cached)) return cached;
-            if (Layout.methods.TryGetValue(key, out var method)) return new Bound(method, this);
+            if (Layout.methods.TryGetValue(key, out var method))
+                return key == "__new__" ? method : new Bound(method, this);
+            if (key == "__new__") return Unbound(key);
             if (key == "from_bytes") return PyOps.BindIntFromBytes(Layout);
             if (key is "__hash__" or "__int__" or "__index__") return new Slot(key, this);
             if (key is "__module__" or "__doc__") return Layout.GetAttr(key);
@@ -184,6 +200,7 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
         internal bool TrySpecial(string key, out object? result)
         {
             result = key is "__hash__" or "__int__" or "__index__" ? new Slot(key, this)
+                : key == "__new__" ? Layout.GetAttr(key)
                 : Layout.methods.TryGetValue(key, out var method) ? new Bound(method, this) : null;
             return result is not null;
         }
@@ -241,7 +258,8 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
         {
             if (args.Length == 0) throw new PyTypeError("int.__new__(): not enough arguments");
             var target = args[0];
-            if (target is PyIntSubclass cls) return cls.Invoke(args[1..], names, values);
+            // 显式根分配器只创建指定布局，不得回调该类的 __new__（会递归或重放副作用）。
+            if (target is PyIntSubclass cls) return Value.Convert(cls, args[1..], names, values);
             if (ReferenceEquals(target, Root)) return PyIntConstructor.Invoke(args[1..], names, values);
             if (ReferenceEquals(target, PyType.Get("bool")))
                 throw new PyTypeError("int.__new__(bool) is not safe, use bool.__new__()");

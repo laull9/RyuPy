@@ -95,7 +95,7 @@ jobs:
           "$CP" -IBS - "$t/types.trx" <<'PY'
           import sys, xml.etree.ElementTree as ET
           tests = ET.parse(sys.argv[1]).findall(".//{*}UnitTestResult")
-          assert len([t for t in tests if "PyIntSubclass" in t.get("testName", "")]) == 6
+          assert len([t for t in tests if "PyIntSubclass" in t.get("testName", "")]) == 7
           assert len(tests) >= 17 and all(t.get("outcome") == "Passed" for t in tests)
           PY
       - name: 原包剩余诊断、独立双 PIC、真实类摘录与另一布局搬迁

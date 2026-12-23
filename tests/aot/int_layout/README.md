@@ -33,7 +33,7 @@ run_arm baseline --baseline
 run_arm candidate --onefile
 ```
 
-省略候选的 `--onefile` 仅跳过两个独立输入的 NativeAOT 搬迁；原包两条编译路径仍必跑。
+省略候选的 `--onefile` 仅跳过三个独立输入的 NativeAOT 搬迁；原包两条编译路径仍必跑。
 证据写入全新目录，包括各例原始 stdout、stderr、进程状态及双版本源码形状。不得复用旧输出。
 
 ## 合同
@@ -47,14 +47,18 @@ run_arm candidate --onefile
   317:16（compile）和 318:5（eval）。打开时只消除 82:25，其余四处原样保留。
   超时、工具链错误、缺项或额外诊断均不通过。原包未生成可执行文件。
 - 两种 PIC 状态均核对。同名普通用户类 `shadow` 两臂都应输出 `True False`。
-  开启时 `entry`、`dispatch`、`bare`、`locked`、`renamed` 和 `reject_reversed`
+  开启时 `entry`、`dispatch`、`bare`、`locked`、`renamed`、`allocation`、`reject_new` 和 `reject_reversed`
   也应与双 CP 的非空 stdout 逐字一致，stderr 为空。最后一个名字来自旧的语法试验；
   本布局保留真实编译方法，故反序返回须执行，而非替换成预设元组。
-  装饰器、带副作用默认值、重写 hash/index/new、遮蔽 type、声明 slots 仍须明确拒绝。
-- 仅 `entry` 与从原包逐字提取的 `locked` 进入独立 OneFile 搬迁：核对中间 DLL
+  装饰器、带副作用默认值、重写 hash/index/init、遮蔽 type、声明 slots 仍须明确拒绝。
+- 仅 `entry`、`allocation` 与从原包逐字提取的 `locked` 进入独立 OneFile 搬迁：核对中间 DLL
   身份、公开单文件和私有树，移除原源码和构建目录，清空 PATH 后比对原始两路输出。
   不据此推断 `pickle`、`copy`、`operator.index`、其他平台或整个项目通过。
 - Rust 分别检查两项 HIR、一项 MIR、一项 CIL 签名；.NET 使用同源
   `-p:NativeIntSubclass=true`、`RYU_INT39_ORACLE` 和 `RYU_INT312_ORACLE`，
-  要求 6 个布局测试与根类型、inspect 测试全部通过。版本相关的
+  要求 7 个布局测试与根类型、inspect 测试全部通过。版本相关的
   `operator.index` 列不纳入原生断言，`int.__index__` 仍按实测核验。
+
+- `allocation` 检验真实函数体的 `__new__`：类构造显式传入类，整数根的显式分配跳过
+  覆写，实例读取不隐式绑定，允许保留非本类返回值及原异常。类的其它布局守卫未开放。
+  不以此计入原包、默认路径或全矩阵。

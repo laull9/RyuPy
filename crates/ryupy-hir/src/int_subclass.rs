@@ -56,7 +56,8 @@ fn passive(mut body: &[ast::Stmt]) -> bool {
         ast::Stmt::Pass(_) => true,
         ast::Stmt::FunctionDef(f) => {
             let name = f.name.as_str();
-            (name == "__reduce__" || (!name.starts_with("__") && name != "type"))
+            let plain = !name.starts_with("__") && name != "type";
+            (plain || matches!(name, "__reduce__" | "__new__"))
                 && names.insert(name)
                 && !f.is_async
                 && f.type_params.is_none()

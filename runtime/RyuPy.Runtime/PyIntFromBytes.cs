@@ -30,7 +30,7 @@ public static partial class PyOps
     private static PyBaseException ByteError(PyBaseException error) => (PyBaseException)PyErrors.PrepareRaise(error);
 
     // 当前项目固定基线 3.12；3.9 缺省 byteorder 的不同语义由测试单列，不探测宿主解释器。
-    private static object IntFromBytes(object owner, string method, object?[] args, string[] names, object?[] values)
+    private static object? IntFromBytes(object owner, string method, object?[] args, string[] names, object?[] values)
     {
         if (names.Length != values.Length) throw ByteError(new PyTypeError("invalid from_bytes() keyword arguments"));
         long total = (long)args.Length + names.Length;

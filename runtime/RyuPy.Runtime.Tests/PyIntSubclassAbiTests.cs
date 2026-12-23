@@ -47,6 +47,38 @@ public sealed class PyIntSubclassAbiTests
     }
 
     [Fact]
+    public void ExplicitRootAllocationSkipsOverrideAndStaticReadDoesNotBindSelf()
+    {
+        object cls = Begin();
+        object rootNew = PyObject.GetAttr(PyType.Get("int"), "__new__")!;
+        int calls = 0;
+        var allocate = new PyFunction("__new__", PySignature.Create("__new__", ["cls", "v"],
+            ["pos", "pos"], ["0", "0"]), (fn, args, names, values) =>
+            {
+                calls++;
+                var supplied = PyBinder.Bind(fn.Signature, args, names, values, fn.Defaults);
+                Assert.Same(cls, supplied[0]);
+                return supplied[1] is string ? supplied[1] : Call(rootNew, cls, supplied[1]);
+            }, [], false);
+        PyOps.SetAttr(cls, "__new__", allocate);
+        PyOps.FinalizeOrdinaryClass(cls);
+        PyModuleInstances.ClassCellGuard(cls);
+        var a = PyOps.CallValue(cls, [], ["v"], [3L])!;
+        Assert.Same(cls, PyObject.TypeOf(a));
+        Assert.Equal(3L, PyOps.ToIntValue(a));
+        Assert.Same(allocate, PyObject.GetAttr(a, "__new__"));
+        var b = Call(rootNew, cls, 2L);
+        Assert.Equal(2L, PyOps.ToIntValue(b));
+        var marker = "not an integer";
+        Assert.Same(marker, Call(cls, marker));
+        Assert.Equal(2, calls);
+        PyObject.SetAttr(a, "__new__", marker);
+        Assert.Same(marker, PyObject.GetAttr(a, "__new__"));
+        Assert.Same(cls, PyObject.TypeOf(Call(cls, 1L)));
+        Assert.Equal(3, calls);
+    }
+
+    [Fact]
     public void StaticDescriptorsRouteThroughRealCapturedPicAndArrayCalls()
     {
         var cls = Begin();
