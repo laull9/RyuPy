@@ -18,7 +18,7 @@ BLOBS = {
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--ucd-dir', type=Path, required=True)
 parser.add_argument('--output', type=Path)
-parser.add_argument('--compare-3.9', action='store_true')
+parser.add_argument('--compare-3.9', dest='compare_3_9', action='store_true')
 args = parser.parse_args()
 expected = ((3, 9, 25), '13.0.0') if args.compare_3_9 else ((3, 12, 13), '15.0.0')
 assert (sys.version_info[:3], unicodedata.unidata_version) == expected
