@@ -1,0 +1,92 @@
+name: Native file builtins · canonical ownership and relocated OneFile
+on:
+  push:
+    branches: [wip/main-entry-builtins-20261223-check-v1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      BASE: f8870a8f3668ae6b691db24e0dbbec5397593718
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/zip-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pin exact product and both CPython oracles
+        run: |
+          set -euxo pipefail
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = 6222a7d7c90583d0442bec2c742e8383a878c66e
+          git diff --name-only HEAD^ HEAD | LC_ALL=C sort > "$RUNNER_TEMP/harness-changes"
+          printf '%s\n' .github/workflows/main-entry-builtins23.yml tools/main-entry-builtins23/check.py  | diff - "$RUNNER_TEMP/harness-changes"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/oracle39"
+          "$RUNNER_TEMP/oracle/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,12,13)'
+          "$RUNNER_TEMP/oracle39/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,9,25)'
+      - name: Build pinned previous and candidate products, and check HIR
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          test "$(git rev-parse "$BASE^")" = ccdc23a54a6bf607747f86271d74759d6943b18c
+          git worktree add --detach "$t/previous" "$BASE^"
+          (cd "$t/previous" && CARGO_TARGET_DIR="$t/target-old" cargo build --locked --release -p ryupy-cli)
+          cp "$t/target-old/release/ryupy" "$t/old-ryupy"
+          git worktree add --detach "$t/product" "$BASE"
+          (
+            cd "$t/product"
+            test "$(dotnet --version)" = 10.0.403
+            cargo fmt --all --check
+            export PYTHON="$t/oracle/bin/python"
+            CARGO_TARGET_DIR="$t/target-product" cargo test --locked --release --features native-script-builtins -p ryupy-hir -p ryupy-ty -p ryupy-mir -p ryupy-driver -p ryupy-codegen-cil --lib
+            CARGO_TARGET_DIR="$t/target-product" cargo build --locked --release --features native-script-builtins -p ryupy-cli
+          )
+          find "$t/target-product/release/build" -path '*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll' -exec sha256sum {} + | cut -d' ' -f1 | sort -u > "$t/product.sha256"
+          test "$(wc -l < "$t/product.sha256")" = 1
+      - name: Complete Runtime suite on exact candidate
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          export PYTHON="$t/oracle/bin/python"
+          cd "$t/product"
+          dotnet test runtime/RyuPy.Runtime.Tests -p:NativeScriptBuiltins=true -c Release --artifacts-path "$PWD/target/verified-runtime" -p:UseSharedCompilation=false -p:NuGetAudit=false --nologo -v:q | tee "$t/full-runtime.log"
+          grep -Eq 'Failed:[[:space:]]+0, Passed:[[:space:]]+3864, Skipped:[[:space:]]+3, Total:[[:space:]]+3867' "$t/full-runtime.log"
+      - name: Six isolated registration, cache, initial content and cleanup controls
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          r="$(find "$t/target-product/release/build" -path '*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll' -print -quit)"
+          test "$(sha256sum "$r" | cut -d' ' -f1)" = "$(cat "$t/product.sha256")"
+          dotnet build "$t/product/tests/fixtures/native_file_builtins/host/Host.csproj" -o "$t/host-out" --artifacts-path "$t/host-artifacts" -p:RuntimeDll="$r" -p:UseSharedCompilation=false -p:NuGetAudit=false --nologo -v:q
+          for mode in happy abort forged-cache forged-reg unlocated dirty; do dotnet "$t/host-out/Host.dll" "$mode" | tee "$t/host-$mode"; test "$(cat "$t/host-$mode")" = "$mode ok"; done
+      - name: Compare old failure, two CPython references, native JIT and relocated source-free OneFile
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          unset RYUPY_RUNTIME_DIR
+          "$t/oracle/bin/python" -IBS tools/main-entry-builtins23/check.py "$t/target-product/release/ryupy" "$t/oracle39/bin/python" "$(cut -d' ' -f1 "$t/product.sha256")" "$t/old-ryupy"
