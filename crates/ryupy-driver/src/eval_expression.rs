@@ -31,3 +31,31 @@ pub(crate) fn mark_result(h: &mut Module) -> Result<(), NotStaged> {
     f.body.stmts[*root].kind = StmtKind::Expr(call);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::exec_units::{Staging, stage_mode};
+    use ryupy_base::SourceDb;
+    use ryupy_syntax::ast::PythonVersion;
+    #[test]
+    fn parse_uses_expression_mode_and_refuses_unsupported_forms() {
+        let mut db = SourceDb::default();
+        assert!(matches!(
+            stage_mode(
+                &mut db,
+                "tax * amount + fee",
+                PythonVersion::PY312,
+                0,
+                "rule.py",
+                true
+            ),
+            Ok(Staging::Unlinked(_))
+        ));
+        for source in ["x=1", "(x:=1)", "(x+\n y)", "lambda x:x", "'value'"] {
+            assert!(
+                stage_mode(&mut db, source, PythonVersion::PY312, 0, "rule.py", true).is_err(),
+                "{source}"
+            );
+        }
+    }
+}
