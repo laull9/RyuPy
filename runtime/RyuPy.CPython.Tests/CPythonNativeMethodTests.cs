@@ -21,6 +21,11 @@ public partial class CPythonClassBridgeTests
         IPyForeignObject foreignInstance = PyForeignClassBridge.GetForeignInstance(instance)!;
         object descriptor = PyObject.GetAttr(foreignClass, "sample")!;
         object bound = PyObject.GetAttr(foreignInstance, "sample")!;
+        object repeated = PyObject.GetAttr(foreignInstance, "sample")!;
+        Assert.True(PyHash.Equal(bound, repeated));
+        Assert.Equal(PyHash.Of(bound), PyHash.Of(repeated));
+        var keys = new PyDict(); keys.Set(bound, 7L);
+        Assert.Equal(7L, keys.Get(repeated));
         Assert.Same(instance, PyObject.GetAttr(bound, "__self__"));
         Assert.Same(descriptor, PyObject.GetAttr(bound, "__func__"));
         Assert.Equal(42L, PyOps.CallValue(bound, [42L], [], []));

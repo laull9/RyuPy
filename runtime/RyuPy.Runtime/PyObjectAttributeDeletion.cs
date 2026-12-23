@@ -100,9 +100,7 @@ public static partial class PyObject
                     $"'{exception.PyTypeName}' object has no attribute '{name}'"
                 );
             default:
-                throw new PyAttributeError(
-                    $"'{PyRepr.TypeName(obj)}' object has no attribute '{name}'"
-                );
+                throw PyBoundMethodOwner.MutationError(obj, name);
         }
     }
 

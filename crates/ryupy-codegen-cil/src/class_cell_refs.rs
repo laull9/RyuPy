@@ -6,12 +6,29 @@ pub(crate) fn for_program(
     res: &mut Resolution<'static>,
     program: &LinkedProgram,
     runtime: AssemblyRefIndex,
-) -> (Option<MethodRefIndex>, Option<MethodRefIndex>) {
+) -> (
+    Option<MethodRefIndex>,
+    Option<MethodRefIndex>,
+    Option<MethodRefIndex>,
+) {
+    let mut descriptor = false;
     let mut guard = false;
     let mut finish = false;
     for (_, function) in program.functions.iter() {
         for (_, block) in function.body.blocks.iter() {
             for statement in &block.stmts {
+                if matches!(
+                    statement,
+                    Statement::Assign {
+                        value: Rvalue::Call {
+                            callee: Callee::Runtime(RuntimeFn::CaptureLinkedDescriptor),
+                            ..
+                        },
+                        ..
+                    }
+                ) {
+                    descriptor = true;
+                }
                 if let Statement::Eval(Rvalue::Call {
                     callee: Callee::Runtime(op),
                     ..
@@ -23,8 +40,15 @@ pub(crate) fn for_program(
             }
         }
     }
+    let capture = descriptor.then(|| {
+        let ops = res.push_type_reference(type_ref! { RyuPy.Runtime.PyOps in #runtime });
+        let ops: MethodType = BaseType::class(ops).into();
+        res.push_method_reference(
+            method_ref! { static object @ops::CaptureLinkedDescriptor(object, string, bool) },
+        )
+    });
     if !guard && !finish {
-        return (None, None);
+        return (None, None, capture);
     }
     let owner = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleInstances in #runtime });
     let owner: MethodType = BaseType::class(owner).into();
@@ -36,5 +60,5 @@ pub(crate) fn for_program(
             method_ref! { static void @owner::FinishSubclassCell(object, object) },
         )
     });
-    (check, complete)
+    (check, complete, capture)
 }

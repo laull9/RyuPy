@@ -206,7 +206,17 @@ public static partial class PyPic
         public PyFunction? Target;
     }
 
-    private static readonly SuperEntry[] SuperEntries = new SuperEntry[MaxSites];
+    // 只有实际进入受守卫的 super 调用点才需要这张表。显式类型构造器阻止
+    // beforefieldinit 提前分配，由 CLR 原子发布一次；表大小、槽位及失效规则不变。
+    private static class SuperCache
+    {
+        internal static readonly SuperEntry[] Entries;
+
+        static SuperCache()
+        {
+            Entries = new SuperEntry[MaxSites];
+        }
+    }
 
     /// <summary>
     /// 小参数方法调用的非实例分支：`super().name(...)` 走按站点缓存，其它接收者走通用路径。
@@ -229,7 +239,7 @@ public static partial class PyPic
         long classVersion = PyClass.GlobalVersion;
         PyClass? receiverClass = super.Self switch { PyInstance value => value.Class, PyClass value => value, _ => null };
         PyClass? receiverMro = receiverClass?.HasMultipleInheritance == true ? receiverClass : null;
-        ref SuperEntry entry = ref SuperEntries[site];
+        ref SuperEntry entry = ref SuperCache.Entries[site];
         if (entry.Valid == 0
             || !ReferenceEquals(entry.Start, super.Owner)
             || !ReferenceEquals(entry.ReceiverMro, receiverMro)

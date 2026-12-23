@@ -458,9 +458,32 @@ impl FunctionBuilder<'_> {
                     decorators,
                 } => {
                     // 装饰器先求值，再求默认值/创建原始函数，最后逆序应用。
-                    let prepared = self.prepare_decorators(&decorators);
-                    let value = self.create_function(func);
-                    let value = self.apply_decorators(value, prepared, false);
+                    let value =
+                        if let Some((key, cached)) = self.hir.linked_descriptor_names.get(&func) {
+                            let key = Operand::Const(Constant::Str(key.to_string()));
+                            // 名字求值早于函数对象与默认值；真正调用冻结的 canonical 对象，不按名字指定属性种类。
+                            let cached = Operand::Const(Constant::Bool(*cached));
+                            let target = self.expr_builder().runtime_call(
+                                RuntimeFn::CaptureLinkedDescriptor,
+                                vec![class_object.clone(), key, cached],
+                                MirType::Dynamic,
+                            );
+                            let function = self.create_function(func);
+                            self.expr_builder().runtime_call(
+                                RuntimeFn::CallValue,
+                                vec![
+                                    target,
+                                    Operand::Array(vec![function]),
+                                    Operand::Array(vec![]),
+                                    Operand::Array(vec![]),
+                                ],
+                                MirType::Dynamic,
+                            )
+                        } else {
+                            let prepared = self.prepare_decorators(&decorators);
+                            let value = self.create_function(func);
+                            self.apply_decorators(value, prepared, false)
+                        };
                     let key = binding.unwrap_or_else(|| self.hir.functions[func].name.clone());
                     self.emit_set_attr(class_object.clone(), key.as_str(), value);
                 }

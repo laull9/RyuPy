@@ -138,18 +138,21 @@ struct CompiledModule {
     protected_exports: Vec<String>,
 }
 
+type CompileModuleInputs<'a> = (
+    &'a module_environments::ModuleEnvironmentPlan,
+    &'a ryupy_hir::legacy_star::Leaves,
+    bool,
+    Option<ryupy_hir::instance_factory::Site<'a>>,
+    Option<&'a std::collections::BTreeMap<String, String>>,
+);
+
 /// 运行前端 + 中端，返回 MIR。任何阶段出错都在阶段边界停止。
 /// 编译一个模块到 MIR，并在阶段边界检查诊断。
 fn compile_module(
     sess: &mut Session,
     module: &modules::SourceModule,
     native_exceptions: &[&str],
-    (plan, leaves, package_key_guards, direct): (
-        &module_environments::ModuleEnvironmentPlan,
-        &ryupy_hir::legacy_star::Leaves,
-        bool,
-        Option<ryupy_hir::instance_factory::Site<'_>>,
-    ),
+    (plan, leaves, package_key_guards, direct, linked): CompileModuleInputs<'_>,
     trace: &stage_trace::StageTrace,
     trace_request: trace_product::Request,
     (generic_defaults, fromlist): (bool, &ryupy_hir::NativeFromListTargets),
@@ -196,6 +199,9 @@ fn compile_module(
     hir.native_fromlist_targets = fromlist.clone();
     sess.diagnostics.extend(diags);
     stop_if_errors(sess)?;
+    if let Some(family) = linked {
+        ordinary_mi::linked_diamond::mark_descriptors(module, &mut hir, family)?;
+    }
     if (plan.automatic || plan.capabilities.provider_namespace) && !hir.protected_exports.is_empty()
     {
         bail!("内部错误：实例计划仍依赖静态异常导出保护");

@@ -95,6 +95,11 @@ public static partial class PyHash
             ?? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(value),
     };
 
+    // 两个不可重绑的捕获字段决定本地键身份；热调用不缓存位或申请辅助表。不要按类版本、
+    // 函数字典、__hash__ 或未来的 schema 元数据选择哈希，以免插入后键值漂移。
+    private static bool HasCompiledMethodKey(PyBoundMethod method) => method.Target is PyFunction
+        && (method.Self is PyClass || method.Self is PyInstance { ForeignInstance: null } item && item.GetType() == typeof(PyInstance));
+
     /// <summary>调用用户 `__hash__`；没有定义时返回 <c>null</c>。</summary>
     private static long? CustomHash(object? value)
     {
@@ -102,6 +107,9 @@ public static partial class PyHash
             return OrdinaryHash(instance);
         if (!PyObject.TryMethod(value, "__hash__", [], out object? result))
         {
+            // 普通绑定方法的受信函数是精确身份键。接收者取对象身份，禁止回调其 __hash__。
+            if (value is PyBoundMethod method && HasCompiledMethodKey(method))
+                return NormalizeHashSentinel(RuntimeHelpers.GetHashCode(method.Self!) ^ RuntimeHelpers.GetHashCode(method.Target!));
             return null;
         }
         return UserHashResult(result);
@@ -222,6 +230,10 @@ public static partial class PyHash
                 return b is PySlice otherSlice && slice.CompareFields(PyOps.Eq, otherSlice);
             case PyBuiltinMethod method:
                 return b is PyBuiltinMethod other && method.SameMethod(other);
+            case PyBoundMethod leftMethod when b is PyBoundMethod rightMethod
+                && HasCompiledMethodKey(leftMethod) && HasCompiledMethodKey(rightMethod):
+                // 不比较定义类或函数名字；类/实例字段改绑不能改变逃逸包装已经捕获的身份对。
+                return ReferenceEquals(leftMethod.Self, rightMethod.Self) && ReferenceEquals(leftMethod.Target, rightMethod.Target);
             case PyList la:
                 return b is PyList lb && SequenceEqual(la.Items, lb.Items);
             case PyDict da:
