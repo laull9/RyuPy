@@ -1,5 +1,5 @@
 #if NATIVE_COMPILE_UNITS
-// eval 仅消费编译器封存的 exec-mode 根对象。不会解析字符串、按属性模拟 code 或解释任意字节码。
+// eval 仅消费编译器封存的 exec/eval-mode 根对象。不会解析字符串、按属性模拟 code 或解释任意字节码。
 namespace RyuPy.Runtime;
 public sealed partial class PyCompiledExecObject
 {
@@ -20,7 +20,7 @@ public sealed partial class PyCompiledExecObject
         if (!EvaluationAdmitted || PyProvider.Current is not null || keywords.Length != 0
             || args.Length is < 2 or > 3 || args[0] is not PyCompiledExecObject code
             || args[1] is not PyDict g || args.Length == 3 && args[2] is not (PyNone or PyDict))
-            throw new PyNotImplementedError("native eval requires a certified exec-mode code object and explicit plain dictionary namespaces");
+            throw new PyNotImplementedError("native eval requires a certified code object and explicit plain dictionary namespaces");
 
         var l = args.Length == 3 && args[2] is PyDict local ? local : g;
         return code.EvaluateNamespaces(g, l);
