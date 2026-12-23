@@ -23,6 +23,7 @@ struct DagNode {
     class: bool,
 }
 pub(super) struct Pair {
+    registry_tree: bool,
     value_flow: bool,
     ancestor_search: bool,
     occupied: Option<Vec<String>>,
@@ -49,6 +50,7 @@ impl Pair {
             || s.experimental_origin_native_names.is_some()
             || s.experimental_origin_lineage.is_some()
             || s.experimental_origin_registry.is_some()
+            || s.experimental_origin_registry_tree.is_some()
             || s.experimental_origin_values.is_some()
             || s.experimental_origin_parents.is_some()
         {
@@ -171,6 +173,7 @@ impl Pair {
                 &mut endpoints,
             )?;
             return Ok(Some(Self {
+                registry_tree: false,
                 value_flow: false,
                 ancestor_search: false,
                 occupied: None,
@@ -241,6 +244,7 @@ impl Pair {
             }
             ensure!(count == nodes.len(), "拒绝循环 DAG");
             return Ok(Some(Self {
+                registry_tree: false,
                 value_flow: false,
                 ancestor_search: false,
                 occupied: None,
@@ -273,6 +277,7 @@ impl Pair {
                 .map(|n| ids.get(n).copied().context("源码站点缺少来源"))
                 .collect::<Result<Vec<_>>>()?;
             return Ok(Some(Self {
+                registry_tree: false,
                 value_flow: false,
                 ancestor_search: false,
                 occupied: None,
@@ -306,6 +311,7 @@ impl Pair {
             leaves.insert(child.to_owned(), site);
         }
         Ok(Some(Self {
+            registry_tree: false,
             value_flow: false,
             ancestor_search: false,
             occupied: None,
@@ -342,6 +348,7 @@ impl Pair {
         if let Some(dag) = &self.dag {
             p.package_star_dag = Some(Box::new(ryupy_mir::PackageStarDag {
                 root: id(self.owner)?,
+                registry_tree: self.registry_tree,
                 value_flow: self.value_flow,
                 ancestor_search: self.ancestor_search,
                 registry_occupancy: self.occupied.clone(),

@@ -213,7 +213,8 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
                     let first = n.split('.').next()?;
                     let dotted = n.contains('.');
                     if (dotted
-                        && (n.split('.').count() != 2
+                        && ((n.split('.').count() != 2
+                            && !(g.registry_tree && n.split('.').count() <= 64))
                             || g.registry_occupancy.is_none()
                             || !n.split('.').all(valid)))
                         || (!dotted && !valid(n))

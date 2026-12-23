@@ -144,6 +144,8 @@ pub(crate) fn collect(
     structural: bool,
     registry: bool,
 ) -> Result<Origins> {
+    let track_values = sess.experimental_origin_values.is_some()
+        || sess.experimental_origin_registry_tree.is_some();
     let mut names = BTreeMap::new();
     let mut file_ids = BTreeSet::new();
     let mut paths = BTreeSet::new();
@@ -207,7 +209,7 @@ pub(crate) fn collect(
         let mut declared = BTreeSet::<String>::new();
         let mut wildcard = false;
         for (statement, stmt) in m.parsed.module.body.iter().enumerate() {
-            if sess.experimental_origin_values.is_some()
+            if track_values
                 && let ast::Stmt::Assign(a) = stmt
                 && let Some(names) = ryupy_hir::legacy_star::binding_names(a)
                 && (wildcard || declared.contains(&names[0].0))
@@ -227,7 +229,7 @@ pub(crate) fn collect(
             let ast::Stmt::ImportFrom(f) = stmt else {
                 continue;
             };
-            if sess.experimental_origin_values.is_some() {
+            if track_values {
                 for alias in &f.names {
                     if alias.name.as_str() == "*" {
                         wildcard = true
@@ -258,7 +260,11 @@ pub(crate) fn collect(
                 ensure!(
                     native_requests
                         && f.level == 0
-                        && (!target.contains('.') || (registry && target.split('.').count() == 2))
+                        && (!target.contains('.')
+                            || (registry
+                                && (target.split('.').count() == 2
+                                    || (sess.experimental_origin_registry_tree.is_some()
+                                        && target.split('.').count() <= 64))))
                         && f.names.iter().all(|a| a.name.as_str() != "*")
                         && !names.contains_key(target.as_str())
                         && modules::resolve_in(&[root.to_owned()], &target).is_none(),
@@ -293,8 +299,7 @@ pub(crate) fn collect(
             if let Target::Source(up) = resolved
                 && sources[up].kind == SourceKind::Package
                 && (up == i
-                    || ((sess.experimental_origin_parents.is_some()
-                        || sess.experimental_origin_values.is_some())
+                    || ((sess.experimental_origin_parents.is_some() || track_values)
                         && m.name.starts_with(&(sources[up].name.clone() + "."))))
                 && raw.is_none()
                 && f.level > 0

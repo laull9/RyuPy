@@ -42,10 +42,11 @@ public static partial class PyModules
         }
         internal static NativeDictionaryNames Bind(string module,params string[] requested)
             =>BindCore(module,requested,false);
-        internal static NativeDictionaryNames BindCore(string module,string[] requested,bool child)
+        internal static NativeDictionaryNames BindCore(string module,string[] requested,bool child)=>BindVerified(module,requested,child,false);
+        internal static NativeDictionaryNames BindVerified(string module,string[] requested,bool child,bool tree)
         {
             int dot=module.LastIndexOf('.');
-            if((child ? dot<=0 || !Ident(module[..dot]) || !Ident(module[(dot+1)..]):!Ident(module)) || requested.Length==0 || !Registry.TryGetValue(module,out var registration)
+            if((child ? dot<=0 || (tree ? !Array.TrueForAll(module[..dot].Split('.'),Ident) || !Registry.TryGetValue(module,out var member) || !RegistryChildren.TryGetValue(member,out _):!Ident(module[..dot])) || !Ident(module[(dot+1)..]):!Ident(module)) || requested.Length==0 || !Registry.TryGetValue(module,out var registration)
                 || !registration.NativeRegistration || registration.InstanceCode is not null || registration.ResourceLocation is not null
                 || registration.Package!=(dot<0?"":module[..dot]) || registration.File!="" || !OriginalDictionaries.TryGetValue(registration,out var original))
                 throw Reject();

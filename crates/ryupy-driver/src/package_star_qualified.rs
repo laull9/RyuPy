@@ -16,6 +16,7 @@ pub(super) fn check(
         .or(s.experimental_origin_registry.as_ref())
         .or(s.experimental_origin_parents.as_ref())
         .or(s.experimental_origin_values.as_ref())
+        .or(s.experimental_origin_registry_tree.as_ref())
         .context("无认证根")?;
     ensure!(
         [
@@ -24,7 +25,8 @@ pub(super) fn check(
             &s.experimental_origin_lineage,
             &s.experimental_origin_registry,
             &s.experimental_origin_parents,
-            &s.experimental_origin_values
+            &s.experimental_origin_values,
+            &s.experimental_origin_registry_tree
         ]
         .into_iter()
         .filter(|v| v.is_some())
@@ -75,7 +77,8 @@ pub(super) fn check(
             && record.text == entry.text,
         "入口文件来源不唯一"
     );
-    let value_flow = s.experimental_origin_values.is_some();
+    let registry_tree = s.experimental_origin_registry_tree.is_some();
+    let value_flow = s.experimental_origin_values.is_some() || registry_tree;
     let ancestor_search = s.experimental_origin_parents.is_some() || value_flow;
     let registry = s.experimental_origin_registry.is_some() || ancestor_search;
     let structural = s.experimental_origin_lineage.is_some() || (registry && name.contains('.'));
@@ -218,6 +221,7 @@ pub(super) fn check(
     let owner = proof.root;
     let endpoints = dag.keys().copied().filter(|i| *i != owner).collect();
     Ok(Pair {
+        registry_tree,
         value_flow,
         ancestor_search,
         occupied: if native_sites.values().any(|s| s.contains('.')) {

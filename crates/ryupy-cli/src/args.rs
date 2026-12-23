@@ -87,6 +87,9 @@ pub(super) struct Cli {
     /// 实际登记的包搜索目录及纯别名，不推广任意 dotted 名。
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_origin_registry: Option<String>,
+    /// 逐层实际注册的包目录和最终叶，不从点分拼写本身授予文件或别名权限。
+    #[arg(long, global = true, hide = true)]
+    pub(super) experimental_origin_registry_tree: Option<String>,
     /// 按实际求值及绑定顺序传递已发布的模块值；不允许未知的工厂调用。
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_origin_values: Option<String>,
@@ -284,6 +287,7 @@ impl Cli {
             &self.experimental_origin_native_names,
             &self.experimental_origin_lineage,
             &self.experimental_origin_registry,
+            &self.experimental_origin_registry_tree,
             &self.experimental_origin_values,
             &self.experimental_origin_parents,
         ]

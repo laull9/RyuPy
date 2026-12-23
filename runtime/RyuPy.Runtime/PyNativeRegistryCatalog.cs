@@ -34,7 +34,12 @@ public static partial class PyModules
         ||CandidateRoots.Contains(name)||ActiveUnavailable.ContainsKey(name)||OutsideSources.Contains(name);
     internal static void RegisterExactCatalogPackage(string name,Dictionary<string,object?> attributes)
     {
-        if(!Simple(name) || Registry.ContainsKey(name)||Cache.ContainsKey(name)||Competes(name)||PyProvider.Current is not null
+        if(!Simple(name))throw CatalogReject("root must not use a child spelling");
+        RegisterCatalogPackageCore(name,attributes);
+    }
+    private static void RegisterCatalogPackageCore(string name,Dictionary<string,object?> attributes)
+    {
+        if(Registry.ContainsKey(name)||Cache.ContainsKey(name)||Competes(name)||PyProvider.Current is not null
             || attributes.ContainsKey("__path__")||attributes.ContainsKey("__spec__")||attributes.ContainsKey("__loader__")||attributes.ContainsKey("__getattr__"))
             throw CatalogReject("package has conflicting declarations");
         RegisterNativeDictionary(name,attributes,static()=>{},null,true,name);
@@ -42,13 +47,13 @@ public static partial class PyModules
         if(!OriginalDictionaries.TryGetValue(registration,out var original))throw CatalogReject("nonordinary package dictionary");
         RegistryPackages.Add(registration,new(name,registration,original));
     }
-    internal static void RegisterExactCatalogChild(string owner,string key,Dictionary<string,object?> attributes,PyModuleInit? init=null)
+    internal static void RegisterExactCatalogChild(string owner,string key,Dictionary<string,object?> attributes,PyModuleInit? init=null,Action<string,object?>? beforeSet=null)
     {
         string name=owner+"."+key;
         if(!Simple(key)||PyProvider.Current is not null||Competes(name)||Cache.ContainsKey(name)||Registry.ContainsKey(name)
             || !Registry.TryGetValue(owner,out var r)|| !RegistryPackages.TryGetValue(r,out var package)||package.Issued is not null
             || attributes.ContainsKey("__path__")||attributes.ContainsKey("__getattr__"))throw CatalogReject("unproven child declaration");
-        RegisterBootstrapDictionary(name,attributes,initialize:init);
+        RegisterBootstrapDictionary(name,attributes,beforeSet,initialize:init);
         var reg=Registry[name];if(!OriginalDictionaries.TryGetValue(reg,out _))throw CatalogReject("nonordinary child dictionary");
         package.Members.Add(key,reg);RegistryChildren.Add(reg,new(name,key,package,reg));
     }

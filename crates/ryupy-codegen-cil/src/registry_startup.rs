@@ -25,8 +25,13 @@ pub(crate) fn emit(
         .join(",");
     let t = res.push_type_reference(type_ref! {RyuPy.Runtime.PyNativeModules in #runtime});
     let t: MethodType = BaseType::class(t).into();
-    let prepare = res
-        .push_method_reference(method_ref! {static void @t::PrepareRegistryOrigins(string,string)});
+    let prepare = if dag.registry_tree {
+        res.push_method_reference(method_ref! {static void @t::PrepareRegistryTree(string,string)})
+    } else {
+        res.push_method_reference(
+            method_ref! {static void @t::PrepareRegistryOrigins(string,string)},
+        )
+    };
     let id = res.push_method(
         owner,
         Method::new(

@@ -148,7 +148,8 @@ pub(crate) fn for_program(
                 let t=res.push_type_reference(type_ref!{RyuPy.Runtime.PyModuleInstances in #runtime}); let t:MethodType=BaseType::class(t).into();
                 if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && g.value_flow){
                     refs.publish_value=Some(res.push_method_reference(method_ref!{static void @t::PublishQualifiedValueSite(object,string,string,long,string)}));
-                    refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindQualifiedValueFlow(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));
+                    let bind=if program.package_star_dag.as_ref().is_some_and(|g|g.registry_tree) {res.push_method_reference(method_ref!{static void @t::BindQualifiedRegistryTree(string,string)})} else {res.push_method_reference(method_ref!{static void @t::BindQualifiedValueFlow(string,string)})};
+                    refs.mixed_dag=Some((bind,res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));
                 }else if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && g.ancestor_search){
                     refs.mixed_dag=Some((res.push_method_reference(method_ref!{static void @t::BindQualifiedParentSearch(string,string)}),res.push_method_reference(method_ref!{static void @t::ImportQualifiedSite(object,string,string,long,string)})));
                 } else if program.package_star_dag.as_ref().is_some_and(|g|g.qualified && g.registry_occupancy.is_some()){

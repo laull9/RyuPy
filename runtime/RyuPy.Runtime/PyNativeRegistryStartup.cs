@@ -6,13 +6,17 @@ public static partial class PyNativeModules
 {
 #if RYUPY_NATIVE_ORIGIN
     private static HashSet<string>? requests,packages,occupied;
+    internal static bool RegistryTreePrepared {get;private set;}
     internal static bool RegistryPrepared=>requests is not null;
     internal static bool HasRegistryRequest(string name)=>requests?.Contains(name)==true;
     internal static bool WantsRegistryPackage(string name)=>packages?.Contains(name)==true;
     internal static bool HasCompetingRoot(string name)=>occupied?.Contains(name)==true;
     private static bool Valid(string s)=>s.Length>0 && !char.IsAsciiDigit(s[0]) && Array.TrueForAll(s.ToCharArray(),c=>char.IsAsciiLetterOrDigit(c)||c=='_');
     /// <summary>在原基础启动之前接收闭图中实际请求及项目搜索根已有候选，仅限新的独立进程。</summary>
-    public static void PrepareRegistryOrigins(string names,string roots)
+    public static void PrepareRegistryOrigins(string names,string roots)=>PrepareRegistry(names,roots,false);
+    /// <summary>仅收集所请求名称的显式前缀；登记每一层的资格仍来自注册器，不来自名称。</summary>
+    public static void PrepareRegistryTree(string names,string roots)=>PrepareRegistry(names,roots,true);
+    private static void PrepareRegistry(string names,string roots,bool tree)
     {
         if(PyProvider.Current is not null||_registered||requests is not null||names.Length>65536||roots.Length>73728)
             throw new PyNotImplementedError("native registry: nonfresh startup");
@@ -21,11 +25,13 @@ public static partial class PyNativeModules
         if(roots.Length!=0)foreach(string n in roots.Split(','))if(!Valid(n)||!disk.Add(n)||disk.Count>8192)throw new PyNotImplementedError("native registry: ambiguous root inventory");
         foreach(string n in names.Split(',')){
             var parts=n.Split('.');
-            if(parts.Length!=2||Array.Exists(parts,x=>!Valid(x)||x.StartsWith("__",StringComparison.Ordinal))||disk.Contains(parts[0])||!found.Add(n)||found.Count>1024)
+            if((tree?parts.Length is <2 or >64:parts.Length!=2)||Array.Exists(parts,x=>!Valid(x)||x.StartsWith("__",StringComparison.Ordinal))||disk.Contains(parts[0])||!found.Add(n)||found.Count>1024)
                 throw new PyNotImplementedError("native registry: invalid or competing source");
-            parents.Add(parts[0]);
+            string segment=parts[0];parents.Add(segment);
+            for(int i=1;i+1<parts.Length;i++){segment+="."+parts[i];parents.Add(segment);}
+            if(parents.Count>8192)throw new PyNotImplementedError("native registry: ancestry budget exceeded");
         }
-        requests=found;packages=parents;occupied=disk;
+        requests=found;packages=parents;occupied=disk;RegistryTreePrepared=tree;
     }
 #endif
 }
@@ -36,19 +42,26 @@ public static partial class PyModules
     internal static void RegisterDeclaredPackage(string name,Dictionary<string,object?> values)
     {
 #if RYUPY_NATIVE_ORIGIN
-        if(PyNativeModules.WantsRegistryPackage(name)){RegisterExactCatalogPackage(name,values);return;}
+        if(PyNativeModules.WantsRegistryPackage(name)){
+            int dot=name.LastIndexOf('.');
+            if(dot<0)RegisterExactCatalogPackage(name,values);
+            else if(PyNativeModules.RegistryTreePrepared)RegisterCatalogSubpackage(name[..dot],name[(dot+1)..],values);
+            else throw CatalogReject("nested native package requires verified ancestry");
+            return;
+        }
 #endif
         RegisterBootstrapDictionary(name,values);
     }
-    internal static void RegisterDeclaredChild(string name,Dictionary<string,object?> values)
+    internal static void RegisterDeclaredChild(string name,Dictionary<string,object?> values)=>RegisterDeclaredChild(name,values,null);
+    internal static void RegisterDeclaredChild(string name,Dictionary<string,object?> values,Action<string,object?>? beforeSet)
     {
 #if RYUPY_NATIVE_ORIGIN
         int dot=name.LastIndexOf('.');
         if(dot>0 && PyNativeModules.WantsRegistryPackage(name[..dot])){
-            RegisterExactCatalogChild(name[..dot],name[(dot+1)..],values);return;
+            RegisterExactCatalogChild(name[..dot],name[(dot+1)..],values,beforeSet:beforeSet);return;
         }
 #endif
-        RegisterBootstrapDictionary(name,values);
+        RegisterBootstrapDictionary(name,values,beforeSet);
     }
 #if RYUPY_NATIVE_ORIGIN
     internal static bool PublishDeclaredAliasIfRequested(string owner,string key,string canonical,Dictionary<string,object?> values)

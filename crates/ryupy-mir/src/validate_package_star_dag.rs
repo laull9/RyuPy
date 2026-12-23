@@ -11,7 +11,8 @@ pub(super) fn validate(p: &LinkedProgram, calls: usize) -> bool {
     let Some(g) = &p.package_star_dag else {
         return false;
     };
-    if g.value_flow && (!g.ancestor_search || !g.qualified) {
+    if (g.value_flow && (!g.ancestor_search || !g.qualified)) || (g.registry_tree && !g.value_flow)
+    {
         return false;
     }
     if g.qualified {

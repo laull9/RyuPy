@@ -423,3 +423,52 @@ fn forwarded_values_need_exact_owner_opcode_rhs_and_target_order() {
         );
     }
 }
+
+#[test]
+fn nested_registry_needs_real_request_exact_root_and_independent_tree_mode() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/native_registry_lineage_tree/entry.py")
+        .canonicalize()
+        .unwrap();
+    for change in ["old", "occupancy", "key", "owner"] {
+        let mut s = Session {
+            experimental_origin_registry_tree: Some("boreal".into()),
+            ..Default::default()
+        };
+        let (mut p, _, _) = crate::compile_linked(&mut s, &path, &[], false, None).unwrap();
+        ryupy_mir::validate::validate_linked_exports(&p).unwrap();
+        let g = p.package_star_dag.as_mut().unwrap();
+        let (at, _) = g
+            .native_sites
+            .iter()
+            .find(|(_, n)| n.as_str() == "xml.etree.ElementTree")
+            .unwrap();
+        let at = *at;
+        match change {
+            "old" => g.registry_tree = false,
+            "occupancy" => g
+                .registry_occupancy
+                .as_mut()
+                .unwrap()
+                .push("xml".to_owned()),
+            "key" => {
+                let keys = &mut g
+                    .mixed
+                    .as_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|(id, _)| *id == at.0)
+                    .unwrap()
+                    .1[at.1];
+                *keys = MixedFrom::Named(vec![("not_the_actual_source_key".into(), "make".into())]);
+            }
+            _ => {
+                *g.native_sites.get_mut(&at).unwrap() = "xml.etree.false_owner".into();
+            }
+        }
+        assert!(
+            ryupy_mir::validate::validate_linked_exports(&p).is_err(),
+            "{change}"
+        );
+    }
+}

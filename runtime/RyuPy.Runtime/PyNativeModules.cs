@@ -83,10 +83,10 @@ public static partial class PyNativeModules
         PyModules.RegisterBootstrapDictionary("unicodedata", PyUnicodeData.CreateAttributes());
         PyModules.RegisterBootstrapDictionary("html", PyHtml.CreateAttributes());
         // 原生 XML 包只提供已验收的真实 Element 核心，不伪造源码 metadata。
-        PyModules.RegisterBootstrapDictionary("xml", new Dictionary<string, object?>());
-        PyModules.RegisterBootstrapDictionary("xml.etree", new Dictionary<string, object?>());
+        PyModules.RegisterTreePackage("xml", new Dictionary<string, object?>());
+        PyModules.RegisterTreePackage("xml.etree", new Dictionary<string, object?>());
         var elementTree = PyXmlElementTree.CreateAttributes();
-        PyModules.RegisterBootstrapDictionary("xml.etree.ElementTree", elementTree, PyXmlElementTree.BeforeSet);
+        PyModules.RegisterTreeLeaf("xml.etree.ElementTree", elementTree, PyXmlElementTree.BeforeSet);
         PyXmlTreeBuilder.RegisterFactories(elementTree);
         PyModules.RegisterBootstrapDictionary("math", PyMathModule.CreateAttributes());
         PyModules.RegisterBootstrapDictionary("decimal", PyDecimal.CreateAttributes());
