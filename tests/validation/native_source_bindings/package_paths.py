@@ -18,14 +18,20 @@ def main():
     ap.add_argument('--candidate',action='store_true');ap.add_argument('--only',action='append')
     args=ap.parse_args();repo=Path(__file__).resolve().parents[3];cli=args.cli.resolve()
     refs=[p.resolve() for p in [args.cp39,args.cp312]]
-    for case in ('path','metadata','mixed','registry','competition','explicit','sortedcontainers','tomli'):
+    for case in ('path','metadata','mixed','registry','competition','explicit','instance_negative','sortedcontainers','tomli'):
         if args.only and case not in args.only:continue
         with tempfile.TemporaryDirectory(prefix='aot-location-domain-') as tmp:
             root=Path(tmp);src=root/'source';opt=[]
             if case in ('sortedcontainers','tomli'):src.mkdir();pinned(repo,case,src)
             else:
-                fixture={'metadata':'native_default_hard_path_metadata','mixed':'native_default_hard_path_mixed_families','registry':'native_default_hard_path_registry'}.get(case,'native_default_fromlist_search_path')
+                fixture={'metadata':'native_default_hard_path_metadata','instance_negative':'native_default_hard_path_metadata','mixed':'native_default_hard_path_mixed_families','registry':'native_default_hard_path_registry'}.get(case,'native_default_fromlist_search_path')
                 shutil.copytree(repo/'tests/fixtures'/fixture,src,ignore=shutil.ignore_patterns('__pycache__'))
+            if case=='instance_negative':
+                manifest=root/'instance.json';manifest.write_text(json.dumps({'schema_version':1,'modules':[{'module':'relay','files':[]}]}))
+                output=root/'explicit-out';result=run([cli,'--native','build',src/'entry.py','--instance-module','relay','--resources',manifest,'--onefile','-o',output],root)
+                assert result[0]!=0 and b'E0100' in result[2] and b'ExecutableRelative' in result[2] and b'gallery' in result[2] and not list(output.rglob('*.ilc.rsp')),(case,result)
+                print('EXPLICIT_INSTANCE_NEGATIVE',case,'missing unrelated required closure anchor; no ILC',flush=True)
+                continue
             if case=='competition':
                 ambiguity=src/'haven/unit';ambiguity.mkdir();(ambiguity/'__init__.py').write_text('other=97\n')
             if case=='explicit':

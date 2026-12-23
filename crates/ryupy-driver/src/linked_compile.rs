@@ -109,7 +109,14 @@ pub(super) fn compile_linked_traced(
             resource_plan = Some(resources::ResourcePlan::automatic(&sources)?);
         }
     }
-    let validated_aot = if automatic {
+    let validated_aot = if hard_active {
+        // 此路无 Instance。原 validate_indices 还要求额外硬源包均有锚；它属于 Instance 的闭图合同。
+        anyhow::ensure!(
+            selected.is_empty() && sess.instance_modules.is_empty(),
+            "普通包家族混入实例选择"
+        );
+        None
+    } else if prior_automatic {
         instance_modules::validate_indices(
             sess,
             &sources,
@@ -148,6 +155,10 @@ pub(super) fn compile_linked_traced(
             )
         })
         .collect();
+    anyhow::ensure!(
+        !hard_active || plans.iter().all(|p| !p.instance_globals()),
+        "普通包家族不能代替实例 AOT 验证"
+    );
     module_environments::record(sess, &sources, &plans);
     let candidate_names = sources
         .iter()
