@@ -16,6 +16,7 @@ pub fn candidates(body: &[ast::Stmt]) -> Vec<(String, usize, String)> {
         .into_iter()
         .map(|(name, n, key)| (name, (n, key)))
         .collect();
+    let relative = relative_bindings(body);
     let mut proved = FxHashMap::<String, FxHashSet<String>>::default();
     let mut result = Vec::new();
     for stmt in body {
@@ -25,6 +26,16 @@ pub fn candidates(body: &[ast::Stmt]) -> Vec<(String, usize, String)> {
         let Some((n, key)) = plans.get(c.name.as_str()) else {
             continue;
         };
+        // 全局身份表没有 package 上下文，不能把相对导入写入当成不存在。
+        if relative.contains(c.name.as_str())
+            || c.arguments.as_ref().is_some_and(|a| {
+                a.args.iter().any(
+                    |base| matches!(base,ast::Expr::Name(n) if relative.contains(n.id.as_str())),
+                )
+            })
+        {
+            continue;
+        }
         let inherited = if let Some(parent) = key.strip_prefix("local:") {
             let Some(slots) = proved.get(parent) else {
                 continue;
@@ -39,6 +50,32 @@ pub fn candidates(body: &[ast::Stmt]) -> Vec<(String, usize, String)> {
         }
     }
     result
+}
+
+// 只保守移除相对导入实际写过的命名，不关闭含无关相对依赖的模块。
+fn relative_bindings(body: &[ast::Stmt]) -> FxHashSet<&str> {
+    use ryupy_syntax::ast::visitor::{Visitor, walk_stmt};
+    #[derive(Default)]
+    struct Relative<'a>(FxHashSet<&'a str>);
+    impl<'a> Visitor<'a> for Relative<'a> {
+        fn visit_stmt(&mut self, stmt: &'a ast::Stmt) {
+            match stmt {
+                ast::Stmt::ImportFrom(i) if i.level != 0 => {
+                    for alias in &i.names {
+                        self.0
+                            .insert(alias.asname.as_ref().unwrap_or(&alias.name).as_str());
+                    }
+                }
+                ast::Stmt::FunctionDef(_) | ast::Stmt::ClassDef(_) => {}
+                _ => walk_stmt(self, stmt),
+            }
+        }
+    }
+    let mut rel = Relative::default();
+    for stmt in body {
+        rel.visit_stmt(stmt);
+    }
+    rel.0
 }
 
 fn layout(c: &ast::StmtClassDef, mut slots: FxHashSet<String>) -> Option<FxHashSet<String>> {
@@ -125,6 +162,22 @@ mod tests {
     #[test]
     fn aot_view_layout_method_definition_effects_and_nonabsolute_imports_stay_closed() {
         for (src, count) in [
+            (
+                "from collections.abc import Mapping as M\nfrom .peer import Decoy as M\nclass V(M): pass",
+                0,
+            ),
+            (
+                "from collections.abc import Mapping as M\nclass V(M): pass\nfrom .peer import Decoy as V\nclass W(V): pass",
+                0,
+            ),
+            (
+                "from collections.abc import Mapping as M\nif True:\n    from ..peer import Decoy as M\nclass V(M): pass",
+                0,
+            ),
+            (
+                "from collections.abc import Mapping as M\nfrom .peer import Other\nclass V(M): pass",
+                1,
+            ),
             (
                 "from collections.abc import Mapping as M\nclass V(M):\n    def f(self,x=1,*,y=None): pass\nclass W(V): pass",
                 2,
