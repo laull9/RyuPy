@@ -1,0 +1,75 @@
+# 隔离验收：原生 UTF-8 BytesIO 文本缓冲区，不改变主线路线或固定项目分母。
+name: Native UTF-8 buffer ownership
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/main-native-text-buffer-20261223-check-v1]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/main-native-text-buffer-20261223-check-v1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/dataclass-child-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 对照基线与真实 Linux 搬迁 OneFile
+        shell: bash
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = "c8576fe640b343dd8e8093ebcfff3a9bff601b3d"
+          test "$(git rev-parse HEAD^^)" = "f6a7c36ac3e10e6d30ab3719e22656e4348bea1a"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/native-utf8-buffer.yml"
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          curl -fsSL --retry 2 "$(awk -F '\t' '$1=="toml"{print $5}' tests/projects/lock.tsv)" -o "$t/toml.src"
+          curl -fsSL --retry 2 "$(awk -F '\t' '$1=="click"{print $5}' tests/projects/lock.tsv)" -o "$t/click.src"
+          git worktree add --detach "$t/stock" f6a7c36ac3e10e6d30ab3719e22656e4348bea1a
+          (cd "$t/stock"; cargo build --locked -p ryupy-cli --target-dir "$t/oldtarget")
+          export PYTHON="$t/3.12.13/bin/python"
+          gate=tests/aot/utf8_buffer/gate.py
+          args=(--cp39 "$t/3.9.25/bin/python" --toml "$t/toml.src" --click "$t/click.src")
+          "$PYTHON" -IBS "$gate" --cli "$t/oldtarget/debug/ryupy" "${args[@]}" --evidence "$t/stock-receipt" --stock
+          cargo fmt --all --check
+          cargo build --locked -p ryupy-cli --features native-utf8-buffer
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release -p:NativeUtf8Buffer=true --filter 'FullyQualifiedName~PyUtf8BufferTests|FullyQualifiedName~PyTextStreamIdentityTests'
+          "$PYTHON" -IBS "$gate" --cli target/debug/ryupy "${args[@]}" --evidence "$t/candidate-receipt"
+          echo NATIVE_UTF8_BUFFER_ACCEPTED
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: utf8-buffer-receipts
+          path: |
+            ${{ runner.temp }}/stock-receipt/**/evidence/*.stdout
+            ${{ runner.temp }}/stock-receipt/**/evidence/*.stderr
+            ${{ runner.temp }}/candidate-receipt/**/evidence/*.stdout
+            ${{ runner.temp }}/candidate-receipt/**/evidence/*.stderr
+          retention-days: 10
