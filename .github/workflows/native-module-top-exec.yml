@@ -1,0 +1,56 @@
+name: 固定原包的真实 builtin 导入与动态来源候选盘点
+on:
+  push:
+    branches: [wip/main-exec-20261223-native-import-original-corpus-check]
+permissions: {contents: read}
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: 'ad926c08e12d2d982ada7e8c232d7088a8a2105e', path: product, persist-credentials: false}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 原始源码只读扫描，不把词法候选当运行通过
+        run: |
+          set -euo pipefail
+          test "$(git -C product rev-parse HEAD)" = 'ad926c08e12d2d982ada7e8c232d7088a8a2105e'
+          uv python install 3.12.13
+          "$(uv python find --managed-python 3.12.13)" -IBS - "$PWD/product" "$RUNNER_TEMP/corpus" <<'PY'
+          import ast,sys,pathlib,hashlib,collections
+          root,out=map(pathlib.Path,sys.argv[1:]);out.mkdir()
+          sys.path.insert(0,str(root/"tests"));from fetch_projects import download,extract,package_root
+          sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          def freeze(d):
+              h=hashlib.sha256()
+              for p in sorted(d.rglob("*.py")):h.update(p.relative_to(d).as_posix().encode()+b"\0"+bytes.fromhex(sha(p)))
+              return h.hexdigest()
+          def finite(x):
+              return isinstance(x,ast.Constant) and isinstance(x.value,str) or isinstance(x,ast.IfExp) and finite(x.body) and finite(x.orelse)
+          all_counts=collections.Counter()
+          for row in (root/"tests/projects/lock.tsv").read_text().splitlines():
+              if not row or row.startswith("#"):continue
+              name,version,archive,digest,url=row.split("\t")
+              a=out/archive;assert download(url,a)==digest
+              d=out/(name+"-"+version);extract(a,d);d=package_root(d);before=freeze(d)
+              counts=collections.Counter()
+              for file in sorted(d.rglob("*.py")):
+                  try:tree=ast.parse(file.read_bytes())
+                  except SyntaxError:
+                      counts["syntax_unread"]+=1;continue
+                  counts["files"]+=1
+                  for node in ast.walk(tree):
+                      if isinstance(node,ast.Import) and any(x.name=="builtins" for x in node.names):
+                          counts["builtins-import"]+=1;print("BUILTINS_IMPORT",name,file.relative_to(d),node.lineno)
+                      if isinstance(node,ast.ImportFrom) and node.module=="builtins" and node.level==0:
+                          for a in node.names:
+                              if a.name in ("exec","compile","eval","*"):
+                                  counts["from:"+a.name]+=1;print("BUILTINS_FROM",name,file.relative_to(d),node.lineno,a.name)
+                      if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id=="getattr" and len(node.args)>=2 and isinstance(node.args[1],ast.Constant) and node.args[1].value in ("exec","compile","eval"):
+                          counts["getattr-literal"]+=1;print("BUILTINS_GETATTR_CANDIDATE",name,file.relative_to(d),node.lineno,node.args[1].value,type(node.args[0]).__name__)
+              assert freeze(d)==before
+              print("ORIGINAL_CORPUS",name,version,digest,before,sorted(counts.items()))
+              all_counts.update(counts)
+          print("TOTAL_LEXICAL_ONLY",sorted(all_counts.items()))
+          PY
