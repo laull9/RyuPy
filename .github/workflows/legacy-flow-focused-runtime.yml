@@ -1,0 +1,28 @@
+name: Legacy flow receipt focused runtime tests
+on:
+  push:
+    branches: [wip/main-star-flow-focused-runtime-20261224-v4]
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: Exact dependency and focused tests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 488477a1a4e8d12ccf69a0a3cdaeb9c9bc6be367
+          test "$(git rev-parse 'HEAD^1^{tree}')" = c958f06701b720c4db12a73d107c9992524e65ae
+          git diff HEAD^ HEAD --exit-code -- crates runtime tests
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter FullyQualifiedName~PyLegacyFlowStarTests --logger "console;verbosity=normal"
