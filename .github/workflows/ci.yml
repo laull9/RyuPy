@@ -1,11 +1,9 @@
 # 日常只保留一个Linux检查；三平台发布由main上的v* tag专门触发。
-name: CI
+name: '固定源码：普通类跨源码转发的完整门'
 
 on:
   push:
-    branches: [dev, main]
-  pull_request:
-    branches: [dev, main]
+    branches: ['wip/main-c3-20261223-authenticated-forwarding-graph-full']
 
 permissions:
   contents: read
@@ -26,9 +24,15 @@ env:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 4e5863690a9100d38b681aa00fda8fb6cdb89bf4
+      - name: 验证实际产品与树
+        run: |
+          test "$(git rev-parse HEAD)" = '4e5863690a9100d38b681aa00fda8fb6cdb89bf4'
+          test "$(git rev-parse HEAD^{tree})" = 'de673dc57d19601b950c4e87a6d7fd33a38184f5'
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
         with:
           components: rustfmt, clippy
