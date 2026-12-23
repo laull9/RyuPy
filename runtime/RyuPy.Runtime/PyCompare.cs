@@ -74,6 +74,8 @@ public static partial class PyOps
         {
             throw Incomparable(symbol, a, b);
         }
+        if ((a is PySet or PyFrozenSet) && (b is PySet or PyFrozenSet))
+            return PyExactSetRelations.OrderForOperator(a, b, op);
         throw Incomparable(symbol, a, b);
     }
 
