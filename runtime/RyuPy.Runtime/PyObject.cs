@@ -99,6 +99,11 @@ public static partial class PyObject
     // 短名只选分支，不认证宿主或代理的名义身份；其它原生对象沿用原注册表。
     private static object NativeInstanceType(PyNativeObject native)
     {
+        // 日志类型按真实 sealed 载体确定，不由短名回查或用户同名实例授权。
+        if (native is PyLoggingNullHandler) return PyLoggingTypes.NullHandler;
+        if (native is PyLoggingHandler handler)
+            return handler.DynamicError ? PyLoggingTypes.StderrHandler : PyLoggingTypes.StreamHandler;
+        if (native is PyLogger logger) return logger.IsRoot ? PyLoggingTypes.RootLogger : PyLoggingTypes.Logger;
         string name = native.TypeName;
         if (name == "TextIOWrapper")
             return PyTextStreamIdentity.Accepts(native) ? PyTextStreamIdentity.Type : PyType.Get(name);

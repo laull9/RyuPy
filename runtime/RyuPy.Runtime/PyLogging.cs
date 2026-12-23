@@ -24,21 +24,12 @@ public static partial class PyLogging
         ["fatal"] = RootMethod("fatal"), ["log"] = RootMethod("log"),
         ["disable"] = PyNativeFunctions.Create("disable", ["level"], [50L], 0,
             a => { DisabledLevel = Level(a[0]); return null; }),
-        ["Logger"] = new PyNativeType("Logger", "logging", (args, names, values) =>
-            PyOps.CallValue(PyNativeFunctions.Create("Logger", ["name", "level"], [null, 0L], 1,
-                a => new PyLogger(PyCast.ToStr(a[0]), Level(a[1]))), args, names, values), value => value is PyLogger),
-        ["RootLogger"] = new PyNativeType("RootLogger", "logging", (args, names, values) =>
-            PyOps.CallValue(PyNativeFunctions.Create("RootLogger", ["level"], [null], 1,
-                a => new PyLogger("root", Level(a[0]), true)), args, names, values), value => value is PyLogger { IsRoot: true }, "Logger"),
-        ["_StderrHandler"] = new PyNativeType("_StderrHandler", "logging", (args, names, values) =>
-            PyOps.CallValue(PyNativeFunctions.Create("_StderrHandler", ["level"], [0L], 0,
-                a => new PyLoggingHandler(null, true) { Level = Level(a[0]) }), args, names, values),
-            value => value is PyLoggingHandler { DynamicError: true }, "StreamHandler"),
+        ["Filterer"] = PyLoggingTypes.Filterer, ["Handler"] = PyLoggingTypes.Handler,
+        ["Logger"] = PyLoggingTypes.Logger, ["RootLogger"] = PyLoggingTypes.RootLogger,
+        ["_StderrHandler"] = PyLoggingTypes.StderrHandler, ["NullHandler"] = PyLoggingTypes.NullHandler,
         ["root"] = Root, ["lastResort"] = Fallback, ["raiseExceptions"] = true,
         ["getLogger"] = PyNativeFunctions.Create("getLogger", ["name"], [null], 0, a => GetLogger(a[0])),
-        ["StreamHandler"] = new PyNativeType("StreamHandler", "logging", (args, names, values) =>
-            PyOps.CallValue(PyNativeFunctions.Create("StreamHandler", ["stream"], [null], 0, a => new PyLoggingHandler(a[0])), args, names, values),
-            value => value is PyLoggingHandler),
+        ["StreamHandler"] = PyLoggingTypes.StreamHandler,
         ["Formatter"] = new PyNativeType("Formatter", "logging", (args, names, values) =>
             PyOps.CallValue(PyNativeFunctions.Create("Formatter", ["fmt", "datefmt", "style", "validate", "defaults"],
                 [null, null, "%", true, null], 0, a =>
