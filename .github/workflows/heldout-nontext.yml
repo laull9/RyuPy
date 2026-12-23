@@ -1,4 +1,4 @@
-name: Original QR demo and indexed event workload admission
+name: Classify complete pinned binary wheel corpus with untouched upstream stack
 on:
   push:
     branches: [wip/main-perf-20261223-heldout-nontext]
@@ -49,4 +49,4 @@ jobs:
           cargo build --locked --release -p ryupy-cli
       - name: 类型校准及项目真实数据；不采 CPU、不改权限、不计时
         working-directory: stock
-        run: '"$RUNNER_TEMP/cp/bin/python" -B ../harness/tests/validation/nontext_types/profile.py'
+        run: '"$RUNNER_TEMP/cp/bin/python" -B ../harness/tests/validation/nontext_types/corpus.py'
