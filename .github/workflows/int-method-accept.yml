@@ -1,0 +1,83 @@
+# 两代默认产品分别构建并删源搬迁；与同轮禁用 PIC 和双 CP 原件对照。
+name: Verify passive native integer method binding
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/main-int-method-binding-20261223-check-v1]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'laull9/RyuPy' && github.ref == 'refs/heads/wip/main-int-method-binding-20261223-check-v1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/dataclass-child-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 对照基线与真实 Linux 搬迁 OneFile
+        shell: bash
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = "da47d47da41168612318d7fca9bc18f7baea19ae"
+          test "$(git rev-parse HEAD^^)" = "d09eecf68c13e1b44ea8b3e181b0d246c48f6111"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/int-method-accept.yml"
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          git diff --quiet HEAD^^ HEAD^ -- crates Cargo.toml Cargo.lock
+          test "$(git diff --name-only HEAD^^ HEAD^ -- runtime/RyuPy.Runtime)" = runtime/RyuPy.Runtime/PyIntSubclass.cs
+          test "$(head -2 runtime/RyuPy.Runtime/PyIntSubclass.cs | tail -1)" = '#if NATIVE_INT_SUBCLASS'
+          cargo fmt --all --check
+          export PYTHON="$t/3.12.13/bin/python"
+          export CARGO_TARGET_DIR="$t/target"
+          export RYU_INT39_ORACLE="$t/int39" RYU_INT312_ORACLE="$t/int312"
+          "$t/3.9.25/bin/python" -IBS tests/projects/probes/strict_int/strict_int_trial.py > "$RYU_INT39_ORACLE"
+          "$PYTHON" -IBS tests/projects/probes/strict_int/strict_int_trial.py > "$RYU_INT312_ORACLE"
+          url=$(awk -F '\t' '$1=="attrs" {print $5}' tests/projects/lock.tsv)
+          curl -fsSL --retry 2 "$url" -o "$t/attrs-23.2.0.tar.gz"
+          cargo build --locked -p ryupy-cli
+          cli="$CARGO_TARGET_DIR/debug/ryupy"
+          "$PYTHON" -IBS tests/aot/int_method_binding/gate.py "$cli" "$t/3.9.25/bin/python" "$t/default" default
+          test ! -e "$t/tests"
+          ln -s "$GITHUB_WORKSPACE/tests" "$t/tests"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --artifacts-path "$t/test-default" -m:1 -nr:false -p:UseSharedCompilation=false
+          cargo build --locked -p ryupy-cli --features native-int-subclass
+          "$PYTHON" -IBS tests/aot/int_method_binding/gate.py "$cli" "$t/3.9.25/bin/python" "$t/explicit" new
+          # 原整数布局完整门：原始 attrs 仍必拒绝，不能计入整包。
+          mapfile -t dll < <(find "$CARGO_TARGET_DIR/debug/build" -type f -path '*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll')
+          # 两个也许并存：必须找本次内嵌的准确 runtime，而不是猜最新 mtime。
+          selected=()
+          for d in "${dll[@]}"; do
+            if "$PYTHON" -IBS -c 'import mmap,sys; f=open(sys.argv[1],"rb"); a=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ); sys.exit(0 if a.find(open(sys.argv[2],"rb").read())>=0 else 1)' "$cli" "$d"; then selected+=("$d"); fi
+          done
+          test "${#selected[@]}" = 1
+          "$PYTHON" -IBS tests/aot/int_layout/gate.py --onefile --cli "$cli" --runtime "$(dirname "${selected[0]}")" --archive "$t/attrs-23.2.0.tar.gz" --cp39 "$t/3.9.25/bin/python" --evidence "$t/old-contract"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release -p:NativeIntSubclass=true --artifacts-path "$t/test-explicit" -m:1 -nr:false -p:UseSharedCompilation=false
+          cargo test --locked -p ryupy-hir -p ryupy-mir -p ryupy-codegen-cil -p ryupy-ty -p ryupy-driver --lib --features native-int-subclass
+          echo NATIVE_INT_METHOD_BINDING_ACCEPTED
