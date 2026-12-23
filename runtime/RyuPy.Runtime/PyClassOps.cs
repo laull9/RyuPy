@@ -76,7 +76,8 @@ public static partial class PyOps
 #endif
 #if NATIVE_UTF8_BUFFER_SUBCLASS
                 case PyNativeType text when ReferenceEquals(text, PyTextStreamIdentity.Type):
-                    if (!PyUtf8Buffer.NativeDomain) throw new PyNotImplementedError("external text-stream layout");
+                    if (!captureAmbientMetadata || !allowDeferredMi || factory is not null || !PyUtf8Buffer.NativeDomain)
+                        throw new PyNotImplementedError("native UTF-8 layout requires a prepared single-base declaration");
                     cls.HasUtf8Layout = true;
                     cls.IsNativeRuntimeClass = true;
                     break;

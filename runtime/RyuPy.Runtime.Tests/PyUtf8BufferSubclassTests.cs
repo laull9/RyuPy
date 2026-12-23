@@ -6,7 +6,10 @@ public sealed class PyUtf8BufferSubclassTests
 {
     private static PyClass Candidate(string name)
     {
-        var cls = (PyClass)PyOps.MakeClass(name, [PyTextStreamIdentity.Type], null);
+        Assert.Same(PyTextStreamIdentity.Type, PyRuntimeBases.ValidateUtf8Declaration(PyTextStreamIdentity.Type));
+        Assert.Throws<PyNotImplementedError>(() => PyRuntimeBases.Validate(PyTextStreamIdentity.Type));
+        Assert.Throws<PyNotImplementedError>(() => PyOps.MakeClass(name, [PyTextStreamIdentity.Type], null));
+        var cls = (PyClass)PyOps.PrepareRuntimeDerivedClass(name, [PyTextStreamIdentity.Type]);
         cls.FinalizeOrdinaryConstruction();
         return cls;
     }

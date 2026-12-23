@@ -6,6 +6,11 @@ namespace RyuPy.Runtime;
 /// <summary>普通动态基类的能力守卫；不推断跨模块ClassId，不实现任意元类协议。</summary>
 public static class PyRuntimeBases
 {
+#if NATIVE_UTF8_BUFFER_SUBCLASS
+    /// <summary>仅实验编译器的类声明冷路；不扩大通用校验、MI 或 instance 模块的授权。</summary>
+    public static object ValidateUtf8Declaration(object? value) =>
+        ReferenceEquals(value, PyTextStreamIdentity.Type) && PyUtf8Buffer.NativeDomain ? value! : Validate(value);
+#endif
     /// <summary>验证真实普通类及完整祖先链，或保留已知Generic alias交给MakeClass解析。</summary>
     /// <param name="value">在类定义处仅求值一次的基类值。</param>
     /// <returns>通过验证的原类对象。</returns>
@@ -27,10 +32,6 @@ public static class PyRuntimeBases
 #if NATIVE_MODULE_SUBCLASS
         if (ReferenceEquals(value, PyModuleIdentity.Root) && PyProvider.Current is null)
             return PyModuleIdentity.Root;
-#endif
-#if NATIVE_UTF8_BUFFER_SUBCLASS
-        if (ReferenceEquals(value, PyTextStreamIdentity.Type) && PyUtf8Buffer.NativeDomain)
-            return value!;
 #endif
         if (ReferenceEquals(value, PyBaseObject.Type)) return PyBaseObject.Type;
         if (ReferenceEquals(value, PyType.Get("str")) || ReferenceEquals(value, PyType.Get("list"))

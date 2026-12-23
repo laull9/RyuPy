@@ -19,11 +19,7 @@ public class PyUtf8BufferTests
         Assert.Throws<PyNotImplementedError>(() => Wrap(new Impostor()));
         Assert.Throws<PyNotImplementedError>(() => Wrap(PyIO.CreateStringIO([], [], [])!));
         Assert.Throws<PyNotImplementedError>(() => Wrap(new PyIOBinary(new MemoryStream(), writable: false)));
-#if NATIVE_UTF8_BUFFER_SUBCLASS
-        Assert.Same(PyTextStreamIdentity.Type, PyRuntimeBases.Validate(PyTextStreamIdentity.Type));
-#else
         Assert.Throws<PyNotImplementedError>(() => PyRuntimeBases.Validate(PyTextStreamIdentity.Type));
-#endif
     }
 
     [Fact]

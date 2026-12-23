@@ -88,8 +88,11 @@ impl ClassRefs {
             capture_type_keyword: res.push_method_reference(
                 method_ref! { static object @ops::CaptureTypeKeyword(object, string, object) },
             ),
-            validate: res
-                .push_method_reference(method_ref! { static object @ty::Validate(object) }),
+            validate: if cfg!(feature = "native-utf8-buffer-subclass") {
+                res.push_method_reference(method_ref! { static object @ty::ValidateUtf8Declaration(object) })
+            } else {
+                res.push_method_reference(method_ref! { static object @ty::Validate(object) })
+            },
             namespace_contains: res.push_method_reference(
                 method_ref! { static bool @ops::ClassNamespaceContains(object, string) },
             ),
