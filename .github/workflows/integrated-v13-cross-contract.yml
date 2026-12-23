@@ -1,0 +1,131 @@
+name: Exact v13 native cross-contract guard
+on:
+  push:
+    branches: [wip/main-integrated-20261223-v13-cross-contract-check]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '911f8f17b78be8995175f1986f2deb3cc48a56e2', persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: 精确v13与既有原始交叉fixture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 911f8f17b78be8995175f1986f2deb3cc48a56e2
+          test "$(git rev-parse HEAD^{tree})" = a02af1e5ad801628cd842db3bb2ddf635b3e9445
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          work="$RUNNER_TEMP/v13-cross";mkdir -p "$work/master" "$work/relocated/empty" "$work/relocated/home" "$work/relocated/tmp"
+          cp tests/validation/native_io_declaration/declarations.py "$work/master/"
+          cp tests/validation/native_io_declaration/entry.py "$work/master/io_entry.py"
+          cp tests/validation/native_io_declaration/refuse.py "$work/master/io_refuse.py"
+          cp tests/validation/native_io_declaration/mro_identity.py "$work/master/mro_identity.py"
+          cp tests/validation/native_codec_registry/entry.py "$work/master/codec.py"
+          cp tests/e2e/phase3/stdlib_ascii_split_repr.py "$work/master/ascii_split.py"
+          cp tests/aot/context_descriptor/main.py "$work/master/getter.py"
+          cp tests/aot/context_descriptor/refuse_getter.py "$work/master/getter_refuse.py"
+          cp tests/fixtures/native_function_closure/shared/entry.py "$work/master/closure_shared.py"
+          cp tests/fixtures/native_function_closure/class_boundary/entry.py "$work/master/closure_edge.py"
+          cp tests/fixtures/native_function_closure/class_boundary/subject.py "$work/master/subject.py"
+          cp tests/cases/native_layout_c3/layout_conflicts/entry.py "$work/master/layout_conflicts.py"
+          cp tests/aot/exception_notes/main.py "$work/master/notes.py"
+          cd "$work/master";sha256sum *.py >"$work/source.sha"
+          for v in 3.9.25 3.12.13;do
+            py="$(uv python find --managed-python "$v")";"$py" --version
+            for label in io_entry mro_identity codec ascii_split getter getter_refuse closure_shared closure_edge layout_conflicts;do
+              LC_ALL=C.UTF-8 "$py" -EBS "$label.py" >"$work/$label.cp.$v" 2>"$work/$label.cp.$v.err";test ! -s "$work/$label.cp.$v.err"
+            done
+          done
+          for label in io_entry mro_identity codec ascii_split getter getter_refuse closure_shared closure_edge layout_conflicts;do cmp "$work/$label.cp.3.9.25" "$work/$label.cp.3.12.13";cat "$work/$label.cp.3.12.13";done
+          "$(uv python find --managed-python 3.12.13)" -EBS notes.py >"$work/notes.cp.3.12.13" 2>"$work/notes.cp.err";test ! -s "$work/notes.cp.err"
+          echo "NOTES_CP312_ONLY";cat "$work/notes.cp.3.12.13"
+      - name: 真默认CLI及交叉Runtime专项
+        run: |
+          set -euo pipefail
+          cargo fmt --all --check;cargo build --locked -p ryupy-cli
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyNativeIoDeclarationTests|FullyQualifiedName~PyNativeCodecRegistryTests|FullyQualifiedName~PyExceptionNotesTests|FullyQualifiedName~PyClosureReflectionTests|FullyQualifiedName~PyContextDescriptorTests|FullyQualifiedName~PyDictC3Tests|FullyQualifiedName~PyStringTemplateTests'
+      - name: 实际默认JIT正例与未证原生布局/owner防护
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/v13-cross";cli="$PWD/target/debug/ryupy"
+          cat >"$work/io_refuse.expected" <<'EOF'
+          constructor refused False b'data'
+          custom allocator refused False b'data'
+          root allocator refused False b'data'
+          native descriptor refused False b'data'
+          root descriptor refused False b'data'
+          instance callbacks []
+          descriptor refused True ['body']
+          storage still usable b'data'
+          EOF
+          cat >"$work/closure_edge.expected" <<'EOF'
+          call True
+          class-cell-refused
+          readonly
+          EOF
+          cp -a "$work/master" "$work/jit";cd "$work/jit"
+          for label in io_entry mro_identity codec ascii_split getter getter_refuse closure_shared closure_edge layout_conflicts notes io_refuse;do
+            if LC_ALL=C.UTF-8 "$cli" --native run "$label.py" >"$work/$label.jit.out" 2>"$work/$label.jit.err";then status=0;else status=$?;fi
+            echo "$status" >"$work/$label.jit.exit";printf 'V13_CROSS_JIT %s %s\n' "$label" "$status";cat "$work/$label.jit.out" "$work/$label.jit.err"
+          done
+          for label in io_entry mro_identity codec ascii_split getter closure_shared layout_conflicts notes;do test "$(cat "$work/$label.jit.exit")" = 0;test ! -s "$work/$label.jit.err";cmp "$work/$label.jit.out" "$work/$label.cp.3.12.13";done
+          for label in io_refuse closure_edge;do test "$(cat "$work/$label.jit.exit")" = 0;test ! -s "$work/$label.jit.err";cmp "$work/$label.jit.out" "$work/$label.expected";done
+          test "$(cat "$work/getter_refuse.jit.exit")" = 1;test ! -s "$work/getter_refuse.jit.out"
+          grep -F 'context method descriptor requires ordinary getter without __set_name__' "$work/getter_refuse.jit.err"
+      - name: 四个代表实际ILC、PE、防护及仅ELF迁移
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/v13-cross";root="$PWD";cli="$root/target/debug/ryupy"
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -v q
+          reader="$root/tests/validation/foreach_pe_audit/bin/Release/net10.0/PeAudit.dll"
+          py="$(uv python find --managed-python 3.12.13)"
+          for label in io_refuse codec getter layout_conflicts;do
+            dir="$work/build-$label";mkdir "$dir";cp -a "$work/master" "$dir/src";cd "$dir/src";sha256sum -c "$work/source.sha"
+            LC_ALL=C.UTF-8 "$cli" --native build "$label.py" --onefile -o "$dir/out"
+            test "$(find "$dir/out/$label.build" -name '*.ilc.rsp'|wc -l)" = 1
+            rsp="$(find "$dir/out/$label.build" -name '*.ilc.rsp')"
+            asm="$(awk -v target="$label.dll" 'index($0,"/"target)>0 && $0~/[.]dll"?$/ {sub(/^-r:/,"");gsub(/^"|"$/,"");print}' "$rsp")";test -f "$asm";sha256sum "$asm"
+            dotnet "$reader" "$asm" >"$work/$label.pe"
+            "$py" - "$work/$label.pe" "$label" <<'PY'
+          import json,pathlib,sys
+          data=json.loads(pathlib.Path(sys.argv[1]).read_bytes());label=sys.argv[2]
+          calls=[i["Arg"] for m in data["Methods"] for i in m["IL"] if i["Op"] in ("call","callvirt") and isinstance(i["Arg"],str)]
+          assert calls and not any("RyuPy.CPython" in c for c in calls),(label,calls)
+          if label=="io_refuse":
+              bases=[c for c in calls if "PyRuntimeBases::Validate" in c]
+              assert bases and all("ValidatePreparedSingleBase[" in c for c in bases),bases
+              print("REAL_V13_NATIVE_LAYOUT_GUARD_PE",len(bases))
+          if label=="getter":assert any("ContextMethod" in c for c in calls),calls
+          print("ACTUAL_V13_CROSS_PE",label,len(calls))
+          PY
+            test "$(ls -A "$dir/out/$label.onefile"|wc -l)" = 1
+            mkdir "$work/relocated/$label";cp "$dir/out/$label.onefile/$label" "$work/relocated/$label/app"
+            cd "$work/relocated/empty";rm -r "$dir"
+          done
+          cd "$work/relocated/empty";rm -r "$work/master" "$work/jit"
+          for label in io_refuse codec getter layout_conflicts;do
+            app="$work/relocated/$label/app";file "$app"|grep 'ELF 64-bit';sha256sum "$app"
+            if env -i PATH= PYTHONHOME=/absent DOTNET_ROOT=/absent HOME="$work/relocated/home" TMPDIR="$work/relocated/tmp" LC_ALL=C.UTF-8 LD_DEBUG=libs LD_DEBUG_OUTPUT="$work/ld-$label" "$app" >"$work/$label.aot.out" 2>"$work/$label.aot.err";then status=0;else status=$?;fi
+            echo "$status" >"$work/$label.aot.exit";printf 'V13_CROSS_MOVED %s %s\n' "$label" "$status";cat "$work/$label.aot.out" "$work/$label.aot.err"
+            test "$(find "$work" -maxdepth 1 -name "ld-$label.*" -size +0c|wc -l)" -ge 2
+            if grep -Ei 'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr' "$work/ld-$label".*;then exit 1;fi
+            cmp "$work/$label.aot.exit" "$work/$label.jit.exit";cmp "$work/$label.aot.out" "$work/$label.jit.out";cmp "$work/$label.aot.err" "$work/$label.jit.err"
+          done
