@@ -1,0 +1,77 @@
+name: 本地异常已供编译property真实冷协议
+on:
+  push:
+    branches: [wip/main-exception-property-scope-gate-20261223-v1]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/exception-property-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 精确树、独立实际Runtime guard白盒与CP oracle
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 29d6d3d00b376a66bc814769f8d45d75ecec6f99
+          test "$(git rev-parse 'HEAD^^{tree}')" = 309e349216078e87fce1cb24055abf2ffd9b8ecc
+          test "$(git rev-parse HEAD^^)" = d5b296d0975028b4a8871b144b08d5df0ed14eb5
+          test "$(git rev-parse 'd5b296d0975028b4a8871b144b08d5df0ed14eb5^{tree}')" = 3006905a1839430706608fb17763eecca961fd08
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/exception-property-scope-gate.yml"
+          test "$(git rev-parse HEAD:tests/aot/exception_property_scope/main.py)" = 0e9d98eff5409f92005674c5da66bdec2636482a
+          test "$(git rev-parse HEAD:tests/aot/exception_property_scope/rebind.py)" = e951d4797055c17981f2c41987d8d206cb34c561
+          test "$(git rev-parse HEAD:tests/aot/exception_property_scope/errors.py)" = 763ca8464de251a403e7e66078a32ff992a6f4c8
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          test "$(dotnet --version)" = 10.0.404
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyExceptionPropertyScopeTests' -nologo -v q
+      - name: 旧精确v11.1真实语义与既有metadata负控
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          git worktree add --detach "$t/old" d5b296d0975028b4a8871b144b08d5df0ed14eb5
+          (cd "$t/old"; cargo build --locked -p ryupy-cli --target-dir "$t/old-target")
+          sha256sum "$t/old-target/debug/ryupy" "$t/3.12.13/bin/python" "$t/3.9.25/bin/python"
+          "$t/3.12.13/bin/python" -IBS tests/aot/exception_property_scope/baseline.py "$t/old-target/debug/ryupy" "$t/3.9.25/bin/python" "$t/receipts/old"
+      - name: 新真实native JIT双PIC/物理PE/删源OneFile与函数签名来源审计
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          cargo build --locked -p ryupy-cli --target-dir "$t/new-target"
+          sha256sum "$t/new-target/debug/ryupy"
+          "$t/3.12.13/bin/python" -IBS tests/aot/exception_property_scope/gate.py "$t/new-target/debug/ryupy" "$t/3.9.25/bin/python" "$t/receipts/new"
+          "$t/3.12.13/bin/python" -IBS tests/aot/exception_property_scope/pe.py "$t/old-target/debug/ryupy" "$t/new-target/debug/ryupy" "$t/pe-proof"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exception-property-scope-receipts
+          path: ${{ runner.temp }}/receipts/**/evidence/*.*
