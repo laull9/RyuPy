@@ -4,6 +4,10 @@ use crate::modules::SourceModule;
 use ryupy_syntax::ast;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "linked_reexports.rs"]
+mod reexports;
+use reexports::Reexports;
+
 const MAX_NODES: usize = 128;
 const MAX_EDGES: usize = 256;
 type Graph = BTreeMap<Key, Vec<Key>>;
@@ -20,7 +24,13 @@ fn named_bases(c: &ast::StmtClassDef) -> Option<&[ast::Expr]> {
 }
 
 // 此层只为索引减少不相关模块扫描，包含重复/后来重绑也不会签发任何票据。
-fn hints(s: &SourceModule, out: &mut Graph, reverse: &mut Graph, seeds: &mut Vec<Key>) {
+fn hints<'a>(
+    s: &'a SourceModule,
+    out: &mut Graph,
+    exports: &mut Reexports<'a>,
+    seeds: &mut Vec<Key>,
+) {
+    let mut has_class = false;
     let mut bindings = BTreeMap::new();
     for stmt in &s.parsed.module.body {
         match stmt {
@@ -33,6 +43,7 @@ fn hints(s: &SourceModule, out: &mut Graph, reverse: &mut Graph, seeds: &mut Vec
                 }
             }
             ast::Stmt::ClassDef(c) => {
+                has_class = true;
                 let me = (s.name.clone(), c.name.to_string());
                 if let Some(args) = named_bases(c)
                     && let Some(parents) = args
@@ -43,9 +54,6 @@ fn hints(s: &SourceModule, out: &mut Graph, reverse: &mut Graph, seeds: &mut Vec
                         })
                         .collect::<Option<Vec<_>>>()
                 {
-                    for parent in &parents {
-                        reverse.entry(parent.clone()).or_default().push(me.clone());
-                    }
                     if parents.len() >= 2 {
                         seeds.push(me.clone());
                     }
@@ -55,6 +63,9 @@ fn hints(s: &SourceModule, out: &mut Graph, reverse: &mut Graph, seeds: &mut Vec
             }
             _ => {}
         }
+    }
+    if !has_class {
+        exports.offer(s);
     }
 }
 fn reachable(graph: &Graph, seeds: &[Key]) -> BTreeSet<Key> {
@@ -111,10 +122,24 @@ pub(super) fn plan(inputs: &[&SourceModule]) -> Plans {
     }) {
         return Plans::new();
     }
-    let (mut forward, mut backward, mut seeds) = (Graph::new(), Graph::new(), vec![]);
+    let (mut raw, mut exports, mut seeds) = (Graph::new(), Reexports::default(), vec![]);
     for s in &sources {
-        hints(s, &mut forward, &mut backward, &mut seeds);
+        hints(s, &mut raw, &mut exports, &mut seeds);
     }
+    let mut backward = Graph::new();
+    let forward = raw
+        .into_iter()
+        .filter_map(|(key, parents)| {
+            let actual = exports.origins(parents)?;
+            for parent in &actual {
+                backward
+                    .entry(parent.clone())
+                    .or_default()
+                    .push(key.clone());
+            }
+            Some((key, actual))
+        })
+        .collect();
     let descendants = reachable(&backward, &seeds);
     let mut relevant = reachable(&forward, &seeds);
     relevant.extend(descendants.iter().cloned());
@@ -125,7 +150,9 @@ pub(super) fn plan(inputs: &[&SourceModule]) -> Plans {
             ryupy_hir::linked_graph_candidates(&s.name, &s.package, &s.parsed.module.body)
         {
             let key = (s.name.clone(), name);
-            if relevant.contains(&key) {
+            if relevant.contains(&key)
+                && let Some(edges) = exports.origins(edges)
+            {
                 graph.insert(key, edges);
             }
         }
