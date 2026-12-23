@@ -20,7 +20,7 @@ pub(crate) fn for_program(
 ) -> ClassCells {
     let mut descriptor = false;
     let mut read_value = false;
-    let mut function = false;
+    let mut read_function = false;
     let mut publish_function = false;
     let mut guard = false;
     let mut finish = false;
@@ -37,7 +37,7 @@ pub(crate) fn for_program(
                 } = statement
                 {
                     descriptor |= *op == RuntimeFn::CaptureLinkedDescriptor;
-                    function |= *op == RuntimeFn::CaptureLinkedFunctionValue;
+                    read_function |= *op == RuntimeFn::CaptureLinkedFunctionValue;
                     read_value |= *op == RuntimeFn::CaptureLinkedNamespaceValue;
                 }
                 if let Statement::Eval(Rvalue::Call {
@@ -66,7 +66,7 @@ pub(crate) fn for_program(
             method_ref! { static object @ops::CaptureLinkedNamespaceValue(object,string) },
         )
     });
-    let function = function.then(||{
+    let function = read_function.then(||{
         let t=res.push_type_reference(type_ref! { RyuPy.Runtime.PyOps in #runtime });
         let t:MethodType=BaseType::class(t).into();
         res.push_method_reference(method_ref! { static object @t::CaptureLinkedFunctionValue(object,string,string,string) })
