@@ -20,7 +20,13 @@ public class PyNativeIoDeclarationTests
         Assert.Equal(4, mro.Length);
         Assert.Same(physical, mro.Items[1]);
         Assert.Same(PyBaseObject.Type, mro.Items[3]);
-        var method = root.GetAttr("mro");
+        var method = Assert.IsType<PyBuiltinMethod>(root.GetAttr("mro"));
+        var another = Assert.IsType<PyBuiltinMethod>(root.GetAttr("mro"));
+        Assert.NotSame(method, another);
+        Assert.True(method.SameMethod(another));
+        Assert.Same(root, method.GetMetadata("__self__"));
+        Assert.Equal("TextIOWrapper.mro", method.GetMetadata("__qualname__"));
+        Assert.Same(PyType.Get("builtin_function_or_method"), method.GetMetadata("__class__"));
         var list = Assert.IsType<PyList>(PyOps.CallValue(method, [], [], []));
         Assert.NotSame(list, PyOps.CallValue(method, [], [], []));
         Assert.Same(physical, list.Items[1]);
@@ -71,6 +77,7 @@ public class PyNativeIoDeclarationTests
             Assert.Throws<PyNotImplementedError>(() => new PySuper(cls, cls));
             Assert.Throws<PyNotImplementedError>(() => PyObject.GetAttr(cls, "write"));
             Assert.Throws<PyNotImplementedError>(() => cls.SetAttr("__bases__", PyNone.Instance));
+            Assert.Throws<PyNotImplementedError>(() => cls.SetAttr("__class__", PyNone.Instance));
             Assert.Throws<PyNotImplementedError>(() => PyOps.PrepareOrdinaryMiClass("Invalid", [cls, fake]));
             Assert.Throws<PyNotImplementedError>(() => PyOps.ApplyDataclass(cls, false));
         }

@@ -66,14 +66,15 @@ public sealed class PyNativeType
         foreach (var type in virtualBases) _exactAncestors.Add(type);
         _attributes["__base__"] = bases[0];
         _attributes["__bases__"] = new PyTuple(bases);
-        var physical = new PyTuple(mro);
-        _attributes["__mro__"] = physical;
-        _attributes["mro"] = new PyBuiltinMethod(this, "mro", (_, _, args, names, _) =>
-        {
-            if (args.Length != 0 || names.Length != 0) throw new PyTypeError("mro() takes no arguments");
-            return new PyList(physical.Items);
-        });
+        _attributes["__mro__"] = new PyTuple(mro);
     }
+
+    // 物理元组驻留，而每次读取mro均新建真实绑定方法；不是缓存Python公开方法对象。
+    private PyBuiltinMethod BindExactMro() => new(this, "mro", static (receiver, _, args, names, _) =>
+    {
+        if (args.Length != 0 || names.Length != 0) throw new PyTypeError("mro() takes no arguments");
+        return new PyList(((PyTuple)((PyNativeType)receiver)._attributes["__mro__"]!).Items);
+    });
     /// <summary>按实例协议声明的名字寻找已登记类型。</summary>
     public static PyNativeType? LookupByName(string name) => Types.TryGetValue(name, out var type) ? type : null;
     /// <summary>原生对象类型检查。</summary>
@@ -97,6 +98,7 @@ public sealed class PyNativeType
             or "__thisclass__" or "__self__" or "__self_class__"
             when ReferenceEquals(this, PyLexicalSuper.Type)
             => throw new PyNotImplementedError($"super type reflection '{name}' is not supported"),
+        "mro" when _exactAncestors is not null => BindExactMro(),
         "__dict__" when _exactAncestors is not null => throw PyNativeTextDeclaration.Refuse("native type dictionary reflection"),
         _ when _exactAncestors is not null && ReferenceEquals(this, PyNativeIoHierarchy.Wrapper)
             && PyNativeIoHierarchy.IsWrapperDescriptor(name) => throw PyNativeTextDeclaration.Refuse("native root descriptor: " + name),

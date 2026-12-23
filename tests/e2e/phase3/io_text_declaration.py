@@ -19,3 +19,8 @@ print(isinstance(sys.stdout, Audit), isinstance(sys.stdout, root))
 print(Log.__del__ is Audit.__del__, Audit.label)
 del Audit.label
 print(Audit.label)
+for owner in (root, Audit):
+    first = owner.mro
+    second = owner.mro
+    print(first is second, first == second, first.__self__ is owner,
+          first.__name__, first.__qualname__, first.__class__ is type(first))

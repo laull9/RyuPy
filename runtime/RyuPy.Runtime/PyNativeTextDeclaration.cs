@@ -48,7 +48,7 @@ internal static class PyNativeTextDeclaration
     // 仅支持不会触发尚未实现的class creation回调的实值；允许用户__del__的函数对象，绝不调用析构。
     private static void CheckMember(string name, object? member)
     {
-        if (name is "__slots__" or "__base__" or "__bases__" or "__mro__" or "__dict__" or "__weakref__"
+        if (name is "__slots__" or "__base__" or "__bases__" or "__mro__" or "__dict__" or "__weakref__" or "__name__" or "__class__"
             or "__init_subclass__" or "__class_getitem__" or "__mro_entries__" or "__set_name__")
             throw Refuse("class layout or callback: " + name);
         if (member is not (null or PyNone or bool or int or long or double or string or PyType or PyTuple or PyList or PyDict

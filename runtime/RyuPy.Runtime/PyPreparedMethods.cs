@@ -9,6 +9,8 @@ public sealed class PyBuiltinMethod
 
     // 仅本轮实现的长度槽使用method-wrapper身份，不按所有dunder名称泛化。
     internal bool IsMethodWrapper => _name == "__len__";
+    private bool IsExactMro => _name == "mro" && (_receiver is PyNativeType { HasExactHierarchy: true }
+        || _receiver is PyClass cls && PyNativeTextDeclaration.IsDeclaration(cls));
 
     /// <inheritdoc />
     public override string ToString() => IsMethodWrapper
@@ -28,6 +30,8 @@ public sealed class PyBuiltinMethod
         "__self__" => _receiver, "__name__" => _name,
         "__qualname__" when _name == "from_bytes" && PyOps.IsByteIntegerOwner(_receiver) => PyObject.GetAttr(_receiver, "__qualname__") + ".from_bytes",
         "__class__" when _name == "from_bytes" && PyOps.IsByteIntegerOwner(_receiver) => PyType.Get("builtin_function_or_method"),
+        "__qualname__" when IsExactMro => PyObject.GetAttr(_receiver, "__qualname__") + ".mro",
+        "__class__" when IsExactMro => PyType.Get("builtin_function_or_method"),
         "__qualname__" => (_receiver is PyNamedTupleInstance ? "tuple" : PyRepr.TypeName(_receiver)) + "." + _name,
         "__module__" when !IsMethodWrapper => PyNone.Instance,
         "__objclass__" when IsMethodWrapper => _receiver is PyNamedTupleInstance ? PyType.Get("tuple") : PyObject.TypeOf(_receiver),
