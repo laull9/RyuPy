@@ -55,6 +55,13 @@ fn layout(c: &ast::StmtClassDef, mut slots: FxHashSet<String>) -> Option<FxHashS
                 if f.decorator_list.is_empty()
                     && !f.is_async
                     && f.type_params.is_none()
+                    // 方法体延迟执行；默认值和注解却能在类体执行期间改变布局或基值。
+                    && f.returns.is_none()
+                    && f.parameters.iter().all(|arg|arg.annotation().is_none())
+                    && f.parameters.iter_non_variadic_params().all(|arg|
+                        arg.default.as_deref().is_none_or(|v|matches!(v,
+                            ast::Expr::StringLiteral(_) | ast::Expr::NumberLiteral(_) |
+                            ast::Expr::BooleanLiteral(_) | ast::Expr::NoneLiteral(_))))
                     && !matches!(
                         f.name.as_str(),
                         "__new__"
@@ -110,4 +117,44 @@ fn layout(c: &ast::StmtClassDef, mut slots: FxHashSet<String>) -> Option<FxHashS
         }
     }
     (!methods.iter().any(|name| slots.contains(*name))).then_some(slots)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn aot_view_layout_method_definition_effects_and_nonabsolute_imports_stay_closed() {
+        for (src, count) in [
+            (
+                "from collections.abc import Mapping as M\nclass V(M):\n    def f(self,x=1,*,y=None): pass\nclass W(V): pass",
+                2,
+            ),
+            (
+                "from collections.abc import Mapping as M\ndef effect(): return 1\nclass V(M):\n    def f(self,x=effect()): pass\nclass W(V): pass",
+                0,
+            ),
+            (
+                "from collections.abc import Mapping as M\nclass V(M):\n    def f(self,x: effect()): pass",
+                0,
+            ),
+            (
+                "from collections.abc import Mapping as M\nclass V(M):\n    def f(self)->effect(): pass",
+                0,
+            ),
+            (
+                "from .collections.abc import Mapping as M\nclass V(M): pass",
+                0,
+            ),
+            (
+                "from collections.abc import Mapping as M\nfrom anywhere import *\nclass V(M): pass",
+                0,
+            ),
+        ] {
+            let mut db = ryupy_base::SourceDb::default();
+            let f = db.add("views.py", src);
+            let (parsed, ds) = ryupy_syntax::parse(f, src);
+            assert!(ds.is_empty(), "{ds:?}");
+            assert_eq!(candidates(&parsed.module.body).len(), count, "{src}");
+        }
+    }
 }

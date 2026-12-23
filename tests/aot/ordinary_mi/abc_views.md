@@ -1,7 +1,9 @@
 # 实验普通 ABC 类图验收
 
 这是项目兼容性的一个**文件级**门，不代替固定项目入口和整包验收。运行时只在构造时
-进行身份与布局验证；Rust 默认构建不选择该入口。CPython 仅生成外部差分参考。测试
+进行身份与布局验证。默认纯原生 AOT 只接受结构可核的窄子集：直接稳定的 Mapping/Set
+根（含有序双根）和先提交的同模块单基后代，类体限普通方法、字面量槽或隐式字典。
+方法签名不含注解或需执行的默认表达式。JIT 仍使用旧路线，显式 feature 单独验证。CPython 仅生成外部差分参考。测试
 应用始终使用 `--native`，不启用 provider。
 
 ## 复现
@@ -39,5 +41,5 @@ python3.12 -IBS "$gate" "$ARCHIVE" --cli "$cli" --mode onefile --check-loader --
   ASCII 字段元组；冲突按 ValueError，重复槽、父槽遮蔽、私有名改写和动态槽暂拒绝。
   不为特殊布局、装饰替换、任意元类或注册协议提供隐式通道。
 - 对照应另建无 `native-abc-views` 的 CLI：同一运行时和输入预期在 JIT 拒绝非空槽，
-  NativeAOT 在发射前拒绝未证明的 C3。真实 Click 的 `io.TextIOWrapper` 不是普通 ABC。
+  NativeAOT 的两个已证明布局是正例；另设一般类体字段写入作为发射前 C3 拒绝的负例。真实 Click 的 `io.TextIOWrapper` 不是普通 ABC。
   完整 NetworkX 的动态 Config 替换和装饰器运行时代码生成仍须独立验收。
