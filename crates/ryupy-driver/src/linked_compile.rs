@@ -148,6 +148,20 @@ pub(super) fn compile_linked_traced(
             )
         })
         .collect();
+    // 仅选入真实包实例的来源：provider 仍走自己的 IMPORT_NAME，普通工程不增加运行时调用。
+    let targets: std::collections::BTreeSet<_> = sources
+        .iter()
+        .zip(&plans)
+        .filter(|(s, p)| {
+            s.kind == modules::SourceKind::Package
+                && p.instance_globals()
+                && p.capabilities.package_globals
+                && !p.capabilities.provider_namespace
+                && !p.capabilities.entry_namespace
+        })
+        .map(|(s, _)| s.name.clone())
+        .collect();
+    let fromlist = (!targets.is_empty()).then(|| std::sync::Arc::new(targets));
     module_environments::record(sess, &sources, &plans);
     let candidate_names = sources
         .iter()
@@ -230,7 +244,7 @@ pub(super) fn compile_linked_traced(
                 (&plan, &Default::default(), false, None),
                 trace,
                 trace_request,
-                sources.len() > 1,
+                (sources.len() > 1, &fromlist),
             )?)
         } else {
             let compile = |sess: &mut Session| {
@@ -246,7 +260,7 @@ pub(super) fn compile_linked_traced(
                     ),
                     trace,
                     trace_request,
-                    sources.len() > 1,
+                    (sources.len() > 1, &fromlist),
                 )
             };
             if direct.is_some()

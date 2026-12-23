@@ -1,6 +1,12 @@
 //! 中性固定ABI的统一入口；分域签名留在专属模块，避免验证器继续堆叠并复制匹配表。
 use crate::{Constant, MirType, Operand, RuntimeFn};
 pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirType)> {
+    if runtime == RuntimeFn::PrepareNativeFromList {
+        return Some((&[MirType::Str, MirType::Dynamic], MirType::Dynamic));
+    }
+    if runtime == RuntimeFn::ReadNativeFromList {
+        return Some((&[MirType::Dynamic, MirType::Str], MirType::Dynamic));
+    }
     if runtime == RuntimeFn::WithCause {
         return Some((&[MirType::Dynamic, MirType::Dynamic], MirType::Dynamic));
     }
@@ -59,6 +65,13 @@ pub(crate) fn valid_values(runtime: RuntimeFn, args: &[Operand]) -> bool {
     if runtime == RuntimeFn::PrepareIntSubclass {
         return matches!(args, [Operand::Const(Constant::Str(name)), Operand::Array(bases)]
             if !name.is_empty() && matches!(bases.as_slice(), [Operand::Local(_)]));
+    }
+    if runtime == RuntimeFn::PrepareNativeFromList {
+        return matches!(args,[Operand::Const(Constant::Str(module)),Operand::Array(names)]
+            if !module.is_empty() && !names.is_empty() && names.iter().all(|n| matches!(n,Operand::Const(Constant::Str(name)) if !name.is_empty() && name != "*")));
+    }
+    if runtime == RuntimeFn::ReadNativeFromList {
+        return matches!(args,[Operand::Local(_),Operand::Const(Constant::Str(name))] if !name.is_empty() && name != "*");
     }
     if runtime == RuntimeFn::PackageKeyGuard {
         return matches!(args, [Operand::Const(Constant::Str(owner)), Operand::Const(Constant::Str(key)), Operand::Const(Constant::Bool(_))]

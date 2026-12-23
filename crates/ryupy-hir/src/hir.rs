@@ -75,8 +75,13 @@ pub struct ModuleVar {
     pub star_builtin_fallback: bool,
 }
 
+/// 没有真实实例包的构建不创建集合；多单元仅共享一份不可变目标索引。
+pub type NativeFromListTargets = Option<std::sync::Arc<std::collections::BTreeSet<String>>>;
+
 #[derive(Debug)]
 pub struct Module {
+    /// 同图可选入两阶段命名导入的原生包目标；未选中的模块不改变既有调用成本。
+    pub native_fromlist_targets: NativeFromListTargets,
     /// 经认证的纯导入包：显式导入与子模块挂接共用模块 setter，保留首次发布顺序。
     pub legacy_facade: bool,
     /// 被静态模块异常 handler 使用的稳定导入别名；外部重绑定明确拒绝。

@@ -83,6 +83,11 @@ public static partial class PyModules
         // 无负存在性证明的外部来源在父初始化前拒绝；不冒称ModuleNotFoundError。
         _ = SourceDiscoveryRegistration(name);
         PyModule module = ImportDiscoveryParent(name);
+        if (PyModuleInstances.TryNativePackageGlobals(module, out _))
+        {
+            PrepareNativeMembers(module, fromlist);
+            return module;
+        }
         bool package;
         try { _ = module.GetAttr("__path__"); package = true; }
         catch (PyAttributeError) { package = false; }
@@ -123,6 +128,7 @@ public static partial class PyModules
 
     internal static object? RelativeAttribute(PyModule module, string name)
     {
+        if (PyModuleInstances.TryNativePackageGlobals(module, out _)) return ReadNativeFromList(module, name);
         try { return module.GetAttr(name); }
         catch (PyAttributeError)
         {

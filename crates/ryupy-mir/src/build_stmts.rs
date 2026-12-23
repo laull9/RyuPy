@@ -38,39 +38,6 @@ impl FunctionBuilder<'_> {
         self.store_import_binding(bind, value);
     }
 
-    /// `from m import a, b as c`：逐个取属性，缺属性时运行时尝试导入子模块。
-    fn build_import_from(
-        &mut self,
-        module: &str,
-        names: &[(String, Binding)],
-        facade: Option<Operand>,
-    ) {
-        for (name, bind) in names {
-            let temp = self.alloc_temp(MirType::Dynamic);
-            self.push_stmt(Statement::Assign {
-                dest: temp,
-                value: Rvalue::Call {
-                    callee: Callee::Runtime(RuntimeFn::ImportAttr),
-                    args: vec![
-                        Operand::Const(Constant::Str(module.to_owned())),
-                        Operand::Const(Constant::Str(name.clone())),
-                    ],
-                },
-            });
-            if let (Some(owner), Binding::ModuleVar(id)) = (&facade, bind) {
-                self.push_stmt(Statement::Eval(Rvalue::Call {
-                    callee: Callee::Runtime(RuntimeFn::SetAttr),
-                    args: vec![
-                        owner.clone(),
-                        Operand::Const(Constant::Str(self.hir.vars[*id].name.as_str().to_owned())),
-                        Operand::Local(temp),
-                    ],
-                }));
-            } else {
-                self.store_import_binding(*bind, Operand::Local(temp));
-            }
-        }
-    }
     /// 导入调用可在写入前抛错，不能把成功路径的标记传播到 except 路径。
     /// 先前已赋值的局部失败时保留旧值；新导入局部保守保留运行时未绑定检查。
     pub(crate) fn store_import_binding(&mut self, binding: Binding, value: Operand) {
