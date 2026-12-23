@@ -15,6 +15,8 @@ pub struct Class {
     pub lexical: Option<crate::LexicalClassDefinition>,
     /// 真实 HIR 反射来源需要在普通类终结前选择权威实例字典。
     pub materialize_instance_dictionary: bool,
+    /// 普通控制块唯一根类独立公开槽；不赋予延后基类或新布局权限。
+    pub ordinary_control_publication: bool,
     /// 本次类定义需要独立的隐式 __class__ cell；普通 namespace 同名项与它无关。
     pub has_class_cell: bool,
     pub name: Name,

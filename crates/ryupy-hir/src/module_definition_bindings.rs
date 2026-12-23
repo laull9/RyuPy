@@ -4,6 +4,7 @@
 use la_arena::Arena;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryupy_base::Ranged;
+use ryupy_syntax::ast::visitor::{Visitor, walk_expr, walk_stmt};
 use ryupy_syntax::{ParsedModule, ast};
 
 use crate::hir::{ModuleVar, ModuleVarId, Name};
@@ -214,4 +215,208 @@ fn rebound_roots(body: &[ast::Stmt], package: &str) -> Vec<Name> {
             .then_some(name)
         })
         .collect()
+}
+
+/// 独立普通控制块定义在实际完成后写公开槽；不把内部 ClassId 暴露给类体/default 回调。
+pub(crate) fn register_control_publication(
+    parsed: &ParsedModule,
+    info: &crate::ModuleInfo,
+    globals: &mut GlobalScope,
+    vars: &mut Arena<ModuleVar>,
+    slots: &mut FxHashMap<Name, ModuleVarId>,
+) {
+    if globals.instance_globals
+        || globals.provider_namespace
+        || globals.foreign_class_construction
+        || globals.package_key_guards
+        || !globals.star_imports.is_empty()
+        || info.stock_thin_functions
+        || info.introspection_profile
+    {
+        return;
+    }
+    let body = &parsed.module.body;
+    let direct: FxHashSet<_> = body
+        .iter()
+        .filter_map(|stmt| match stmt {
+            ast::Stmt::ClassDef(class) => Some(class.range),
+            _ => None,
+        })
+        .collect();
+    let definitions = crate::module_definitions::definitions(body);
+    if !definitions.iter().any(|stmt| {
+        matches!(stmt, ast::Stmt::ClassDef(class) if !direct.contains(&class.range))
+    }) {
+        return;
+    }
+    let mut risk = ControlPublicationRisk::default();
+    risk.visit_body(body);
+    if risk.opaque {
+        return;
+    }
+    let mut unique = FxHashSet::default();
+    let mut repeated = FxHashSet::default();
+    for name in crate::closures_find::collect_def_names(body) {
+        if !unique.insert(name.clone()) {
+            repeated.insert(name);
+        }
+    }
+    // 不更改直接类定义、已认证族、静态类型引用、旧反射布局或已选择的其它公开协议。
+    for stmt in definitions {
+        let ast::Stmt::ClassDef(class) = stmt else {
+            continue;
+        };
+        let name = Name::from(class.name.as_str());
+        if direct.contains(&class.range)
+            || !unique.contains(&name)
+            || repeated.contains(&name)
+            || globals.dynamic_names.contains(&name)
+            || globals.deleted_names.contains(&name)
+            || risk.static_reads.contains(&name)
+            || !plain_root(class)
+            || !plain_namespace(&class.body)
+            || name.as_str().starts_with("__")
+            || crate::scope::resolve_builtin(name.as_str()).is_some()
+            || crate::unresolved_globals::unsupported_builtin(name.as_str())
+        {
+            continue;
+        }
+        globals.ordinary_control_publication.insert(class.range);
+        globals.dynamic_names.insert(name.clone());
+        ensure_slot(name, class.range, vars, slots);
+    }
+}
+
+fn plain_root(class: &ast::StmtClassDef) -> bool {
+    class.decorator_list.is_empty()
+        && class.type_params.is_none()
+        && class
+            .arguments
+            .as_ref()
+            .is_none_or(|args| args.args.is_empty() && args.keywords.is_empty())
+}
+
+fn plain_namespace(body: &[ast::Stmt]) -> bool {
+    body.iter().all(|stmt| match stmt {
+        ast::Stmt::Pass(_) | ast::Stmt::Expr(_) => true,
+        ast::Stmt::Assign(assign) => {
+            matches!(assign.targets.as_slice(), [ast::Expr::Name(name)] if !name.id.as_str().starts_with("__"))
+        }
+        ast::Stmt::If(branch) => {
+            plain_namespace(&branch.body)
+                && branch
+                    .elif_else_clauses
+                    .iter()
+                    .all(|clause| plain_namespace(&clause.body))
+        }
+        ast::Stmt::FunctionDef(def) => {
+            !def.is_async
+                && def.decorator_list.is_empty()
+                && def.type_params.is_none()
+                && !crate::generator_scan::contains_yield(&def.body)
+                && (!def.name.as_str().starts_with("__") || def.name.as_str() == "__init__")
+        }
+        _ => false,
+    })
+}
+
+/// 只做保守排除，不从未知语法、裸名、隐式类单元或注解签发新布局/来源权限。
+#[derive(Default)]
+struct ControlPublicationRisk {
+    opaque: bool,
+    static_reads: FxHashSet<Name>,
+}
+
+#[derive(Default)]
+struct StaticReadNames(FxHashSet<Name>);
+
+impl<'a> Visitor<'a> for StaticReadNames {
+    fn visit_expr(&mut self, expr: &'a ast::Expr) {
+        if let ast::Expr::Name(name) = expr {
+            self.0.insert(Name::from(name.id.as_str()));
+        }
+        walk_expr(self, expr);
+    }
+}
+
+fn reflects_namespace(name: &str) -> bool {
+    matches!(
+        name,
+        "vars"
+            | "getattr"
+            | "setattr"
+            | "delattr"
+            | "globals"
+            | "locals"
+            | "exec"
+            | "eval"
+            | "__dict__"
+            | "__globals__"
+            | "__build_class__"
+            | "__class__"
+            | "super"
+    )
+}
+
+impl<'a> Visitor<'a> for ControlPublicationRisk {
+    fn visit_stmt(&mut self, stmt: &'a ast::Stmt) {
+        match stmt {
+            ast::Stmt::ClassDef(class) if !plain_root(class) => self.opaque = true,
+            ast::Stmt::FunctionDef(def) if def.returns.is_some() || def.type_params.is_some() => {
+                self.opaque = true;
+            }
+            ast::Stmt::AnnAssign(_) | ast::Stmt::TypeAlias(_) | ast::Stmt::Match(_) => {
+                self.opaque = true;
+            }
+            _ => {}
+        }
+        if !self.opaque {
+            walk_stmt(self, stmt);
+        }
+    }
+
+    fn visit_parameter(&mut self, parameter: &'a ast::Parameter) {
+        if parameter.annotation.is_some() {
+            self.opaque = true;
+        }
+        if !self.opaque {
+            ryupy_syntax::ast::visitor::walk_parameter(self, parameter);
+        }
+    }
+
+    fn visit_alias(&mut self, alias: &'a ast::Alias) {
+        if alias.name.as_str() == "*" || reflects_namespace(alias.name.as_str()) {
+            self.opaque = true;
+        }
+    }
+
+    fn visit_except_handler(&mut self, handler: &'a ast::ExceptHandler) {
+        let ast::ExceptHandler::ExceptHandler(clause) = handler;
+        if let Some(target) = &clause.type_ {
+            let mut names = StaticReadNames::default();
+            names.visit_expr(target);
+            self.static_reads.extend(names.0);
+        }
+        if !self.opaque {
+            ryupy_syntax::ast::visitor::walk_except_handler(self, handler);
+        }
+    }
+
+    fn visit_expr(&mut self, expr: &'a ast::Expr) {
+        match expr {
+            ast::Expr::Name(name) if reflects_namespace(name.id.as_str()) => self.opaque = true,
+            ast::Expr::Attribute(attr) if reflects_namespace(attr.attr.as_str()) => {
+                self.opaque = true;
+            }
+            // 隐式作用域与定义位置的其它新协议不随本次公开语义一起扩大。
+            ast::Expr::Generator(_) | ast::Expr::Lambda(_) => self.opaque = true,
+            _ if crate::comprehension_ast::Comprehension::from_expr(expr).is_some() => {
+                self.opaque = true;
+            }
+            _ => {}
+        }
+        if !self.opaque {
+            walk_expr(self, expr);
+        }
+    }
 }

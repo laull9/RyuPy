@@ -67,7 +67,9 @@ impl FunctionBuilder<'_> {
         let template = cls.dataclass_template.clone();
         let deferred_publication = ordinary_mi || deferred_runtime_base || template.is_some();
         // 已请求的真实实例字典布局必须在类可被用户构造前冻结。
-        let publish_after_finalize = deferred_publication || materialize_dictionary;
+        // 普通控制块只延期实际发布，不获得动态基类合同，不改变类cell守卫。
+        let publish_after_finalize =
+            deferred_publication || materialize_dictionary || cls.ordinary_control_publication;
         let is_exception = cls.is_exception;
         let items = cls.body.clone();
         let mir_cls = self.class_map[&cls_id];

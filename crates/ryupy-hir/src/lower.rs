@@ -193,6 +193,13 @@ pub fn lower_with_file_role(
         &mut vars,
         &mut module_var_ids,
     );
+    crate::module_definition_bindings::register_control_publication(
+        parsed,
+        info,
+        &mut global_scope,
+        &mut vars,
+        &mut module_var_ids,
+    );
     let mut definition_functions = FxHashMap::default();
     let mut definition_classes = FxHashMap::default();
     let mut raw_classes = Vec::new();
@@ -219,6 +226,7 @@ pub fn lower_with_file_role(
                 let cls_id = classes.alloc(crate::hir::Class {
                     lexical: None,
                     materialize_instance_dictionary: false,
+                    ordinary_control_publication: false,
                     has_class_cell: false,
                     name: name.clone(),
                     base: None,
