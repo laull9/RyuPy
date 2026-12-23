@@ -13,6 +13,7 @@ pub(super) enum Event {
 }
 struct Walk<'a> {
     graph: &'a BTreeMap<usize, Origin>,
+    package_fromlist: bool,
     state: BTreeMap<usize, u8>,
     // 先前星号只说明某键可由现场证明；不授予任何实际读权。
     starred: BTreeSet<usize>,
@@ -73,9 +74,23 @@ impl Walk<'_> {
                     continue;
                 }
             };
-            if site.children.iter().any(Option::is_some) {
+            if (self.package_fromlist && !site.children.is_empty())
+                || site.children.iter().any(Option::is_some)
+            {
+                if self.package_fromlist {
+                    if self.state.get(&target) == Some(&1) {
+                        let mut current = Some(id);
+                        while current.is_some() && current != Some(target) {
+                            current = current.and_then(|i| self.graph[&i].parent);
+                        }
+                        ensure!(current == Some(target), "普通包导入环未经证明");
+                    } else {
+                        self.load(target, depth + 1)?;
+                    }
+                }
                 ensure!(
-                    self.state.get(&target) == Some(&1)
+                    (self.state.get(&target) == Some(&1)
+                        || (self.package_fromlist && self.state.get(&target) == Some(&2)))
                         && self.graph[&target].is_package
                         && site.names.len() == site.children.len(),
                     "包 fromlist 没有真实活跃来源"
@@ -91,7 +106,8 @@ impl Walk<'_> {
                         self.load(*j, depth + 1)?;
                     } else {
                         ensure!(
-                            self.starred.contains(&target)
+                            (self.package_fromlist && self.state.get(&target) == Some(&2))
+                                || self.starred.contains(&target)
                                 || self
                                     .bound
                                     .get(&target)
@@ -142,9 +158,14 @@ impl Walk<'_> {
         Ok(())
     }
 }
-pub(super) fn build(root: usize, g: &BTreeMap<usize, Origin>) -> Result<Vec<Event>> {
+pub(super) fn build(
+    root: usize,
+    g: &BTreeMap<usize, Origin>,
+    package_fromlist: bool,
+) -> Result<Vec<Event>> {
     let mut s = Walk {
         graph: g,
+        package_fromlist,
         state: BTreeMap::new(),
         starred: BTreeSet::new(),
         bound: BTreeMap::new(),

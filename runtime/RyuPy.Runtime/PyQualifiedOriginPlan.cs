@@ -34,12 +34,18 @@ public static partial class PyModuleInstances
                     if(source is not null || step.Star || step.Parent)throw RefuseStar("invalid native site");
                 }else if(source is null)throw RefuseStar("missing source");
                 else if(site.ActiveChildren is {} children){
-                    if(state.GetValueOrDefault(source)!=1 || !step.Parent || children.Length!=step.Names.Length)throw RefuseStar("fromlist requires current active source");
+                    if(!source.Code.IsPackage || children.Length!=step.Names.Length)throw RefuseStar("invalid package fromlist");
+                    if(site.ResolvedPackage){
+                        if(state.GetValueOrDefault(source)==1){
+                            OriginNode? ancestor=node;while(ancestor is not null && !ReferenceEquals(ancestor,source))ancestor=ancestor.Parent;
+                            if(ancestor is null)throw RefuseStar("ordinary package backedge");
+                        }else Load(source,depth+1);
+                    }else if(state.GetValueOrDefault(source)!=1 || !step.Parent)throw RefuseStar("fromlist requires current active source");
                     for(int i=0;i<children.Length;i++){
                         if(children[i] is {} child){
                             if(!ReferenceEquals(child.Parent,source))throw RefuseStar("foreign fromlist member");
                             Load(child,depth+1);
-                        }else if(!named[source].Contains(step.Names[i].Key) && !starred.Contains(source))throw RefuseStar("fromlist requires source or earlier publication");
+                        }else if(!(site.ResolvedPackage && state[source]==2) && !named[source].Contains(step.Names[i].Key) && !starred.Contains(source))throw RefuseStar("fromlist requires source or earlier publication");
                     }
                 }else if(step.Parent){
                     if(state.GetValueOrDefault(source)!=1)throw RefuseStar("expected a currently initializing parent");

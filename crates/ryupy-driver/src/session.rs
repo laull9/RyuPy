@@ -91,6 +91,8 @@ pub struct Session {
     /// 显式的真实原生包索引和已发布别名。
     pub experimental_origin_registry: Option<String>,
     pub experimental_origin_registry_tree: Option<String>,
+    /// 仅对已解析的真实硬源包统一具名 fromlist 流程。
+    pub experimental_origin_package_fromlist: Option<String>,
     pub experimental_origin_values: Option<String>,
     pub experimental_origin_parents: Option<String>,
     /// 精确的有序来源请求；只在硬源码图逐点验证后生效。

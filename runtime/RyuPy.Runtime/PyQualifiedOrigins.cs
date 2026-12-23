@@ -12,13 +12,14 @@ public static partial class PyModuleInstances
         internal readonly PyCompiledModuleCode Code=code;
         // 仅跟踪图中后续活跃父读确实请求的键；不能因字典已有同名值自行签发。
         internal HashSet<string>? Watched;
-        internal bool ValueFlow;
+        internal bool ValueFlow,PackageFromList;
         internal OriginNode? Parent;
         internal PyCompiledModuleCode[] Lineage=[];
         internal OriginSite[] Sites=[];
     }
     private sealed record OriginSite(string Target,OriginNode? Source,MixedStep Step,PyModules.INativeNames? Native){
         internal OriginNode?[]? ActiveChildren;
+        internal bool ResolvedPackage;
     }
     private sealed record OriginPublication(MixedPublication Proof,PyModules.INativeNames? Native=null,WeakReference<PyModule>? Instance=null);
     private sealed class OriginFrame(OriginNode node,PyModuleExecutionContext context,OriginFrame? outer)
@@ -32,6 +33,8 @@ public static partial class PyModuleInstances
     }
     private static readonly ConditionalWeakTable<PyCompiledModuleCode,OriginNode> Origins=new();
     private static readonly ConditionalWeakTable<PyModuleInstanceState,OriginNode> CompletedOrigins=new();
+    // 以完成时的真实实例状态作弱键，不延长来源对象或失败代际的寿命。
+    private static readonly ConditionalWeakTable<PyModuleInstanceState,Dictionary<string,OriginPublication>> CompletedPublications=new();
     [ThreadStatic] private static OriginNode? WantedOrigin;
     [ThreadStatic] private static OriginFrame? ActiveOrigin;
     // 独立摄入编译器结果，不触碰普通注册。先核验所有来源和父路径，再一次性建立同一组真实代码引用。
@@ -40,7 +43,7 @@ public static partial class PyModuleInstances
 
     /// <summary>另一个显式入口接受带标记的原生逐键请求；旧来源模式始终拒绝该记录。</summary>
     public static void BindQualifiedNativeNames(string root,string tape)=>BindOriginsCore(root,tape,true);
-    private static void BindOriginsCore(string root,string tape,bool allowNative,PyCompiledModuleCode[]? lineage=null,bool catalog=false,bool ancestorSearch=false,bool valueFlow=false,bool tree=false)
+    private static void BindOriginsCore(string root,string tape,bool allowNative,PyCompiledModuleCode[]? lineage=null,bool catalog=false,bool ancestorSearch=false,bool valueFlow=false,bool tree=false,bool packageFromList=false)
     {
         if(PyProvider.Current is not null || (lineage is null ? root.Contains('.') || !Ident(root) : !root.Contains('.')) || root=="__main__" || tape.Length>1024*1024)
             throw RefuseStar("invalid qualified origin root");
@@ -62,7 +65,7 @@ public static partial class PyModuleInstances
             var code=PyModules.StarCode(name,owner,pkg);
             string tail=name==root?"":name[(root.Length+1)..].Replace('.',Path.DirectorySeparatorChar);
             string file=pkg?Path.Combine(rootDir,tail,"__init__.py"):Path.Combine(rootDir,tail+".py");
-            if(!string.Equals(file,code.File,StringComparison.Ordinal) || !nodes.TryAdd(name,new(code){ValueFlow=valueFlow}))throw RefuseStar("noncanonical code location or duplicate source");
+            if(!string.Equals(file,code.File,StringComparison.Ordinal) || !nodes.TryAdd(name,new(code){ValueFlow=valueFlow,PackageFromList=packageFromList}))throw RefuseStar("noncanonical code location or duplicate source");
             rows.Add(name,fields[2]);
         }
         if(!nodes.ContainsKey(root))throw RefuseStar("missing actual root");
@@ -93,12 +96,13 @@ public static partial class PyModuleInstances
                 }
                 if(!nodes.TryGetValue(parts[0],out var source))throw RefuseStar("unknown qualified site source");
                 if(step.Parent && (!source.Code.IsPackage || (name!=parts[0] && !name.StartsWith(parts[0]+".",StringComparison.Ordinal))))throw RefuseStar("not an active structural ancestor");
-                if(step.Parent){source.Watched??=new(StringComparer.Ordinal);foreach(var (key,_) in step.Names)source.Watched.Add(key);}
-                var site=new OriginSite(parts[0],source,step,null);node.Sites[i]=site;
-                if(step.Parent && (ReferenceEquals(source,node) || ancestorSearch)){
+                bool resolvedPackage=packageFromList && source.Code.IsPackage && !step.Star;
+                if(step.Parent || resolvedPackage){source.Watched??=new(StringComparer.Ordinal);foreach(var (key,_) in step.Names)source.Watched.Add(key);}
+                var site=new OriginSite(parts[0],source,step,null){ResolvedPackage=resolvedPackage};node.Sites[i]=site;
+                if(resolvedPackage || (step.Parent && (ReferenceEquals(source,node) || ancestorSearch))){
                     var choices=Array.ConvertAll(step.Names,p=>nodes.TryGetValue(source.Code.Name+"."+p.Item1,out var child)?child:null);
-                    if(ReferenceEquals(source,node) && Array.Exists(choices,c=>c is null))throw RefuseStar("self fromlist requires each direct hard source");
-                    if(Array.Exists(choices,c=>c is not null))site.ActiveChildren=choices;
+                    if(!resolvedPackage && ReferenceEquals(source,node) && Array.Exists(choices,c=>c is null))throw RefuseStar("self fromlist requires each direct hard source");
+                    if(resolvedPackage || Array.Exists(choices,c=>c is not null))site.ActiveChildren=choices;
                 }
             }
         }
@@ -134,6 +138,7 @@ public static partial class PyModuleInstances
             if(frame.Poison || frame.Busy || frame.Next!=node.Sites.Length)throw RefuseStar("incomplete qualified source initialization");
             _=StarGlobals(code,ctx.State);
             if(structural is not null)_=CheckLineage(node,structural);
+            if(node.PackageFromList && node.Watched is not null && !CompletedPublications.TryAdd(ctx.State,frame.Writes))throw RefuseStar("duplicate package publication generation");
             if(!CompletedOrigins.TryAdd(ctx.State,node))throw RefuseStar("duplicate qualified source completion");
         }finally{ActiveOrigin=outer;WantedOrigin=requested;}
         return true;

@@ -17,6 +17,7 @@ pub(super) fn check(
         .or(s.experimental_origin_parents.as_ref())
         .or(s.experimental_origin_values.as_ref())
         .or(s.experimental_origin_registry_tree.as_ref())
+        .or(s.experimental_origin_package_fromlist.as_ref())
         .context("无认证根")?;
     ensure!(
         [
@@ -26,7 +27,8 @@ pub(super) fn check(
             &s.experimental_origin_registry,
             &s.experimental_origin_parents,
             &s.experimental_origin_values,
-            &s.experimental_origin_registry_tree
+            &s.experimental_origin_registry_tree,
+            &s.experimental_origin_package_fromlist
         ]
         .into_iter()
         .filter(|v| v.is_some())
@@ -77,7 +79,8 @@ pub(super) fn check(
             && record.text == entry.text,
         "入口文件来源不唯一"
     );
-    let registry_tree = s.experimental_origin_registry_tree.is_some();
+    let package_fromlist = s.experimental_origin_package_fromlist.is_some();
+    let registry_tree = s.experimental_origin_registry_tree.is_some() || package_fromlist;
     let value_flow = s.experimental_origin_values.is_some() || registry_tree;
     let ancestor_search = s.experimental_origin_parents.is_some() || value_flow;
     let registry = s.experimental_origin_registry.is_some() || ancestor_search;
@@ -221,6 +224,7 @@ pub(super) fn check(
     let owner = proof.root;
     let endpoints = dag.keys().copied().filter(|i| *i != owner).collect();
     Ok(Pair {
+        package_fromlist,
         registry_tree,
         value_flow,
         ancestor_search,

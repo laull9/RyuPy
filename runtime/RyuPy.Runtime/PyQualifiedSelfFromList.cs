@@ -12,9 +12,13 @@ public static partial class PyModuleInstances
         _=OriginValues(child,m);return true;
     }
     private static object? ReadQualifiedPublication(OriginFrame parent,PyDict values,string key){
-        if(!parent.Writes.TryGetValue(key,out var pub) || !values.TryGet(key,out var value) || !pub.Proof.Same(value))
+        if(!parent.Writes.TryGetValue(key,out var pub) || !values.TryGet(key,out var value))
             throw RefuseStar("unpublished or stale active qualified parent binding");
+        return CheckQualifiedPublication(pub,value);
+    }
+    private static object? CheckQualifiedPublication(OriginPublication pub,object? value){
         var p=pub.Proof;
+        if(!p.Same(value))throw RefuseStar("stale qualified publication value");
         if(pub.Native is {} authority){
             if(pub.Instance is null || !pub.Instance.TryGetTarget(out var donor) || !ReferenceEquals(authority.Read(donor,p.Key!),value))
                 throw RefuseStar("changed native publication origin");
@@ -27,29 +31,48 @@ public static partial class PyModuleInstances
             throw RefuseStar("unpublished or stale active qualified parent binding");
         return value;
     }
-    private static void ImportQualifiedFromActive(OriginFrame frame,OriginNode node,PyDict dest,MixedStep step,OriginNode?[] children,Action<string,object?,OriginPublication> write)
+    private static void ImportQualifiedFromPackage(OriginFrame frame,OriginNode node,PyDict dest,MixedStep step,OriginNode?[] children,bool resolvedPackage,Action<string,object?,OriginPublication> write)
     {
         string name=node.Code.Name;
         var source=frame;
         while(source is not null && !ReferenceEquals(source.Node,node))source=source.Outer;
-        if(source is not {Busy:true,Poison:false} || !step.Parent || children.Length!=step.Names.Length || !PyModules.TryCached(name,out var parent))
-            throw RefuseStar("changed active fromlist owner");
-        var values=OriginValues(node,parent,true);
-        if(!ReferenceEquals(StarGlobals(node.Code,source.Context.State),values))throw RefuseStar("unrelated live parent");
+        bool completed=source is null;
+        if(children.Length!=step.Names.Length || !node.Code.IsPackage || (!resolvedPackage && (!step.Parent || completed)))throw RefuseStar("changed fromlist source");
+        PyModule parent;
+        if(completed)parent=OriginLoad(node);
+        else{
+            var ancestor=frame.Node;
+            while(ancestor is not null && !ReferenceEquals(ancestor,node))ancestor=ancestor.Parent;
+            if(ancestor is null || source is not {Busy:true,Poison:false} || !PyModules.TryCached(name,out parent!))throw RefuseStar("changed active fromlist owner");
+        }
+        var values=OriginValues(node,parent,!completed);
+        if(source is not null && !ReferenceEquals(StarGlobals(node.Code,source.Context.State),values))throw RefuseStar("unrelated live parent");
         var members=new Dictionary<string,OriginNode>(StringComparer.Ordinal);
         for(int i=0;i<children.Length;i++)if(children[i] is {} c){
             if(!ReferenceEquals(c.Parent,node) || c.Code.Name!=name+"."+step.Names[i].Key)throw RefuseStar("wrong active fromlist child");
             members[c.Code.Name]=c;
         }
         var receipt=PyModules.PrepareOwnedFrozenFromList(parent,node.Code,Array.ConvertAll(step.Names,n=>(object?)n.Key),s=>{
-            if(frame.Poison || source.Poison || !members.TryGetValue(s,out var child))throw RefuseStar("unplanned self child discovery");
+            if(frame.Poison || source?.Poison==true || !members.TryGetValue(s,out var child))throw RefuseStar("unplanned self child discovery");
             _=OriginLoad(child);
-        });
+        },completed);
         // IMPORT_FROM 必须逐次现场读。重试时已成功的子项可能只有 sys.modules，没有再次父挂接。
         for(int i=0;i<children.Length;i++){
-            if(frame.Poison || source.Poison || !ReferenceEquals(values,OriginValues(node,parent,true)) || !ReferenceEquals(dest,StarGlobals(frame.Node.Code,frame.Context.State)))throw RefuseStar("changed self import receiver");
+            if(frame.Poison || source?.Poison==true || !ReferenceEquals(values,OriginValues(node,parent,!completed)) || !ReferenceEquals(dest,StarGlobals(frame.Node.Code,frame.Context.State)))throw RefuseStar("changed self import receiver");
             var (key,alias)=step.Names[i];var value=PyModules.ReadNativeFromList(receipt,key);var child=children[i];
-            if(source.Writes.TryGetValue(key,out var existing) && values.TryGet(key,out _)){
+            if(completed && values.TryGet(key,out var attr)){
+                if(!ReferenceEquals(value,attr))throw RefuseStar("changed completed package member");
+                if(!States.TryGetValue(parent,out var generation))throw RefuseStar("lost completed package generation");
+                if(CompletedPublications.TryGetValue(generation,out var known) && known.TryGetValue(key,out var proof)){
+                    _=CheckQualifiedPublication(proof,value);write(alias,value,proof);continue;
+                }
+                if(attr is PyModule seen){
+                    if(child is null || !PyModules.TryCached(child.Code.Name,out var current) || !ReferenceEquals(seen,current))throw RefuseStar("unproven module-valued package attribute");
+                    _=OriginValues(child,seen);
+                }
+                write(alias,value,new(new(value is null?null:new(value),node.Code,new(values),key)));continue;
+            }
+            if(source is not null && source.Writes.TryGetValue(key,out var existing) && values.TryGet(key,out _)){
                 if(!ReferenceEquals(value,ReadQualifiedPublication(source,values,key)))throw RefuseStar("changed previously published self key");
                 write(alias,value,existing);continue;
             }

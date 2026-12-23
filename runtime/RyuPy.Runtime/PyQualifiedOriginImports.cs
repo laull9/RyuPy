@@ -54,7 +54,7 @@ public static partial class PyModuleInstances
                 }
             }else if(src is null)throw RefuseStar("missing source identity");
             else if(row.ActiveChildren is {} children){
-                ImportQualifiedFromActive(a,src,dest,step,children,Write);
+                ImportQualifiedFromPackage(a,src,dest,step,children,row.ResolvedPackage,Write);
             }else if(step.Parent){
                 var parent=a.Outer;
                 while(parent is not null && !ReferenceEquals(parent.Node,src))parent=parent.Outer;

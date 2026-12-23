@@ -302,6 +302,7 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
         tags: &'a BTreeMap<ModuleId, &'a Vec<MixedFrom>>,
         parents: &'a BTreeMap<ModuleId, Option<ModuleId>>,
         ancestor_search: bool,
+        resolved_packages: BTreeSet<ModuleId>,
         children: &'a BTreeMap<(ModuleId, String), ModuleId>,
         states: BTreeMap<ModuleId, u8>,
         starred: BTreeSet<ModuleId>,
@@ -330,11 +331,24 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
                     if !self.starred.contains(&id) && !self.pubs[&id].contains(&keys.first()?.0) {
                         return None;
                     }
-                } else if matches!(k, MixedFrom::Parent(_)) {
+                } else if matches!(k, MixedFrom::Parent(_))
+                    || matches!(target,QualifiedTarget::Source(t) if self.resolved_packages.contains(&t) && matches!(k,MixedFrom::Named(_)))
+                {
                     let QualifiedTarget::Source(t) = target else {
                         return None;
                     };
-                    if self.states.get(&t) != Some(&1) {
+                    let resolved = self.resolved_packages.contains(&t);
+                    if resolved {
+                        if self.states.get(&t) == Some(&1) {
+                            let mut up = Some(id);
+                            while up.is_some() && up != Some(t) {
+                                up = up.and_then(|i| self.parents[&i]);
+                            }
+                            up?;
+                        } else {
+                            self.load(t, depth + 1)?;
+                        }
+                    } else if self.states.get(&t) != Some(&1) {
                         return None;
                     }
                     for (key, _) in k.names() {
@@ -342,8 +356,10 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
                             && let Some(child) = self.children.get(&(t, key.clone()))
                         {
                             self.load(*child, depth + 1)?;
-                        } else if t == id
-                            || (!self.starred.contains(&t) && !self.pubs[&t].contains(key))
+                        } else if (!resolved && t == id)
+                            || (!(resolved && self.states[&t] == 2)
+                                && !self.starred.contains(&t)
+                                && !self.pubs[&t].contains(key))
                         {
                             return None;
                         }
@@ -367,6 +383,11 @@ fn proof(p: &LinkedProgram, g: &PackageStarDag, calls: usize) -> Option<()> {
         tags: &tags,
         parents: &parents,
         ancestor_search: g.ancestor_search,
+        resolved_packages: nodes
+            .keys()
+            .copied()
+            .filter(|id| g.package_fromlist && all[id].is_package)
+            .collect(),
         children: &children,
         states: Default::default(),
         pubs: Default::default(),

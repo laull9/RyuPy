@@ -63,9 +63,9 @@ public static partial class PyModules
 
 #if RYUPY_NATIVE_ORIGIN
     // 本次活跃实例已经完成同名缓存/路径/注册认证。普通 fromlist 无闭图加载凭据，继续走其原 Import。
-    internal static object PrepareOwnedFrozenFromList(PyModule module,PyCompiledModuleCode expected,object?[] fromlist,System.Action<string> plannedLoad)
+    internal static object PrepareOwnedFrozenFromList(PyModule module,PyCompiledModuleCode expected,object?[] fromlist,System.Action<string> plannedLoad, bool completed=false)
     {
-        if(PyProvider.Current is not null || module.State!=1 || !Cache.TryGetValue(expected.Name,out var current) || !ReferenceEquals(module,current)
+        if(PyProvider.Current is not null || module.State!=(completed?2:1) || !Cache.TryGetValue(expected.Name,out var current) || !ReferenceEquals(module,current)
             || !Registry.TryGetValue(expected.Name,out var registration) || !ReferenceEquals(expected,registration.InstanceCode)
             || !PyModuleInstances.OwnsNativePackageCode(module,expected))throw new PyNotImplementedError("self fromlist: changed active owner");
         PrepareNativeMembers(module,expected.Name,fromlist,[],plannedLoad);

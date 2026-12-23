@@ -17,6 +17,19 @@ def main():
         (audit/'audit.csproj').write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable></PropertyGroup></Project>')
         shutil.copy(here/'value_calls.cs',audit/'Program.cs')
         run(['dotnet','build','-p:NuGetAudit=false','--nologo'],audit)
+        if "--package-fromlist" in sys.argv:
+            for case,owner,expected in (
+                ("graph","oriole",["nothing~shadow","shadow~alias+mint~fresh","*","voucher~card+issue~evidence","issue~again+voucher~other"]),
+                ("retry","tundra",["nothing~blank","ice~first+bridge~second","*"])):
+                src=root/case;shutil.copytree(fixture/("native_resolved_fromlist_"+case),src,ignore=shutil.ignore_patterns("__pycache__"))
+                dst=root/(case+"-out")
+                run([cli,"--native","--experimental-origin-package-fromlist",owner,"build",src/"entry.py","-o",dst],root)
+                lines=run(["dotnet",audit/"bin/Debug/net10.0/audit.dll","--sites",dst/"internal/entry.dll"],root)
+                rows=[line.split()[1:] for line in lines]
+                assert sum(row.count("BindQualifiedPackageFromList") for row in rows)==1 and not any("BindQualifiedRegistryTree" in row for row in rows),lines
+                assert ["ImportQualifiedSite:"+r for r in expected] in rows,lines
+                print("REAL_PE_RESOLVED_PACKAGE",case,expected,flush=True)
+            return
         for case,owner,expected in (
             ('chain','larch',['I','=source~first+source~second','=empty~blank','I','=source~last+source~first','I']),
             ('retry','elm',['I','=keep~saved+keep~spare','=void~zero','I','I','=ready~last+ready~later'])):

@@ -56,7 +56,13 @@ public static partial class PyModuleInstances
         if(root.Contains('.'))BindLineageCore(root,payload,catalog,true,true,true);
         else BindOriginsCore(root,payload,true,catalog:catalog,ancestorSearch:true,valueFlow:true,tree:true);
     }
-    private static void BindLineageCore(string root,string payload,bool catalog,bool ancestorSearch=false,bool valueFlow=false,bool tree=false)
+    /// <summary>依照同一真实解析包和代际为绝对、相对具名站点签收。旧模式仍只认原合同。</summary>
+    public static void BindQualifiedPackageFromList(string root,string payload){
+        bool catalog=PyNativeModules.RegistryTreePrepared;
+        if(root.Contains('.'))BindLineageCore(root,payload,catalog,true,true,true,true);
+        else BindOriginsCore(root,payload,true,catalog:catalog,ancestorSearch:true,valueFlow:true,tree:true,packageFromList:true);
+    }
+    private static void BindLineageCore(string root,string payload,bool catalog,bool ancestorSearch=false,bool valueFlow=false,bool tree=false,bool packageFromList=false)
     {
         if(PyProvider.Current is not null || payload.Length>1024*1024 || root.Length>4096)throw RefuseStar("invalid structural lineage");
         int slash=payload.IndexOf('/');
@@ -74,7 +80,7 @@ public static partial class PyModuleInstances
             if(ancestor.File!=Path.Combine(parentDir,"__init__.py"))throw RefuseStar("wrong structural ancestor location");
             lineage[i]=ancestor;
         }
-        BindOriginsCore(root,payload[(slash+1)..],true,lineage,catalog,ancestorSearch,valueFlow,tree);
+        BindOriginsCore(root,payload[(slash+1)..],true,lineage,catalog,ancestorSearch,valueFlow,tree,packageFromList);
     }
 
     // 只读原字典，不会触发 PEP562。祖先可有 __getattr__，但任何站点均不能据此读它的键。

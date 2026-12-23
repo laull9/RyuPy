@@ -472,3 +472,53 @@ fn nested_registry_needs_real_request_exact_root_and_independent_tree_mode() {
         );
     }
 }
+
+#[test]
+fn named_package_sites_require_actual_resolved_owner_and_exact_recipe() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/native_resolved_fromlist_graph/entry.py")
+        .canonicalize()
+        .unwrap();
+    for change in ["gate", "source", "kind", "syntax", "receipt"] {
+        let mut s = Session {
+            experimental_origin_package_fromlist: Some("oriole".into()),
+            ..Default::default()
+        };
+        let (mut p, _, _) = crate::compile_linked(&mut s, &path, &[], false, None).unwrap();
+        ryupy_mir::validate::validate_linked_exports(&p).unwrap();
+        let g = p.package_star_dag.as_mut().unwrap();
+        let root = g.root;
+        let target = p
+            .modules
+            .iter()
+            .find(|(_, m)| m.name == "oriole.nest")
+            .unwrap()
+            .0;
+        match change {
+            "gate" => g.package_fromlist = false,
+            "source" => g.nodes.iter_mut().find(|n| n.0 == root).unwrap().1[1] = target,
+            "kind" => p.modules[target].is_package = false,
+            _ => {
+                let tags = &mut g
+                    .mixed
+                    .as_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|n| n.0 == root)
+                    .unwrap()
+                    .1;
+                let mut names = tags[1].names().to_vec();
+                if change == "syntax" {
+                    tags[1] = MixedFrom::Parent(names)
+                } else {
+                    names[0].1 = "wrong".into();
+                    tags[1] = MixedFrom::Named(names);
+                }
+            }
+        }
+        assert!(
+            ryupy_mir::validate::validate_linked_exports(&p).is_err(),
+            "{change}"
+        );
+    }
+}

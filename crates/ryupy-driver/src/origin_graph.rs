@@ -144,7 +144,9 @@ pub(crate) fn collect(
     structural: bool,
     registry: bool,
 ) -> Result<Origins> {
-    let track_values = sess.experimental_origin_values.is_some()
+    let package_fromlist = sess.experimental_origin_package_fromlist.is_some();
+    let track_values = package_fromlist
+        || sess.experimental_origin_values.is_some()
         || sess.experimental_origin_registry_tree.is_some();
     let mut names = BTreeMap::new();
     let mut file_ids = BTreeSet::new();
@@ -263,7 +265,8 @@ pub(crate) fn collect(
                         && (!target.contains('.')
                             || (registry
                                 && (target.split('.').count() == 2
-                                    || (sess.experimental_origin_registry_tree.is_some()
+                                    || ((package_fromlist
+                                        || sess.experimental_origin_registry_tree.is_some())
                                         && target.split('.').count() <= 64))))
                         && f.names.iter().all(|a| a.name.as_str() != "*")
                         && !names.contains_key(target.as_str())
@@ -298,11 +301,12 @@ pub(crate) fn collect(
             let mut children = Vec::new();
             if let Target::Source(up) = resolved
                 && sources[up].kind == SourceKind::Package
-                && (up == i
-                    || ((sess.experimental_origin_parents.is_some() || track_values)
-                        && m.name.starts_with(&(sources[up].name.clone() + "."))))
-                && raw.is_none()
-                && f.level > 0
+                && (package_fromlist
+                    || ((up == i
+                        || ((sess.experimental_origin_parents.is_some() || track_values)
+                            && m.name.starts_with(&(sources[up].name.clone() + "."))))
+                        && raw.is_none()
+                        && f.level > 0))
                 && f.names.iter().all(|n| n.name.as_str() != "*")
             {
                 let parent = &sources[up];
@@ -317,7 +321,7 @@ pub(crate) fn collect(
                 for alias in &f.names {
                     let key = alias.name.as_str();
                     let full = format!("{}.{}", parent.name, key);
-                    if up != i && !names.contains_key(full.as_str()) {
+                    if (package_fromlist || up != i) && !names.contains_key(full.as_str()) {
                         // 没有真实编译来源的键至多作为已发布属性读取；绝不推导文件或放行发现。
                         children.push(None);
                         continue;
@@ -381,7 +385,7 @@ pub(crate) fn collect(
             },
         );
     }
-    let path_events = schedule::build(owner, &modules)?;
+    let path_events = schedule::build(owner, &modules, package_fromlist)?;
     Ok(Origins {
         module_effects_verified: false,
         runtime_verified: false,

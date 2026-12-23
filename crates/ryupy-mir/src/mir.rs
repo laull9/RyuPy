@@ -62,6 +62,8 @@ pub struct PackageStarGraph {
 pub struct PackageStarDag {
     /// 仅带此冷链接资格才允许祖先的直接子文件发现；普通父读仍只接受先前发布。
     pub registry_tree: bool,
+    /// 具名操作仅对真正解析的源码包使用两阶段读取。
+    pub package_fromlist: bool,
     pub value_flow: bool,
     pub ancestor_search: bool,
     /// 所选来源根中可竞争的模块名；只有此显式闭域才允许真正的 native 子模块或别名。

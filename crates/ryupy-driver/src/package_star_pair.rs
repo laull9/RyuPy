@@ -23,6 +23,7 @@ struct DagNode {
     class: bool,
 }
 pub(super) struct Pair {
+    package_fromlist: bool,
     registry_tree: bool,
     value_flow: bool,
     ancestor_search: bool,
@@ -51,6 +52,7 @@ impl Pair {
             || s.experimental_origin_lineage.is_some()
             || s.experimental_origin_registry.is_some()
             || s.experimental_origin_registry_tree.is_some()
+            || s.experimental_origin_package_fromlist.is_some()
             || s.experimental_origin_values.is_some()
             || s.experimental_origin_parents.is_some()
         {
@@ -173,6 +175,7 @@ impl Pair {
                 &mut endpoints,
             )?;
             return Ok(Some(Self {
+                package_fromlist: false,
                 registry_tree: false,
                 value_flow: false,
                 ancestor_search: false,
@@ -244,6 +247,7 @@ impl Pair {
             }
             ensure!(count == nodes.len(), "拒绝循环 DAG");
             return Ok(Some(Self {
+                package_fromlist: false,
                 registry_tree: false,
                 value_flow: false,
                 ancestor_search: false,
@@ -277,6 +281,7 @@ impl Pair {
                 .map(|n| ids.get(n).copied().context("源码站点缺少来源"))
                 .collect::<Result<Vec<_>>>()?;
             return Ok(Some(Self {
+                package_fromlist: false,
                 registry_tree: false,
                 value_flow: false,
                 ancestor_search: false,
@@ -311,6 +316,7 @@ impl Pair {
             leaves.insert(child.to_owned(), site);
         }
         Ok(Some(Self {
+            package_fromlist: false,
             registry_tree: false,
             value_flow: false,
             ancestor_search: false,
@@ -349,6 +355,7 @@ impl Pair {
             p.package_star_dag = Some(Box::new(ryupy_mir::PackageStarDag {
                 root: id(self.owner)?,
                 registry_tree: self.registry_tree,
+                package_fromlist: self.package_fromlist,
                 value_flow: self.value_flow,
                 ancestor_search: self.ancestor_search,
                 registry_occupancy: self.occupied.clone(),
