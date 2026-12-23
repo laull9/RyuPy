@@ -1,0 +1,172 @@
+# 仅运行精确产品提交：Linux 完整检查，macOS/Windows 真实同宿主打包与输入删除搬迁。
+name: Check streaming pack product on three platforms
+on:
+  push:
+    branches: [wip/main-perf-20261223-stream-platforms]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+  RUSTUP_TOOLCHAIN: '1.99.1'
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e674b20a7b2d587909583af6896379bdc37720a9
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: Native test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Release tag guard and portable download regressions
+        run: |
+          python -B scripts/test_release_tag.py
+          python -B tests/cpython/test_portable.py
+      - name: Check source and runtime
+        # 差分oracle要求绝对解释器路径；make在无uv时的python3回退不满足该合同。
+        env:
+          PYTHON: ${{ steps.python.outputs.python-path }}
+          RYUPY_FOREACH_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: make check
+
+  portable:
+    name: Stream pack (${{ matrix.rid }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            rid: win-x64
+          - os: macos-15
+            rid: osx-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e674b20a7b2d587909583af6896379bdc37720a9
+          persist-credentials: false
+      - name: Short Cargo paths (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "CARGO_HOME=D:\c" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          git config --global core.longpaths true
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - uses: actions/setup-python@v5
+        id: cp
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: 核对独立 SDK、平台、产品父提交并构建 CLI
+        env:
+          EXPECT_RID: ${{ matrix.rid }}
+        run: |
+          python - <<'PY'
+          import json, os, platform, subprocess as sp, sys
+          from pathlib import Path
+          assert sys.version_info[:3]==(3,12,13)
+          assert sp.check_output(['git','rev-parse','HEAD'],text=True).strip()=='e674b20a7b2d587909583af6896379bdc37720a9'
+          h=sp.check_output(['git','cat-file','-p','HEAD'],text=True)
+          assert 'parent f6a7c36ac3e10e6d30ab3719e22656e4348bea1a\n' in h
+          win=os.environ['EXPECT_RID']=='win-x64'
+          assert (sys.platform=='win32' and platform.machine().lower() in ('amd64','x86_64')) if win else (sys.platform=='darwin' and platform.machine()=='arm64')
+          sdk={'sdk':{'version':'10.0.403','rollForward':'disable'}}
+          for path in (Path.cwd().parent,Path(os.environ['RUNNER_TEMP'])):
+              f=(path/'global.json'); assert not f.exists(); f.write_text(json.dumps(sdk))
+              assert sp.check_output(['dotnet','--version'],cwd=path,text=True).strip()=='10.0.403'
+          print('STREAM_PLATFORM_ENV',os.environ['EXPECT_RID'],platform.machine(),sys.version,flush=True)
+          PY
+          cargo build --locked --release -p ryupy-cli
+      - name: 正常和中断的归档管道、真实并发子进程
+        id: unit
+        run: |
+          set -euo pipefail
+          cargo test --locked --release -p ryupy-driver --lib onefile:: | tee unit-pack.txt
+          grep -F 'onefile::pack::tests::pipe_matches_file_and_discards_partial_output ... ok' unit-pack.txt
+          cargo test --locked --release -p ryupy-driver --lib onefile::tests::onefile_native_process -- --exact --ignored | tee child-pack.txt
+          grep -F 'onefile::tests::onefile_native_process ... ok' child-pack.txt
+      - name: 原锁定项目默认档位、拒绝 Linux 专用档、交付唯一真实二进制
+        if: ${{ !cancelled() && steps.cp.outcome == 'success' }}
+        env:
+          EXPECT_RID: ${{ matrix.rid }}
+        run: |
+          python -B - <<'PY'
+          import hashlib, os, platform, shutil, subprocess as sp, sys, tarfile, tempfile, urllib.request
+          from pathlib import Path
+          root=Path.cwd(); rid=os.environ['EXPECT_RID']; win=rid=='win-x64'; ext='.exe' if win else ''
+          assert sys.version_info[:3] == (3,12,13)
+          sys.path.insert(0,str(root/'tests/aot'))
+          from manifest_verify import image_header
+          sys.path.insert(0,str(root/'tests'))
+          from fetch_projects import package_root
+          cli=(root/'target/release'/('ryupy'+ext)).resolve(strict=True)
+          line,=[x for x in (root/'tests/projects/lock.tsv').read_text().splitlines() if x.startswith('tomli\t2.0.1\t')]
+          _,_,filename,digest,url=line.split('\t')
+          with tempfile.TemporaryDirectory(prefix='stream-portable-',dir=os.environ['RUNNER_TEMP']) as d:
+              top=Path(d); work=top/'inputs'; work.mkdir()
+              archive=work/filename; archive.write_bytes(urllib.request.urlopen(url,timeout=60).read())
+              assert hashlib.sha256(archive.read_bytes()).hexdigest()==digest
+              sources=work/'src';sources.mkdir()
+              with tarfile.open(archive) as tf: tf.extractall(sources,filter='data')
+              inc=package_root(sources)
+              entry=work/'entry.py'; shutil.copyfile(root/'tests/projects/entries/tomli_sample.py',entry)
+              env={k:v for k,v in os.environ.items() if not k.startswith(('RYUPY_', 'PYTHON'))}
+              env.update(PYTHONUTF8='1',PYTHONHASHSEED='0')
+              cp=sp.run([sys.executable,'-BS',str(entry)],env=dict(env,PYTHONPATH=str(inc)),cwd=work,capture_output=True,check=True)
+              assert cp.stdout and not cp.stderr
+              def build(out,*extra):
+                  return sp.run([str(cli),'--native','build',str(entry),'--onefile','-I',str(inc),'-o',str(out),*extra],cwd=work,env=env,capture_output=True,timeout=600)
+              no=top/'rejected';rej=build(no,'--onefile-compression','balanced')
+              assert rej.returncode!=0 and b'Linux glibc x64' in rej.stderr and not list(no.glob('*.onefile/*')), (rej.returncode,rej.stderr[-1200:])
+              out=work/'build';built=build(out)
+              assert built.returncode==0,(built.stdout[-2000:],built.stderr[-4000:])
+              outer=out/'entry.onefile'/('entry'+ext);inner=out/'entry.dist'/('entry'+ext)
+              image_header(outer,rid);image_header(inner,rid)
+              assert list(outer.parent.iterdir())==[outer]
+              assert not any(x.name.lower().startswith(('libpython','ryupy.cpython')) or x.name.lower().startswith('python3') and x.suffix.lower()=='.dll' for x in inner.parent.rglob('*'))
+              rsps=[f for f in out.rglob('*.ilc.rsp') if f.name.startswith('RyuPyAotHost_')]
+              assert rsps, '缺少实际 NativeAOT 内层 ILC 响应文件'
+              il='\n'.join(f.read_text(encoding='utf-8-sig',errors='replace') for f in rsps)
+              assert 'RyuPy.Runtime.dll' in il and 'entry.dll' in il
+              move=top/'移交 app';move.mkdir(); published=move/outer.name;shutil.copy2(outer,published)
+              sha=hashlib.sha256(published.read_bytes()).hexdigest()
+              shutil.rmtree(work); assert not work.exists() and list(move.iterdir())==[published]
+              tmp=top/'empty';tmp.mkdir(); runenv={k:v for k,v in os.environ.items() if k.upper() in ('SYSTEMROOT','WINDIR','COMSPEC','USERPROFILE','LOCALAPPDATA','HOMEDRIVE','HOMEPATH')}
+              runenv.update(PATH='',HOME=str(top),TMPDIR=str(tmp),TMP=str(tmp),TEMP=str(tmp),LC_ALL='C.UTF-8')
+              got=sp.run([published],cwd=top,env=runenv,capture_output=True,timeout=90)
+              assert (got.returncode,got.stdout,got.stderr)==(0,cp.stdout,b''),(got.returncode,got.stdout,got.stderr,cp.stdout)
+              assert not list(tmp.iterdir())
+              print('STREAM_PLATFORM_CLI_OK',rid,'tomli=2.0.1','optimal=pass balanced=rejected',published.stat().st_size,sha,len(rsps),flush=True)
+          PY
