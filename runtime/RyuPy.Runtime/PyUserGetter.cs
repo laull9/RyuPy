@@ -16,6 +16,20 @@ internal readonly record struct PyUserGetter(PyInstance Instance, PyClass Owner,
         return false;
     }
 
+    // 已知消费端特殊槽共用同一有限普通类授权；不赋予全局属性/类生命周期权限。
+    internal object? InvokeOrdinary(object receiver, string unsupported)
+    {
+        if (receiver is not PyInstance { ForeignInstance: null, Class:
+                { IsCompletedOrdinaryLexicalBase: true, HasForeignHierarchy: false } } ordinary
+            || ordinary.GetType() != typeof(PyInstance)
+            || Instance.GetType() != typeof(PyInstance)
+            || !Instance.Class.IsCompletedOrdinaryLexicalBase
+            || Instance.Class.HasForeignHierarchy
+            || Instance.Class.TryLookup("__set_name__", out _, out _))
+            throw (PyBaseException)PyErrors.PrepareRaise(new PyNotImplementedError(unsupported));
+        return Invoke(ordinary, ordinary.Class, unsupported);
+    }
+
     internal object? Invoke(object receiver, PyClass actualType, string unsupported)
     {
         Instance.Class.GuardInheritedGenericProtocol("__get__");

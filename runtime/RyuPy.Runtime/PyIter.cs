@@ -297,7 +297,7 @@ public sealed class PyInstanceIterator : IPyIterator
         }
         try
         {
-            if (!PyObject.TryMethod(_instance, "__next__", [], out object? value))
+            if (!PyIteratorNext.TryCall(_instance, out object? value))
             {
                 throw new PyTypeError(
                     $"'{_instance.Class.Name}' object is not an iterator"

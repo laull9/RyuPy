@@ -531,7 +531,7 @@ public static partial class PyOps
         {
             try
             {
-                if (PyObject.TryMethod(instance, "__next__", [], out object? next))
+                if (PyIteratorNext.TryCall(instance, out object? next))
                 {
                     return next;
                 }
