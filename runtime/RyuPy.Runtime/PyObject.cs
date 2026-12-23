@@ -141,14 +141,11 @@ public static partial class PyObject
 #if NATIVE_UTF8_BUFFER_SUBCLASS
         PyBoundMethod method when name == "__self__" && method.Self is PyUtf8Buffer { Subtype: not null } => method.Self,
 #endif
-#if NATIVE_BOUND_METHOD_OWNER
-        PyBoundMethod method when name == "__self__" && PyBoundMethodOwner.Accepts(method) => method.Self,
-#endif
         PyBoundMethod method when name == "__func__" => method.Target,
         PyBoundMethod method when name == "__self__" && PyAbc.IsRegistration(method.Target) => method.Self,
         PyStaticMethod method when name == "__func__" => method.Value,
         PyClassMethod method when name == "__func__" => method.Value,
-        PyBoundMethod method => PyTypingIo.BoundMetadata(method, name),
+        PyBoundMethod method => PyBoundMethodOwner.ReadFallback(method, name),
         PyProperty property => property.GetAccessor(name),
         _ => throw new PyAttributeError(
             $"'{PyRepr.TypeName(obj)}' object has no attribute '{name}'"

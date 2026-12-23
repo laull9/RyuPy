@@ -1,9 +1,16 @@
 // 普通函数完成实际绑定后，其 owner 字段优先于函数字典，不询问用户的 __self__ 或 __class__。
-#if NATIVE_BOUND_METHOD_OWNER
 namespace RyuPy.Runtime;
 
 internal static class PyBoundMethodOwner
 {
+    internal static object? ReadFallback(PyBoundMethod method, string name)
+    {
+#if NATIVE_BOUND_METHOD_OWNER
+        if (name == "__self__" && Accepts(method)) return method.Self;
+#endif
+        return PyTypingIo.BoundMetadata(method, name);
+    }
+#if NATIVE_BOUND_METHOD_OWNER
     internal static bool Accepts(PyBoundMethod method) =>
         method.Target is PyFunction && Local(method.Owner) && method.Self switch
         {
@@ -17,5 +24,5 @@ internal static class PyBoundMethodOwner
         && cls.BuiltinBase is null && !cls.HasStringLayout && !cls.HasListLayout && !cls.HasDictLayout
         && cls.ExceptionFactory is null && cls.NamedTupleLayout is null && !cls.IsTypingIoFamily
         && !cls.IsTypingGenericFamily && !cls.HasEnumMetadata;
-}
 #endif
+}
