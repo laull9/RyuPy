@@ -61,6 +61,7 @@ attempt("pop and write")
 loader.exec_module(issuer)
 ns[(1,)]=99
 attempt("non-string key")
+ns.pop((1,))
 history.fake=True
 try:
     loader.exec_module(issuer)
