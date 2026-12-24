@@ -71,6 +71,11 @@ public static class PyWarnings
             + "and the value returned will be the largest value in the enum incremented by 1",
             PyType.Get("DeprecationWarning"), 1, null);
 
+    // Runtime 报告的兼容语言版本为 3.12.13；3.9 的 mismatch 是 ImportWarning，不混作同一 oracle。
+    internal static void RelativeContext(bool mismatch) =>
+        Warn(mismatch ? "__package__ != __spec__.parent" : "can't resolve package from __spec__ or __package__, falling back on __name__ and __path__",
+            PyType.Get(mismatch ? "DeprecationWarning" : "ImportWarning"),1,null);
+
     private static void Warn(object? message, object? category, long stacklevel, object? source)
     {
         if (source is not (null or PyNone))

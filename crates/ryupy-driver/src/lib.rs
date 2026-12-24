@@ -35,6 +35,8 @@ mod escaping_initialization;
 mod hard_named_sites;
 #[cfg(target_os = "linux")]
 mod hard_package_locations;
+#[cfg(target_os = "linux")]
+mod hard_relative_sites;
 mod legacy_star;
 mod linked_compile;
 mod native_locales;

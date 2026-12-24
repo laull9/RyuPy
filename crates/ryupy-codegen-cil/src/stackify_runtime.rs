@@ -445,6 +445,12 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         RuntimeFn::ReadNativeFromList => {
             ins.push(Instruction::call(ctx.runtime_refs.fromlist.read))
         }
+        RuntimeFn::PrepareHardRelativeFromList => ins.push(Instruction::call(
+            ctx.runtime_refs
+                .hard_named
+                .expect("validated relative prepare")
+                .3,
+        )),
         RuntimeFn::PrepareHardNamedFromList => ins.push(Instruction::call(
             ctx.runtime_refs
                 .hard_named

@@ -59,9 +59,11 @@ pub(crate) fn link_with_origins(
     let mut modules: Arena<ModuleDef> = Arena::default();
 
     let mut module_ids: Vec<ModuleId> = Vec::with_capacity(units.len());
+    let mut source_fn_ranges = Vec::with_capacity(units.len());
     let mut entry_init: Option<FnId> = None;
 
     for (unit_index, (program, meta)) in units.into_iter().enumerate() {
+        source_fn_ranges.push(functions.len()..functions.len() + program.functions.len());
         let prefix = format!("m{unit_index}_");
 
         // 1. 先建立三张 ID 映射（只分配，不读内容）。
@@ -345,6 +347,7 @@ pub(crate) fn link_with_origins(
     });
 
     LinkedProgram {
+        source_fn_ranges,
         hard_named_sources: Default::default(),
         native_modules: Default::default(),
         external_provider: None,

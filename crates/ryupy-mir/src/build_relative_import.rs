@@ -78,18 +78,45 @@ impl FunctionBuilder<'_> {
         owner: &str,
         names: &[(String, ryupy_hir::Binding)],
         absent: &[String],
+        relative: Option<&ryupy_hir::HardRelativeSite>,
     ) {
         let text = |s: &str| Operand::Const(Constant::Str(s.to_owned()));
         let result = self.alloc_temp(MirType::Dynamic);
+        let keys = Operand::Array(names.iter().map(|(k, _)| text(k)).collect());
+        let (op, args) = if let Some(r) = relative {
+            // 整个候选表只发一枚不可变 CIL 字符串。不要每次导入重新分配 N 个候选与缺项数组。
+            let encoded = r
+                .targets
+                .iter()
+                .map(|(n, keys)| format!("{n}\t{}", keys.join(",")))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let proof = text(&encoded);
+            (
+                RuntimeFn::PrepareHardRelativeFromList,
+                vec![
+                    text(&self.hir.info.name),
+                    text(&r.raw),
+                    Operand::Const(Constant::I64(r.level.into())),
+                    keys,
+                    proof,
+                ],
+            )
+        } else {
+            (
+                RuntimeFn::PrepareHardNamedFromList,
+                vec![
+                    text(owner),
+                    keys,
+                    Operand::Array(absent.iter().map(|k| text(k)).collect()),
+                ],
+            )
+        };
         self.push_stmt(Statement::Assign {
             dest: result,
             value: Rvalue::Call {
-                callee: Callee::Runtime(RuntimeFn::PrepareHardNamedFromList),
-                args: vec![
-                    text(owner),
-                    Operand::Array(names.iter().map(|(k, _)| text(k)).collect()),
-                    Operand::Array(absent.iter().map(|k| text(k)).collect()),
-                ],
+                callee: Callee::Runtime(op),
+                args,
             },
         });
         for (key, target) in names {

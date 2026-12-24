@@ -186,7 +186,13 @@ pub struct RuntimeRefs {
     // ── 模块系统（M2.7）──
     pub import_module: MethodRefIndex,
     pub fromlist: crate::native_fromlist_refs::NamedImportRefs,
-    pub hard_named: Option<(MethodRefIndex, MethodRefIndex, MethodRefIndex)>,
+    pub hard_named: Option<(
+        MethodRefIndex,
+        MethodRefIndex,
+        MethodRefIndex,
+        MethodRefIndex,
+    )>,
+    pub hard_caller_getters: std::collections::BTreeMap<String, MethodIndex>,
     pub import_star: MethodRefIndex,
     pub module_register: MethodRefIndex,
     pub module_metadata: MethodRefIndex,

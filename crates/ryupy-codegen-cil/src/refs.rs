@@ -557,6 +557,7 @@ pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs,
         import_module,
         fromlist,
         hard_named: None,
+        hard_caller_getters: Default::default(),
         import_star: res.push_method_reference(method_ref! { static void @py_modules_type::ImportStar(string, string, string, bool, object[]) }),
         module_register,
         module_metadata,
@@ -600,7 +601,14 @@ pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs,
 pub(crate) fn hard_named_refs(
     res: &mut Resolution<'static>,
     runtime: AssemblyRefIndex,
-) -> (MethodRefIndex, MethodRefIndex, MethodRefIndex) {
+) -> (
+    MethodRefIndex,
+    MethodRefIndex,
+    MethodRefIndex,
+    MethodRefIndex,
+) {
+    let get = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleGet in #runtime });
+    let get: MethodType = BaseType::class(get).into();
     let m = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModules in #runtime });
     let m: MethodType = BaseType::class(m).into();
     let i = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleInit in #runtime });
@@ -613,5 +621,6 @@ pub(crate) fn hard_named_refs(
             method_ref! {static object @m::ReadHardNamedFromList(object,string)},
         ),
         res.push_method_reference(method_ref! {static void @m::SealHardNamedSource(string,@i)}),
+        res.push_method_reference(method_ref! {static object @m::PrepareHardRelativeFromList(string,string,long,object[],string,@get)}),
     )
 }

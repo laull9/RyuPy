@@ -14,14 +14,21 @@ public sealed class PyIOTextFile : PyIOStream
     private readonly Encoding _codec;
     private readonly string _encoding, _name, _mode;
     private readonly string? _newline;
-    private readonly bool _append, _lineBuffering;
+    private readonly bool _append, _lineBuffering, _decodeIntoSpan;
     private readonly HashSet<long> _cookies = [0];
     /// <summary>按给定配置构造运行时对象。</summary>
     public PyIOTextFile(FileStream stream, Encoding codec, string encoding, string? newline,
-        bool readable, bool writable, string name, string mode, bool append, bool lineBuffering = false) : base(readable, writable)
+        bool readable, bool writable, string name, string mode, bool append, bool lineBuffering = false)
+        : this(stream, codec, encoding, newline, readable, writable, name, mode, append, lineBuffering, false) { }
+
+    // 仅 PyIO 已识别的严格无状态 codec 启用栈解码；公开构造器允许其它 codec 的原 string 路径。
+    internal PyIOTextFile(FileStream stream, Encoding codec, string encoding, string? newline,
+        bool readable, bool writable, string name, string mode, bool append, bool lineBuffering,
+        bool decodeIntoSpan) : base(readable, writable)
     {
         _stream = stream; _codec = codec; _encoding = encoding; _newline = newline;
         _name = name; _mode = mode; _append = append; _lineBuffering = lineBuffering;
+        _decodeIntoSpan = decodeIntoSpan;
     }
     /// <inheritdoc/>
     public override string TypeName => "TextIOWrapper";
@@ -33,9 +40,11 @@ public sealed class PyIOTextFile : PyIOStream
         "errors" => "strict", "line_buffering" => _lineBuffering,
         _ => base.ExtraAttribute(name),
     };
-    private string? RawCharacter()
+    // 调用方整次 read 复用两个 UTF-16 单元；保持原来的逐字节位置、UTF-8宽度和严格decoder。
+    private bool RawCharacter(Span<char> decoded, out int length, out string? legacy)
     {
-        int first = _stream.ReadByte(); if (first < 0) return null;
+        int first = _stream.ReadByte();
+        if (first < 0) { length = 0; legacy = null; return false; }
         Span<byte> bytes = stackalloc byte[4]; bytes[0] = (byte)first;
         int count = 1;
         if (_codec.CodePage == 65001)
@@ -48,41 +57,62 @@ public sealed class PyIOTextFile : PyIOStream
                 bytes[count] = (byte)next;
             }
         }
-        return _codec.GetString(bytes[..count]);
+        if (_decodeIntoSpan)
+        {
+            length = _codec.GetChars(bytes[..count], decoded);
+            legacy = null;
+        }
+        else
+        {
+            legacy = _codec.GetString(bytes[..count]);
+            length = legacy.Length;
+        }
+        return true;
     }
-    private string? ReadCharacter()
+    private static bool IsCharacter(Span<char> decoded, int length, string? legacy, char expected) =>
+        length == 1 && (legacy is null ? decoded[0] : legacy[0]) == expected;
+
+    private bool ReadCharacter(Span<char> decoded, out int length, out string? legacy)
     {
-        string? character = RawCharacter();
-        if (_newline is null && character == "\r")
+        if (!RawCharacter(decoded, out length, out legacy)) return false;
+        if (_newline is null && IsCharacter(decoded, length, legacy, '\r'))
         {
             long afterCr = _stream.Position;
-            if (RawCharacter() != "\n") _stream.Position = afterCr;
-            return "\n";
+            // CR 已确定，复用同一栈缓冲看下一码点；若不是LF则恢复原字节位置。
+            if (!RawCharacter(decoded, out int nextLength, out string? nextLegacy)
+                || !IsCharacter(decoded, nextLength, nextLegacy, '\n')) _stream.Position = afterCr;
+            decoded[0] = '\n'; length = 1; legacy = null;
         }
-        return character;
+        return true;
     }
     /// <inheritdoc/>
     protected override object ReadCore(long size, bool line)
     {
         var result = new StringBuilder(); long count = 0;
+        Span<char> decoded = stackalloc char[2];
         while (size < 0 || count < size)
         {
-            string? character = ReadCharacter(); if (character is null) break;
-            result.Append(character); count++;
+            if (!ReadCharacter(decoded, out int length, out string? legacy)) break;
+            if (legacy is null) result.Append(decoded[..length]);
+            else result.Append(legacy);
+            count++;
             if (!line) continue;
-            if (_newline == "" && character == "\r")
+            bool cr = IsCharacter(decoded, length, legacy, '\r');
+            bool lf = IsCharacter(decoded, length, legacy, '\n');
+            if (_newline == "" && cr)
             {
                 if (size < 0 || count < size)
                 {
                     long afterCr = _stream.Position;
-                    if (RawCharacter() == "\n") result.Append('\n');
+                    if (RawCharacter(decoded, out int nextLength, out string? nextLegacy)
+                        && IsCharacter(decoded, nextLength, nextLegacy, '\n')) result.Append('\n');
                     else _stream.Position = afterCr;
                 }
                 break;
             }
-            if ((_newline is null or "" or "\n") && character == "\n") break;
-            if (_newline == "\r" && character == "\r") break;
-            if (_newline == "\r\n" && character == "\n" && result.Length > 1 && result[^2] == '\r') break;
+            if ((_newline is null or "" or "\n") && lf) break;
+            if (_newline == "\r" && cr) break;
+            if (_newline == "\r\n" && lf && result.Length > 1 && result[^2] == '\r') break;
         }
         return result.ToString();
     }

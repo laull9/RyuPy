@@ -206,7 +206,12 @@ impl FunctionBuilder<'_> {
                     && site.module == *module
                     && site.members.iter().eq(names.iter().map(|(key, _)| key))
                 {
-                    self.build_hard_named_fromlist(&module.clone(), &names.clone(), &site.absent);
+                    self.build_hard_named_fromlist(
+                        &module.clone(),
+                        &names.clone(),
+                        &site.absent,
+                        site.relative.as_ref(),
+                    );
                     return;
                 }
                 let module = module.clone();
