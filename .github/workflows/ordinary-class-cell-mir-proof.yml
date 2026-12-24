@@ -1,0 +1,50 @@
+name: 普通定义类cell真实MIR来源和损坏收据校验
+on:
+  push:
+    branches: [wip/main-ordinary-class-cell-mir-proof-20261224]
+permissions:
+  contents: read
+jobs:
+  scoped:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - name: exact product
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'db8e85e4dfdd9f20197d518078d62015a6de8610'
+          git worktree add --detach "$RUNNER_TEMP/product" 'db8e85e4dfdd9f20197d518078d62015a6de8610'
+          cd "$RUNNER_TEMP/product"
+          test "$(git rev-parse HEAD)" = 'db8e85e4dfdd9f20197d518078d62015a6de8610'
+          test "$(git rev-parse HEAD^{tree})" = '893af098f5b8b91afe3c9872147fc9e4979ce829'
+          test -z "$(git status --porcelain)"
+      - name: pinned format
+        working-directory: ${{ runner.temp }}/product
+        run: cargo fmt --all --check
+      - name: compile and actual class-cell mutations
+        if: always()
+        working-directory: ${{ runner.temp }}/product
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'db8e85e4dfdd9f20197d518078d62015a6de8610'
+          cargo test --locked -p ryupy-mir --lib ordinary_class_cell_tests -- --nocapture
+          cargo test --locked -p ryupy-mir --lib class_cell_tests -- --nocapture
+          cargo test --locked -p ryupy-mir --lib lexical_class_tests -- --nocapture
+      - name: pinned scoped clippy
+        if: always()
+        working-directory: ${{ runner.temp }}/product
+        run: |
+          test "$(git rev-parse HEAD)" = 'db8e85e4dfdd9f20197d518078d62015a6de8610'
+          cargo clippy --locked -p ryupy-hir -p ryupy-mir --all-targets -- -D warnings
