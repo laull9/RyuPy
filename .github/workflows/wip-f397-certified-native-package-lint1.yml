@@ -1,0 +1,38 @@
+name: Exact certified package focused formatter and lint
+on:
+  push:
+    branches: [wip/main-perf-20261224-f397-certified-native-package-lint1]
+permissions:
+  contents: read
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: exact candidate lint, retain any mechanical formatting correction
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = fdd5ed0d7c473bd62d8587d5427a300149473133
+          test "$(git rev-parse HEAD~1^{tree})" = 3865b3ec0c2f05e1e3d87c879cf63b18401431c8
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          test "$(dotnet --version)" = 10.0.403
+          cargo fmt --all
+          git diff --name-only
+          git diff
+          while IFS= read -r file; do [ -n "$file" ] || continue; printf 'FMT_FILE %s ' "$file"; base64 -w0 "$file"; printf '\n'; done < <(git diff --name-only)
+          make lint
