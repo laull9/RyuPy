@@ -1,0 +1,97 @@
+name: Read-only actual whole PE private literal fields and reference audit
+on:
+  push:
+    branches: [wip/main-perf-20261224-v24-packed-field-audit]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Confirm exact v24 parent
+        run: |
+          test "$(git rev-parse HEAD^1)" = 72aa23da344f6bd08b9663d7e0ab9a41af8a050b
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 63eae2d82557fdced51babdcb36d82a52eae8639
+      - name: Verify exact own BinaryOrNot receipt
+        id: meta_binary
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/laull9/RyuPy/actions/artifacts/17757632065 > "$RUNNER_TEMP/binary-repr-meta.json"
+          python3 - "$RUNNER_TEMP/binary-repr-meta.json" <<'PY'
+          import json,sys
+          x=json.load(open(sys.argv[1]))
+          assert x['id']==17757632065 and x['workflow_run']['id']==51559489573 and x['workflow_run']['head_sha']=='8c4b70e593275c2755250cc203da6b1d69239376'
+          assert x['digest']=='sha256:7dff1d4dc9c0ab16dbd3d125b892292be78a2b95310440928946160d68a1bb33' and x['size_in_bytes']==7768348 and not x['expired']
+          print('EXACT_OWN_BINARY_REPR_RECEIPT',x['id'],x['digest'])
+          PY
+      - uses: actions/download-artifact@v4
+        id: binary_download
+        if: steps.meta_binary.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: v24-representation-census
+          path: ${{ runner.temp }}/key-input/binaryornot
+          run-id: 51559489573
+          repository: laull9/RyuPy
+          github-token: ${{ github.token }}
+      - name: Verify exact own wcwidth receipt
+        id: meta_wcwidth
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/laull9/RyuPy/actions/artifacts/17756529474 > "$RUNNER_TEMP/wcwidth-repr-meta.json"
+          python3 - "$RUNNER_TEMP/wcwidth-repr-meta.json" <<'PY'
+          import json,sys
+          x=json.load(open(sys.argv[1]))
+          assert x['id']==17756529474 and x['workflow_run']['id']==51561447707 and x['workflow_run']['head_sha']=='98883047c60c5b431b37daa0106fcbcc2348e94d'
+          assert x['digest']=='sha256:2de6ead931ff2caa489e4925595a51a1a645f961cba9baa9d189eeda78849c88' and x['size_in_bytes']==1271967 and not x['expired']
+          print('EXACT_OWN_WCWIDTH_REPR_RECEIPT',x['id'],x['digest'])
+          PY
+      - uses: actions/download-artifact@v4
+        id: wcwidth_download
+        if: steps.meta_wcwidth.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: v24-literal-table-census
+          path: ${{ runner.temp }}/key-input/wcwidth
+          run-id: 51561447707
+          repository: laull9/RyuPy
+          github-token: ${{ github.token }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: Actual full linked uses and own PE private field census only
+        env:
+          BINARY_RESULT: ${{ steps.binary_download.outcome }}
+          WCWIDTH_RESULT: ${{ steps.wcwidth_download.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/key-selected" "$RUNNER_TEMP/key-output"
+          if [ "$BINARY_RESULT" = success ]; then ln -s "$RUNNER_TEMP/key-input/binaryornot" "$RUNNER_TEMP/key-selected/binaryornot"; fi
+          if [ "$WCWIDTH_RESULT" = success ]; then ln -s "$RUNNER_TEMP/key-input/wcwidth" "$RUNNER_TEMP/key-selected/wcwidth"; fi
+          tool="$RUNNER_TEMP/field-reader"
+          mkdir "$tool"
+          cp tests/validation/packed_field_audit/ReadFields.cs "$tool/Program.cs"
+          printf '%s\n' '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>' > "$tool/ReadFields.csproj"
+          (cd "$tool"; dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable; test "$(dotnet --version)" = 10.0.403; dotnet build -c Release -o out)
+          if [ "$BINARY_RESULT" = success ]; then "$tool/out/ReadFields" "$RUNNER_TEMP/key-selected/binaryornot/binaryornot-full-wheel-classification-actual/emitted-actual.dll" "$RUNNER_TEMP/key-output/binaryornot-verified-field-attributes.json"; fi
+          if [ "$WCWIDTH_RESULT" = success ]; then "$tool/out/ReadFields" "$RUNNER_TEMP/key-selected/wcwidth/wcwidth-original-startup-api-actual/emitted-actual.dll" "$RUNNER_TEMP/key-output/wcwidth-verified-field-attributes.json"; fi
+          python3 -B tests/validation/packed_field_audit/check.py "$RUNNER_TEMP/key-selected" "$RUNNER_TEMP/key-output"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v24-packed-field-audit-read-only
+          path: ${{ runner.temp }}/key-output
+          if-no-files-found: ignore
+          retention-days: 7
