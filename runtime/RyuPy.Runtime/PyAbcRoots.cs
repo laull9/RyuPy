@@ -27,7 +27,9 @@ public static partial class PyAbc
         Root("KeysView", ["MappingView", "Set"], []);
         Root("ItemsView", ["MappingView", "Set"], []);
         Root("ValuesView", ["MappingView", "Collection"], []);
-        return Roots.ToDictionary(pair => pair.Key, pair => (object?)pair.Value, StringComparer.Ordinal);
+        var attributes = Roots.ToDictionary(pair => pair.Key, pair => (object?)pair.Value, StringComparer.Ordinal);
+        attributes.Add("Hashable", BuildHashable());
+        return attributes;
     }
     private static void Root(string name, string[] parents, string[] abstractNames)
     {
@@ -83,6 +85,11 @@ public static partial class PyAbc
     }
     internal static void RequireConcrete(PyClass cls, int supplied = 0)
     {
+        if (IsHashableRoot(cls))
+        {
+            if (supplied != 0) throw new PyTypeError("Hashable() takes no arguments");
+            throw new PyTypeError("Can't instantiate abstract class Hashable without an implementation for abstract method '__hash__'");
+        }
         if (cls.AbcAbstractNames is ["__exit__"] && PyAbc.NeedsMetaclass(cls))
         {
             if (supplied != 0 && !cls.TryLookup("__init__", out _, out _) && !cls.TryLookup("__new__", out _, out _))
@@ -94,6 +101,7 @@ public static partial class PyAbc
     }
     internal static void GuardAbstractMutation(PyClass cls, string name)
     {
+        if (IsHashableRoot(cls)) throw new PyNotImplementedError("Hashable root mutation is not supported");
         if (name == "__abstractmethods__" && cls.AbcAbstractNames is not null)
             throw new PyNotImplementedError("updating frozen abstract methods is not supported");
     }

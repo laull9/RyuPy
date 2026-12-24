@@ -2291,3 +2291,16 @@ RHS 完整求值才写该属性，实际普通类终结、既有 hook 守卫成�
   产物，即使当时正好得到相同输出亦超出此合同。后继在完成的 HIR 中以真实 ModuleVar
   身份核销全部写位（含分支未进入、定义发布、异常绑定、解包与海象等），只接受本模块根
   精确的已验证 import/star 位置。真正函数局部同名定义不额外限制；无星号旧路径不改。
+
+
+### 精确基础数值成员（原生）
+真实内建整数（含bool与任意精度载体）和binary64 float的 `real`、`imag`、
+`conjugate()`、`as_integer_ratio()`，以及仅实际整数的 `numerator`、`denominator`。
+精确int/float的同值返回保留实际接收者，bool的整数值返回真正int；有限float比值使用
+共享的精确IEEE分解、二进制公因子约简与正分母，不做浮点近似；NaN/Infinity分别报
+ValueError/OverflowError。这些成员不改变既有数值算术、比较、hash或其他转换热路。
+根类型只发布实际驻留描述符，bool复用int；已验 `__get__`、保存的绑定方法、真实receiver、
+元数据与只读属性。TypeError文案采用CPython 3.12（3.9的bool方法及内建类修改文案不同）。
+未知布局、外部接收者及向任意用户类安装这里的新根描述符不纳入合同；不凭短名、
+转换槽或CLR继承授予数值型/ABC权利。Descriptor的其它元数据及任意用户descriptor优先级仍未验。
+Decimal比值、数值塔numbers、Fraction、非本切的特殊布局与complex旧边界均不扩展。

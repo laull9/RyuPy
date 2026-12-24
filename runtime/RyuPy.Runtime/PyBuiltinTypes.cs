@@ -38,6 +38,7 @@ public static partial class PyOps
         PyType root when ReferenceEquals(root, PySlice.Type) => value is PySlice,
         PyNativeType native => native.Accepts(value),
         PyClass protocol when ReferenceEquals(protocol, PyDateTimeTzInfo.Root) => value is PyDateTimeZone || PyObject.IsInstance(value, protocol),
+        PyClass root when PyAbc.IsHashableRoot(root) => PyAbc.HashableInstance(value),
         PyClass abc when PyAbc.IsAbc(abc) => PyAbc.Accepts(abc, value),
         PyClass cls => PyObject.IsInstance(value, cls),
         PyType pyType => MatchesBuiltin(value, pyType.Name),
@@ -103,8 +104,9 @@ public static partial class PyOps
         PyListInstance => expected is "list" or "object",
         PyDictInstance => expected is "dict" or "object",
         PyStringInstance => expected is "str" or "object",
-        PyInstance instance => expected == "object"
-            || (string.Equals(instance.Class.Name, expected, StringComparison.Ordinal) && expected != "method"),
+        // 普通实例的实际类是 PyClass，不能用同名替代驻留 PyType。
+        // object 与已证内建派生载体均由前置分支处理；普通类目标走真实类图。
+        PyInstance => false,
         _ => string.Equals(PyRepr.TypeName(value), expected, StringComparison.Ordinal),
     };
 
@@ -182,6 +184,7 @@ public static partial class PyOps
         (PyTypedDictType, _) => IsSubclassOf(PyType.Get("dict"), parent),
         (PyType { Name: "_TypedDictMeta" }, PyType { Name: "type" or "object" }) => true,
         (PyType { Name: "ellipsis" }, PyType { Name: "object" }) => true,
+        (_, PyClass root) when PyAbc.IsHashableRoot(root) => PyAbc.HashableSubclass(child),
         (_, PyClass abc) when PyAbc.IsAbc(abc) => PyAbc.IsSubclass(child, abc),
         (PyNativeType derived, PyClass protocol) when derived.IsIdentitySubclassOf(protocol) => true,
         (PyNativeType derived, PyNativeType baseType) => derived.IsSubclassOf(baseType),

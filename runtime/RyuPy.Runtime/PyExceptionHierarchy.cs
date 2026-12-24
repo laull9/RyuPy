@@ -1,6 +1,7 @@
 // 原生及内建异常的 Python 父类表，与真实 CLR catch 继承同步。
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace RyuPy.Runtime;
 
@@ -120,4 +121,9 @@ public static class PyExceptionHierarchy
 
     /// <summary>该名字是否是已登记的内建异常类型。</summary>
     public static bool IsKnown(string typeName) => Parents.ContainsKey(typeName);
+
+    // 类级查询用原生异常登记表实际类型对象；不读取候选短名，不为用户/外来类授权。
+    private static readonly Lazy<HashSet<PyType>> TypeIdentities = new(
+        () => new HashSet<PyType>(Parents.Keys.Select(PyType.Get), ReferenceEqualityComparer.Instance));
+    internal static bool OwnsTypeIdentity(PyType type) => TypeIdentities.Value.Contains(type);
 }

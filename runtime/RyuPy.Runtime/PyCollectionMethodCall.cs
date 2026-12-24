@@ -56,6 +56,9 @@ public static partial class PyOps
         if (obj is PyUrlResult && name is not ("count" or "index" or "__len__") || obj is PyHTTPError
             || (obj is PyBaseException && name == "add_note"))
             return CallValue(PyObject.GetAttr(obj, name), rawArgs, rawNames, rawValues);
+        // 真实数值成员与根descriptor都先取属性，再展开实参；无转换、无同名类猜测。
+        if (PyPrimitiveNumberMembers.HasMember(obj, name))
+            return CallValue(PyObject.GetAttr(obj, name), rawArgs, rawNames, rawValues);
         var (args, kwNames, kwValues) = FlattenArgs(rawArgs, rawNames, rawValues);
         if (obj is PyBytes or PyByteArray && name == "translate")
             return PyBinaryTranslate.Invoke(obj, args, kwNames, kwValues);

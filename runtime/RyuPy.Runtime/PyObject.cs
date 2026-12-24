@@ -1,35 +1,10 @@
 // Python 驻留类型身份及动态对象属性协议；专有模块异常保留各自限定类型键。
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace RyuPy.Runtime;
-
-/// <summary>
-/// Python 类型对象的最小表示（<c>type(x)</c> 的结果）。
-/// </summary>
-/// <remarks>
-/// 内建类型对象按名字驻留：<c>type(True) is bool</c>、<c>int is int</c> 这类身份比较
-/// 依赖它。用户类不用 <see cref="PyType"/>，而是直接使用 <see cref="PyClass"/> 对象，
-/// 这样 <c>type(instance) is SomeClass</c> 仍是引用比较。
-/// </remarks>
-public sealed class PyType
-{
-    private static readonly ConcurrentDictionary<string, PyType> Cache = new(StringComparer.Ordinal);
-
-    /// <summary>类型名，例如 <c>ValueError</c>。</summary>
-    public string Name { get; }
-
-    private PyType(string name) => Name = name;
-
-    /// <summary>取驻留的类型对象。</summary>
-    public static PyType Get(string name) => Cache.GetOrAdd(name, static n => new PyType(n));
-
-    /// <summary>与 CPython 一致的 <c>repr</c> 形式。</summary>
-    public override string ToString() => $"<class '{(Name == "JSONDecodeError" ? "json.decoder." : Name == "error" ? "re." : Name == "BadGzipFile" ? "gzip." : Name == "BadZipFile" ? "zipfile." : Name == "GetoptError" ? "getopt." : Name == "ParseError" ? "xml.etree.ElementTree." : PyOptParseExceptions.IsType(Name) ? "optparse." : PyTyping.IsMetadataType(Name) ? "typing." : "")}{Name}'>";
-}
 
 /// <summary>
 /// 动态对象的属性读写、绑定方法调用与类型判定（M2.5）。
@@ -85,7 +60,7 @@ public static partial class PyObject
         PyClass cls when cls.ForeignClass is not null =>
             PyForeignClassBridge.IsPlainType(cls.ForeignClass.ForeignType)
                 ? PyType.Get("type") : cls.ForeignClass.ForeignType,
-        PyClass cls when PyAbc.NeedsMetaclass(cls) => throw new PyNotImplementedError("ABCMeta reflection is not supported"),
+        PyClass cls when PyAbc.IsHashableRoot(cls) || PyAbc.NeedsMetaclass(cls) => throw new PyNotImplementedError("ABCMeta reflection is not supported"),
         PyClass => PyType.Get("type"),
         PyBaseException exception when exception.PythonClass is not null => exception.PythonClass,
         PyBoundMethod => PyType.Get("method"),
@@ -93,17 +68,15 @@ public static partial class PyObject
         PyStaticMethod => PyType.Get("staticmethod"),
         PyClassMethod => PyType.Get("classmethod"),
         PyProperty => PyType.Get("property"),
+        // 精确游标载体与类级ABC关系共享真实驻留对象；不改变旧公开类型名称。
+        PyIter iterator => iterator.CanonicalType,
+        PySetIterator => PyBuiltinCursorTypes.Set,
+        PyRangeIter => PyBuiltinCursorTypes.Range,
+        PyDictLayoutIterator => PyBuiltinCursorTypes.DictLayout,
+        PyEnumerateIter => PyBuiltinCursorTypes.Enumerate,
+        PyZipIter => PyBuiltinCursorTypes.Zip,
         _ => PyType.Get(PyRepr.TypeName(value)),
     };
-
-    // 短名只选分支，不认证宿主或代理的名义身份；其它原生对象沿用原注册表。
-    private static object NativeInstanceType(PyNativeObject native)
-    {
-        string name = native.TypeName;
-        if (name == "TextIOWrapper")
-            return PyTextStreamIdentity.Accepts(native) ? PyTextStreamIdentity.Type : PyType.Get(name);
-        return (object?)PyNativeType.LookupByName(name) ?? PyType.Get(native.TypeName);
-    }
 
     /// <summary>读取属性；不存在的属性抛 <c>AttributeError</c>。</summary>
     /// <param name="obj">被访问的对象。</param>
@@ -123,6 +96,7 @@ public static partial class PyObject
         PyClass cls => GetClassAttr(cls, name),
         PySuper super => GetSuperAttr(super, name),
         bool or int or long or System.Numerics.BigInteger when name == "from_bytes" => PyOps.BindIntFromBytes(TypeOf(obj)),
+        object receiver when PyPrimitiveNumberMembers.HasInstance(receiver, name) => PyPrimitiveNumberMembers.InstanceAttribute(receiver, name),
         PyType type => GetTypeAttr(type, name),
         PyNotImplemented when name == "__class__" => PyType.Get("NotImplementedType"),
         PyBaseException exception => GetExceptionAttr(exception, name),
@@ -210,7 +184,8 @@ public static partial class PyObject
                 exception.UserAttributes[name] = value;
                 return;
             default:
-                throw PyBoundMethodOwner.MutationError(obj, name, value);
+                throw PyPrimitiveNumberMembers.HasMember(obj, name)
+                    ? PyPrimitiveNumberMembers.MutationError(obj!, name) : PyBoundMethodOwner.MutationError(obj, name, value);
         }
     }
 
@@ -515,6 +490,12 @@ public static partial class PyObject
     private static object? GetClassAttr(PyClass cls, string name)
     {
         cls.RequireLexicalFactoryReady();
+        if (PyAbc.IsHashableRoot(cls))
+        {
+            if (name == "__dict__") throw new PyNotImplementedError("Hashable class dictionary reflection is not supported");
+            if (name is "register" or "__subclasshook__" or "__subclasscheck__" or "__instancecheck__" or "_abc_caches_clear" or "_abc_registry_clear")
+                throw new PyNotImplementedError("Hashable metaclass protocols are not supported");
+        }
         if (cls.TryForeignGetClassAttr(name, out object? foreignValue)) return foreignValue;
         if (PyTypingGenericMetadata.ClassAttribute(cls, name, out object? genericValue)) return genericValue;
         if (PyTypingIo.TryClassMetadata(cls, name, out object? ioValue)) return ioValue;

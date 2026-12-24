@@ -21,6 +21,7 @@ public static partial class PyObject
         : PyOps.IsFrozenDisjointRoot(type, name) ? PyOps.FrozenDisjointDescriptor.Instance
         : PyBinaryTranslateDescriptors.Has(type, name) ? PyBinaryTranslateDescriptors.Unbound(type)
         : PyBinaryClassificationDescriptors.Has(type, name) ? PyBinaryClassificationDescriptors.Unbound(type, name)
+        : PyPrimitiveNumberMembers.HasType(type, name) ? PyPrimitiveNumberMembers.TypeAttribute(type, name)
         : ReferenceEquals(type, PyType.Get("str")) && PyStringDescriptors.IsMethod(name)
             ? PyStringDescriptors.Unbound(name) : name switch
         {

@@ -48,23 +48,24 @@ public interface IPyIterator
 public sealed class PyIter : IPyIterator
 {
     private readonly object _source;
-    // 类型身份从既有源和视图标记推导；冷错误/反射读取，无新实例字段或迭代热路分派。
-    internal string PythonTypeName => _source switch
+    // 既有真实源与视图标记决定驻留对象；名称和类级协议共用该对象，推进路径不变。
+    internal PyType CanonicalType => _source switch
     {
-        PyList => "list_iterator",
-        PyTuple => "tuple_iterator",
+        PyList => PyBuiltinCursorTypes.List,
+        PyTuple => PyBuiltinCursorTypes.Tuple,
         PyDict => _viewKind switch
         {
-            PyDictViewKind.Values => "dict_valueiterator",
-            PyDictViewKind.Items => "dict_itemiterator",
-            _ => "dict_keyiterator",
+            PyDictViewKind.Values => PyBuiltinCursorTypes.DictValues,
+            PyDictViewKind.Items => PyBuiltinCursorTypes.DictItems,
+            _ => PyBuiltinCursorTypes.DictKeys,
         },
-        string => "str_iterator",
-        PyBytes => "bytes_iterator",
-        PyByteArray => "bytearray_iterator",
-        PyFrozenSet => "set_iterator",
-        _ => "iterator",
+        string => PyBuiltinCursorTypes.String,
+        PyBytes => PyBuiltinCursorTypes.Bytes,
+        PyByteArray => PyBuiltinCursorTypes.ByteArray,
+        PyFrozenSet => PyBuiltinCursorTypes.FrozenSet,
+        _ => PyType.Get("iterator"),
     };
+    internal string PythonTypeName => CanonicalType.Name;
     private readonly long _version;
     /// <summary>集合 / frozenset 的确定快照；其它来源为 <c>null</c>。</summary>
     private readonly object?[]? _snapshot;
