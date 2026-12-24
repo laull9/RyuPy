@@ -28,7 +28,7 @@ public static partial class PyOps
         if (item is not PyClass cls || PyTraceback.CallerSource(1).Origin is not ModuleExecutionSource owner)
             throw InvalidLinkedNamespaceValue();
         object? value = PyModules.ReadLinkedSourceName(cls, owner, name);
-        return IsPlainLinkedValue(value) ? value : throw InvalidLinkedNamespaceValue();
+        return IsPlainLinkedValue(value) || IsExactLinkedContainer(value) ? value : throw InvalidLinkedNamespaceValue();
     }
 
     private static bool IsPlainLinkedValue(object? value)
@@ -37,6 +37,25 @@ public static partial class PyOps
         string? original = value switch { PyType type => type.Name, PyBuiltinFunction fn => fn.Name, _ => null };
         return original is not null && LinkedPlainBuiltins.Canonical.TryGet(original, out var root)
             && ReferenceEquals(value, root);
+    }
+
+    // 仅普通类域的一次已认证值捕获：具体内建载体没有可改写的用户类或描述符协议。
+    // 不读取元素、哈希或重建容器；tuple 的内部命名/URL 派生载体不能借普通 tuple 权限。
+    private static bool IsExactLinkedContainer(object? value)
+    {
+        if (value is IPyForeignObject or PyInstance or PyNativeObject) return false;
+        string? rootName = value switch
+        {
+            PyList => "list",
+            PyDict => "dict",
+            PyTuple tuple when tuple.GetType() == typeof(PyTuple) => "tuple",
+            PySet => "set",
+            PyFrozenSet => "frozenset",
+            _ => null,
+        };
+        // 先证明不可替换的实际载体，再核私有规范对象；公开 builtins 的重绑不给身份。
+        return rootName is not null && LinkedPlainBuiltins.Canonical.TryGet(rootName, out var root)
+            && ReferenceEquals(PyObject.TypeOf(value), root);
     }
 
     // 仅首次查内建实物时建私有规范表；用户可以改当前 builtins，但不能往这张表里签发任意同名对象。
