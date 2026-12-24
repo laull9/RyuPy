@@ -1,0 +1,74 @@
+{
+  "resource_cold": {
+    "files": {
+      "typesrc.py": "class Root:\n    def pick(self): return 'root'\nclass Peer:\n    def pick(self): return 'peer'\n",
+      "door/core.py": "from typesrc import Root as Published\n",
+      "door/__init__.py": "from door.core import Published as Public\n",
+      "reader.py": "from door import Public as Saved\n",
+      "relay.py": "from reader import Saved as Base\n",
+      "join.py": "from relay import Base\nfrom typesrc import Peer\nclass Both(Base,Peer): pass\n",
+      "entry.py": "from join import Both\nfrom typesrc import Peer,Root\nprint('class',Both.__bases__==(Root,Peer),Both().pick())\n"
+    },
+    "expect": [
+      "pass",
+      "pass"
+    ],
+    "resources": [
+      "door"
+    ]
+  },
+  "resource_missing": {
+    "files": {
+      "entry.py": "import counter,sys\ntry:\n import cairn\nexcept ValueError:\n print(counter.attempt,'cairn' in sys.modules,'cairn.node' in sys.modules)\nsaved=sys.modules['cairn.node']\nimport cairn\nprint(counter.attempt,cairn.seen is saved,hasattr(cairn,'node'))\ncairn.node=None\nfrom cairn import node as marker\nprint(marker is None,sys.modules['cairn.node'] is saved)\n\nimport grove.reader as relative_reader\nimport marsh.side\nrelative_reader.live()\n",
+      "counter.py": "attempt=0\n\ndef current():\n    return attempt\n",
+      "cairn/__init__.py": "import counter\ncounter.attempt+=1\nfrom cairn import node as seen\nif counter.attempt==1:\n raise ValueError('retry')\n",
+      "cairn/node/__init__.py": "value=3\n",
+      "grove/__init__.py": "",
+      "grove/side.py": "value='grove'\nother=3\n",
+      "marsh/__init__.py": "",
+      "marsh/side.py": "value='marsh'\nother=11\n",
+      "grove/reader.py": "def live():\n    global __package__\n    __package__='marsh'\n    from .side import value, other\n    print('relative',value,other)\n"
+    },
+    "expect": [
+      "static",
+      "static"
+    ],
+    "flags": [
+      "--instance-module",
+      "counter"
+    ],
+    "resources": [
+      "counter",
+      "cairn",
+      "cairn.node"
+    ],
+    "resource_missing": true
+  },
+  "resource_missing_deep": {
+    "files": {
+      "entry.py": "import counter,sys\ntry:\n import cairn\nexcept ValueError:\n print(counter.attempt,'cairn' in sys.modules,'cairn.node' in sys.modules)\nsaved=sys.modules['cairn.node']\nimport cairn\nprint(counter.attempt,cairn.seen is saved,hasattr(cairn,'node'))\ncairn.node=None\nfrom cairn import node as marker\nprint(marker is None,sys.modules['cairn.node'] is saved)\n\nimport grove.reader as relative_reader\nimport marsh.side\nrelative_reader.live()\n\nclass Root:\n    def __init__(self, value):\n        self.value=value\n    def chain(self):\n        return \"root\"\n    def owner(self):\n        return Root\nclass Left(Root):\n    def chain(self):\n        return \"left/\" + super().chain()\nclass Right(Root):\n    def chain(self):\n        return \"right/\" + super().chain()\nclass Both(Left,Right):\n    def chain(self):\n        return \"both/\" + super().chain()\nclass Leaf(Both):\n    def chain(self):\n        return \"leaf/\" + super().chain()\nclass Other(Root):\n    def chain(self):\n        return \"other/\" + super().chain()\nclass Tip(Leaf,Other):\n    def chain(self):\n        return \"tip/\" + super().chain()\nx=Tip(17)\nm=x.owner\nprint(\"mro\",Tip.__mro__==(Tip,Leaf,Both,Left,Right,Other,Root,object),Tip.__bases__==(Leaf,Other),Leaf.__base__ is Both)\nprint(\"call\",x.chain(),x.value,m() is Root,m.__self__ is x,m.__func__ is Root.owner)\nprint(\"type\",type(x) is Tip,isinstance(x,Both),isinstance(x,Other),issubclass(Tip,Right))\nx.value=31\nprint(\"receiver\",m() is Root,x.value,Tip.owner is Root.owner)\n",
+      "counter.py": "attempt=0\n\ndef current():\n    return attempt\n",
+      "cairn/__init__.py": "import counter\ncounter.attempt+=1\nfrom cairn import node as seen\nif counter.attempt==1:\n raise ValueError('retry')\n",
+      "cairn/node/__init__.py": "value=3\n",
+      "grove/__init__.py": "",
+      "grove/side.py": "value='grove'\nother=3\n",
+      "marsh/__init__.py": "",
+      "marsh/side.py": "value='marsh'\nother=11\n",
+      "grove/reader.py": "def live():\n    global __package__\n    __package__='marsh'\n    from .side import value, other\n    print('relative',value,other)\n"
+    },
+    "expect": [
+      "static",
+      "static"
+    ],
+    "flags": [
+      "--instance-module",
+      "counter"
+    ],
+    "resources": [
+      "counter",
+      "cairn",
+      "cairn.node"
+    ],
+    "resource_missing": true
+  }
+}
