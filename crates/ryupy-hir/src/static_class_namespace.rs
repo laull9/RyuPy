@@ -156,10 +156,16 @@ mod tests {
         for (src, yes) in [
             ("x=Helper()\nalias=x", false),
             ("x=Helper()\n@property\ndef value(self): return 1", false),
-            ("x=Helper()\nalias=x\n@cache\ndef value(self): return 1", true),
+            (
+                "x=Helper()\nalias=x\n@cache\ndef value(self): return 1",
+                true,
+            ),
             ("@cache\ndef value(self): return 1\nx=Helper()", true),
             ("x=Helper(1)\n@cache\ndef value(self): return 1", false),
-            ("Helper=1\nx=Helper()\n@cache\ndef value(self): return 1", false),
+            (
+                "Helper=1\nx=Helper()\n@cache\ndef value(self): return 1",
+                false,
+            ),
         ] {
             let source = format!(
                 "class T:\n{}",
