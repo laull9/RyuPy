@@ -136,9 +136,11 @@ public static partial class PyAbc
         PyClass cls => HashableClassObject(cls),
         PyType => true,
         PyBaseException { PythonClass: null } => BuiltinHashSlot((PyType)PyObject.TypeOf(value)),
+        // CLR tuple子载体并不等于真实Python tuple类；namedtuple/url结果仍未认证。
+        PyTuple tuple when tuple.GetType() == typeof(PyTuple) => BuiltinHashSlot((PyType)PyObject.TypeOf(tuple)),
         // 只对明确实际载体取已有canonical类型，不执行未知native的TypeName/GetAttr。
         null or PyNone or PyBaseObject or bool or int or long or BigInteger or double or float or PyComplex
-            or string or PyBytes or PyByteArray or PyTuple or PyList or PyDict or PySet or PyFrozenSet or PyRange
+            or string or PyBytes or PyByteArray or PyList or PyDict or PySet or PyFrozenSet or PyRange
             or PySlice or PyDictView or PyFunction or PyBoundMethod or PyBuiltinFunction or PyBuiltinMethod
             or PyProperty or PyStaticMethod or PyClassMethod or PyGenerator
             or PyIter or PySetIterator or PyRangeIter or PyDictLayoutIterator or PyEnumerateIter or PyZipIter

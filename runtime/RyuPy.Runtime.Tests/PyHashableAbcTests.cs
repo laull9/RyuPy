@@ -122,6 +122,22 @@ public sealed class PyHashableAbcTests
         Assert.True(Sub(Ordinary("Transient")));
     }
 
+    [Fact]
+    public void ActualTupleDerivedCarriersAreNotCastToBuiltinType()
+    {
+        var point = PyNamedTupleFactory.Invoke(["Point", new PyList(["x"])], ["module"], ["subject"]);
+        var value = Assert.IsType<PyNamedTupleInstance>(point.Invoke([1L], [], []));
+        Assert.Same(point, PyObject.TypeOf(value));
+        Assert.Throws<PyNotImplementedError>(() => Instance(value));
+        Assert.Throws<PyNotImplementedError>(() => Sub(point));
+        var url = Assert.IsType<PyUrlResult>(PyOps.CallValue(PyUrlParse.CreateAttributes()["urlparse"],
+            ["https://example.test/path"], [], []));
+        var urlType = Assert.IsType<PyNativeType>(PyObject.TypeOf(url));
+        Assert.Throws<PyNotImplementedError>(() => Instance(url));
+        Assert.Throws<PyNotImplementedError>(() => Sub(urlType));
+        Assert.True(Instance(new PyTuple([new PyList()])));
+    }
+
     private sealed class UnverifiedNative : PyNativeObject
     {
         public override string TypeName => throw new InvalidOperationException("unverified native type name must not be read");
