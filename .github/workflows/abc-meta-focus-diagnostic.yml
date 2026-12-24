@@ -1,0 +1,54 @@
+# 只读取冻结产品的原始单测，不改其断言；旧绿/新真实失败位置分列。
+name: 真实ABCMeta原Context单测旧新定位
+on:
+  push:
+    branches: [wip/main-abc-meta-focused-repair-diagnostic-20261224]
+permissions:
+  contents: read
+jobs:
+  focus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arm: old
+            product: '2c23a3d086bffa72e80edb3f8f950eda70d786e7'
+            tree: 'eb09c91577e5dcc60325263f616abc5571d9512e'
+            expected: '0'
+          - arm: new
+            product: '1df13412298ef331cf7b8dcddfca7aa2253df5af'
+            tree: '19e96398da6340aa7eba5b5e6f169ff0ba8f2e24'
+            expected: '1'
+    env:
+      PRODUCT: ${{ matrix.product }}
+      PRODUCT_TREE: ${{ matrix.tree }}
+      EXPECTED: ${{ matrix.expected }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.product }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: exact source and actual failure
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PRODUCT"
+          test "$(git rev-parse HEAD^{tree})" = "$PRODUCT_TREE"
+          test -z "$(git status --porcelain)"
+          sha256sum runtime/RyuPy.Runtime.Tests/PyTypingContextManagerTests.cs
+          dotnet build runtime/RyuPy.Runtime.Tests -nologo
+          set +e
+          dotnet test runtime/RyuPy.Runtime.Tests --no-build -nologo --filter 'FullyQualifiedName~PyTypingContextManagerTests.OrdinaryInheritanceAndAbstractDefaultsUseRealReceiversAndErrors' --logger 'console;verbosity=detailed'
+          result=$?
+          set -e
+          test "$result" = "$EXPECTED"
