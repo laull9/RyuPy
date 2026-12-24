@@ -1,0 +1,34 @@
+name: Read exact self-owned native plain contract failure stderr
+on:
+  push:
+    branches: [wip/main-perf-20261224-f397-native-plain-artifact-read]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  receipt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: verify source of own artifact and read only stderr
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/native-plain-red.zip"
+          gh api repos/laull9/RyuPy/actions/artifacts/17746003263 > "$RUNNER_TEMP/native-plain-red.json"
+          python3 -B - "$RUNNER_TEMP/native-plain-red.json" <<'PY'
+          import json,sys
+          x=json.load(open(sys.argv[1]))
+          assert x['id']==17746003263 and x['name']=='actual-f397-native-plain-contract' and not x['expired']
+          assert x['workflow_run']['id']==51532556547 and x['workflow_run']['head_sha']=='a88aef900559415df3457757bf664d119fa44235' and x['workflow_run']['repository_id']==x['workflow_run']['head_repository_id']==1441512708
+          assert x['digest']=='sha256:f3c61ed7d948e45f57b6d576977a0b22ab8c7338b3fa80d798d3256c2705ebf7'
+          PY
+          gh api repos/laull9/RyuPy/actions/artifacts/17746003263/zip > "$target"
+          echo "f3c61ed7d948e45f57b6d576977a0b22ab8c7338b3fa80d798d3256c2705ebf7  $target" | sha256sum -c -
+          python3 -B - "$target" <<'PY'
+          import zipfile,sys
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              name,=[n for n in z.namelist() if n.endswith('base.stderr')]
+              print('ACTUAL_NATIVE_PLAIN_RED_STDERR', z.read(name).decode())
+          PY
