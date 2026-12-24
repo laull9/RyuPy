@@ -105,9 +105,9 @@ def private(f,l):
 def exact_box(f,d):
     if d is None or d.get('from') not in ('I64','F64','Bool','Str'):return None
     typ=d['from'];v=d.get('value','');l=op_local(v);t=f['locals'].get(l,{})
-    if l is not None and t.get('ty')==typ and t.get('cell')=='false':return typ
+    if l is not None and t.get('ty')==typ and t.get('cell')=='false':return (typ,'typed-local-not-necessarily-dynamic')
     # Actual CLR type is inferred only from Box ABI + exact typed MIR operand.
-    return typ if re.fullmatch(r'Const\('+typ+r'\(.*\)\)',v) else None
+    return (typ,'direct-literal') if re.fullmatch(r'Const\('+typ+r'\(.*\)\)',v) else None
 def exact_transfer(f,state,st):
     dest,k,d,raw=get(st); d=d or {}
     value=None
@@ -154,8 +154,12 @@ def family(k,d):
     return None
 def ilfamily(target):
     if target=='RyuPy.Runtime.PyPic::Binary':return 'DynBinary'
-    if target.startswith('RyuPy.Runtime.PyPic::CallValue'):return 'DynCallValue'
-    if target.startswith('RyuPy.Runtime.PyPic::CallMethod') or 'CapturedMethod' in target or 'PicCaptured' in target:return 'DynCallMethod'
+    if re.fullmatch(r'RyuPy\.Runtime\.PyPic::CallValue[0-3]',target):return 'DynCallValue'
+    if re.fullmatch(r'RyuPy\.Runtime\.PyPic::Call(?:Captured)?Method[0-3]',target):return 'DynCallMethod'
+    if target=='RyuPy.Runtime.PyOps::Unary':return 'DynUnary'
+    if target=='RyuPy.Runtime.PyOps::CompareValue':return 'Runtime(DynRichCompareValue)'
+    if target=='RyuPy.Runtime.PyOps::Truthy':return 'Runtime(DynTruthy)'
+    if target=='RyuPy.Runtime.PyOps::Compare':return 'DynCompare'
     return None
 ids=[]
 for ident,(pe_sha,stdout_sha) in expect.items():
@@ -199,12 +203,21 @@ for ident,(pe_sha,stdout_sha) in expect.items():
                     if eligible:
                         if k in ('DynBinary','DynCompare'):
                             left=known.get(op_local(parts.get('lhs')));right=known.get(op_local(parts.get('rhs')))
-                            if left in ('I64','F64','Bool','Str') and right in ('I64','F64','Bool','Str'):
+                            if left and right:
                                 if k=='DynBinary' and parts.get('inplace')!='false':pass
-                                else:variant='exact-boxed-primitive-pair:'+left+':'+right
+                                else:variant='exact-boxed-primitive-pair:'+left[0]+':'+right[0]+':'+left[1]+':'+right[1]
                         elif k in ('DynUnary','DynTruthy'):
                             kind=known.get(op_local(parts.get('operand') or parts.get('value')))
-                            if kind:variant='exact-boxed-primitive-unary:'+kind
+                            if kind:variant='exact-boxed-primitive-unary:'+kind[0]+':'+kind[1]
+                        elif fam in ('Runtime(DynRichCompareValue)','Runtime(DynTruthy)'):
+                            args=op_list(parts.get('args'))
+                            if args is not None:
+                                if fam=='Runtime(DynRichCompareValue)' and len(args)==3 and re.fullmatch(r'Const\(I64\([1-6]\)\)',args[0]):
+                                    left=known.get(op_local(args[1]));right=known.get(op_local(args[2]))
+                                    if left and right:variant='exact-boxed-primitive-pair:'+left[0]+':'+right[0]+':'+left[1]+':'+right[1]
+                                elif fam=='Runtime(DynTruthy)' and len(args)==1:
+                                    kind=known.get(op_local(args[0]))
+                                    if kind:variant='exact-boxed-primitive-unary:'+kind[0]+':'+kind[1]
                         elif k=='DynCallValue':
                             arglist=op_list(parts.get('args'))
                             producer=fresh.get(op_local(parts.get('callee')))
@@ -236,17 +249,17 @@ for ident,(pe_sha,stdout_sha) in expect.items():
     # if actual physical calls per owning method do not support the count.
     mismatch=[]
     for (fn,fam),n in per.items():
-        if fam not in ('DynBinary','DynCallValue','DynCallMethod'):continue
+        if fam not in ('DynBinary','DynCallValue','DynCallMethod','DynUnary','DynCompare','Runtime(DynRichCompareValue)','Runtime(DynTruthy)'):continue
         if actualnames.get(fn)!=1 or ilper.get((fn,fam),0)!=n:mismatch.append({'fn':fn,'family':fam,'mir':n,'il':ilper.get((fn,fam),0),'actual_method_count':actualnames.get(fn,0)})
     for k,n in ilper.items():
         if per.get(k,0)!=n and not any((x['fn'],x['family'])==k for x in mismatch):mismatch.append({'fn':k[0],'family':k[1],'mir':per.get(k,0),'il':n,'actual_method_count':actualnames.get(k[0],0)})
-    qualified=[x for x in candidate if x['family'] in ('DynBinary','DynCallValue','DynCallMethod') and not any(y['fn']==x['fn'] and y['family']==x['family'] for y in mismatch)]
+    qualified=[x for x in candidate if x['family'] in ('DynBinary','DynCallValue','DynCallMethod','DynUnary','DynCompare','Runtime(DynRichCompareValue)','Runtime(DynTruthy)') and not any(y['fn']==x['fn'] and y['family']==x['family'] for y in mismatch)]
     qcount=C.Counter(x['family']+'|'+x['variant'] for x in qualified)
     qf=C.defaultdict(set)
     for x in qualified:
         if not x['is_module_init']:qf[x['family']+'|'+x['variant']].add(x['fn'])
-    material={k:{'sites':n,'family':k.split('|')[0],'family_sites':totals[k.split('|')[0]],'ordinary_functions':len(qf[k]),'static_material_screen': n>=10 and n*10>=totals[k.split('|')[0]] and len(qf[k])>=2} for k,n in qcount.items()}
-    result=dict(id=ident,actual_pe=pe_sha,actual_mir_sha=H(mir),actual_output_sha=stdout_sha,actual_functions=len(funcs),actual_modules=len(mods),blocks=sum(len(f['blocks']) for f in funcs.values()),typed_existing=typing,dyn_mir=totals,dyn_ops=opcodes,actual_il_calls=cil,cfg_status=block_status,physical_pic_count_mismatches=mismatch,strict_shapes_unqualified=strict,strict_physical_shapes=material,candidate_rows=qualified,sample_dynamic=samples,static_only=True)
+    material={k:{'sites':n,'family':k.split('|')[0],'family_sites':totals[k.split('|')[0]],'ordinary_functions':len(qf[k]),'static_material_screen': n>=10 and n*10>=totals[k.split('|')[0]] and len(qf[k])>=2 and ('typed-local-not-necessarily-dynamic' in k or 'fresh-single-use' in k)} for k,n in qcount.items()}
+    result=dict(id=ident,actual_pe=pe_sha,actual_mir_sha=H(mir),actual_output_sha=stdout_sha,actual_functions=len(funcs),actual_modules=len(mods),blocks=sum(len(f['blocks']) for f in funcs.values()),typed_existing=typing,dyn_mir=totals,dyn_ops=opcodes,actual_il_calls=cil,cfg_status=block_status,physical_pic_count_mismatches=mismatch,strict_shapes_unqualified=strict,strict_unqualified_origin_functions={k:len(v) for k,v in candidatefuncs.items()},strict_physical_shapes=material,candidate_rows=qualified,sample_dynamic=samples,static_only=True)
     (out/(ident+'-native-coverage.json')).write_text(json.dumps(result,sort_keys=True,indent=2)+'\n')
     print('ACTUAL_NATIVE_COVERAGE',json.dumps({k:v for k,v in result.items() if k not in ('candidate_rows','sample_dynamic','physical_pic_count_mismatches')}|{'mismatch_count':len(mismatch),'mismatch_examples':mismatch[:6],'candidate_examples':qualified[:8],'dynamic_examples':samples},sort_keys=True),flush=True)
     ids.append(result)
