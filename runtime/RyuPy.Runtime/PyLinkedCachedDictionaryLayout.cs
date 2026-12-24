@@ -102,7 +102,7 @@ public sealed partial class PyClass
 
     internal void RequireLinkedCachedDictionaryReady()
     {
-        if (_linkedCachedDictionaryProtected) RequireLexicalFactoryReady();
+        if (_linkedCachedDictionaryProtected || _linkedMixedDictionaryProtected) RequireLexicalFactoryReady();
     }
 
     // 原真实链接 TryAdd 成功后才调用。无用户回调、无抛出；仅新签发类启用原版本失效冷路。

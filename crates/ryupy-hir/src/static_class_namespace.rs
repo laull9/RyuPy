@@ -7,14 +7,26 @@ enum Value {
     Data,
     Function,
     Cached,
+    Setter,
     Captured,
 }
 
+#[cfg(test)]
 pub(crate) fn eligible_with(
     c: &ast::StmtClassDef,
     postponed: bool,
     descriptor_name: impl Fn(&str) -> Option<bool>,
     external_name: impl Fn(&str) -> bool,
+) -> bool {
+    eligible_with_setters(c, postponed, descriptor_name, external_name, |_| false)
+}
+
+pub(crate) fn eligible_with_setters(
+    c: &ast::StmtClassDef,
+    postponed: bool,
+    descriptor_name: impl Fn(&str) -> Option<bool>,
+    external_name: impl Fn(&str) -> bool,
+    helper_name: impl Fn(&str) -> bool,
 ) -> bool {
     if c.type_params.is_some() {
         return false;
@@ -73,6 +85,14 @@ pub(crate) fn eligible_with(
                         }
                         v
                     }
+                    ast::Expr::Call(call)
+                        if call.arguments.args.is_empty()
+                            && call.arguments.keywords.is_empty()
+                            && matches!(call.func.as_ref(), ast::Expr::Name(n)
+                                if !locals.contains_key(n.id.as_str()) && helper_name(n.id.as_str())) =>
+                    {
+                        Value::Setter
+                    }
                     _ => return false,
                 };
                 // 普通标量字段可连续写入；方法既不会按新名字复制，也不会被第二个声明偷换。
@@ -85,7 +105,10 @@ pub(crate) fn eligible_with(
             _ => return false,
         }
     }
-    true
+    // 新 helper 构造只限本次已证明含实际缓存装饰器候选的同一类。
+    // 纯 setter 图（或只继承缓存的未证组合）保持旧静态拒绝。
+    !locals.values().any(|value| *value == Value::Setter)
+        || locals.values().any(|value| *value == Value::Cached)
 }
 
 #[cfg(test)]
@@ -122,6 +145,53 @@ mod tests {
             };
             assert_eq!(
                 eligible_with(class, false, |_| None, |_| false),
+                yes,
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn new_setter_constructor_requires_same_class_cached_candidate() {
+        for (src, yes) in [
+            ("x=Helper()\nalias=x", false),
+            ("x=Helper()\n@property\ndef value(self): return 1", false),
+            (
+                "x=Helper()\nalias=x\n@cache\ndef value(self): return 1",
+                true,
+            ),
+            ("@cache\ndef value(self): return 1\nx=Helper()", true),
+            ("x=Helper(1)\n@cache\ndef value(self): return 1", false),
+            (
+                "Helper=1\nx=Helper()\n@cache\ndef value(self): return 1",
+                false,
+            ),
+        ] {
+            let source = format!(
+                "class T:\n{}",
+                src.lines()
+                    .map(|s| format!("    {s}\n"))
+                    .collect::<String>()
+            );
+            let mut db = ryupy_base::SourceDb::default();
+            let file = db.add("ordinary.py", source.as_str());
+            let (module, ds) = ryupy_syntax::parse(file, &source);
+            assert!(ds.is_empty(), "{ds:?}");
+            let ast::Stmt::ClassDef(class) = &module.module.body[0] else {
+                panic!("class")
+            };
+            assert_eq!(
+                eligible_with_setters(
+                    class,
+                    false,
+                    |name| match name {
+                        "cache" => Some(true),
+                        "property" => Some(false),
+                        _ => None,
+                    },
+                    |_| false,
+                    |name| name == "Helper",
+                ),
                 yes,
                 "{src}"
             );

@@ -9,6 +9,7 @@ pub(crate) fn mark_descriptors(
     hir: &mut ryupy_hir::Module,
     family: &BTreeMap<String, String>,
 ) -> anyhow::Result<()> {
+    mark_setters(source, hir, family)?;
     let cached = ryupy_hir::linked_cached_aliases(&source.parsed.module.body);
     for stmt in &source.parsed.module.body {
         let ast::Stmt::ClassDef(c) = stmt else {
@@ -112,6 +113,130 @@ pub(crate) fn mark_descriptors(
                 "duplicate descriptor capture"
             );
         }
+    }
+    Ok(())
+}
+
+// 独立 helper 收据仅由实际选中的原生闭图、真实源码区间及 HIR 发射。
+fn mark_setters(
+    source: &SourceModule,
+    hir: &mut ryupy_hir::Module,
+    family: &BTreeMap<String, String>,
+) -> anyhow::Result<()> {
+    use ryupy_hir::{ClassItemKind, ExprKind, Literal, ParamKind};
+    for site in ryupy_hir::linked_setter_sites(&source.package, &source.parsed.module.body, family)
+    {
+        anyhow::ensure!(
+            !family.contains_key(&site.helper),
+            "setter helper must not be a linked base"
+        );
+        let exact = |name: &str, range| -> anyhow::Result<_> {
+            let mut matches = hir.classes.iter().filter(|(id, c)| {
+                hir.top_classes.contains(id) && c.range == range && c.name.as_str() == name
+            });
+            let id = matches
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("missing exact setter class"))?
+                .0;
+            anyhow::ensure!(matches.next().is_none(), "duplicate setter class");
+            Ok(id)
+        };
+        let helper = exact(&site.helper, site.helper_range)?;
+        let owner = exact(&site.class, site.class_range)?;
+        let c = &hir.classes[helper];
+        anyhow::ensure!(
+            c.lexical.is_none()
+                && c.base.is_none()
+                && c.ordinary_mi_bases.is_none()
+                && !c.deferred_runtime_base
+                && !c.has_class_cell
+                && !c.materialize_instance_dictionary
+                && c.decorated_binding.is_none()
+                && c.decorators.is_empty()
+                && c.dataclass_template.is_none()
+                && !c.is_dataclass
+                && !c.runtime_dataclass
+                && c.enum_members.is_none()
+                && !c.is_exception
+                && !c.has_annotations
+                && c.declared_fields.is_empty(),
+            "setter helper must be an ordinary root"
+        );
+        let expressions = &hir.functions[hir.main].body.exprs;
+        let mut method = None;
+        for item in &c.body {
+            match &item.kind {
+                ClassItemKind::Method {
+                    func, decorators, ..
+                } if decorators.is_empty() && method.is_none() => method = Some(*func),
+                ClassItemKind::Expr(e)
+                    if matches!(expressions[*e].kind, ExprKind::Literal(Literal::Str(_))) => {}
+                ClassItemKind::Attr { name, value }
+                    if name.as_str() == "__doc__"
+                        && matches!(
+                            expressions[*value].kind,
+                            ExprKind::Literal(Literal::Str(_))
+                        ) => {}
+                _ => anyhow::bail!("setter helper has an unexpected namespace item"),
+            }
+        }
+        let f =
+            &hir.functions[method.ok_or_else(|| anyhow::anyhow!("setter helper has no method"))?];
+        anyhow::ensure!(
+            f.name.as_str() == "__set__"
+                && f.params.len() == 3
+                && f.ret.is_none()
+                && f.annotation_values.is_empty()
+                && !f.is_generator
+                && !f.is_coroutine
+                && f.closure.class_cell.is_none()
+                && f.params.iter().all(|p| p.default.is_none()
+                    && p.annotation.is_none()
+                    && matches!(
+                        p.kind,
+                        ParamKind::PositionalOnly | ParamKind::PositionalOrKeyword
+                    )),
+            "setter helper method shape mismatch"
+        );
+        let mut stores = hir.classes[owner]
+            .body
+            .iter()
+            .filter(|item| item.range == site.store);
+        let item = stores
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("missing setter store"))?;
+        let ClassItemKind::Attr { name, value } = &item.kind else {
+            anyhow::bail!("setter site is not a store");
+        };
+        let ExprKind::Call { callee, args } = &expressions[*value].kind else {
+            anyhow::bail!("setter site is not a call");
+        };
+        anyhow::ensure!(
+            stores.next().is_none()
+                && name.as_str() == site.target
+                && args.is_empty()
+                && matches!(expressions[*callee].kind, ExprKind::Class(id) if id == helper),
+            "setter site must use the exact earlier helper"
+        );
+        let binding = ryupy_hir::Name::from(site.helper.as_str());
+        let token = site.token();
+        if let Some(old) = hir
+            .linked_class_sites
+            .setter_helpers
+            .insert(helper, (binding.clone(), token.clone()))
+        {
+            anyhow::ensure!(
+                old == (binding.clone(), token.clone()),
+                "inconsistent helper receipt"
+            );
+        }
+        anyhow::ensure!(
+            hir.linked_class_sites
+                .setter_calls
+                .insert(site.store, (owner, helper, binding, token))
+                .is_none(),
+            "duplicate setter receipt"
+        );
     }
     Ok(())
 }

@@ -468,6 +468,10 @@ pub enum RuntimeFn {
     CaptureLinkedNamespaceValue,
     /// 已选的真实顶层 def 完成求值后签发当次执行凭据。
     PublishLinkedFunction,
+    /// 实际前序普通 helper 完成后的独立收据，不授父图权限。
+    PublishLinkedSetterHelper,
+    /// 当前已选类体唯一零参构造站点，实际调用一次。
+    ConstructLinkedSetterValue,
     /// 合法类域外层名字读取，普通 def 还须核指定源模块及其已提交的当次对象。
     CaptureLinkedFunctionValue,
     CaptureLinkedQualifiedBase,

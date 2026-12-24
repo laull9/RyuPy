@@ -4,6 +4,10 @@ use crate::hir::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryupy_syntax::ast;
 
+#[path = "linked_setter_helpers.rs"]
+mod setter_helpers;
+pub use setter_helpers::{LinkedSetterSite, linked_setter_sites};
+
 /// 编译器各阶段共用的普通图直接父数上限；原生冷入口另核 ABI。
 pub const ORDINARY_GRAPH_BASE_LIMIT: usize = 8;
 
@@ -164,6 +168,11 @@ fn candidates(
         return vec![];
     }
     let excluded = unstable_bindings(package, body);
+    let setters = if plain && local_module.is_some() {
+        setter_helpers::helpers(body, &excluded)
+    } else {
+        FxHashMap::default()
+    };
     let cached = linked_cached_aliases(body);
     let stable_builtins = !excluded.contains(&Name::from("__builtins__"));
     let postponed = local_module.is_some() && crate::future_imports::annotations(body);
@@ -200,7 +209,7 @@ fn candidates(
         };
         if excluded.contains(&Name::from(c.name.as_str()))
             || (plain
-                && !crate::aot_view_layout::plain_dictionary_class(
+                && !crate::aot_view_layout::plain_dictionary_class_with_setters(
                     c,
                     postponed,
                     |key| {
@@ -230,6 +239,11 @@ fn candidates(
                             && !excluded.contains(&Name::from(key))
                             && (aliases.contains_key(key)
                                 || crate::scope::resolve_builtin(key).is_some())
+                    },
+                    |key| {
+                        setters
+                            .get(key)
+                            .is_some_and(|range| range.start() < c.range.start())
                     },
                 ))
             || !c.decorator_list.is_empty()
