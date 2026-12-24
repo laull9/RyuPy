@@ -1,0 +1,30 @@
+name: Locked original Tomli and wcwidth source inventory only
+on:
+  push:
+    branches: [wip/main-perf-20261224-v17-closed-graph-source-inventory]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Locked source and actual runtime source inspection only
+        run: |
+          uv venv --managed-python --python 3.12.13 "${RUNNER_TEMP}/graph-cp"
+          "${RUNNER_TEMP}/graph-cp/bin/python" -B -c 'import sys,pathlib;assert sys.version_info[:3]==(3,12,13);p=pathlib.Path("tests/validation/closed_graph_inventory/check.py");compile(p.read_bytes(),str(p),"exec")'
+          "${RUNNER_TEMP}/graph-cp/bin/python" -B tests/validation/closed_graph_inventory/check.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-only-closed-graph-inventory
+          path: ${{ runner.temp }}/closed-graph-source/receipts
+          if-no-files-found: ignore
+          retention-days: 7
