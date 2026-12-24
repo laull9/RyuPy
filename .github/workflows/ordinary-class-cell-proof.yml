@@ -1,0 +1,102 @@
+name: 普通直属定义类真实cell作用域及旧权限实物证明
+on:
+  push:
+    branches: [wip/main-ordinary-class-cell-cross-20261224]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arm: cross
+            product: '439ba960533a9994b264fac084479587edf50183'
+            tree: '82c73437a5f19c400ee201992b774600f5fabf55'
+          - arm: cross_old
+            product: '40c1856276a105ae4b5397c9eeba59315ae77e67'
+            tree: '8b965ebb6a28c0a1c92bf0331e52ef7b01cbc0cb'
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/c3-sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 精确产品编译、CPython 差分与无源码搬迁
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '439ba960533a9994b264fac084479587edf50183'
+          gate="$GITHUB_WORKSPACE/tools/ordinary-class-cell-proof/check.py"
+          arm='${{ matrix.arm }}'
+          product='${{ matrix.product }}'
+          git worktree add --detach "$RUNNER_TEMP/product" "$product"
+          cd "$RUNNER_TEMP/product"
+          test "$(git rev-parse HEAD)" = "$product"
+          test "$(git rev-parse HEAD^{tree})" = '${{ matrix.tree }}'
+          test -z "$(git status --porcelain)"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+          out="$RUNNER_TEMP/c3-proof"
+          mkdir "$out"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$RUNNER_TEMP/$v"
+            test "$("$RUNNER_TEMP/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$RUNNER_TEMP/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$RUNNER_TEMP/3.12.13/bin/python" CARGO_TARGET_DIR="$RUNNER_TEMP/c3-target"
+          unset RYUPY_RUNTIME_DIR
+          candidate="$CARGO_TARGET_DIR"
+          cd "$RUNNER_TEMP/product"
+          export CARGO_TARGET_DIR="$candidate"
+          cargo fmt --all --check
+          if [[ "$arm" = entry ]]; then
+            cargo test --locked -p ryupy-mir --lib ordinary_class_cell_tests -- --nocapture
+            cargo test --locked -p ryupy-mir --lib class_cell_tests -- --nocapture
+            cargo test --locked -p ryupy-mir --lib lexical_class_tests -- --nocapture
+            cargo clippy --locked -p ryupy-hir -p ryupy-mir -p ryupy-driver --all-targets -- -D warnings
+          fi
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$out/default.jsonl"
+          cp "$CARGO_TARGET_DIR/debug/ryupy" "$RUNNER_TEMP/default-cli"
+          "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$out/default.jsonl"
+          export IO_FEED="$RUNNER_TEMP/c3-feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          runtime="$("$PYTHON" -IB -c 'import json,sys; from pathlib import Path; rows=[x for x in map(json.loads,open(sys.argv[1])) if x["reason"]=="build-script-executed" and "/crates/ryupy-driver#" in x["package_id"]]; assert len(rows)==1,rows; p=Path(rows[0]["out_dir"])/"dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"; assert p.is_file() and Path(sys.argv[2]).resolve() in p.resolve().parents; print(p)' "$out/default.jsonl" "$CARGO_TARGET_DIR")"
+          sha256sum "$runtime" | tee "$out/runtime.sha256"
+          failed=0
+          samples='cross_two'
+          for sample in $samples; do
+            "$PYTHON" -IBS "$gate" "$RUNNER_TEMP/default-cli" "$RUNNER_TEMP/3.9.25/bin/python" "$(cut -d' ' -f1 "$out/runtime.sha256")" "$sample" "$arm" |tee "$out/$sample.log" || failed=1
+          done
+          exit "$failed"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ordinary-class-cell-proof-${{ matrix.arm }}
+          path: ${{ runner.temp }}/c3-proof
+          retention-days: 5
+          if-no-files-found: warn
