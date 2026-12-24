@@ -1,0 +1,73 @@
+# 日常只保留一个Linux检查；三平台发布由main上的v* tag专门触发。
+name: Exact native sys.exc_info standard gate
+
+on:
+  push:
+    branches: [wip/main-native-sys-exc-info-standard-20261224-v3]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  BASE: f5bcd15ea45caf2cec0ac35cd0411db8ff7fe734
+  TREE: 335299af6634dcdb1f040968af0f21019c787bbb
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/nested-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: Freeze actual product and oracle
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/sys-exc-info-standard24.yml
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          git worktree add --detach "$RUNNER_TEMP/product" "$BASE"
+          cd "$RUNNER_TEMP/product"
+          test "$(dotnet --version)" = 10.0.403
+          python -IBS -c 'import sys; assert sys.version_info[:3] == (3,12,13)'
+      - name: Native test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Release tag guard and portable download regressions
+        run: |
+          cd "$RUNNER_TEMP/product"
+          python -B scripts/test_release_tag.py
+          python -B tests/cpython/test_portable.py
+      - name: Check source and runtime
+        # 差分oracle要求绝对解释器路径；make在无uv时的python3回退不满足该合同。
+        env:
+          PYTHON: ${{ steps.python.outputs.python-path }}
+          RYUPY_FOREACH_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: |
+          cd "$RUNNER_TEMP/product"
+          make check
