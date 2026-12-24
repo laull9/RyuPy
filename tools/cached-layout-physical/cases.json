@@ -1,0 +1,100 @@
+{
+  "cache_root": {
+    "files": {
+      "entry.py": "from functools import cached_property\n\nclass Root:\n    def __init__(self, fail=False):\n        self.calls = 0\n        self.fail = fail\n    @cached_property\n    def value(self):\n        self.calls += 1\n        if self.fail:\n            self.fail = False\n            raise ValueError(\"retry\")\n        return [self.calls]\n\na = Root()\nb = Root(True)\nfirst = a.value\nprint(\"identity\", first is a.value, first, a.calls)\nprint(\"descriptor\", Root.value is Root.value, Root.value.attrname)\na.value = 77\nprint(\"assigned\", a.value, a.calls)\ndel a.value\nprint(\"recomputed\", a.value, a.calls, first is a.value)\ntry:\n    b.value\nexcept ValueError as err:\n    print(\"retry\", str(err), b.calls)\nprint(\"separate\", b.value, b.calls, b.value is a.value)\n\nmapping = a.__dict__\nprint(\"dict\", mapping is a.__dict__, mapping[\"value\"] is a.value, mapping[\"calls\"])\nmapping[\"value\"] = 91\nprint(\"dict-write\", a.value, a.calls)\n"
+    },
+    "expect": "pass"
+  },
+  "cache_single": {
+    "files": {
+      "entry.py": "from functools import cached_property\n\nclass Root:\n    def __init__(self, fail=False):\n        self.calls = 0\n        self.fail = fail\n    @cached_property\n    def value(self):\n        self.calls += 1\n        if self.fail:\n            self.fail = False\n            raise ValueError(\"retry\")\n        return [self.calls]\n\nclass Child(Root):\n    pass\n\na = Child()\nb = Child(True)\nfirst = a.value\nprint(\"identity\", first is a.value, first, a.calls)\nprint(\"descriptor\", Child.value is Root.value, Root.value.attrname)\na.value = 77\nprint(\"assigned\", a.value, a.calls)\ndel a.value\nprint(\"recomputed\", a.value, a.calls, first is a.value)\ntry:\n    b.value\nexcept ValueError as err:\n    print(\"retry\", str(err), b.calls)\nprint(\"separate\", b.value, b.calls, b.value is a.value)\n\nmapping = a.__dict__\nprint(\"dict\", mapping is a.__dict__, mapping[\"value\"] is a.value, mapping[\"calls\"])\nmapping[\"value\"] = 91\nprint(\"dict-write\", a.value, a.calls)\n"
+    },
+    "expect": "pass"
+  },
+  "cache_entry_dag": {
+    "files": {
+      "entry.py": "from functools import cached_property\n\nclass Root:\n    def __init__(self, fail=False):\n        self.calls = 0\n        self.fail = fail\n    @cached_property\n    def value(self):\n        self.calls += 1\n        if self.fail:\n            self.fail = False\n            raise ValueError(\"retry\")\n        return [self.calls]\n\nclass Left(Root):\n    def order(self):\n        return \"left\"\nclass Right(Root):\n    def order(self):\n        return \"right\"\nclass Join(Left, Right):\n    pass\n\na = Join()\nb = Join(True)\nfirst = a.value\nprint(\"identity\", first is a.value, first, a.calls)\nprint(\"descriptor\", Join.value is Root.value, Root.value.attrname)\na.value = 77\nprint(\"assigned\", a.value, a.calls)\ndel a.value\nprint(\"recomputed\", a.value, a.calls, first is a.value)\ntry:\n    b.value\nexcept ValueError as err:\n    print(\"retry\", str(err), b.calls)\nprint(\"separate\", b.value, b.calls, b.value is a.value)\n\nprint(\"mro\", a.order(), isinstance(a, Left), isinstance(a, Right))\n\nmapping = a.__dict__\nprint(\"dict\", mapping is a.__dict__, mapping[\"value\"] is a.value, mapping[\"calls\"])\nmapping[\"value\"] = 91\nprint(\"dict-write\", a.value, a.calls)\n"
+    },
+    "expect": "pass"
+  },
+  "cache_hard_dag": {
+    "files": {
+      "shapes.py": "from functools import cached_property\n\nclass Root:\n    def __init__(self, fail=False):\n        self.calls = 0\n        self.fail = fail\n    @cached_property\n    def value(self):\n        self.calls += 1\n        if self.fail:\n            self.fail = False\n            raise ValueError(\"retry\")\n        return [self.calls]\n\nclass Left(Root):\n    def order(self):\n        return \"left\"\nclass Right(Root):\n    def order(self):\n        return \"right\"\nclass Join(Left, Right):\n    pass\n",
+      "entry.py": "from shapes import Root, Left, Right, Join\n\na = Join()\nb = Join(True)\nfirst = a.value\nprint(\"identity\", first is a.value, first, a.calls)\nprint(\"descriptor\", Join.value is Root.value, Root.value.attrname)\na.value = 77\nprint(\"assigned\", a.value, a.calls)\ndel a.value\nprint(\"recomputed\", a.value, a.calls, first is a.value)\ntry:\n    b.value\nexcept ValueError as err:\n    print(\"retry\", str(err), b.calls)\nprint(\"separate\", b.value, b.calls, b.value is a.value)\n\nprint(\"mro\", a.order(), isinstance(a, Left), isinstance(a, Right))\n\nmapping = a.__dict__\nprint(\"dict\", mapping is a.__dict__, mapping[\"value\"] is a.value, mapping[\"calls\"])\nmapping[\"value\"] = 91\nprint(\"dict-write\", a.value, a.calls)\n"
+    },
+    "expect": "pass"
+  },
+  "descriptor_root": {
+    "files": {
+      "entry.py": "class Setter:\n    def __set__(self, instance, value):\n        instance.stored = value\n\nclass Root:\n    field = Setter()\n    alias = field\n\nx = Root()\nprint(\"descriptor\", Root.field is Root.field, Root.field is Root.alias)\nx.field = 12\nprint(\"first\", x.stored)\nx.alias = 34\nprint(\"alias\", x.stored)\n"
+    },
+    "expect": "pass"
+  },
+  "descriptor_hard_dag": {
+    "files": {
+      "shapes.py": "class Setter:\n    def __set__(self, instance, value):\n        instance.stored = value\n\nclass Root:\n    field = Setter()\n    alias = field\n\nclass Left(Root):\n    def order(self):\n        return \"left\"\nclass Right(Root):\n    def order(self):\n        return \"right\"\nclass Join(Left, Right):\n    pass\n",
+      "entry.py": "from shapes import Root, Left, Right, Join\n\nx = Join()\nprint(\"descriptor\", Join.field is Root.field, Root.field is Root.alias)\nx.field = 12\nprint(\"first\", x.stored)\nx.alias = 34\nprint(\"alias\", x.stored)\n"
+    },
+    "expect": "static"
+  },
+  "cache_reverse": {
+    "files": {
+      "shapes.py": "from functools import cached_property\n\nclass Root:\n    def __init__(self, fail=False):\n        self.calls = 0\n        self.fail = fail\n    @cached_property\n    def value(self):\n        self.calls += 1\n        if self.fail:\n            self.fail = False\n            raise ValueError(\"retry\")\n        return [self.calls]\n\nclass Left(Root):\n    def order(self):\n        return \"left\"\nclass Right(Root):\n    def order(self):\n        return \"right\"\nclass Join(Right, Left):\n    pass\n",
+      "entry.py": "from shapes import Root, Left, Right, Join\n\na = Join()\nb = Join(True)\nfirst = a.value\nprint(\"identity\", first is a.value, first, a.calls)\nprint(\"descriptor\", Join.value is Root.value, Root.value.attrname)\na.value = 77\nprint(\"assigned\", a.value, a.calls)\ndel a.value\nprint(\"recomputed\", a.value, a.calls, first is a.value)\ntry:\n    b.value\nexcept ValueError as err:\n    print(\"retry\", str(err), b.calls)\nprint(\"separate\", b.value, b.calls, b.value is a.value)\n\nprint(\"mro\", a.order(), isinstance(a, Left), isinstance(a, Right))\n\nmapping = a.__dict__\nprint(\"dict\", mapping is a.__dict__, mapping[\"value\"] is a.value, mapping[\"calls\"])\nmapping[\"value\"] = 91\nprint(\"dict-write\", a.value, a.calls)\n"
+    },
+    "expect": "pass"
+  },
+  "independent": {
+    "files": {
+      "shapes.py": "from functools import cached_property\nclass Left:\n    @cached_property\n    def value(self):\n        return [\"left\"]\nclass Right:\n    @cached_property\n    def value(self):\n        return [\"right\"]\nclass LR(Left,Right):\n    pass\nclass RL(Right,Left):\n    pass\n",
+      "entry.py": "from shapes import Left,Right,LR,RL\nx=LR()\ny=RL()\nprint(\"identity\",Left.value is not Right.value,LR.value is Left.value,RL.value is Right.value)\nprint(\"order\", x.value, y.value, x.value is x.value, y.value is y.value, x.value is not y.value)\nprint(\"dict\", x.__dict__[\"value\"] is x.value, y.__dict__[\"value\"] is y.value)\ndel x.value\nprint(\"recompute\",x.value,y.value)\n"
+    },
+    "expect": "pass"
+  },
+  "mixed_plain": {
+    "files": {
+      "shapes.py": "from functools import cached_property\nclass Plain:\n    def label(self):\n        return \"plain\"\nclass Cache(Plain):\n    @cached_property\n    def value(self):\n        return [\"cache\"]\n    def read(self):\n        return self.value\nclass Other(Plain):\n    pass\nclass Join(Cache, Other):\n    pass\n",
+      "entry.py": "from shapes import Plain,Cache,Other,Join\na=Join()\nc=Cache()\nfirst=a.value\nsaved=a.read\ndescriptor=Cache.value\nprint(\"cache\",first,a.value is first,c.value,a.value is not c.value,Join.__mro__==(Join,Cache,Other,Plain,object))\nprint(\"dict\",a.__dict__[\"value\"] is first,c.__dict__[\"value\"] is c.value)\n"
+    },
+    "expect": "pass"
+  },
+  "parent_pollution": {
+    "files": {
+      "shapes.py": "from functools import cached_property\nclass Plain:\n    def label(self):\n        return \"plain\"\nclass Cache(Plain):\n    @cached_property\n    def value(self):\n        return [\"cache\"]\n    def read(self):\n        return self.value\nclass Other(Plain):\n    pass\nclass Join(Cache, Other):\n    pass\n",
+      "entry.py": "from shapes import Plain,Cache,Other,Join\na=Join()\nc=Cache()\nfirst=a.value\nsaved=a.read\ndescriptor=Cache.value\nprint(\"cache\",first,a.value is first,c.value,a.value is not c.value,Join.__mro__==(Join,Cache,Other,Plain,object))\nprint(\"dict\",a.__dict__[\"value\"] is first,c.__dict__[\"value\"] is c.value)\n\ndef read(instance):\n    return instance.value\ndef invoke(instance):\n    return instance.read()\nfor i in range(3):\n    read(a)\n    invoke(a)\nPlain.__slots__=()\nprint(\"parent changed\")\nfor call in [lambda:read(a),lambda:invoke(a),saved,lambda:descriptor.__get__(a,Join),lambda:Join(),lambda:read(c),lambda:descriptor.__get__(c,Cache),lambda:Cache()]:\n    try:\n        call()\n        print(\"accepted\")\n    except NotImplementedError:\n        print(\"guarded\")\ntry:\n    a.value=77\n    print(\"write accepted\")\nexcept NotImplementedError:\n    print(\"write guarded\")\ndel Plain.__slots__\nprint(\"restored\",read(a) is first,saved() is first,descriptor.__get__(a,Join) is first,read(c),Join().value)\n"
+    },
+    "expect": "pollution"
+  },
+  "rebind": {
+    "files": {
+      "shapes.py": "from functools import cached_property\n\nclass Root:\n    def __init__(self, fail=False):\n        self.calls = 0\n        self.fail = fail\n    @cached_property\n    def value(self):\n        self.calls += 1\n        if self.fail:\n            self.fail = False\n            raise ValueError(\"retry\")\n        return [self.calls]\n\nclass Left(Root):\n    def order(self):\n        return \"left\"\nclass Right(Root):\n    def order(self):\n        return \"right\"\nclass Join(Left, Right):\n    pass\n",
+      "entry.py": "from shapes import Root,Join\nx=Join()\nold=x.value\nsaved=Root.value\nRoot.value=99\nprint(\"scalar\",x.value is old,Join().value)\ndel Root.value\ntry:\n    Join().value\nexcept AttributeError:\n    print(\"deleted\")\nRoot.value=saved\nprint(\"restored\",x.value is old,Join().value,Root.value is saved)\ndef replacement(self):\n    return \"new\"\nRoot.replacement=replacement\nprint(\"ordinary\",x.replacement())\n"
+    },
+    "expect": "pass"
+  },
+  "empty_slots": {
+    "files": {
+      "shapes.py": "from functools import cached_property\n\nclass Root:\n    __slots__ = ()\n    @cached_property\n    def value(self):\n        return [1]\n\nclass Left(Root):\n    def order(self):\n        return \"left\"\nclass Right(Root):\n    def order(self):\n        return \"right\"\nclass Join(Left, Right):\n    pass\n",
+      "entry.py": "from shapes import Root,Join\nx=Join()\nprint(\"cache\",x.value,x.value is x.value)\n"
+    },
+    "expect": "static"
+  },
+  "fake_descriptor": {
+    "files": {
+      "shapes.py": "from functools import cached_property\n\ndef substitute(f): return property(f)\ncached_property=substitute\nclass Root:\n    def __init__(self, fail=False):\n        self.calls = 0\n        self.fail = fail\n    @cached_property\n    def value(self):\n        return [1]\n\nclass Left(Root):\n    def order(self):\n        return \"left\"\nclass Right(Root):\n    def order(self):\n        return \"right\"\nclass Join(Left, Right):\n    pass\n",
+      "entry.py": "from shapes import Root,Join\nx=Join()\nprint(\"fake\",x.value,x.value is x.value)\n"
+    },
+    "expect": "boundary"
+  },
+  "late_protocol": {
+    "files": {
+      "shapes.py": "from functools import cached_property\n\nclass Root:\n    def __init__(self, fail=False):\n        self.calls = 0\n        self.fail = fail\n    @cached_property\n    def value(self):\n        self.calls += 1\n        if self.fail:\n            self.fail = False\n            raise ValueError(\"retry\")\n        return [self.calls]\n\nclass Left(Root):\n    def order(self):\n        return \"left\"\nclass Right(Root):\n    def order(self):\n        return \"right\"\nclass Join(Left, Right):\n    pass\n",
+      "entry.py": "from functools import cached_property\nfrom shapes import Root,Join\na=Join()\nfirst=a.value\ndef other(self):\n    return [\"other\"]\ntry:\n    Root.__slots__=()\n    print(\"slot accepted\")\nexcept NotImplementedError:\n    print(\"slot refused\")\ntry:\n    Root.value=cached_property(other)\n    print(\"late accepted\")\nexcept NotImplementedError:\n    print(\"late refused\")\nprint(\"unchanged\",a.value is first)\n"
+    },
+    "expect": "late"
+  },
+  "reflected_control": {
+    "files": {},
+    "expect": "pass"
+  }
+}
