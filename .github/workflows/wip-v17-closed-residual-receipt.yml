@@ -1,0 +1,50 @@
+name: Examine exact closed registrar residual receipt only
+on:
+  push:
+    branches: [wip/main-perf-20261224-v17-closed-residual-receipt]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  receipt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify exact owned prior run and artifact identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/laull9/RyuPy/actions/artifacts/17728739640 | python3 -c 'import sys,json; a=json.load(sys.stdin); assert a["id"]==17728739640 and a["name"]=="actual-v17-closed-registration" and not a["expired"] and a["size_in_bytes"]==11062; assert a["workflow_run"]["id"]==51492754822 and a["workflow_run"]["head_sha"]=="23abadbf7306f768aa32939ab7ab7875cb1a67d6"; assert a["digest"]=="sha256:8c175b296eefc3897fed8825d209ab240ad1c01263f4aacf57302d877b5056e4"; print("RESIDUAL_ORIGINAL_PROVENANCE",a["id"],a["digest"],a["workflow_run"]["head_sha"])'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: laull9/RyuPy
+          run-id: '51492754822'
+          name: actual-v17-closed-registration
+          path: ${{ runner.temp }}/closed-receipt
+      - name: Print bounded prior object and final linked residuals (no build or artifact code execution)
+        env:
+          RECEIPT_ROOT: ${{ runner.temp }}/closed-receipt
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, os
+          root=Path(os.environ['RECEIPT_ROOT'])
+          def read(name):
+              path=root/name
+              assert path.is_file() and not path.is_symlink() and path.stat().st_size < 200000
+              return json.loads(path.read_bytes())
+          exact='23abadbf7306f768aa32939ab7ab7875cb1a67d6'
+          for ident,n in [('sieve',7),('bigint',41),('math_control',12)]:
+              link=read(ident+'-closed-link.json'); moved=read(ident+'-closed.json')
+              assert link['product']==moved['product']==exact and link['build_id']==moved['build_id']
+              assert moved['moved_output']['exit']==0 and moved['moved_output']['stdout_B']==n and moved['moved_output']['stderr_B']==0
+              result={}
+              for field,count in [('object_symbols',2),('linked_symbols',2),('relocations',4)]:
+                  row=link[field]['sqlite_runtime']
+                  assert row['count']==count and len(row['examples'])==count
+                  assert all(isinstance(line,str) and len(line)<=300 for line in row['examples'])
+                  assert link[field]['sqlite_pcl']['count']==0 and link[field]['sqlite_resolver']['count']==0
+                  result[field]=row['examples']
+              print('RESIDUAL_EXACT',ident,json.dumps({'product':link['product'],'object_sha':link['object_sha'],'build_id':link['build_id'],'pe':link['managed_pe'],'remaining':result},ensure_ascii=False),flush=True)
+          PY
