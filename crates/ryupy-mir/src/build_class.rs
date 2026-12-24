@@ -249,7 +249,9 @@ impl FunctionBuilder<'_> {
                 args,
             },
         });
-        if let Some(global) = class_global.filter(|_| !publish_after_finalize && ordinary_cell.is_none()) {
+        if let Some(global) =
+            class_global.filter(|_| !publish_after_finalize && ordinary_cell.is_none())
+        {
             self.push_stmt(Statement::SetGlobal {
                 dest: global,
                 value: Operand::Local(dest),
@@ -328,7 +330,10 @@ impl FunctionBuilder<'_> {
                 args: vec![class_object.clone()],
             }));
         }
-        if publish_after_finalize && ordinary_cell.is_none() && let Some(global) = class_global {
+        if publish_after_finalize
+            && ordinary_cell.is_none()
+            && let Some(global) = class_global
+        {
             self.push_stmt(Statement::SetGlobal {
                 dest: global,
                 value: class_object.clone(),

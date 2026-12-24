@@ -17,24 +17,34 @@ pub(crate) fn valid_source(function: &Function, cell: &ClassCellDefinition, name
 }
 
 pub(crate) fn is_internal_store(statement: &Statement, cell: &ClassCellDefinition) -> bool {
-    cell.ordinary.is_some_and(|plan| matches!(statement, Statement::SetGlobal { dest, .. } if *dest == plan.internal))
+    cell.ordinary.is_some_and(
+        |plan| matches!(statement, Statement::SetGlobal { dest, .. } if *dest == plan.internal),
+    )
 }
 
 pub(crate) fn is_publication(statement: &Statement, cell: &ClassCellDefinition) -> bool {
-    cell.ordinary.is_some_and(|plan| matches!(statement,
+    cell.ordinary.is_some_and(|plan| {
+        matches!(statement,
         Statement::SetGlobal { dest, value: Operand::Local(value) }
-        if *dest == plan.public && *value == cell.published_class))
+        if *dest == plan.public && *value == cell.published_class)
+    })
 }
 
 fn ordinary_function(function: &Function) -> bool {
     function.core == FunctionCore::Ordinary
         && function.module_state.is_none()
         && function.module_state_source.is_none()
-        && function.body.blocks.iter().all(|(_, b)| !matches!(b.terminator, Terminator::Suspend { .. }))
+        && function
+            .body
+            .blocks
+            .iter()
+            .all(|(_, b)| !matches!(b.terminator, Terminator::Suspend { .. }))
 }
 
 fn ordinary_global(globals: &Arena<GlobalDecl>, id: GlobalId) -> bool {
-    globals.iter().any(|(key, g)| key == id && g.storage == GlobalStorage::LegacyStatic && g.ty == MirType::Dynamic)
+    globals.iter().any(|(key, g)| {
+        key == id && g.storage == GlobalStorage::LegacyStatic && g.ty == MirType::Dynamic
+    })
 }
 
 pub(crate) fn valid_origin(
@@ -44,7 +54,9 @@ pub(crate) fn valid_origin(
     owner: &Function,
     cell: &ClassCellDefinition,
 ) -> bool {
-    let Some(plan) = cell.ordinary else { return false; };
+    let Some(plan) = cell.ordinary else {
+        return false;
+    };
     if cell.lexical.is_some()
         || cell.owner != entry
         || !ordinary_function(owner)
@@ -60,18 +72,32 @@ pub(crate) fn valid_origin(
         || class.factory_global.is_some()
         || !ordinary_global(globals, plan.internal)
         || !ordinary_global(globals, plan.public)
-        || cell.captures.iter().any(|c| c.source != ClassCellEnvSource::Parameter)
-        || !globals.iter().any(|(_, g)| matches!(&g.storage,
-            GlobalStorage::CodeSource { entry, legacy_entry: Some(_), .. } if *entry == cell.owner))
+        || cell
+            .captures
+            .iter()
+            .any(|c| c.source != ClassCellEnvSource::Parameter)
+        || !globals.iter().any(|(_, g)| {
+            matches!(&g.storage,
+            GlobalStorage::CodeSource { entry, legacy_entry: Some(_), .. } if *entry == cell.owner)
+        })
         || (plan.internal == plan.public && cell.published_class != cell.original_class)
     {
         return false;
     }
     // 内部槽不能提前泄漏原类，且真实填充之后只写一次。公开槽可有用户重绑。
-    let stores: Vec<_> = owner.body.blocks.iter().flat_map(|(block, body)|
-        body.stmts.iter().enumerate().filter_map(move |(index, statement)| {
-            is_internal_store(statement, cell).then_some((block, body, index, statement))
-        })).collect();
+    let stores: Vec<_> = owner
+        .body
+        .blocks
+        .iter()
+        .flat_map(|(block, body)| {
+            body.stmts
+                .iter()
+                .enumerate()
+                .filter_map(move |(index, statement)| {
+                    is_internal_store(statement, cell).then_some((block, body, index, statement))
+                })
+        })
+        .collect();
     matches!(stores.as_slice(), [(block, body, index, Statement::SetGlobal { value: Operand::Local(original), .. })]
         if *block == cell.completion && *original == cell.original_class
             && matches!(index.checked_sub(1).and_then(|i| body.stmts.get(i)),
@@ -87,18 +113,29 @@ pub(crate) fn valid_environment(
 ) -> bool {
     ordinary_function(target)
         && target.definition.is_some()
-        && crate::source_provenance::for_function(globals, cell.owner).is_some_and(|owner|
-            crate::source_provenance::for_function(globals, id) == Some(owner))
+        && crate::source_provenance::for_function(globals, cell.owner)
+            .is_some_and(|owner| crate::source_provenance::for_function(globals, id) == Some(owner))
 }
 
 /// 链接后重新核实际模块入口、真实代码来源和公开导出对象；不能用模块/类的同名替代槽ID。
 pub(crate) fn validate_linked(program: &LinkedProgram, errors: &mut Vec<String>) {
     let mut slots = rustc_hash::FxHashSet::default();
     for (_, class) in program.classes.iter() {
-        let Some(cell) = &class.class_cell else { continue; };
-        let Some(plan) = cell.ordinary else { continue; };
-        let owner = program.functions.iter().find_map(|(id, f)| (id == cell.owner).then_some(f));
-        let modules: Vec<_> = program.modules.iter().filter(|(_, m)| m.init == cell.owner).collect();
+        let Some(cell) = &class.class_cell else {
+            continue;
+        };
+        let Some(plan) = cell.ordinary else {
+            continue;
+        };
+        let owner = program
+            .functions
+            .iter()
+            .find_map(|(id, f)| (id == cell.owner).then_some(f));
+        let modules: Vec<_> = program
+            .modules
+            .iter()
+            .filter(|(_, m)| m.init == cell.owner)
+            .collect();
         let valid = slots.insert(plan.internal)
             && owner.is_some_and(|f| {
                 valid_origin(&program.globals, cell.owner, class, f, cell)
@@ -107,8 +144,11 @@ pub(crate) fn validate_linked(program: &LinkedProgram, errors: &mut Vec<String>)
             && matches!(modules.as_slice(), [(_, m)]
                 if m.execution == ModuleExecutionKind::LegacySingleton
                     && m.exports.iter().any(|e| e.name == class.name && e.value == plan.public))
-            && cell.captures.iter().all(|capture| program.functions.iter().any(|(id, f)|
-                id == capture.function && valid_environment(&program.globals, cell, f, id)));
+            && cell.captures.iter().all(|capture| {
+                program.functions.iter().any(|(id, f)| {
+                    id == capture.function && valid_environment(&program.globals, cell, f, id)
+                })
+            });
         if !valid {
             errors.push("普通模块类 cell 的链接入口/真实槽/Env 来源不一致".into());
         }

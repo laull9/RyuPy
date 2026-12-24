@@ -29,7 +29,13 @@ impl<'a> Visitor<'a> for Demand {
         {
             self.read = true;
         }
-        if matches!(expr, ast::Expr::Yield(_) | ast::Expr::YieldFrom(_) | ast::Expr::Await(_) | ast::Expr::Generator(_)) {
+        if matches!(
+            expr,
+            ast::Expr::Yield(_)
+                | ast::Expr::YieldFrom(_)
+                | ast::Expr::Await(_)
+                | ast::Expr::Generator(_)
+        ) {
             self.unsupported = true;
         }
         walk_expr(self, expr);
@@ -130,7 +136,8 @@ pub(crate) fn scopes(
                     demand.visit_body(&method.body);
                 }
             }
-            (demand.read && !demand.nested_class && !demand.unsupported).then_some((index, class, id))
+            (demand.read && !demand.nested_class && !demand.unsupported)
+                .then_some((index, class, id))
         })
         .collect();
     if candidates.is_empty() || crate::linked_diamond::has_open_bindings(body) {
