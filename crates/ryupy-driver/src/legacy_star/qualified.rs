@@ -1,7 +1,9 @@
 //! 限定普通叶子的发布资格只来自现有完整硬包家族及签发后的实际具名站点。
 //! 不增加来源、定位或相对解析权限。未证动态属性访问、回入和非普通祖先保持拒绝。
 use crate::{
-    Session, hard_named_sites, modules::{self, SourceKind, SourceModule}, ordinary_source,
+    Session, hard_named_sites,
+    modules::{self, SourceKind, SourceModule},
+    ordinary_source,
 };
 use ryupy_hir::legacy_star::edges;
 use ryupy_syntax::ast::{
@@ -15,9 +17,20 @@ use std::collections::{BTreeMap, BTreeSet};
 fn dynamic_metadata(name: &str) -> bool {
     matches!(
         name,
-        "__dict__" | "__spec__" | "__getattribute__" | "__setattr__" | "__delattr__"
-            | "__import__" | "getattr" | "setattr" | "delattr" | "globals" | "locals"
-            | "vars" | "exec" | "eval"
+        "__dict__"
+            | "__spec__"
+            | "__getattribute__"
+            | "__setattr__"
+            | "__delattr__"
+            | "__import__"
+            | "getattr"
+            | "setattr"
+            | "delattr"
+            | "globals"
+            | "locals"
+            | "vars"
+            | "exec"
+            | "eval"
     )
 }
 
@@ -141,8 +154,10 @@ pub(crate) fn sources(
                 (selected.contains(&i)
                     && ordinary_source::eligible(sess, s)
                     && crate::package_flow_receivers::plain_package(s)
-                    && source.resolved_source_path.starts_with(s.resolved_source_path.parent()?))
-                    .then_some(i)
+                    && source
+                        .resolved_source_path
+                        .starts_with(s.resolved_source_path.parent()?))
+                .then_some(i)
             })
             .collect();
         let Some(mut pending) = ancestors else {
@@ -178,7 +193,8 @@ mod tests {
         let root = Root::new("qualified-leaf-publication");
         std::fs::create_dir_all(root.join("mesa/arc")).unwrap();
         let owner = "mesa/arc/leaf.py";
-        let leaf = "from . import journal as _j\ntry:\n value=_j.value\nexcept ValueError:\n value=0\n";
+        let leaf =
+            "from . import journal as _j\ntry:\n value=_j.value\nexcept ValueError:\n value=0\n";
         for (path, contents) in [
             ("entry.py", "from mesa.arc.leaf import *\nprint(value)\n"),
             ("mesa/__init__.py", ""),
@@ -211,10 +227,11 @@ mod tests {
                             ..
                         }) => counts[1] += 1,
                         Statement::Assign {
-                            value: Rvalue::Call {
-                                callee: Callee::Runtime(RuntimeFn::PrepareHardRelativeFromList),
-                                ..
-                            },
+                            value:
+                                Rvalue::Call {
+                                    callee: Callee::Runtime(RuntimeFn::PrepareHardRelativeFromList),
+                                    ..
+                                },
                             ..
                         } => counts[2] += 1,
                         _ => {}

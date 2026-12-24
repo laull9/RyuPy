@@ -375,7 +375,8 @@ mod tests {
     }
     #[test]
     fn qualified_leaf_proof_is_not_a_relative_star_or_protocol_licence() {
-        let good = parse("from . import journal as _j\ntry:\n a=_j.value\nexcept ValueError:\n a=0");
+        let good =
+            parse("from . import journal as _j\ntry:\n a=_j.value\nexcept ValueError:\n a=0");
         assert!(plan_exception(&good, "a.b", &Leaves::new()).is_none());
         let proof = plan_qualified_exception(&good, "a.b").unwrap();
         assert!(proof.exception_flow && proof.names == ["a"]);
@@ -385,7 +386,10 @@ mod tests {
             "from ... import journal as _j\ntry:\n a=1\nexcept ValueError:\n a=2",
             "__package__='other'\ntry:\n a=1\nexcept ValueError:\n a=2",
         ] {
-            assert!(plan_qualified_exception(&parse(src), "a.b").is_none(), "{src}");
+            assert!(
+                plan_qualified_exception(&parse(src), "a.b").is_none(),
+                "{src}"
+            );
         }
     }
 

@@ -44,9 +44,11 @@ fn scan(s: &SourceModule) -> Scan<'_> {
 #[cfg(target_os = "linux")]
 pub(super) fn relative_sites_verified(source: &SourceModule, plan: &Plan) -> bool {
     scan(source).0.into_iter().filter(|s| s.level > 0).all(|s| {
-        let Some(site) = plan.callers.get(&source.name).and_then(|sites| {
-            sites.get(&(s.range.start().to_usize(), s.range.end().to_usize()))
-        }) else {
+        let Some(site) = plan
+            .callers
+            .get(&source.name)
+            .and_then(|sites| sites.get(&(s.range.start().to_usize(), s.range.end().to_usize())))
+        else {
             return false;
         };
         let raw = s.module.as_ref().map_or("", |n| n.as_str());
@@ -57,7 +59,11 @@ pub(super) fn relative_sites_verified(source: &SourceModule, plan: &Plan) -> boo
         );
         lexical.as_deref() == Some(site.module.as_str())
             && plan.participants.contains(&source.name)
-            && site.members.iter().map(String::as_str).eq(s.names.iter().map(|a| a.name.as_str()))
+            && site
+                .members
+                .iter()
+                .map(String::as_str)
+                .eq(s.names.iter().map(|a| a.name.as_str()))
             && site.relative.as_ref().is_some_and(|r| {
                 r.level == s.level && r.raw == raw && r.targets.contains_key(&site.module)
             })
