@@ -192,8 +192,8 @@ pub(crate) fn validate_linked_graph_structure(
 }
 
 use crate::{
-    Callee, ClosedNativeRegistrationPlan, Constant, FnId, Function, GlobalId, GlobalStorage, LocalId,
-    Operand, RuntimeFn, Rvalue, Statement, Terminator,
+    Callee, ClosedNativeRegistrationPlan, Constant, FnId, Function, GlobalId, GlobalStorage,
+    LocalId, Operand, RuntimeFn, Rvalue, Statement, Terminator,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -255,9 +255,9 @@ struct Binding {
 impl Binding {
     fn fresh(&self) -> Option<Fresh> {
         match &self.identity {
-            Identity::Module(m)=>Some(Fresh::Module(*m)),
-            Identity::Callable(Callable::Source(id))=>Some(Fresh::Function(*id)),
-            _=>None,
+            Identity::Module(m) => Some(Fresh::Module(*m)),
+            Identity::Callable(Callable::Source(id)) => Some(Fresh::Function(*id)),
+            _ => None,
         }
     }
 }
@@ -266,7 +266,7 @@ struct ConsumeContext<'a> {
     owner: usize,
     fid: FnId,
     locals: &'a [Flow],
-    imports: &'a mut BTreeSet<(usize,String)>,
+    imports: &'a mut BTreeSet<(usize, String)>,
     definitions: &'a mut HashSet<FnId>,
 }
 struct ActualGraph<'a> {
@@ -333,8 +333,14 @@ impl<'a> ActualGraph<'a> {
                     Identity::Callable(Callable::Source(fid)),
                 )?;
                 if let Some(alias) = func.dynamic_origin.as_ref().and_then(|d| d.source_global)
-                    && alias != slot {
-                    graph.insert(alias,owner,name.clone(),Identity::Callable(Callable::Source(fid)))?;
+                    && alias != slot
+                {
+                    graph.insert(
+                        alias,
+                        owner,
+                        name.clone(),
+                        Identity::Callable(Callable::Source(fid)),
+                    )?;
                 }
             }
         }
@@ -494,21 +500,33 @@ impl<'a> ActualGraph<'a> {
             Rvalue::CallWithArgs { callee, prefix, .. } => {
                 self.flow_runtime(owner, locals, *callee, prefix)
             }
-            Rvalue::MakeFunction { func, .. } => Flow::Exact(Identity::Fresh(Fresh::Function(*func))),
+            Rvalue::MakeFunction { func, .. } => {
+                Flow::Exact(Identity::Fresh(Fresh::Function(*func)))
+            }
             _ => Flow::Plain,
         }
     }
 
     /// 发布证据只在同一实际基本块、真实语句顺序内传播；稳定全局槽绝不签发新对象。
     fn fresh_assignment(
-        &self, owner: usize, value: &Rvalue, live: &HashMap<LocalId, Fresh>,
+        &self,
+        owner: usize,
+        value: &Rvalue,
+        live: &HashMap<LocalId, Fresh>,
     ) -> Option<Fresh> {
         match value {
-            Rvalue::Call {callee:Callee::Runtime(RuntimeFn::ImportModule),args} =>
-                match args.as_slice() {[Operand::Const(Constant::Str(name))]=>self.import(owner,name).map(Fresh::Module),_=>None},
-            Rvalue::MakeFunction {func,..}=>Some(Fresh::Function(*func)),
-            Rvalue::Use(Operand::Local(id))=>live.get(id).copied(),
-            _=>None,
+            Rvalue::Call {
+                callee: Callee::Runtime(RuntimeFn::ImportModule),
+                args,
+            } => match args.as_slice() {
+                [Operand::Const(Constant::Str(name))] => {
+                    self.import(owner, name).map(Fresh::Module)
+                }
+                _ => None,
+            },
+            Rvalue::MakeFunction { func, .. } => Some(Fresh::Function(*func)),
+            Rvalue::Use(Operand::Local(id)) => live.get(id).copied(),
+            _ => None,
         }
     }
 
@@ -517,8 +535,11 @@ impl<'a> ActualGraph<'a> {
         for p in &f.params {
             locals[p.into_raw().into_u32() as usize] = Flow::Plain;
         }
-        if self.declared.contains_key(&fid) && let Some(origin) = &f.dynamic_origin {
-            locals[origin.owner.into_raw().into_u32() as usize] = Flow::Exact(Identity::Callable(Callable::Source(fid)));
+        if self.declared.contains_key(&fid)
+            && let Some(origin) = &f.dynamic_origin
+        {
+            locals[origin.owner.into_raw().into_u32() as usize] =
+                Flow::Exact(Identity::Callable(Callable::Source(fid)));
         }
         // 仅追踪可能持有模块/可调用目标的身份。每个槽至多从未见到精确或普通，再到冲突。
         // 不选择控制流分支或删除未调用函数；冲突在消费点拒绝。
@@ -545,7 +566,7 @@ impl<'a> ActualGraph<'a> {
         tail: &[Operand],
     ) -> Result<(), String> {
         use RuntimeFn::*;
-        let (plan, owner, fid, locals)=(context.plan,context.owner,context.fid,context.locals);
+        let (plan, owner, fid, locals) = (context.plan, context.owner, context.fid, context.locals);
         let value = |n: usize| {
             args.get(n)
                 .map_or(Flow::Conflict, |a| self.value(locals, a))
@@ -567,7 +588,8 @@ impl<'a> ActualGraph<'a> {
                 args.len() == 1
                     && self.is_init(owner, fid)
                     && name.is_some_and(|n| {
-                        self.import(owner, n).is_some() && context.imports.insert((owner, n.to_owned()))
+                        self.import(owner, n).is_some()
+                            && context.imports.insert((owner, n.to_owned()))
                     })
             }
             DynBuiltin | LoadDefaultBuiltin | BuiltinFunction | TypeObject => {
@@ -604,7 +626,7 @@ impl<'a> ActualGraph<'a> {
             // 通用伴生体具有独立冷调用协议，首切未知；不把任意runtime方法当普通函数。
             CallValueGeneric => false,
             FunctionModule | FunctionDefaults | FunctionMetadata => {
-                self.is_init(owner,fid) && fresh_function(0) && plain_after(1)
+                self.is_init(owner, fid) && fresh_function(0) && plain_after(1)
             }
             FunctionDefaultsUnobserved => {
                 matches!((value(0),value(1)),(Flow::Exact(Identity::Callable(Callable::Source(a))),Flow::Exact(Identity::Callable(Callable::Source(b)))) if a==b)
@@ -626,25 +648,21 @@ impl<'a> ActualGraph<'a> {
             )))
         }
     }
-    fn consume_value(
-        &self,
-        context: &mut ConsumeContext<'_>,
-        r: &Rvalue,
-    ) -> Result<(), String> {
-        let (owner, fid, locals)=(context.owner,context.fid,context.locals);
+    fn consume_value(&self, context: &mut ConsumeContext<'_>, r: &Rvalue) -> Result<(), String> {
+        let (owner, fid, locals) = (context.owner, context.fid, context.locals);
         let value = |x: &Operand| self.value(locals, x);
         let plain = |x: &Operand| value(x).is_plain();
         let allowed = match r {
             Rvalue::Call {
                 callee: Callee::Runtime(op),
                 args,
-            } => return self.consume_runtime(context,*op,args,&[]),
+            } => return self.consume_runtime(context, *op, args, &[]),
             Rvalue::CallWithArgs {
                 callee,
                 prefix,
                 args,
             } => {
-                return self.consume_runtime(context,*callee,prefix,args);
+                return self.consume_runtime(context, *callee, prefix, args);
             }
             Rvalue::Call {
                 callee: Callee::Fn(target),
@@ -809,7 +827,7 @@ pub(crate) fn validate_linked_graph_values(
 ) -> Result<(), String> {
     let graph = ActualGraph::new(nodes, program)?;
     let mut imports = BTreeSet::new();
-    let mut definitions=HashSet::new();
+    let mut definitions = HashSet::new();
     let mut writes = HashMap::<GlobalId, usize>::new();
     let mut initial_resets = HashMap::<GlobalId, usize>::new();
     for (fid, f) in program.functions.iter() {
@@ -818,22 +836,32 @@ pub(crate) fn validate_linked_graph_values(
             return Err(fail("多硬源函数捕获或外部模块状态未证"));
         }
         let locals = graph.local_flow(owner, fid, f);
-        let mut context=ConsumeContext{plan,owner,fid,locals:&locals,imports:&mut imports,definitions:&mut definitions};
+        let mut context = ConsumeContext {
+            plan,
+            owner,
+            fid,
+            locals: &locals,
+            imports: &mut imports,
+            definitions: &mut definitions,
+        };
         for (block_id, block) in f.body.blocks.iter() {
             let prefix = if block_id == f.body.entry {
                 module_reset_prefix(&graph, owner, fid, &block.stmts)
             } else {
                 0
             };
-            let mut fresh=HashMap::<LocalId,Fresh>::new();
+            let mut fresh = HashMap::<LocalId, Fresh>::new();
             for (index, stmt) in block.stmts.iter().enumerate() {
                 match stmt {
                     Statement::Assign { dest, value } => {
-                        graph.consume_value(&mut context,value)?;
-                        if let Some(origin)=graph.fresh_assignment(owner,value,&fresh) { fresh.insert(*dest,origin); }
-                        else { fresh.remove(dest); }
+                        graph.consume_value(&mut context, value)?;
+                        if let Some(origin) = graph.fresh_assignment(owner, value, &fresh) {
+                            fresh.insert(*dest, origin);
+                        } else {
+                            fresh.remove(dest);
+                        }
                     }
-                    Statement::Eval(value)=>graph.consume_value(&mut context,value)?,
+                    Statement::Eval(value) => graph.consume_value(&mut context, value)?,
                     Statement::SetGlobal { dest, value } => {
                         let flow = graph.value(&locals, value);
                         if let Some(binding) = graph.bindings.get(dest) {
@@ -884,7 +912,9 @@ pub(crate) fn validate_linked_graph_values(
         .enumerate()
         .flat_map(|(i, node)| node.imports.iter().map(move |e| (i, e.binding.clone())))
         .collect::<BTreeSet<_>>();
-    if imports != expected || definitions.len()!=graph.declared.len() || !graph.declared.keys().all(|id|definitions.contains(id))
+    if imports != expected
+        || definitions.len() != graph.declared.len()
+        || !graph.declared.keys().all(|id| definitions.contains(id))
         || graph.bindings.iter().any(|(slot, binding)| {
             writes.get(slot) != Some(&1)
                 || (matches!(binding.identity, Identity::Module(_))

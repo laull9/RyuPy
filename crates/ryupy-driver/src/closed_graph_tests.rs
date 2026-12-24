@@ -263,15 +263,18 @@ fn closed_graph_rejects_duplicate_publication() {
 }
 
 #[test]
-fn closed_graph_rejects_actual_import_self_copy(){
-    let mut p=compile();let m=&p.modules[p.entry];let init=m.init;
-    let slot=m.exports.iter().find(|e|e.name=="left").unwrap().value;
-    let mut changed=false;
-    for (_,b) in p.functions[init].body.blocks.iter_mut(){
-        for stmt in &mut b.stmts{
-            if let Statement::SetGlobal{dest,value}=stmt{
-                if *dest==slot && matches!(value,Operand::Local(_)){
-                    *value=Operand::Global(slot);changed=true;
+fn closed_graph_rejects_actual_import_self_copy() {
+    let mut p = compile();
+    let m = &p.modules[p.entry];
+    let init = m.init;
+    let slot = m.exports.iter().find(|e| e.name == "left").unwrap().value;
+    let mut changed = false;
+    for (_, b) in p.functions[init].body.blocks.iter_mut() {
+        for stmt in &mut b.stmts {
+            if let Statement::SetGlobal { dest, value } = stmt {
+                if *dest == slot && matches!(value, Operand::Local(_)) {
+                    *value = Operand::Global(slot);
+                    changed = true;
                 }
             }
         }
@@ -280,15 +283,18 @@ fn closed_graph_rejects_actual_import_self_copy(){
     reject(&p);
 }
 #[test]
-fn closed_graph_rejects_actual_function_self_copy(){
-    let mut p=compile();let (_,m)=p.modules.iter().find(|(_,m)|m.name=="left").unwrap();let init=m.init;
-    let slot=m.exports.iter().find(|e|e.name=="f").unwrap().value;
-    let mut changed=false;
-    for (_,b) in p.functions[init].body.blocks.iter_mut(){
-        for stmt in &mut b.stmts{
-            if let Statement::SetGlobal{dest,value}=stmt{
-                if *dest==slot && matches!(value,Operand::Local(_)){
-                    *value=Operand::Global(slot);changed=true;
+fn closed_graph_rejects_actual_function_self_copy() {
+    let mut p = compile();
+    let (_, m) = p.modules.iter().find(|(_, m)| m.name == "left").unwrap();
+    let init = m.init;
+    let slot = m.exports.iter().find(|e| e.name == "f").unwrap().value;
+    let mut changed = false;
+    for (_, b) in p.functions[init].body.blocks.iter_mut() {
+        for stmt in &mut b.stmts {
+            if let Statement::SetGlobal { dest, value } = stmt {
+                if *dest == slot && matches!(value, Operand::Local(_)) {
+                    *value = Operand::Global(slot);
+                    changed = true;
                 }
             }
         }
@@ -297,20 +303,35 @@ fn closed_graph_rejects_actual_function_self_copy(){
     reject(&p);
 }
 #[test]
-fn closed_graph_rejects_split_actual_function_publication(){
-    let mut p=compile();let (_,m)=p.modules.iter().find(|(_,m)|m.name=="left").unwrap();let init=m.init;
-    let public=m.exports.iter().find(|e|e.name=="f").unwrap().value;
-    let (target,f)=p.functions.iter().find(|(_,f)|f.source_file=="left.py"&&f.name=="f").unwrap();
-    let private=f.dynamic_origin.as_ref().unwrap().source_global.unwrap();
-    assert_ne!(public,private);
-    let mut changed=false;
-    for (_,b) in p.functions[init].body.blocks.iter_mut(){
+fn closed_graph_rejects_split_actual_function_publication() {
+    let mut p = compile();
+    let (_, m) = p.modules.iter().find(|(_, m)| m.name == "left").unwrap();
+    let init = m.init;
+    let public = m.exports.iter().find(|e| e.name == "f").unwrap().value;
+    let (target, f) = p
+        .functions
+        .iter()
+        .find(|(_, f)| f.source_file == "left.py" && f.name == "f")
+        .unwrap();
+    let private = f.dynamic_origin.as_ref().unwrap().source_global.unwrap();
+    assert_ne!(public, private);
+    let mut changed = false;
+    for (_, b) in p.functions[init].body.blocks.iter_mut() {
         let first=b.stmts.iter().position(|s|matches!(s,Statement::Assign{value:Rvalue::MakeFunction{func,..},..} if *func==target));
-        let pubsite=b.stmts.iter().position(|s|matches!(s,Statement::SetGlobal{dest,..} if *dest==public));
-        let privsite=b.stmts.iter().position(|s|matches!(s,Statement::SetGlobal{dest,..} if *dest==private));
-        if let (Some(a),Some(bi),Some(c))=(first,pubsite,privsite){
-            assert!(a<c&&c<bi);
-            let duplicate=b.stmts[a].clone();b.stmts.insert(bi,duplicate);changed=true;break;
+        let pubsite = b
+            .stmts
+            .iter()
+            .position(|s| matches!(s,Statement::SetGlobal{dest,..} if *dest==public));
+        let privsite = b
+            .stmts
+            .iter()
+            .position(|s| matches!(s,Statement::SetGlobal{dest,..} if *dest==private));
+        if let (Some(a), Some(bi), Some(c)) = (first, pubsite, privsite) {
+            assert!(a < c && c < bi);
+            let duplicate = b.stmts[a].clone();
+            b.stmts.insert(bi, duplicate);
+            changed = true;
+            break;
         }
     }
     assert!(changed);
@@ -318,39 +339,78 @@ fn closed_graph_rejects_split_actual_function_publication(){
 }
 
 #[test]
-fn closed_graph_accepts_exact_same_block_fresh_local_copy(){
-    let mut p=compile();let m=&p.modules[p.entry];let init=m.init;
-    let slot=m.exports.iter().find(|e|e.name=="left").unwrap().value;
-    let function=&mut p.functions[init];
-    let copy=function.body.locals.alloc(ryupy_mir::LocalDecl{ty:ryupy_mir::MirType::Dynamic,name:None,is_cell:false});
-    let mut changed=false;
-    for (_,b) in function.body.blocks.iter_mut(){
-        if let Some((i,original))=b.stmts.iter().enumerate().find_map(|(i,s)|match s{
-            Statement::SetGlobal{dest,value:Operand::Local(local)} if *dest==slot=>Some((i,*local)),
-            _=>None
-        }){
-            b.stmts[i]=Statement::SetGlobal{dest:slot,value:Operand::Local(copy)};
-            b.stmts.insert(i,Statement::Assign{dest:copy,value:Rvalue::Use(Operand::Local(original))});
-            changed=true;break;
+fn closed_graph_accepts_exact_same_block_fresh_local_copy() {
+    let mut p = compile();
+    let m = &p.modules[p.entry];
+    let init = m.init;
+    let slot = m.exports.iter().find(|e| e.name == "left").unwrap().value;
+    let function = &mut p.functions[init];
+    let copy = function.body.locals.alloc(ryupy_mir::LocalDecl {
+        ty: ryupy_mir::MirType::Dynamic,
+        name: None,
+        is_cell: false,
+    });
+    let mut changed = false;
+    for (_, b) in function.body.blocks.iter_mut() {
+        if let Some((i, original)) = b.stmts.iter().enumerate().find_map(|(i, s)| match s {
+            Statement::SetGlobal {
+                dest,
+                value: Operand::Local(local),
+            } if *dest == slot => Some((i, *local)),
+            _ => None,
+        }) {
+            b.stmts[i] = Statement::SetGlobal {
+                dest: slot,
+                value: Operand::Local(copy),
+            };
+            b.stmts.insert(
+                i,
+                Statement::Assign {
+                    dest: copy,
+                    value: Rvalue::Use(Operand::Local(original)),
+                },
+            );
+            changed = true;
+            break;
         }
     }
     assert!(changed);
-    assert!(p.native_modules.closed_registration.as_ref().unwrap().validate(&p).is_ok());
+    assert!(
+        p.native_modules
+            .closed_registration
+            .as_ref()
+            .unwrap()
+            .validate(&p)
+            .is_ok()
+    );
 }
 #[test]
-fn closed_graph_rejects_fresh_local_overwritten_before_publication(){
-    let mut p=compile();let m=&p.modules[p.entry];let init=m.init;
-    let slot=m.exports.iter().find(|e|e.name=="left").unwrap().value;
-    let function=&mut p.functions[init];
-    let mut changed=false;
-    for (_,b) in function.body.blocks.iter_mut(){
-        if let Some((i,original))=b.stmts.iter().enumerate().find_map(|(i,s)|match s{
-            Statement::SetGlobal{dest,value:Operand::Local(local)} if *dest==slot=>Some((i,*local)),
-            _=>None
-        }){
-            b.stmts.insert(i,Statement::Assign{dest:original,value:Rvalue::Use(Operand::Const(Constant::Null))});
-            changed=true;break;
+fn closed_graph_rejects_fresh_local_overwritten_before_publication() {
+    let mut p = compile();
+    let m = &p.modules[p.entry];
+    let init = m.init;
+    let slot = m.exports.iter().find(|e| e.name == "left").unwrap().value;
+    let function = &mut p.functions[init];
+    let mut changed = false;
+    for (_, b) in function.body.blocks.iter_mut() {
+        if let Some((i, original)) = b.stmts.iter().enumerate().find_map(|(i, s)| match s {
+            Statement::SetGlobal {
+                dest,
+                value: Operand::Local(local),
+            } if *dest == slot => Some((i, *local)),
+            _ => None,
+        }) {
+            b.stmts.insert(
+                i,
+                Statement::Assign {
+                    dest: original,
+                    value: Rvalue::Use(Operand::Const(Constant::Null)),
+                },
+            );
+            changed = true;
+            break;
         }
     }
-    assert!(changed);reject(&p);
+    assert!(changed);
+    reject(&p);
 }
