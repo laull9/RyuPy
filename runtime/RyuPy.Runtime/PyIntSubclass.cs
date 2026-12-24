@@ -104,6 +104,10 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
             method.Invoke([self, ..args], names, values);
     }
 
+    // Only a missing own class entry can inherit the canonical root data descriptor.
+    private bool InheritsIntegerData(string key) =>
+        PyPrimitiveNumberMembers.HasIntegerData(key) && !methods.ContainsKey(key);
+
     public override string TypeName => "type";
     public override string PythonRepr() => module is string mod
         ? $"<class '{mod}.{name}'>" : $"<class '{name}'>";
@@ -114,6 +118,7 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
         "__doc__" => (object?)doc ?? PyNone.Instance,
         "__qualname__" => name,
         _ when methods.TryGetValue(key, out var method) => method,
+        _ when InheritsIntegerData(key) => PyPrimitiveNumberMembers.TypeAttribute(Root, key),
         "from_bytes" => PyOps.BindIntFromBytes(this),
         "__name__" => name, "__class__" => PyType.Get("type"),
         "__base__" => Root, "__bases__" => bases, "__mro__" => mro,
@@ -151,6 +156,13 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
             return new Value(cls, PyInt.ToBigInteger(raw));
         }
 
+        // This receipt is local to the four canonical data descriptors; no other numeric lane changes.
+        internal object ExactForIntegerData()
+        {
+            Layout.Require(Phase.Ready);
+            return Exact();
+        }
+
         // 每次剥离子类时重新装箱，只有 CP 的小整数缓存区间可以复用身份。
         internal object Exact()
         {
@@ -166,6 +178,8 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
         {
             if (key == "__class__") return Layout;
             if (key == "__dict__") return fields ??= new PyDict();
+            if (Layout.InheritsIntegerData(key))
+                return PyPrimitiveNumberMembers.ReadIntegerData(this, key);
             if (fields is not null && fields.TryGet(key, out var cached)) return cached;
             if (Layout.methods.TryGetValue(key, out var method))
                 return key == "__new__" ? method : new Bound(method, this);
@@ -186,6 +200,8 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
                 fields = value as PyDict ?? throw new PyTypeError($"__dict__ must be set to a dictionary, not a '{PyRepr.TypeName(value)}'");
                 return;
             }
+            if (Layout.InheritsIntegerData(key))
+                throw PyPrimitiveNumberMembers.RejectIntegerDataWrite(this, key);
             (fields ??= new PyDict()).Set(key, value);
         }
 
@@ -193,6 +209,8 @@ internal sealed class PyIntSubclass : PyNativeObject, IPyNativeCallable
         {
             if (key == "__class__") throw new PyNotImplementedError("int subclass reassignment");
             if (key == "__dict__") { fields = null; return; }
+            if (Layout.InheritsIntegerData(key))
+                throw PyPrimitiveNumberMembers.RejectIntegerDataWrite(this, key);
             if (fields is null || ReferenceEquals(fields.Pop(key, true, PyUnbound.Instance), PyUnbound.Instance))
                 throw Missing(key);
         }

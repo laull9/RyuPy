@@ -47,6 +47,22 @@ internal static class PyPrimitiveNumberMembers
         };
     }
 
+#if NATIVE_INT_SUBCLASS
+    // The explicitly created local integer layout uses only these existing data descriptors.
+    internal static bool HasIntegerData(string name) => IsProperty(name)
+        && Roots.Integer.TryGetValue(name, out var descriptor) && descriptor is Data;
+
+    internal static object ReadIntegerData(PyIntSubclass.Value receiver, string name) =>
+        LocalIntegerData(name).ReadLocalSubclass(receiver);
+
+    internal static PyAttributeError RejectIntegerDataWrite(PyIntSubclass.Value receiver, string name) =>
+        LocalIntegerData(name).RejectLocalSubclassMutation(receiver);
+
+    private static Data LocalIntegerData(string name) =>
+        Roots.Integer.TryGetValue(name, out var descriptor) && descriptor is Data data
+            ? data : throw new InvalidOperationException("invalid integer data descriptor");
+#endif
+
     internal static object TypeAttribute(PyType owner, string name) =>
         (ReferenceEquals(owner, Roots.Float) ? Roots.Floating : Roots.Integer)[name];
 
@@ -125,8 +141,11 @@ internal static class PyPrimitiveNumberMembers
         {
             if (ReferenceEquals(owner, Roots.Int) ? PyInt.IsInt(receiver) : receiver is double) return receiver!;
 #if NATIVE_INT_SUBCLASS
-            if (ReferenceEquals(owner, Roots.Int) && receiver is PyIntSubclass.Value)
+            if (ReferenceEquals(owner, Roots.Int) && receiver is PyIntSubclass.Value integer)
+            {
+                if (this is Data) return integer.ExactForIntegerData();
                 throw Error(new PyNotImplementedError("numeric primitive descriptor on int subclass layout is not supported"));
+            }
 #endif
             if (receiver is IPyForeignObject or PyInstance { ForeignInstance: not null }
                 || receiver is PyBaseException { ForeignObject: not null }
@@ -174,6 +193,14 @@ internal static class PyPrimitiveNumberMembers
         public override string TypeName => "getset_descriptor";
         public override string PythonRepr() => $"<attribute '{Name}' of '{Owner.Name}' objects>";
         protected override object Access(object receiver) => Read(receiver, Name);
+#if NATIVE_INT_SUBCLASS
+        internal object ReadLocalSubclass(PyIntSubclass.Value receiver) => Access(RequireReceiver(receiver));
+        internal PyAttributeError RejectLocalSubclassMutation(PyIntSubclass.Value receiver)
+        {
+            _ = RequireReceiver(receiver);
+            return ReadOnly(Owner, Name);
+        }
+#endif
     }
 
     private sealed class Method(PyType owner, string name) : Descriptor(owner, name), IPyNativeCallable
