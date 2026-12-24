@@ -634,3 +634,6 @@ mod stock_namespace_probe_tests;
 mod stage_audit_tests;
 #[cfg(test)]
 mod stock_module_namespaces_tests;
+
+#[cfg(test)]
+mod package_effects_tests;
