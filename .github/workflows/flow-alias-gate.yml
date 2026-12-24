@@ -1,0 +1,46 @@
+name: Flow alias corrected actual Object metadata and retry ownership controls
+on:
+  push:
+    branches: [wip/main-flow-alias-gate-20261224-v2]
+permissions:
+  contents: read
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9.25'
+      - run: echo "CP39=$(which python)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: tests/pinned-python.txt
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact flow alias candidate, test-only carrier
+        run: |
+          test "$(git rev-parse HEAD^)" = c3a6405835de0c872c98dc3b8313dc0e1c87b34c
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 446c682a6560752f758967bda7892727377d8883
+          git diff HEAD^ HEAD --exit-code -- crates runtime tests/e2e tests/projects tests/cases
+      - run: cargo build --locked -p ryupy-cli
+      - run: dotnet build tests/validation/flow_alias_gate/pe/Inspect.csproj -c Release -o "$RUNNER_TEMP/pe"
+      - run: dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$RUNNER_TEMP/alias-pe"
+      - name: Raw dual CP and actual shared slot/source receipt OneFile controls
+        run: python -B tests/validation/flow_alias_gate/probe.py target/debug/ryupy "$CP39" "$(which python)" "$RUNNER_TEMP/pe/Inspect.dll" "$RUNNER_TEMP/alias-pe/PeAudit.dll" module_alias value_alias ordinary_flow_alias same_actual_module failure_retry relay_alias later_import old_hidden_alias retry_safe
