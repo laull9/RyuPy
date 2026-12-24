@@ -1,0 +1,80 @@
+name: Exact unchanged Runtime test race control
+on:
+  push:
+    branches: [wip/main-discover-owned-closures-runtime-diagnostic-20261224-v1]
+permissions:
+  contents: read
+env:
+  OLD: c670b3ed0b906c3c5cafc3474e6c61d7c37fc502
+  BASE: 8efccaab9302429fd438c8766915aaa571387bfa
+  TREE: ed9cf63c28ffb6088908ee9d2aa3a39df216153a
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  RUSTUP_TOOLCHAIN: '1.99.1'
+jobs:
+  diagnostic:
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [old, candidate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/diag-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Actual unchanged Runtime source identity
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/discover-owned-closures-runtime-diagnostic24.yml'
+          git rev-parse "$OLD:runtime" "$BASE:runtime" "$OLD:runtime/RyuPy.Runtime.Tests/PyTextAlnumAndDictClassTests.cs" "$BASE:runtime/RyuPy.Runtime.Tests/PyTextAlnumAndDictClassTests.cs"
+          test "$(git rev-parse "$OLD:runtime")" = "$(git rev-parse "$BASE:runtime")"
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime.Tests/PyTextAlnumAndDictClassTests.cs")" = '083a52fcdf699fec1cd5808ea33be8c10b216fbc'
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          "$RUNNER_TEMP/oracle/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,12,13)'
+          echo "PYTHON=$RUNNER_TEMP/oracle/bin/python" >> "$GITHUB_ENV"
+          echo "RYUPY_FOREACH_PYTHON=$RUNNER_TEMP/oracle/bin/python" >> "$GITHUB_ENV"
+          if test '${{ matrix.arm }}' = old; then sha="$OLD"; else sha="$BASE"; fi
+          git worktree add --detach "$RUNNER_TEMP/product" "$sha"
+          cd "$RUNNER_TEMP/product"
+          test "$(git rev-parse HEAD)" = "$sha"
+          test "$(dotnet --version)" = 10.0.404
+      - name: Build the actual Runtime tests
+        run: |
+          cd "$RUNNER_TEMP/product"
+          dotnet build runtime/RyuPy.Runtime.Tests -nologo -v q
+      - name: Isolated exact assertion
+        run: |
+          cd "$RUNNER_TEMP/product"
+          mkdir -p "$RUNNER_TEMP/out"
+          set -o pipefail
+          dotnet test runtime/RyuPy.Runtime.Tests --no-build -nologo --filter 'FullyQualifiedName~PyTextAlnumAndDictClassTests.ClassificationSharesFourRoutes' --logger 'console;verbosity=normal' 2>&1 | tee "$RUNNER_TEMP/out/isolated.log"
+      - name: Parallel collection original suite without skipping anything
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/product"
+          mkdir -p "$RUNNER_TEMP/out"
+          set -o pipefail
+          dotnet test runtime/RyuPy.Runtime.Tests --no-build -nologo --logger 'console;verbosity=normal' --results-directory "$RUNNER_TEMP/out" --logger 'trx;LogFileName=parallel.trx' 2>&1 | tee "$RUNNER_TEMP/out/parallel.log"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unchanged-runtime-${{ matrix.arm }}
+          path: ${{ runner.temp }}/out
+          retention-days: 5
