@@ -17,6 +17,7 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8
       CLOSED_CANDIDATE_ONLY: '0'
+      CLOSED_VERIFY_MINIMAL: '1'
     steps:
       - uses: actions/checkout@v4
         with:

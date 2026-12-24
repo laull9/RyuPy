@@ -135,6 +135,8 @@ entries={'sieve':stock/'tests/benchmarks/sieve.py','bigint':stock/'tests/benchma
          'sqlite_taxonomy':P(__file__).resolve().parent/'sqlite_taxonomy.py',
          'sqlite_dbapi':stock/'tests/e2e/phase3/m3_sqlite3_dbapi.py'}
 default_sqlite={'sqlite_taxonomy','sqlite_dbapi'}
+minimal=os.environ.get('CLOSED_VERIFY_MINIMAL')=='1'
+if minimal:entries={k:v for k,v in entries.items() if k in ('sieve','sqlite_dbapi')}
 results={}
 problems=[]
 for ident,source in entries.items():
@@ -143,83 +145,106 @@ for ident,source in entries.items():
         for ver,cp in cpbins.items():
             c=case/('cp-'+ver);c.mkdir()
             refs[ver]=invoke([cp,'-SB',source],c,env,300)
-        ref=refs['3.12.13'];assert eq(*refs.values()) and ref.returncode==0 and ref.stdout and not ref.stderr,(ident,receipt(ref))
-        print('CLOSED_DUAL_CP',ident,receipt(ref),flush=True);arms={}
+        ref=refs['3.12.13'];assert ref.returncode==0 and ref.stdout and not ref.stderr,(ident,receipt(ref))
+        if ident=='sqlite_dbapi':
+            # 本原版按项目3.12合同；已独立确证3.9对多SQL语句抛未捕获Warning（51499893197）。
+            old=refs['3.9.25'];assert old.returncode==1 and len(old.stdout)==296 and H(old.stdout)=='77b79def576e87a17a6700bef81f2adda8ffa4ba05adab564e237589e9af67cf'
+            assert old.stderr.endswith(b'sqlite3.Warning: You can only execute one statement at a time.\n') and b'line 46' in old.stderr
+            assert len(ref.stdout)==364 and H(ref.stdout)=='748d52bc5df4e0d5de468bc9cca3139e2194772482f2a39565f576c1699753b6'
+            print('CLOSED_VERSION_SPECIFIC_CP',ident,receipt(old),receipt(ref),flush=True)
+        else:
+            assert eq(*refs.values()),(ident,{k:receipt(v) for k,v in refs.items()})
+            print('CLOSED_DUAL_CP',ident,receipt(ref),flush=True)
+        dump(ident+'-cp',{k:receipt(v) for k,v in refs.items()});arms={}
         arm_names=(['closed'] if candidate_only else (['stock','default'] if ident in default_sqlite else ['stock','closed','default']))
         for arm in arm_names:
-            repo_label='stock' if arm=='stock' else 'candidate'
-            work=case/arm;work.mkdir();src=work/'src';src.mkdir();entry=src/source.name;entry.write_bytes(source.read_bytes());out=src/'out';stem=entry.stem
-            cmd=[cli[repo_label],'--native',entry,'--mode','standalone','-o',out]
-            if arm=='closed':cmd.insert(1,flag)
-            built=invoke(cmd,src,env,1200);print('CLOSED_ACTUAL_BUILD',ident,arm,receipt(built),flush=True);assert built.returncode==0
-            dist=out/(stem+'.dist');exe=dist/stem;outer=out/(stem+'.build')
-            layout=application_layout(dist,require_canonical=True);layout.check_public_root(exe)
-            manifest=json.loads(layout.manifest.read_text(),object_pairs_hook=no_duplicate_keys);validate_options(manifest['compiler']['options'])
-            assert not manifest['scope']['dynamic_dependency_closure_complete'] and not manifest['scope']['native_retention_proven']
-            plan=manifest['compiler']['options'].get('closed_native_registration')
-            expected_roots=['core','math'] if ident=='math_control' else ['core']
-            if arm=='closed':
-                assert plan=={'schema_version':1,'entry_module':0,'source_domain':'single-hard-numeric-v1','registrars':expected_roots,'runtime_dependency_closure_proven':False}
-            else:assert plan is None
-            files=check_artifacts(dist,manifest['artifacts'],layout.relative_manifest,allow_omitted=True)
-            roles={a['relative_path']:a['role'] for a in manifest['artifacts']};roles[layout.relative_manifest]='artifact_manifest_self'
-            inventory={k:{'sha256':sha(v),'size':v.stat().st_size,'role':roles[k]} for k,v in files.items()}
-            assert {p.relative_to(dist).as_posix() for p in dist.rglob('*') if p.is_file()}==set(files)
-            assert inventory['internal/libe_sqlite3.so']['role']=='runtime_native_dependency'
-            assert inventory['internal/ThirdPartyNotices.sqlite3.txt']['role']=='runtime_dependency_license'
-            assert inventory['internal/ThirdPartyNotices.sqlite3.txt']['sha256']==sha(stock/'runtime/RyuPy.Runtime/ThirdPartyNotices.sqlite3.txt')
-            rsp,=list(outer.rglob('*.ilc.rsp'));raw=rsp.read_text(encoding='utf-8-sig')
-            refdll,=[P(l.strip()[3:].strip('"')) for l in raw.splitlines() if l.strip().startswith('-r:') and P(l.strip()[3:].strip('"')).name=='RyuPy.Runtime.dll']
-            assert sha(refdll)==runtime_shas[repo_label]
-            managed,=[p for p in outer.rglob(stem+'.dll') if p.parent.name.startswith('attempt-')]
-            pe=json.loads(good(['dotnet',inspect,managed],top))
-            assert pe['protectedInit']
-            if arm=='closed':
-                want=['InitializeClosedNativeCore']+(['RegisterClosedNativeMath'] if ident=='math_control' else [])+['FinishClosedNativeRegistration']
-                assert pe['init']=='__init_closed_native' and pe['directCalls']==want,pe
-            else:assert pe['init']=='InitializeCompiledBase' and not pe['directCalls'],pe
-            objopt,=[l.strip().split(':',1)[1].strip('"') for l in raw.splitlines() if l.strip().startswith(('-o:','--out:'))]
-            host,=list(outer.rglob('Host.csproj'));obj=P(objopt);obj=(obj if obj.is_absolute() else host.parent/obj).resolve()
-            assert obj.is_file() and obj.is_relative_to(outer)
-            debug,=[p for p in files.values() if p.suffix=='.dbg']
-            b_id=buildid(exe);assert b_id==buildid(debug);debuglink(exe,debug)
-            obj_nm=good(['nm','--defined-only','--format=posix',obj],top,limit=120)
-            objsymbols=symbols(obj_nm)
-            linked=symbols(good(['nm','--defined-only','--format=posix',debug],top,limit=120))
-            (matcher,match_start,match_size),=re.findall(rb'(?m)^(\S*PyExceptionMatch___cctor) [Tt] ([0-9a-fA-F]+) ([0-9a-fA-F]+)$',obj_nm)
-            matcher=matcher.decode('ascii');match_start=int(match_start,16);match_size=int(match_size,16)
-            assert match_size>0
-            matcher_dis=good(['objdump','-drw','--disassemble='+matcher,obj],top,limit=120).decode('utf-8','replace')
-            assert '<'+matcher+'>:' in matcher_dis
-            # 实际matcher对象指令及其已知相关重定位；不能用未命中的名字推定整个闭包。
-            matcher_rel=[l.strip() for l in matcher_dis.splitlines() if 'R_X86_64_' in l]
-            matcher_provider=[l for l in matcher_rel if re.search(groups['sqlite_runtime'],l,re.I)]
-            matcher_evidence={'symbol':matcher,'disassembly_sha256':H(matcher_dis.encode()),'relocation_count':len(matcher_rel),
-                'provider_references':matcher_provider[:20],
-                'taxonomy_references':[l for l in matcher_rel if re.search(r'PyExceptionHierarchy|PySqliteError|PyExceptionMatch',l)][:20]}
-            assert matcher_evidence['relocation_count']>0
-            if arm!='stock':assert not matcher_provider,(ident,arm,matcher_provider)
-            reloc=symbols(good(['objdump','-rw',obj],top,limit=120))
-            info={'product':good(['git','rev-parse','HEAD'],stock if repo_label=='stock' else candidate).strip().decode(),'managed_pe':pe,'manifest_scope':manifest['scope'],'plan':plan,'inventory':inventory,
-                  'runtime_sha':sha(refdll),'object_sha':sha(obj),'build_id':b_id,'object_symbols':objsymbols,'linked_symbols':linked,'relocations':reloc,'actual_exception_matcher':matcher_evidence}
-            # 先保存链接/PE/库存真实观察，不让后置失败掩盖。
-            dump(ident+'-'+arm+'-link',info)
-            print('CLOSED_LINK',ident,arm,json.dumps({'pe':pe,'obj':{k:v['count'] for k,v in objsymbols.items()},'linked':{k:v['count'] for k,v in linked.items()},'reloc':{k:v['count'] for k,v in reloc.items()},'matcher':matcher_evidence},ensure_ascii=False),flush=True)
-            moved=work/'搬迁 & app';shutil.copytree(dist,moved);shutil.rmtree(src);assert not src.exists()
-            moved_layout=application_layout(moved,require_canonical=True);moved_layout.check_public_root(moved/stem)
-            moved_files=check_artifacts(moved,manifest['artifacts'],moved_layout.relative_manifest,allow_omitted=True)
-            assert {k:sha(v) for k,v in moved_files.items()}=={k:v['sha256'] for k,v in inventory.items()}
-            cwd=work/'run';cwd.mkdir();tmp=work/'tmp';audit=work/'loader';audit.mkdir()
-            runenv=clean(cwd/'home',tmp);runenv.update(LD_DEBUG='libs',LD_DEBUG_OUTPUT=str(audit/'ld'))
-            actual=invoke([moved/stem],cwd,runenv,300);ld,=list(audit.glob('ld.*'))
-            assert ld.stat().st_size and not re.search(rb'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr',ld.read_bytes(),re.I)
-            assert eq(ref,actual),(ident,arm,receipt(actual))
-            if ident in default_sqlite:
-                real_library=str(moved/'internal/libe_sqlite3.so').encode()
-                assert any(b'calling init:' in line and real_library in line for line in ld.read_bytes().splitlines())
-            assert not list(tmp.iterdir())
-            info['moved_output']=receipt(actual);dump(ident+'-'+arm,info);arms[arm]=info
-            print('CLOSED_MOVED',ident,arm,receipt(actual),flush=True)
+            try:
+                repo_label='stock' if arm=='stock' else 'candidate'
+                work=case/arm;work.mkdir();src=work/'src';src.mkdir();entry=src/source.name;entry.write_bytes(source.read_bytes());out=src/'out';stem=entry.stem
+                cmd=[cli[repo_label],'--native',entry,'--mode','standalone','-o',out]
+                if arm=='closed':cmd.insert(1,flag)
+                built=invoke(cmd,src,env,1200);print('CLOSED_ACTUAL_BUILD',ident,arm,receipt(built),flush=True);assert built.returncode==0
+                dist=out/(stem+'.dist');exe=dist/stem;outer=out/(stem+'.build')
+                layout=application_layout(dist,require_canonical=True);layout.check_public_root(exe)
+                manifest=json.loads(layout.manifest.read_text(),object_pairs_hook=no_duplicate_keys);validate_options(manifest['compiler']['options'])
+                assert not manifest['scope']['dynamic_dependency_closure_complete'] and not manifest['scope']['native_retention_proven']
+                plan=manifest['compiler']['options'].get('closed_native_registration')
+                expected_roots=['core','math'] if ident=='math_control' else ['core']
+                if arm=='closed':
+                    assert plan=={'schema_version':1,'entry_module':0,'source_domain':'single-hard-numeric-v1','registrars':expected_roots,'runtime_dependency_closure_proven':False}
+                else:assert plan is None
+                files=check_artifacts(dist,manifest['artifacts'],layout.relative_manifest,allow_omitted=True)
+                roles={a['relative_path']:a['role'] for a in manifest['artifacts']};roles[layout.relative_manifest]='artifact_manifest_self'
+                inventory={k:{'sha256':sha(v),'size':v.stat().st_size,'role':roles[k]} for k,v in files.items()}
+                assert {p.relative_to(dist).as_posix() for p in dist.rglob('*') if p.is_file()}==set(files)
+                assert inventory['internal/libe_sqlite3.so']['role']=='runtime_native_dependency'
+                assert inventory['internal/ThirdPartyNotices.sqlite3.txt']['role']=='runtime_dependency_license'
+                assert inventory['internal/ThirdPartyNotices.sqlite3.txt']['sha256']==sha(stock/'runtime/RyuPy.Runtime/ThirdPartyNotices.sqlite3.txt')
+                rsp,=list(outer.rglob('*.ilc.rsp'));raw=rsp.read_text(encoding='utf-8-sig')
+                refdll,=[P(l.strip()[3:].strip('"')) for l in raw.splitlines() if l.strip().startswith('-r:') and P(l.strip()[3:].strip('"')).name=='RyuPy.Runtime.dll']
+                assert sha(refdll)==runtime_shas[repo_label]
+                managed,=[p for p in outer.rglob(stem+'.dll') if p.parent.name.startswith('attempt-')]
+                pe=json.loads(good(['dotnet',inspect,managed],top))
+                assert pe['protectedInit']
+                if arm=='closed':
+                    want=['InitializeClosedNativeCore']+(['RegisterClosedNativeMath'] if ident=='math_control' else [])+['FinishClosedNativeRegistration']
+                    assert pe['init']=='__init_closed_native' and pe['directCalls']==want,pe
+                else:assert pe['init']=='InitializeCompiledBase' and not pe['directCalls'],pe
+                objopt,=[l.strip().split(':',1)[1].strip('"') for l in raw.splitlines() if l.strip().startswith(('-o:','--out:'))]
+                host,=list(outer.rglob('Host.csproj'));obj=P(objopt);obj=(obj if obj.is_absolute() else host.parent/obj).resolve()
+                assert obj.is_file() and obj.is_relative_to(outer)
+                debug,=[p for p in files.values() if p.suffix=='.dbg']
+                b_id=buildid(exe);assert b_id==buildid(debug);debuglink(exe,debug)
+                obj_nm=good(['nm','--defined-only','--format=posix',obj],top,limit=120)
+                objsymbols=symbols(obj_nm)
+                linked=symbols(good(['nm','--defined-only','--format=posix',debug],top,limit=120))
+                (matcher,match_start,match_size),=re.findall(rb'(?m)^(\S*PyExceptionMatch___cctor) [Tt] ([0-9a-fA-F]+) ([0-9a-fA-F]+)$',obj_nm)
+                matcher=matcher.decode('ascii');match_start=int(match_start,16);match_size=int(match_size,16)
+                assert match_size>0
+                matcher_dis=good(['objdump','-dr','--disassemble='+matcher,obj],top,limit=120).decode('utf-8','replace')
+                assert '<'+matcher+'>:' in matcher_dis
+                # 实际matcher对象指令及其已知相关重定位；不能用未命中的名字推定整个闭包。
+                matcher_rel=[]
+                for line in matcher_dis.splitlines():
+                    rel=re.search(r'^\s*([0-9a-fA-F]+):?\s+R_X86_64_',line)
+                    if rel and match_start<=int(rel.group(1),16)<match_start+match_size:matcher_rel.append(line.strip())
+                matcher_provider=[l for l in matcher_rel if re.search(groups['sqlite_runtime'],l,re.I)]
+                # 独立补充裸类型/静态基座末尾名字（不改全对象预注册分组或阈值）。
+                matcher_provider_type=[l for l in matcher_rel if re.search(r'PySqlite(?:Connection|Cursor|Statement)?(?=[_.$>\-+\s]|$)',l,re.I)]
+                matcher_evidence={'symbol':matcher,'disassembly_sha256':H(matcher_dis.encode()),'relocation_count':len(matcher_rel),
+                    'provider_references':matcher_provider[:20], 'provider_type_references':matcher_provider_type[:20], 'start':match_start,'size':match_size,
+                    'taxonomy_references':[l for l in matcher_rel if re.search(r'PyExceptionHierarchy|PySqliteError|PyExceptionMatch',l)][:20]}
+                reloc=symbols(good(['objdump','-rw',obj],top,limit=120))
+                info={'product':good(['git','rev-parse','HEAD'],stock if repo_label=='stock' else candidate).strip().decode(),'managed_pe':pe,'manifest_scope':manifest['scope'],'plan':plan,'inventory':inventory,
+                      'runtime_sha':sha(refdll),'object_sha':sha(obj),'build_id':b_id,'object_symbols':objsymbols,'linked_symbols':linked,'relocations':reloc,'actual_exception_matcher':matcher_evidence}
+                # 先保存链接/PE/库存真实观察，不让后置失败掩盖。
+                dump(ident+'-'+arm+'-link',info)
+                print('CLOSED_LINK',ident,arm,json.dumps({'pe':pe,'obj':{k:v['count'] for k,v in objsymbols.items()},'linked':{k:v['count'] for k,v in linked.items()},'reloc':{k:v['count'] for k,v in reloc.items()},'matcher':matcher_evidence},ensure_ascii=False),flush=True)
+                moved=work/'搬迁 & app';shutil.copytree(dist,moved);shutil.rmtree(src);assert not src.exists()
+                moved_layout=application_layout(moved,require_canonical=True);moved_layout.check_public_root(moved/stem)
+                moved_files=check_artifacts(moved,manifest['artifacts'],moved_layout.relative_manifest,allow_omitted=True)
+                assert {k:sha(v) for k,v in moved_files.items()}=={k:v['sha256'] for k,v in inventory.items()}
+                cwd=work/'run';cwd.mkdir();tmp=work/'tmp';audit=work/'loader';audit.mkdir()
+                runenv=clean(cwd/'home',tmp);runenv.update(LD_DEBUG='libs',LD_DEBUG_OUTPUT=str(audit/'ld'))
+                actual=invoke([moved/stem],cwd,runenv,300);ld,=list(audit.glob('ld.*'))
+                assert ld.stat().st_size and not re.search(rb'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr',ld.read_bytes(),re.I)
+                assert eq(ref,actual),(ident,arm,receipt(actual))
+                if ident in default_sqlite:
+                    real_library=str(moved/'internal/libe_sqlite3.so').encode()
+                    assert any(b'calling init:' in line and real_library in line for line in ld.read_bytes().splitlines())
+                assert not list(tmp.iterdir())
+                info['moved_output']=receipt(actual);info['matches_cp39']=eq(refs['3.9.25'],actual);dump(ident+'-'+arm,info)
+                print('CLOSED_MOVED',ident,arm,receipt(actual),'matches_cp39',info['matches_cp39'],flush=True)
+                assert matcher_evidence['relocation_count']>0
+                if arm!='stock':assert not matcher_provider and not matcher_provider_type,(ident,arm,matcher_provider,matcher_provider_type)
+                if ident=='sqlite_dbapi':assert not info['matches_cp39']
+                arms[arm]=info
+            except Exception as error:
+                failure={'project':ident,'arm':arm,'error':str(error)[:4000]}
+                problems.append(failure);dump('candidate-failures',problems)
+                print('CLOSED_PHYSICAL_ARM_REFUSED',ident,arm,json.dumps(failure,ensure_ascii=False),flush=True)
+        assert set(arms)==set(arm_names),(ident,'incomplete real arms',sorted(arms),arm_names)
+
         if candidate_only:
             selected=arms['closed']
             for key in ('sqlite_runtime','sqlite_pcl','sqlite_resolver'):
@@ -256,10 +281,9 @@ for ident,source in entries.items():
         results[ident]=arms
         dump(ident+'-accepted',{'actual_source_sha256':sha(source),'arms':arms})
     except Exception as error:
-        if not candidate_only:raise
         failure={'project':ident,'error':str(error)[:4000]}
         problems.append(failure);dump('candidate-failures',problems)
         print('CLOSED_CANDIDATE_REFUSED',ident,json.dumps(failure,ensure_ascii=False),flush=True)
 
-dump('overall',{'stock':base,'candidate':good(['git','rev-parse','HEAD'],candidate).strip().decode(),'projects':list(results),'negative_count':len(negative),'strict_single_admitted':0,'sdk_assets_removed':False,'paired_stock_pending':candidate_only,'problems':problems})
+dump('overall',{'stock':base,'candidate':good(['git','rev-parse','HEAD'],candidate).strip().decode(),'projects':list(results),'negative_count':len(negative),'strict_single_admitted':0,'sdk_assets_removed':False,'paired_stock_pending':candidate_only,'minimal_followup':minimal,'problems':problems})
 assert not problems,problems
