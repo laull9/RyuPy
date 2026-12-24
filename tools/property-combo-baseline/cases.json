@@ -1,0 +1,65 @@
+{
+  "own_cache_combo": {
+    "files": {
+      "entry.py": "from functools import cached_property\nclass Root:\n    def __init__(self): self.raw=2\n    @cached_property\n    def summary(self): return self.raw+5\n    @property\n    def value(self): return self.raw\n    @value.setter\n    def value(self,x): self.raw=x\nclass Left(Root): pass\nclass Right(Root): pass\nclass Join(Left,Right): pass\nx=Join()\nprint(\"before\",x.value,x.summary)\nx.value=7\nprint(\"after\",x.value,x.summary)\n"
+    },
+    "expect": "static_refusal",
+    "require_jit_match": true
+  },
+  "own_helper_combo": {
+    "files": {
+      "entry.py": "from functools import cached_property\nclass Invalidator:\n    def __set__(self, receiver, value):\n        if value == \"bad\":\n            raise ValueError(\"invalid\")\n        mapping = receiver.__dict__\n        mapping[\"raw\"] = value\n        if \"summary\" in mapping:\n            del mapping[\"summary\"]\n\nclass Root:\n    field = Invalidator()\n    alias = field\n    other = Invalidator()\n    def __init__(self, initial=2):\n        self.calls = 0\n        self.field = initial\n    @cached_property\n    def summary(self):\n        self.calls += 1\n        return [self.raw, self.calls]\n    def read(self):\n        return self.summary\n\n    @property\n    def view(self): return self.raw\n    @view.setter\n    def view(self,x): self.field=x\nclass Left(Root): pass\nclass Right(Root): pass\nclass Join(Left,Right): pass\nx=Join()\nprint(\"before\",x.view,x.summary)\nx.view=7\nprint(\"after\",x.view,x.summary)\n"
+    },
+    "expect": "static_refusal",
+    "require_jit_match": true
+  },
+  "hard_ordered": {
+    "files": {
+      "shapes.py": "from builtins import property as access\nfrom functools import cached_property as cache\nclass Reset:\n    def __set__(self, receiver, value):\n        if value is receiver.problem:\n            raise value\n        mapping=receiver.__dict__\n        mapping[\"raw\"]=value\n        if \"digest\" in mapping:\n            del mapping[\"digest\"]\nclass Root:\n    def __init__(self, raw=2):\n        self.raw=raw\n        self.calls=0\n        self.problem=ValueError(\"bad\")\n    @access\n    def count(self): return self.raw\n    readonly=count\n    reset=Reset()\n    saved_reset=reset\n    @count.setter\n    def count(self, value):\n        self.reset=value+1\n    earlier=count\n    @cache\n    def digest(self):\n        self.calls+=1\n        return [self.raw,self.calls]\n    another=Reset()\n    @count.setter\n    def count(self, value):\n        self.another=value\n    latest=count\n    def saved(self): return self.digest\n",
+      "side.py": "class Peer:\n    def side(self): return \"peer\"\n",
+      "leaf.py": "from shapes import Root\nfrom side import Peer\nclass Join(Peer,Root): pass\nclass Leaf(Join): pass\n",
+      "entry.py": "from shapes import Root,Reset\nfrom leaf import Leaf\na=Leaf()\nb=Leaf(9)\nread=a.saved\nmapping=a.__dict__\nfirst=a.digest\nprint(\"versions\",Root.readonly.fset is None,Root.earlier.fget is Root.latest.fget,Root.earlier.fset is not Root.latest.fset,Root.latest is Root.count,Leaf.count is Root.latest)\nprint(\"helper\",Root.reset is Root.saved_reset,Root.reset is not Root.another,type(Root.reset) is Reset,a.reset is Root.reset)\nprint(\"initial\",a.count,first,mapping[\"digest\"] is first,read() is first,b.digest,a.side())\na.earlier=6\nprint(\"earlier\",\"digest\" not in mapping,a.count,read(),b.digest)\na.latest=11\nprint(\"latest\",\"digest\" not in mapping,read(),mapping[\"digest\"] is a.digest)\ntry:\n    a.latest=a.problem\nexcept ValueError as e:\n    print(\"error\",e is a.problem,read())\ntry:\n    a.readonly=3\nexcept AttributeError:\n    print(\"readonly\",a.count)\nmapping[\"raw\"]=23\nprint(\"stale\",a.count,read())\ndel a.digest\nprint(\"retry\",read(),mapping[\"digest\"] is a.digest)\n"
+    },
+    "expect": "static_refusal",
+    "require_jit_match": true
+  },
+  "pure_setter_no_cache": {
+    "files": {
+      "entry.py": "class Reset:\n    def __set__(self,receiver,value):\n        receiver.raw=value\nclass Root:\n    write=Reset()\n    @property\n    def value(self): return self.raw\n    @value.setter\n    def value(self,x): self.write=x\nclass Peer: pass\nclass Both(Root,Peer): pass\na=Both()\na.value=7\nprint(\"pure\",a.value)\n"
+    },
+    "expect": "static_refusal",
+    "require_jit_match": true
+  },
+  "old_mixed": {
+    "files": {
+      "entry.py": "from functools import cached_property\nclass Invalidator:\n    def __set__(self, receiver, value):\n        if value == \"bad\":\n            raise ValueError(\"invalid\")\n        mapping = receiver.__dict__\n        mapping[\"raw\"] = value\n        if \"summary\" in mapping:\n            del mapping[\"summary\"]\n\nclass Root:\n    field = Invalidator()\n    alias = field\n    other = Invalidator()\n    def __init__(self, initial=2):\n        self.calls = 0\n        self.field = initial\n    @cached_property\n    def summary(self):\n        self.calls += 1\n        return [self.raw, self.calls]\n    def read(self):\n        return self.summary\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n\na=Join()\nb=Join(9)\nfirst=a.summary\nsaved=a.read\nmapping=a.__dict__\nprint(\"descriptor\",Root.field is Root.alias,Root.field is not Root.other,Join.alias is Root.field,a.field is Root.field)\nprint(\"cache\",first,saved() is first, mapping[\"summary\"] is first,b.summary,b.__dict__ is not mapping)\na.alias=5\nprint(\"invalidated\",\"summary\" not in mapping,mapping[\"raw\"],saved(),a.calls)\ntry:\n    a.field=\"bad\"\nexcept ValueError as e:\n    print(\"error\",str(e),mapping[\"raw\"],saved(),a.calls)\nmapping[\"raw\"]=44\nprint(\"direct\",a.summary,mapping[\"raw\"])\ndel a.summary\nprint(\"recreated\",saved(),mapping[\"summary\"] is a.summary)\na.other=7\nprint(\"other\",\"summary\" not in mapping,a.summary,b.summary)\n"
+    },
+    "expect": "old_mixed"
+  },
+  "repeat_hard": {
+    "files": {
+      "shapes.py": "from builtins import property as accessor\n\nclass Root:\n    def __init__(self, raw=2):\n        self.raw=raw\n        self.problem=ValueError(\"bad\")\n\n    @accessor\n    def cell(self):\n        return self.raw\n    original=cell\n\n    @cell.setter\n    def cell(self, supplied):\n        if supplied is self.problem:\n            raise supplied\n        self.seen=self\n        self.raw=supplied+1\n    middle=cell\n\n    @cell.setter\n    def cell(self, supplied):\n        if supplied is self.problem:\n            raise supplied\n        self.seen=self\n        self.raw=supplied+100\n    current=cell\n",
+      "side.py": "class Peer:\n    def route(self): return 'peer'\n",
+      "leaf.py": "from shapes import Root\nfrom side import Peer\nclass Both(Peer,Root): pass\nclass Desc(Both): pass\n",
+      "entry.py": "from shapes import Root\nfrom leaf import Both,Desc\nx=Desc()\ny=Desc(9)\nprint(\"same getter\",Root.original.fget is Root.middle.fget,Root.middle.fget is Root.current.fget,Root.current is Root.cell,Desc.cell is Root.cell)\nprint(\"setter versions\",Root.original.fset is None,Root.middle.fset is not None,Root.current.fset is not Root.middle.fset,Root.original is not Root.middle,Root.middle is not Root.current)\nprint(\"initial\",x.cell,x.original,y.cell,x.route())\nx.middle=5\nprint(\"old setter\",x.cell,x.original,x.seen is x,y.cell)\nx.cell=7\nprint(\"new setter\",x.cell,x.middle,x.seen is x,y.cell)\ntry:\n    x.original=4\nexcept AttributeError:\n    print(\"readonly\",x.cell)\ntry:\n    x.middle=x.problem\nexcept ValueError as e:\n    print(\"old error\",e is x.problem,x.cell)\ntry:\n    x.current=x.problem\nexcept ValueError as e:\n    print(\"new error\",e is x.problem,x.cell)\n"
+    },
+    "expect": "new_positive",
+    "updates": 2,
+    "key": "cell",
+    "aliases": 3
+  },
+  "old_cache": {
+    "files": {
+      "entry.py": "from functools import cached_property\n\nclass Root:\n    def __init__(self, fail=False):\n        self.calls = 0\n        self.fail = fail\n    @cached_property\n    def value(self):\n        self.calls += 1\n        if self.fail:\n            self.fail = False\n            raise ValueError(\"retry\")\n        return [self.calls]\n\nclass Left(Root):\n    def order(self):\n        return \"left\"\nclass Right(Root):\n    def order(self):\n        return \"right\"\nclass Join(Left, Right):\n    pass\n\na = Join()\nb = Join(True)\nfirst = a.value\nprint(\"identity\", first is a.value, first, a.calls)\nprint(\"descriptor\", Join.value is Root.value, Root.value.attrname)\na.value = 77\nprint(\"assigned\", a.value, a.calls)\ndel a.value\nprint(\"recomputed\", a.value, a.calls, first is a.value)\ntry:\n    b.value\nexcept ValueError as err:\n    print(\"retry\", str(err), b.calls)\nprint(\"separate\", b.value, b.calls, b.value is a.value)\n\nprint(\"mro\", a.order(), isinstance(a, Left), isinstance(a, Right))\n\nmapping = a.__dict__\nprint(\"dict\", mapping is a.__dict__, mapping[\"value\"] is a.value, mapping[\"calls\"])\nmapping[\"value\"] = 91\nprint(\"dict-write\", a.value, a.calls)\n"
+    },
+    "expect": "old_cache"
+  },
+  "property_shadow": {
+    "files": {
+      "shapes.py": "property=staticmethod\nclass Root:\n    def __init__(self, initial=2):\n        self.raw=initial\n    @property\n    def value(self):\n        \"getter\"\n        return self.raw\n    previous=value\n    @value.setter\n    def value(self, supplied):\n        self.raw=supplied\n    current=value\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n",
+      "entry.py": "try:\n    from shapes import Join\nexcept AttributeError:\n    print(\"wrong property root\")\n"
+    },
+    "expect": "static_refusal",
+    "require_jit_match": true
+  }
+}
