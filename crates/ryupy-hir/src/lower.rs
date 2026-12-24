@@ -676,6 +676,8 @@ pub fn lower_with_package_flow_role(
         legacy_star_flow: leaves.get(&info.name).is_some_and(|p| p.flow),
         legacy_hidden_flow: leaves.get(&info.name).is_some_and(|p| p.hidden_flow),
         legacy_annotation_flow: leaves.get(&info.name).is_some_and(|p| p.annotation_flow),
+        legacy_deleted_exports: leaves.get(&info.name).filter(|p| p.deletion_flow).map(|p| p.deleted_public.clone()).unwrap_or_default(),
+        star_deletion_flow_sources: leaves.iter().filter(|(_,p)| p.deletion_flow).map(|(n,_)|n.clone()).collect(),
         flow_alias_slots: global_scope.flow_alias_slots.clone(),
         package_flow_alias_sites: global_scope.package_flow_alias_sites.clone(),
         star_annotation_flow_sources: leaves

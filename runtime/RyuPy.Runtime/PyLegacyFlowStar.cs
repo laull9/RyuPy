@@ -19,12 +19,22 @@ public static partial class PyModules
     public static void OpenAnnotationFlowStar(string owner)
         => OpenFlowStarCore(owner, false, true);
 
-    private static void OpenFlowStarCore(string owner, bool hidden, bool annotation = false)
+    private static bool OrdinaryDeletionFlowOwner(string name) => !name.Contains('.') && Registry.TryGetValue(name,out var r)
+        && r.Package.Length == 0 && r.ResourceLocation is {IsPackage:false} && r.MetadataEnabled && r.InstanceCode is null && !r.NativeRegistration;
+
+    /// <summary>真实删除重插普通源的本代收据；旧流不因此记录删除。</summary>
+    public static void OpenDeletionFlowStar(string owner)
+    {
+        if (!OrdinaryDeletionFlowOwner(owner)) throw UnsupportedStar("deletion flow owner");
+        OpenFlowStarCore(owner,false,false,true);
+    }
+
+    private static void OpenFlowStarCore(string owner, bool hidden, bool annotation = false, bool deletion = false)
     {
         if (PyProvider.Current is not null || !Cache.TryGetValue(owner, out var module) || module.State != 1
             || !MatchesFlowSource(module, owner) || module.Publications is not null)
             throw UnsupportedStar("flow source initialization ownership");
-        module.Publications = new FacadeLog(flow: true, hiddenFlow: hidden, annotationFlow: annotation);
+        module.Publications = new FacadeLog(flow: true, hiddenFlow: hidden, annotationFlow: annotation, deletionFlow: deletion);
     }
 
     // 使用运行时实际模块 metadata/身份/字典、查找和星号协议；与 HIR RESERVED 同步。
@@ -40,5 +50,15 @@ public static partial class PyModules
             || !MatchesFlowSource(module, owner) || module.Publications is not { Flow: true } receipt)
             throw UnsupportedStar("flow publication ownership");
         receipt.Record(key);
+    }
+
+    /// <summary>仅在真实删除检查和绑定位/哨兵清除均成功后发出；活getter必须确实未绑定。</summary>
+    public static void RecordDeletionFlowStar(string owner,string key)
+    {
+        if (key.StartsWith('_') || !OrdinaryDeletionFlowOwner(owner) || !Cache.TryGetValue(owner,out var module) || module.State != 1
+            || !MatchesFlowSource(module,owner) || module.Publications is not {DeletionFlow:true} receipt
+            || ReadStar(module,key,out _))
+            throw UnsupportedStar("deletion flow binding or ownership");
+        receipt.RemovePublished(key);
     }
 }
