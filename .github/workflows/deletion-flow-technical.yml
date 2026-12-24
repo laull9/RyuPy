@@ -1,0 +1,65 @@
+name: Ordinary deletion flow actual compiler and runtime technical gates
+on:
+  push:
+    branches: [wip/main-deletion-flow-technical-20261224-v1]
+permissions:
+  contents: read
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  PYTHONDONTWRITEBYTECODE: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a743c4c47c6834e0b771da9579fd5be2696de664
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = a743c4c47c6834e0b771da9579fd5be2696de664
+          test "$(git rev-parse HEAD^{tree})" = 9a7e7789609acf2418e98ab329ac688f15fb1723
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyLegacyDeletionFlowStarTests|FullyQualifiedName~PyLegacyFlowStarTests|FullyQualifiedName~PyPackageFlowReceiverTests' -l 'console;verbosity=normal'
+  compiler:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a743c4c47c6834e0b771da9579fd5be2696de664
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = a743c4c47c6834e0b771da9579fd5be2696de664
+          test "$(git rev-parse HEAD^{tree})" = 9a7e7789609acf2418e98ab329ac688f15fb1723
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          cargo fmt --all
+          python3 - <<'PY'
+          import base64, subprocess
+          patch=subprocess.check_output(["git","diff","--no-ext-diff","--binary","HEAD"])
+          print("FMT_SIZE",len(patch))
+          b64=base64.b64encode(patch).decode()
+          for i in range(0,len(b64),2400): print("FMT_CHUNK",i,b64[i:i+2400])
+          for f in subprocess.check_output(["git","diff","--name-only","HEAD"],text=True).splitlines():
+              print("FMT_FILE",f,subprocess.check_output(["git","hash-object",f],text=True).strip())
+          PY
+          cargo test --locked -p ryupy-hir deletion_flow_is_separate_and_requires_same_real_success_order -- --nocapture
+          cargo test --locked -p ryupy-driver deletion_flow_uses_the_actual_ordinary_source_and_real_delete_markers -- --nocapture
+          cargo check --locked -p ryupy-cli
