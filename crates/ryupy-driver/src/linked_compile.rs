@@ -78,9 +78,13 @@ pub(super) fn compile_linked_traced(
     if sess.discover_owned_closures && (has_auto_owner || prior_automatic) {
         sess.diagnostics.push(
             ryupy_base::Diagnostic::error(
-                ryupy_base::Span::new(sources[entry_index].parsed.file, ryupy_base::TextRange::default()),
+                ryupy_base::Span::new(
+                    sources[entry_index].parsed.file,
+                    ryupy_base::TextRange::default(),
+                ),
                 "返回函数所有者发现不能混用旧自动实例或候选源码计划",
-            ).with_code("E0100"),
+            )
+            .with_code("E0100"),
         );
         stop_if_errors(sess)?;
     }

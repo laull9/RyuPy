@@ -259,10 +259,13 @@ pub(crate) fn plan_validated<'a>(
     };
     if let Some((ticket, discovery)) = explicit {
         let requested = if let Some(proof) = discovery {
-            session.discover_owned_closures && !session.instance_owned_closures
-                && proof.matches(index, source) && ticket.is_discovered()
+            session.discover_owned_closures
+                && !session.instance_owned_closures
+                && proof.matches(index, source)
+                && ticket.is_discovered()
         } else {
-            session.instance_owned_closures && !session.discover_owned_closures
+            session.instance_owned_closures
+                && !session.discover_owned_closures
                 && !ticket.is_discovered()
         };
         if requested
@@ -290,7 +293,8 @@ pub(crate) fn plan_validated<'a>(
                     "discovered-ordinary-owned-closures"
                 } else {
                     "explicit-ordinary-owned-closures"
-                }.into(),
+                }
+                .into(),
             };
         }
         // 错位来源不能退回普通显式实例签发；调用者必须核销请求。

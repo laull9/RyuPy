@@ -179,18 +179,20 @@ pub(super) fn select_discovered<'a>(
         );
         return Err(crate::HasErrors.into());
     }
-    Ok(crate::returned_owner::discover(sources, entry).map(|proof| {
-        let index = proof.index();
-        (
-            SelectedFile {
-                index,
-                source: &sources[index],
-                explicit_owned: true,
-                discovered: true,
-            },
-            proof,
-        )
-    }))
+    Ok(
+        crate::returned_owner::discover(sources, entry).map(|proof| {
+            let index = proof.index();
+            (
+                SelectedFile {
+                    index,
+                    source: &sources[index],
+                    explicit_owned: true,
+                    discovered: true,
+                },
+                proof,
+            )
+        }),
+    )
 }
 
 pub(super) fn validate_unit(
