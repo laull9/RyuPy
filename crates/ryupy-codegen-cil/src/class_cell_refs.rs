@@ -111,10 +111,12 @@ pub(crate) fn for_program(
             method_ref! {static object @t::ConstructLinkedSetterValue(object,string,string)},
         )
     });
-    let property_setter=property_setter.then(|| {
-        let t=res.push_type_reference(type_ref! {RyuPy.Runtime.PyOps in #runtime});
-        let t:MethodType=BaseType::class(t).into();
-        res.push_method_reference(method_ref! {static object @t::CaptureLinkedPropertySetter(object,string)})
+    let property_setter = property_setter.then(|| {
+        let t = res.push_type_reference(type_ref! {RyuPy.Runtime.PyOps in #runtime});
+        let t: MethodType = BaseType::class(t).into();
+        res.push_method_reference(
+            method_ref! {static object @t::CaptureLinkedPropertySetter(object,string)},
+        )
     });
     if !guard && !finish {
         return ClassCells {

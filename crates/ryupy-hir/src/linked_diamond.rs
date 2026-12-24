@@ -9,7 +9,9 @@ mod setter_helpers;
 pub use setter_helpers::{LinkedSetterSite, linked_setter_sites};
 #[path = "linked_property_updates.rs"]
 mod property_updates;
-pub use property_updates::{LinkedPropertyPlan, LinkedPropertyUpdate, LinkedPropertyAlias, linked_property_sites};
+pub use property_updates::{
+    LinkedPropertyAlias, LinkedPropertyPlan, LinkedPropertyUpdate, linked_property_sites,
+};
 
 /// 编译器各阶段共用的普通图直接父数上限；原生冷入口另核 ABI。
 pub const ORDINARY_GRAPH_BASE_LIMIT: usize = 8;
@@ -253,7 +255,9 @@ fn candidates(
                             .get(key)
                             .is_some_and(|range| range.start() < c.range.start())
                     },
-                    property_plans.get(&c.range).map_or(&[], |plan| plan.updates.as_slice()),
+                    property_plans
+                        .get(&c.range)
+                        .map_or(&[], |plan| plan.updates.as_slice()),
                 ))
             || !c.decorator_list.is_empty()
             || c.type_params.is_some()

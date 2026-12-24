@@ -39,8 +39,13 @@ pub(crate) fn eligible_with_setters(
             ast::Stmt::Expr(e) if matches!(&*e.value, ast::Expr::StringLiteral(_)) => {}
             ast::Stmt::FunctionDef(f) if super::safe_method_signature(f, postponed) => {
                 // 只有独立的当前类raw property代次证明才许可同名setter更新，其他重定义规则原样。
-                if property_updates.iter().any(|site| site.range == f.range && site.key == f.name.as_str()) {
-                    if locals.get(f.name.as_str()) != Some(&Value::Function) { return false; }
+                if property_updates
+                    .iter()
+                    .any(|site| site.range == f.range && site.key == f.name.as_str())
+                {
+                    if locals.get(f.name.as_str()) != Some(&Value::Function) {
+                        return false;
+                    }
                     continue;
                 }
                 let value = match f.decorator_list.as_slice() {

@@ -247,45 +247,75 @@ fn mark_setters(
 
 // 当前普通类源码中每个确切setter位置独立对应真实方法ID与raw局部表达式。
 fn mark_property_setters(
-    source:&SourceModule,
-    hir:&mut ryupy_hir::Module,
-    family:&BTreeMap<String,String>,
-)->anyhow::Result<()> {
-    use ryupy_hir::{ClassItemKind,Decorator,ExprKind};
-    for plan in ryupy_hir::linked_property_sites(&source.package,&source.parsed.module.body,family) {
-        let mut ids=hir.top_classes.iter().copied().filter(|id| {
-            let class=&hir.classes[*id];
-            class.range==plan.class_range && class.name.as_str()==plan.class && class.lexical.is_none()
+    source: &SourceModule,
+    hir: &mut ryupy_hir::Module,
+    family: &BTreeMap<String, String>,
+) -> anyhow::Result<()> {
+    use ryupy_hir::{ClassItemKind, Decorator, ExprKind};
+    for plan in
+        ryupy_hir::linked_property_sites(&source.package, &source.parsed.module.body, family)
+    {
+        let mut ids = hir.top_classes.iter().copied().filter(|id| {
+            let class = &hir.classes[*id];
+            class.range == plan.class_range
+                && class.name.as_str() == plan.class
+                && class.lexical.is_none()
         });
-        let id=ids.next().ok_or_else(||anyhow::anyhow!("missing exact linked property class"))?;
-        anyhow::ensure!(ids.next().is_none(),"duplicate linked property class");
-        let class=&hir.classes[id];
-        let expressions=&hir.functions[hir.main].body.exprs;
+        let id = ids
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("missing exact linked property class"))?;
+        anyhow::ensure!(ids.next().is_none(), "duplicate linked property class");
+        let class = &hir.classes[id];
+        let expressions = &hir.functions[hir.main].body.exprs;
         for site in plan.updates {
-            let item=|range|->anyhow::Result<_>{
-                let mut items=class.body.iter().filter(|item|item.range==range);
-                let it=items.next().ok_or_else(||anyhow::anyhow!("missing actual property method"))?;
-                anyhow::ensure!(items.next().is_none(),"duplicate property method range");
-                let ClassItemKind::Method { func, binding, decorators }=&it.kind
-                else {anyhow::bail!("property generation is not a method")};
-                let function=&hir.functions[*func];
-                anyhow::ensure!(binding.as_ref().unwrap_or(&function.name).as_str()==site.key
-                    && function.name.as_str()==site.key && decorators.len()==1
-                    && !function.is_generator && !function.is_coroutine,
-                    "property method identity or ordinary signature mismatch");
-                Ok((*func,&decorators[0]))
+            let item = |range| -> anyhow::Result<_> {
+                let mut items = class.body.iter().filter(|item| item.range == range);
+                let it = items
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("missing actual property method"))?;
+                anyhow::ensure!(items.next().is_none(), "duplicate property method range");
+                let ClassItemKind::Method {
+                    func,
+                    binding,
+                    decorators,
+                } = &it.kind
+                else {
+                    anyhow::bail!("property generation is not a method")
+                };
+                let function = &hir.functions[*func];
+                anyhow::ensure!(
+                    binding.as_ref().unwrap_or(&function.name).as_str() == site.key
+                        && function.name.as_str() == site.key
+                        && decorators.len() == 1
+                        && !function.is_generator
+                        && !function.is_coroutine,
+                    "property method identity or ordinary signature mismatch"
+                );
+                Ok((*func, &decorators[0]))
             };
-            let (prior,_)=item(site.previous)?;
-            let (func,decorator)=item(site.range)?;
-            let (initial,_)=item(site.initial)?;
-            let Decorator::Expr(expression)=decorator else {anyhow::bail!("property updater has no actual decorator expression")};
-            let ExprKind::Attribute {base,name}=&expressions[*expression].kind
-            else {anyhow::bail!("property updater expression is not an accessor")};
-            anyhow::ensure!(prior!=func && initial!=func && name.as_str()=="setter"
-                && matches!(&expressions[*base].kind,ExprKind::ClassLocal(key) if key.as_str()==site.key),
-                "property updater must read its actual current raw class binding");
-            anyhow::ensure!(hir.linked_class_sites.property_setters.insert(func,(id,ryupy_hir::Name::from(site.key.as_str()))).is_none(),
-                "duplicate property setter site");
+            let (prior, _) = item(site.previous)?;
+            let (func, decorator) = item(site.range)?;
+            let (initial, _) = item(site.initial)?;
+            let Decorator::Expr(expression) = decorator else {
+                anyhow::bail!("property updater has no actual decorator expression")
+            };
+            let ExprKind::Attribute { base, name } = &expressions[*expression].kind else {
+                anyhow::bail!("property updater expression is not an accessor")
+            };
+            anyhow::ensure!(
+                prior != func
+                    && initial != func
+                    && name.as_str() == "setter"
+                    && matches!(&expressions[*base].kind,ExprKind::ClassLocal(key) if key.as_str()==site.key),
+                "property updater must read its actual current raw class binding"
+            );
+            anyhow::ensure!(
+                hir.linked_class_sites
+                    .property_setters
+                    .insert(func, (id, ryupy_hir::Name::from(site.key.as_str())))
+                    .is_none(),
+                "duplicate property setter site"
+            );
         }
     }
     Ok(())
