@@ -49,10 +49,22 @@ impl ReceiverStarSite {
     }
 }
 
-/// 仅已有普通直接 globals 域的确切冲突站点。所有其它旧语法/名字检查原样保留。
-pub fn ordinary_receiver_star_sites(
+/// 已匹配真实接收语句及其原有普通Instance语法需求。
+#[derive(Clone, Debug)]
+pub struct ReceiverStarRequest {
+    sites: Vec<ReceiverStarSite>,
+    direct_globals: bool,
+}
+impl ReceiverStarRequest {
+    pub fn sites(&self) -> &[ReceiverStarSite] { &self.sites }
+    pub fn direct_globals(&self) -> bool { self.direct_globals }
+}
+
+/// 普通实际星号站点自身需要动态命名空间；不能因此伪造直接globals()需求。
+/// 其它旧语法和名字冲突仍由原完整普通Instance检查处理。
+pub fn ordinary_receiver_star_request(
     parsed: &ryupy_syntax::ParsedModule,
-) -> Option<Vec<ReceiverStarSite>> {
+) -> Option<ReceiverStarRequest> {
     use ryupy_syntax::ast::visitor::Visitor;
     let sites: Vec<_> =
         parsed
@@ -85,10 +97,16 @@ pub fn ordinary_receiver_star_sites(
         ..Default::default()
     };
     demand.visit_body(&parsed.module.body);
-    (demand.direct
-        && !demand.conflict
-        && crate::validate_instance_aot_direct_globals(parsed, true).is_empty())
-    .then_some(sites)
+    let direct_globals=demand.direct;
+    (!demand.conflict
+        && crate::validate_instance_aot_direct_globals(parsed, direct_globals).is_empty())
+    .then_some(ReceiverStarRequest { sites, direct_globals })
+}
+
+/// 原直接globals接收试点入口仍只返回实际存在直接需求的完整站点。
+pub fn ordinary_receiver_star_sites(parsed:&ryupy_syntax::ParsedModule)->Option<Vec<ReceiverStarSite>> {
+    let request=ordinary_receiver_star_request(parsed)?;
+    request.direct_globals.then_some(request.sites)
 }
 
 fn demand(parsed: &ryupy_syntax::ParsedModule) -> bool {

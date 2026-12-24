@@ -62,12 +62,21 @@ pub struct PackageFlowSite {
     pub aliases: Vec<String>,
 }
 
+/// 已实际核验发件方的既有直接需求或独立真实发布需求，不是新的运行时授权字段。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiverPublisherKind {
+    ExistingDirectGlobals,
+    DemandedNamespace,
+}
+
 /// 实际普通动态接收语句的模块、函数与原始源码顺序凭据。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiverStarLink {
     pub owner: ModuleId,
     pub source: ModuleId,
     pub init: FnId,
+    pub publisher: ReceiverPublisherKind,
+    pub receiver_direct_globals: bool,
     pub ordinal: i64,
     pub start: i64,
     pub end: i64,

@@ -68,12 +68,6 @@ pub(super) fn compile_linked_traced(
             .then_some(i)
         })
         .collect();
-    let has_auto_owner = !direct_globals.is_empty()
-        || !escaped.is_empty()
-        || !cycles.is_empty()
-        || !retries.is_empty()
-        || !reflections.is_empty();
-    let needs_glob_locations = aot_locations && has_auto_owner;
     let prior_automatic = default_aot::needed(sess, &sources);
     let receiver_incompatible = prior_automatic
         || resource_request.is_some()
@@ -94,6 +88,14 @@ pub(super) fn compile_linked_traced(
         &direct_globals,
         receiver_incompatible,
     )?;
+    // 新真实发布/接收角色在旧Legacy资源、具名和其它自动域签发前进入唯一owner选择。
+    let has_auto_owner = !direct_globals.is_empty()
+        || !escaped.is_empty()
+        || !cycles.is_empty()
+        || !retries.is_empty()
+        || !reflections.is_empty()
+        || !receiver_star.is_empty();
+    let needs_glob_locations = aot_locations && has_auto_owner;
     if sess.discover_owned_closures && (has_auto_owner || prior_automatic) {
         sess.diagnostics.push(
             ryupy_base::Diagnostic::error(
@@ -264,7 +266,7 @@ pub(super) fn compile_linked_traced(
         }
     }
     let mut direct_capability = direct_globals.clone();
-    direct_capability.extend(receiver_star.indices());
+    direct_capability.extend(receiver_star.direct_indices());
     let validated_aot = if hard_active {
         // 此路无 Instance。原 validate_indices 还要求额外硬源包均有锚；它属于 Instance 的闭图合同。
         anyhow::ensure!(
@@ -332,6 +334,8 @@ pub(super) fn compile_linked_traced(
                     module_environments::AutomaticOwner::NestedDirectGlobals(ticket)
                 } else if let Some(ticket) = receiver_star.receiver(index) {
                     module_environments::AutomaticOwner::ReceiverStar(ticket)
+                } else if let Some(ticket)=receiver_star.publisher(index) {
+                    module_environments::AutomaticOwner::StarPublisher(ticket)
                 } else if direct_globals.contains(&index) {
                     module_environments::AutomaticOwner::DirectGlobals
                 } else if escaped.contains(&index) {

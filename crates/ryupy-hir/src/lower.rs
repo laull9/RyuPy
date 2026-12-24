@@ -233,13 +233,14 @@ pub fn lower_with_receiver_star_sites(
                         .next()
                         .is_none())),
         receiver_star_sites: if info.instance_globals
-            && info.instance_capabilities.direct_globals
             && info.package.is_empty()
             && !info.foreign_class_construction
             && !info.stock_thin_functions
             && !info.instance_capabilities.provider_namespace
             && !receiver_sites.is_empty()
-            && crate::ordinary_receiver_star_sites(parsed).as_deref() == Some(receiver_sites)
+            && crate::ordinary_receiver_star_request(parsed).is_some_and(|request|
+                request.sites()==receiver_sites
+                    && request.direct_globals()==info.instance_capabilities.direct_globals)
         {
             receiver_sites
                 .iter()

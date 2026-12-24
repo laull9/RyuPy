@@ -169,6 +169,7 @@ pub(crate) enum AutomaticOwner<'a> {
     None,
     DirectGlobals,
     ReceiverStar(&'a crate::receiver_star::Receiver<'a>),
+    StarPublisher(&'a crate::receiver_star::Publisher<'a>),
     NestedDirectGlobals(crate::nested_direct_globals::SelectedFile<'a>),
     ExplicitOwnedClosures(crate::nested_direct_globals::SelectedFile<'a>),
     DiscoveredOwnedClosures(
@@ -191,6 +192,7 @@ impl AutomaticOwner<'_> {
         match self {
             Self::None
             | Self::ReceiverStar(_)
+            | Self::StarPublisher(_)
             | Self::NestedDirectGlobals(_)
             | Self::ExplicitOwnedClosures(_)
             | Self::DiscoveredOwnedClosures(_, _) => {
@@ -312,6 +314,7 @@ pub(crate) fn plan_validated<'a>(
     let admitted = (!aot || validated.is_some_and(|v| v.selects(index)))
         && match automatic_owner {
             AutomaticOwner::ReceiverStar(ticket) => ticket.matches(index, source),
+            AutomaticOwner::StarPublisher(ticket) => ticket.matches(index, source),
             AutomaticOwner::NestedDirectGlobals(ticket) => {
                 !ticket.is_explicit_owned()
                     && ticket.matches(index, source)
@@ -325,10 +328,8 @@ pub(crate) fn plan_validated<'a>(
             capabilities: ryupy_base::InstanceCapabilities {
                 direct_globals: matches!(
                     automatic_owner,
-                    AutomaticOwner::DirectGlobals
-                        | AutomaticOwner::ReceiverStar(_)
-                        | AutomaticOwner::NestedDirectGlobals(_)
-                ),
+                    AutomaticOwner::DirectGlobals | AutomaticOwner::NestedDirectGlobals(_)
+                ) || matches!(automatic_owner,AutomaticOwner::ReceiverStar(ticket) if ticket.direct_globals()),
                 owned_closure_reflection: matches!(
                     automatic_owner,
                     AutomaticOwner::NestedDirectGlobals(_)
@@ -357,6 +358,8 @@ pub(crate) fn plan_validated<'a>(
             }),
             reason: if matches!(automatic_owner, AutomaticOwner::ReceiverStar(_)) {
                 "ordinary-receiver-star"
+            } else if matches!(automatic_owner,AutomaticOwner::StarPublisher(_)) {
+                "ordinary-star-publisher"
             } else if matches!(automatic_owner, AutomaticOwner::NestedDirectGlobals(_)) {
                 "ordinary-nested-direct-globals"
             } else if matches!(automatic_owner, AutomaticOwner::ReflectedNamespace(_)) {
