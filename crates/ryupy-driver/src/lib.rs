@@ -57,6 +57,7 @@ mod module_hints;
 mod ordinary_annotations;
 mod ordinary_mi;
 mod ordinary_source;
+mod package_flow_receivers;
 pub use module_environments::{ModuleEnvironmentDecision, ModuleEnvironmentPolicy};
 #[cfg(feature = "native-forward")]
 pub mod frozen_forward;
@@ -159,6 +160,7 @@ type CompileModuleInputs<'a> = (
     Option<&'a ordinary_mi::linked_diamond::functions::FunctionSites>,
     Option<&'a ordinary_mi::linked_diamond::transits::Sites>,
     Option<&'a hard_named_sites::Sites>,
+    &'a [ryupy_hir::legacy_star::PackageFlowEdge],
 );
 
 /// 运行前端 + 中端，返回 MIR。任何阶段出错都在阶段边界停止。
@@ -167,7 +169,7 @@ fn compile_module(
     sess: &mut Session,
     module: &modules::SourceModule,
     native_exceptions: &[&str],
-    (plan, leaves, package_key_guards, direct, linked, functions, package_captures, named_sites): CompileModuleInputs<'_>,
+    (plan, leaves, package_key_guards, direct, linked, functions, package_captures, named_sites, package_flow_sites): CompileModuleInputs<'_>,
     trace: &stage_trace::StageTrace,
     trace_request: trace_product::Request,
     (generic_defaults, fromlist): (bool, &ryupy_hir::NativeFromListTargets),
@@ -203,7 +205,7 @@ fn compile_module(
         ryupy_hir::legacy_star::has_flow_alias_conflicts(&module.parsed, &module.package, leaves)
             && ordinary_source::eligible(sess, module)
             && ordinary_source::physical(module);
-    let (mut hir, diags) = ryupy_hir::lower::lower_with_file_role(
+    let (mut hir, diags) = ryupy_hir::lower::lower_with_package_flow_role(
         direct,
         #[cfg(feature = "native-forward")]
         sites,
@@ -216,6 +218,7 @@ fn compile_module(
         native_script,
         ordinary_annotations::source_role(sess, module),
         flow_alias_role,
+        package_flow_sites,
     );
     hir.native_fromlist_targets = fromlist.clone();
     if !hir.legacy_facade

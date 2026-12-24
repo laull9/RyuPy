@@ -193,6 +193,8 @@ pub struct RuntimeRefs {
         MethodRefIndex,
     )>,
     pub hard_caller_getters: std::collections::BTreeMap<String, MethodIndex>,
+    pub package_flow_import: Option<MethodRefIndex>,
+    pub package_flow_getters: std::collections::BTreeMap<String, MethodIndex>,
     pub import_star: MethodRefIndex,
     pub module_register: MethodRefIndex,
     pub module_metadata: MethodRefIndex,

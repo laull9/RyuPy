@@ -50,6 +50,18 @@ pub struct OrderedParentRead {
     pub site: ryupy_base::PublicationSite,
 }
 
+/// 真实闭图的普通包冲突接收站点；来源和接收方绑定实际链接 ID。
+#[derive(Debug, Clone)]
+pub struct PackageFlowSite {
+    pub owner: ModuleId,
+    pub source: ModuleId,
+    pub site: i64,
+    pub raw: String,
+    pub mode: i64,
+    pub keys: Vec<String>,
+    pub aliases: Vec<String>,
+}
+
 /// 合并后的程序：所有可达模块 + 入口模块。
 #[derive(Debug)]
 pub struct LinkedProgram {
@@ -58,6 +70,7 @@ pub struct LinkedProgram {
     /// 链接时各实际编译单元函数的半开区间，与 modules 同序。与源码文件重名/可变模块名无关。
     pub source_fn_ranges: Vec<std::ops::Range<usize>>,
     pub hard_named_sources: std::collections::BTreeSet<String>,
+    pub package_flow_sites: Vec<PackageFlowSite>,
     pub ordered_parent_read: Option<Box<OrderedParentRead>>,
     /// driver冻结的可选原生模块需求；手工MIR保守默认保留完整宿主启动。
     pub native_modules: crate::NativeModuleRequirements,

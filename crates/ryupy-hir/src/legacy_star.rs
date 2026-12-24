@@ -5,7 +5,7 @@ mod flow;
 mod flow_alias;
 #[cfg(test)]
 mod flow_alias_tests;
-pub use flow_alias::has_flow_alias_conflicts;
+pub use flow_alias::{PackageFlowEdge, has_flow_alias_conflicts, package_flow_edges};
 pub(crate) use flow_alias::validate_slots as validate_flow_alias_slots;
 mod instance;
 mod leaf;
@@ -298,7 +298,8 @@ pub(crate) fn register(
             .collect();
         if !conflicts.is_empty() {
             if plan.flow {
-                if !globals.ordinary_flow_alias_role || plan.explicit || plan.facade {
+                if (!globals.ordinary_flow_alias_role && !globals.package_flow_alias_sites.contains(&range))
+                    || plan.explicit || plan.facade {
                     continue;
                 }
                 let Some(aliases) = flow_alias::qualify(parsed, info, leaves, range, &conflicts)

@@ -558,6 +558,8 @@ pub(crate) fn build_runtime_refs(res: &mut Resolution<'static>) -> (RuntimeRefs,
         fromlist,
         hard_named: None,
         hard_caller_getters: Default::default(),
+        package_flow_import: None,
+        package_flow_getters: Default::default(),
         import_star: res.push_method_reference(method_ref! { static void @py_modules_type::ImportStar(string, string, string, bool, object[]) }),
         module_register,
         module_metadata,
@@ -623,4 +625,15 @@ pub(crate) fn hard_named_refs(
         res.push_method_reference(method_ref! {static void @m::SealHardNamedSource(string,@i)}),
         res.push_method_reference(method_ref! {static object @m::PrepareHardRelativeFromList(string,string,long,object[],string,@get)}),
     )
+}
+
+/// 仅实际普通包流接收站点才建立所需引用。
+pub(crate) fn package_flow_import_ref(
+    res:&mut Resolution<'static>, runtime:AssemblyRefIndex,
+)->MethodRefIndex {
+    let get=res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleGet in #runtime });
+    let get:MethodType=BaseType::class(get).into();
+    let m=res.push_type_reference(type_ref! { RyuPy.Runtime.PyModules in #runtime });
+    let m:MethodType=BaseType::class(m).into();
+    res.push_method_reference(method_ref! {static void @m::ImportPackageFlowStar(string,long,string,long,object[],@get)})
 }
