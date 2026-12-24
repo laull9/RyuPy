@@ -36,9 +36,11 @@ jobs:
               identity=subprocess.check_output([py,'-IS','-c','import platform,sys,sqlite3; print(sys.implementation.name,platform.python_version(),sqlite3.sqlite_version)'],cwd=cwd,env=env).decode().strip()
               assert identity.startswith('cpython '+version+' ')
               result=subprocess.run([py,'-SB',entry],cwd=cwd,env=env,capture_output=True,timeout=60)
-              assert result.returncode==0 and not result.stderr
-              outputs[version]=result.stdout
-              print('SQLITE_CP_ORIGINAL',identity,json.dumps({'exit':result.returncode,'stdout_B':len(result.stdout),'stdout_sha256':hashlib.sha256(result.stdout).hexdigest(),'stdout_lines':result.stdout.decode('utf-8').splitlines(),'stderr_B':len(result.stderr)},ensure_ascii=False))
-          delta=list(difflib.unified_diff(outputs['3.9.25'].decode().splitlines(),outputs['3.12.13'].decode().splitlines(),fromfile='CP3.9.25',tofile='CP3.12.13',lineterm=''))
-          print('SQLITE_CP_EXACT_DIFF',json.dumps(delta,ensure_ascii=False));assert delta,'original version divergence not reproduced'
+              outputs[version]=(result.returncode,result.stdout,result.stderr)
+              print('SQLITE_CP_ORIGINAL',identity,json.dumps({'exit':result.returncode,'stdout_B':len(result.stdout),'stdout_sha256':hashlib.sha256(result.stdout).hexdigest(),'stdout_lines':result.stdout.decode('utf-8').splitlines(),'stderr_B':len(result.stderr),'stderr_sha256':hashlib.sha256(result.stderr).hexdigest(),'stderr_lines':result.stderr.decode('utf-8','replace').splitlines()},ensure_ascii=False))
+          a,b=outputs['3.9.25'],outputs['3.12.13']
+          for kind,index in [('stdout',1),('stderr',2)]:
+              delta=list(difflib.unified_diff(a[index].decode('utf-8','replace').splitlines(),b[index].decode('utf-8','replace').splitlines(),fromfile='CP3.9.25',tofile='CP3.12.13',lineterm=''))
+              print('SQLITE_CP_EXACT_DIFF',kind,json.dumps(delta,ensure_ascii=False))
+          print('SQLITE_CP_EXITS',a[0],b[0]);assert a!=b,'original version divergence not reproduced'
           PY
