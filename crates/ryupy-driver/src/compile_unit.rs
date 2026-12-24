@@ -10,7 +10,7 @@ type CompileModuleInputs<'a> = (
     Option<&'a ordinary_mi::linked_diamond::functions::FunctionSites>,
     Option<&'a ordinary_mi::linked_diamond::transits::Sites>,
     Option<&'a hard_named_sites::Sites>,
-    bool,
+    native_callable_selection::Plan<'a>,
 );
 
 /// 运行前端 + 中端，返回 MIR。任何阶段出错都在阶段边界停止。
@@ -100,7 +100,9 @@ pub(super) fn compile_module(
     trace.mark("end", "hir", &module.name);
 
     trace.mark("begin", "type-check", &module.name);
-    let (types, diags) = ryupy_ty::check_module(&hir);
+    let mutable_targets = frozen_callables.mutable_targets(&hir);
+    let (types, diags) =
+        ryupy_ty::check_module_with_mutable_public_functions(&hir, &mutable_targets);
     sess.diagnostics.extend(diags);
     stop_if_errors(sess)?;
     trace.mark("end", "type-check", &module.name);
@@ -110,8 +112,13 @@ pub(super) fn compile_module(
         return Ok(compiled);
     }
     trace.mark("begin", "mir-build", &module.name);
-    let (mut mir, exports, diags) = if frozen_callables {
-        ryupy_mir::build_program_with_frozen_callables(&hir, &types, generic_defaults)
+    let (mut mir, exports, diags) = if frozen_callables.selected {
+        ryupy_mir::build_program_with_callable_bindings(
+            &hir,
+            &types,
+            generic_defaults,
+            &mutable_targets,
+        )
     } else if generic_defaults {
         ryupy_mir::build::build_program_with_generic(&hir, &types)
     } else {

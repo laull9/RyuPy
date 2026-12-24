@@ -66,6 +66,7 @@ impl<'a> FunctionBuilder<'a> {
             regions: Vec::new(),
             direct_globals_contracts: Vec::new(),
             frozen_callable_calls: None,
+            mutable_public_targets: None,
             source_handler_contracts: Vec::new(),
             protected_stack: Vec::new(),
             finally_stack: Vec::new(),

@@ -226,3 +226,5 @@ mod recoverable_imports;
 pub use recoverable_imports::{potential_reentry, recoverable_imports};
 
 pub mod call_binding_shape;
+
+pub mod callable_write_risk;

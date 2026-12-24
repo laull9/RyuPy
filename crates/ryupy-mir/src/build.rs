@@ -65,7 +65,7 @@ pub(crate) fn build_program_mode(
     deferred: Option<&mut crate::generator_product::DeferredGenerators>,
     trace_product: bool,
 ) -> (Program, Vec<crate::mir::ModuleExport>, Vec<Diagnostic>) {
-    build_program_cores(hir, types, origins, deferred, trace_product, false, false)
+    build_program_cores(hir, types, origins, deferred, trace_product, false, None)
 }
 
 pub(crate) fn build_program_cores(
@@ -75,7 +75,7 @@ pub(crate) fn build_program_cores(
     deferred: Option<&mut crate::generator_product::DeferredGenerators>,
     trace_product: bool,
     generic: bool,
-    frozen_callable_bindings: bool,
+    frozen_callable_bindings: Option<&std::collections::BTreeSet<ryupy_hir::FuncId>>,
 ) -> (Program, Vec<crate::mir::ModuleExport>, Vec<Diagnostic>) {
     let mut functions = Arena::default();
     let mut classes = Arena::default();
@@ -341,8 +341,9 @@ pub(crate) fn build_program_cores(
             hir_fn_id,
         );
 
-        if frozen_callable_bindings {
+        if let Some(mutable) = frozen_callable_bindings {
             builder.frozen_callable_calls = Some(FxHashSet::default());
+            builder.mutable_public_targets = Some(mutable);
         }
         if let Some(slots) = eager_deletes.get(&hir_fn_id) {
             builder.eager_delete_slots = slots;
@@ -561,12 +562,13 @@ pub(crate) fn build_program_cores(
         &hir_class_globals,
     );
 
-    if frozen_callable_bindings {
+    if let Some(mutable) = frozen_callable_bindings {
         diagnostics.extend(crate::frozen_callable_bindings::bind(
             hir,
             &program,
             &fn_map,
             &frozen_callable_calls,
+            mutable,
             &mut exports,
         ));
     }

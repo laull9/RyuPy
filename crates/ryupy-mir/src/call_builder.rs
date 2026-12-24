@@ -75,6 +75,12 @@ impl ExprBuilder<'_> {
         let Some(plan) = plan_binding(&self.hir.functions[fn_id], args) else {
             return self.call_defaults_or_published(fn_id, args, call_ty);
         };
+        if self
+            .mutable_public_targets
+            .is_some_and(|targets| targets.contains(&fn_id))
+        {
+            return self.call_public_dynamic(fn_id, args, &plan, call_ty);
+        }
         // 冻结的是实际函数引用；参数副作用之后仍从此对象取defaults和Module。
         let origin = self.capture_direct_origin(fn_id);
         let mut call_args = self.build_static_arguments(fn_id, args, &plan, origin.as_ref());
@@ -84,10 +90,7 @@ impl ExprBuilder<'_> {
         let mir_fn = self.fn_map[&fn_id];
         // 仅此真实未守卫直调边产生冻结依赖；旧defaults/PreparedCall/实际对象入口不签发。
         let caller = &self.hir.functions[self.current_hir_fn];
-        if caller.kind == ryupy_hir::FunctionKind::User
-            && !caller.is_generator
-            && !caller.is_coroutine
-            && caller.closure.free.is_empty()
+        if ryupy_hir::call_binding_shape::eligible_direct_caller(caller)
             && let Some(calls) = self.frozen_callable_calls.as_deref_mut()
         {
             calls.insert(mir_fn);
@@ -124,6 +127,17 @@ impl ExprBuilder<'_> {
             values.push((op, ty));
         }
 
+        self.bind_static_arguments(fn_id, args, plan, origin, &values)
+    }
+
+    pub(crate) fn bind_static_arguments(
+        &mut self,
+        fn_id: FuncId,
+        args: &[CallArg],
+        plan: &BindPlan,
+        origin: Option<&Operand>,
+        values: &[(Operand, Ty)],
+    ) -> Vec<Operand> {
         let func = &self.hir.functions[fn_id];
         let mut extra_positional: Vec<Operand> = Vec::new();
         let mut extra_keyword: Vec<(String, Operand)> = Vec::new();

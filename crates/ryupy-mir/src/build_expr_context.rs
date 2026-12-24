@@ -7,6 +7,7 @@ impl FunctionBuilder<'_> {
         ExprBuilder {
             direct_globals_contracts: &mut self.direct_globals_contracts,
             frozen_callable_calls: self.frozen_callable_calls.as_mut(),
+            mutable_public_targets: self.mutable_public_targets,
             // 仅固定证明的生成器和 trace adapter 使用旧异常消息 ABI。
             trace_exception_abi: self.trace_product
                 || (cfg!(feature = "trace-adapter-test") && self.trace_expressions.is_some()),

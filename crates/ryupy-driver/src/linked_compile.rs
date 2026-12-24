@@ -229,6 +229,7 @@ pub(super) fn compile_linked_traced(
             )
         })
         .collect();
+    let callable_risks = native_callable_selection::risks(sess, &sources);
     let fromlist = packages.fromlist(&sources);
     anyhow::ensure!(
         !hard_active
@@ -355,7 +356,7 @@ pub(super) fn compile_linked_traced(
                     None,
                     None,
                     None,
-                    false,
+                    Default::default(),
                 ),
                 trace,
                 trace_request,
@@ -363,7 +364,10 @@ pub(super) fn compile_linked_traced(
             )?)
         } else {
             let compile = |sess: &mut Session| {
-                let frozen = native_callable_selection::eligible(sess, module, &plan, &roots);
+                let frozen = native_callable_selection::Plan {
+                    selected: native_callable_selection::eligible(sess, module, &plan, &roots),
+                    risk: callable_risks.get(&index),
+                };
                 compile_module(
                     sess,
                     module,

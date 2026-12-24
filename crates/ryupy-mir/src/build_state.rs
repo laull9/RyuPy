@@ -48,6 +48,7 @@ pub(crate) struct FunctionBuilder<'a> {
     pub(crate) regions: Vec<Region>,
     pub(crate) direct_globals_contracts: Vec<crate::DirectGlobalsContract>,
     pub(crate) frozen_callable_calls: Option<FxHashSet<crate::FnId>>,
+    pub(crate) mutable_public_targets: Option<&'a std::collections::BTreeSet<ryupy_hir::FuncId>>,
     pub(crate) source_handler_contracts: Vec<crate::SourceHandlerContract>,
     /// 当前嵌套的受保护区域起点（块下标），最内层在末尾。
     pub(crate) protected_stack: Vec<usize>,

@@ -43,6 +43,7 @@ mod call_builder;
 mod call_builtins;
 mod call_defaults;
 mod call_function_origin;
+mod call_public_dynamic;
 mod closure_env;
 mod compare_chain;
 mod dynamic_origin_build;
@@ -50,6 +51,7 @@ mod exact_types;
 pub mod expr_builder;
 mod expr_builder_slots;
 mod frozen_callable_bindings;
+mod public_callable_witness;
 pub use frozen_callable_bindings::FrozenCallableBinding;
 mod expr_ops;
 mod expr_values;
@@ -290,7 +292,9 @@ mod private_comp_append_tests;
 mod private_comp_capacity;
 
 mod generator_state;
-pub use generator_state::build_program_with_frozen_callables;
+pub use generator_state::{
+    build_program_with_callable_bindings, build_program_with_frozen_callables,
+};
 mod generator_state_analysis;
 mod generator_state_validate;
 mod link_values;

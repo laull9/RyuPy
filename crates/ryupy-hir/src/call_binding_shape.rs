@@ -98,3 +98,64 @@ pub fn plan_binding(func: &Function, args: &[CallArg]) -> Option<BindPlan> {
 
     Some(BindPlan { slots, assigned })
 }
+
+/// 在类型推导前枚举实际解析、完整普通调用的候选目标；这是风险相交条件，不是直调收据。
+pub fn ordinary_direct_targets(
+    module: &crate::Module,
+) -> std::collections::BTreeSet<crate::FuncId> {
+    use crate::{ExprKind, StmtKind};
+    let mut names = std::collections::BTreeMap::<&str, usize>::new();
+    let mut definitions = std::collections::BTreeMap::<crate::FuncId, usize>::new();
+    for id in &module.top_functions {
+        *names
+            .entry(module.functions[*id].name.as_str())
+            .or_default() += 1;
+    }
+    let variables: std::collections::BTreeSet<_> =
+        module.vars.iter().map(|(_, v)| v.name.as_str()).collect();
+    let main = &module.functions[module.main];
+    for stmt in &main.body.root {
+        if let StmtKind::FunctionDefaults(id) = &main.body.stmts[*stmt].kind {
+            *definitions.entry(*id).or_default() += 1;
+        }
+    }
+    let candidates: std::collections::BTreeSet<_> = module
+        .top_functions
+        .iter()
+        .copied()
+        .filter(|id| {
+            let f = &module.functions[*id];
+            let name = f.name.as_str();
+            eligible_direct_caller(f)
+                && !name.starts_with("__")
+                && !variables.contains(name)
+                && names.get(name) == Some(&1)
+                && definitions.get(id) == Some(&1)
+        })
+        .collect();
+    let mut called = std::collections::BTreeSet::new();
+    for (_, caller) in module
+        .functions
+        .iter()
+        .filter(|(_, f)| eligible_direct_caller(f))
+    {
+        for (_, expr) in caller.body.exprs.iter() {
+            if let ExprKind::Call { callee, args } = &expr.kind
+                && let ExprKind::Func(target) = &caller.body.exprs[*callee].kind
+                && candidates.contains(target)
+                && plan_binding(&module.functions[*target], args).is_some()
+            {
+                called.insert(*target);
+            }
+        }
+    }
+    called
+}
+
+/// 与实际未守卫/公共受证直调收据共用普通caller边界。
+pub fn eligible_direct_caller(f: &Function) -> bool {
+    f.kind == crate::FunctionKind::User
+        && !f.is_generator
+        && !f.is_coroutine
+        && f.closure.free.is_empty()
+}

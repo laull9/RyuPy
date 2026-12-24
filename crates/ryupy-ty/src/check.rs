@@ -10,7 +10,6 @@
 //!
 //!    降级是单调的，因此迭代一定收敛；收敛后用最终模式重跑一遍产出类型旁表。
 //! 3. 动态函数不产出旁表：下游把缺失的类型一律读成 `Dynamic`，也就自然走装箱路径。
-//!
 //! 运算规则仍集中在 [`crate::ops`]，与 docs/semantics.md 的表格保持一致。
 
 use la_arena::ArenaMap;
@@ -23,13 +22,27 @@ pub use crate::annotation_types::type_ref_to_ty;
 use crate::infer::{InferCtx, InferTy};
 use crate::ty::{FnSig, FuncMode, ModuleTypes, Ty, TypeckResults};
 
-/// 不动点迭代上限。正常情况下 2~3 轮即收敛；上限只是防止将来引入新的降级来源时死循环。
 const MAX_ROUNDS: usize = 16;
 
 pub fn check_module(module: &Module) -> (ModuleTypes, Vec<Diagnostic>) {
+    check_module_with_mutable_public_functions(module, &Default::default())
+}
+
+/// 受证可变槽失去静态类型保证；使用正常的单调类型固定点传播，不强制转换动态返回。
+pub fn check_module_with_mutable_public_functions(
+    module: &Module,
+    mutable: &std::collections::BTreeSet<ryupy_hir::FuncId>,
+) -> (ModuleTypes, Vec<Diagnostic>) {
     let mut modes: ArenaMap<ryupy_hir::FuncId, FuncMode> = ArenaMap::default();
     for (func_id, func) in module.functions.iter() {
-        modes.insert(func_id, crate::initial_mode::initial_mode(module, func));
+        modes.insert(
+            func_id,
+            if mutable.contains(&func_id) {
+                FuncMode::Dynamic
+            } else {
+                crate::initial_mode::initial_mode(module, func)
+            },
+        );
     }
     crate::runtime_function_modes::apply(module, &mut modes);
     crate::default_reflection_modes::apply(module, &mut modes);
@@ -38,7 +51,6 @@ pub fn check_module(module: &Module) -> (ModuleTypes, Vec<Diagnostic>) {
     let module_vars = crate::module_vars::infer_module_var_types(module);
     crate::default_modes::apply(module, &module_vars, &mut modes);
 
-    // ── 不动点：只降不升 ──────────────────────────────────────────────
     for _ in 0..MAX_ROUNDS {
         let sigs = compute_sigs(module, &modes);
         let mut changed = false;

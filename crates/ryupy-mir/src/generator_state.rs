@@ -318,7 +318,7 @@ pub(crate) fn build_program_with_generic(
     Vec<crate::ModuleExport>,
     Vec<ryupy_base::Diagnostic>,
 ) {
-    build_program_with_options(hir, types, generic, false)
+    build_program_with_options(hir, types, generic, None)
 }
 
 /// 仅实际driver源图选中的普通声明叶子记录未守卫直调依赖。
@@ -331,14 +331,28 @@ pub fn build_program_with_frozen_callables(
     Vec<crate::ModuleExport>,
     Vec<ryupy_base::Diagnostic>,
 ) {
-    build_program_with_options(hir, types, generic, true)
+    build_program_with_callable_bindings(hir, types, generic, &Default::default())
+}
+
+/// 已选择的普通叶子：风险槽走真实公有调用，其余实际未守卫直调仍冻结。
+pub fn build_program_with_callable_bindings(
+    hir: &ryupy_hir::Module,
+    types: &ryupy_ty::ModuleTypes,
+    generic: bool,
+    mutable: &std::collections::BTreeSet<ryupy_hir::FuncId>,
+) -> (
+    Program,
+    Vec<crate::ModuleExport>,
+    Vec<ryupy_base::Diagnostic>,
+) {
+    build_program_with_options(hir, types, generic, Some(mutable))
 }
 
 fn build_program_with_options(
     hir: &ryupy_hir::Module,
     types: &ryupy_ty::ModuleTypes,
     generic: bool,
-    frozen_callable_bindings: bool,
+    frozen_callable_bindings: Option<&std::collections::BTreeSet<ryupy_hir::FuncId>>,
 ) -> (
     Program,
     Vec<crate::ModuleExport>,

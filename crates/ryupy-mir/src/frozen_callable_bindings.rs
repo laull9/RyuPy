@@ -8,12 +8,18 @@ use ryupy_hir::{FuncId, FunctionKind, StmtKind};
 pub struct FrozenCallableBinding {
     target: FnId,
     witnesses: Vec<FnId>,
+    frozen: bool,
 }
 impl FrozenCallableBinding {
+    /// FrozenDirect冷拒不同引用；PublicDynamic使用同一实际槽但保留真实可变语义。
+    pub fn is_frozen(&self) -> bool {
+        self.frozen
+    }
     pub(crate) fn remap(self, map: impl Fn(FnId) -> FnId) -> Self {
         Self {
             target: map(self.target),
             witnesses: self.witnesses.into_iter().map(map).collect(),
+            frozen: self.frozen,
         }
     }
 }
@@ -132,6 +138,7 @@ pub(crate) fn bind(
     program: &Program,
     map: &FxHashMap<FuncId, FnId>,
     calls: &FxHashMap<FnId, FxHashSet<FnId>>,
+    mutable: &std::collections::BTreeSet<FuncId>,
     exports: &mut [ModuleExport],
 ) -> Vec<ryupy_base::Diagnostic> {
     let mut errors = Vec::new();
@@ -154,13 +161,18 @@ pub(crate) fn bind(
         .filter_map(|id| program.functions[*id].function_global)
         .collect();
     if wanted.is_empty() {
+        if !mutable.is_empty() {
+            errors.push(report("可变公开函数缺少实际直调边".into()));
+        }
         return errors;
     }
     let records = publications(&program.functions, &wanted);
     let main = &hir.functions[hir.main];
+    let mut bound_mutable = FxHashSet::default();
     for id in &hir.top_functions {
         let function = &hir.functions[*id];
         let target = map[id];
+        let frozen = !mutable.contains(id);
         let Some(callers) = calls.get(&target) else {
             continue;
         };
@@ -200,7 +212,18 @@ pub(crate) fn bind(
         let mut witnesses: Vec<_> = callers
             .iter()
             .copied()
-            .filter(|id| contains_direct(&program.functions[*id], target))
+            .filter(|id| {
+                if frozen {
+                    contains_direct(&program.functions[*id], target)
+                } else {
+                    crate::public_callable_witness::contains_guarded(
+                        &program.functions[*id],
+                        target,
+                        &program.functions[target],
+                        export.value,
+                    )
+                }
+            })
             .collect();
         witnesses.sort_by_key(|id| id.into_raw().into_u32());
         if witnesses.len() != callers.len() || witnesses.is_empty() {
@@ -210,7 +233,22 @@ pub(crate) fn bind(
             )));
             continue;
         }
-        export.frozen_callable = Some(FrozenCallableBinding { target, witnesses });
+        if !frozen {
+            bound_mutable.insert(*id);
+        }
+        export.frozen_callable = Some(FrozenCallableBinding {
+            target,
+            witnesses,
+            frozen,
+        });
+    }
+    for id in mutable {
+        if !bound_mutable.contains(id) {
+            errors.push(report(format!(
+                "函数 `{}` 缺少可变实际字段/guard收据",
+                hir.functions[*id].name
+            )));
+        }
     }
     errors
 }
@@ -257,7 +295,17 @@ pub(crate) fn validate_linked(program: &LinkedProgram, errors: &mut Vec<String>)
             // 第一层保守要求至少一条真实直调仍在原caller；若优化完全消去依赖，暂不承诺该域。
             let surviving = binding.witnesses.iter().any(|id| {
                 (id.into_raw().into_u32() as usize) < program.functions.len()
-                    && contains_direct(&program.functions[*id], target)
+                    && if binding.frozen {
+                        contains_direct(&program.functions[*id], target)
+                    } else {
+                        (target.into_raw().into_u32() as usize) < program.functions.len()
+                            && crate::public_callable_witness::contains_guarded(
+                                &program.functions[*id],
+                                target,
+                                &program.functions[target],
+                                export.value,
+                            )
+                    }
             });
             let valid = same_unit
                 && surviving

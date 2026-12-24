@@ -71,3 +71,56 @@ fn receipt_cannot_name_another_actual_function_or_export_slot() {
             .any(|e| e.contains("冻结函数"))
     );
 }
+
+#[test]
+fn actual_known_writes_demote_only_the_real_direct_dependency() {
+    let root = test_temp::Root::new("mutable-callables");
+    std::fs::write(root.join("subject.py"), SUBJECT).unwrap();
+    std::fs::write(root.join("entry.py"),
+        "import subject as m\nfrom subject import stable as original\napply=setattr\ndef replacement(x):\n return 'new'\napply(m,'stable',replacement)\nprint(m.inside(5),original(5))\n"
+    ).unwrap();
+    let mut sess = Session {
+        native_mutable_callables: true,
+        ..Default::default()
+    };
+    let program = compile_linked(&mut sess, &root.join("entry.py"), &[], false, None)
+        .unwrap_or_else(|e| panic!("{e}: {}", sess.render_diagnostics(false)))
+        .0;
+    let module = program
+        .modules
+        .iter()
+        .find(|(_, m)| m.name == "subject")
+        .unwrap()
+        .1;
+    let mode = |name: &str| {
+        module
+            .exports
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap()
+            .frozen_callable
+            .as_ref()
+            .map(|b| b.is_frozen())
+    };
+    assert_eq!(mode("stable"), Some(false));
+    assert_eq!(mode("dynamic"), Some(true));
+    assert_eq!(mode("defaulted"), None);
+    assert_eq!(mode("pause_target"), None);
+    assert_eq!(mode("solo"), None);
+    for name in ["stable", "inside"] {
+        let binding = module
+            .exports
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap()
+            .value;
+        let f = program
+            .functions
+            .iter()
+            .find(|(_, f)| f.function_global == Some(binding))
+            .unwrap()
+            .1;
+        assert_eq!(f.ret, ryupy_mir::MirType::Dynamic);
+    }
+    ryupy_mir::validate::validate_linked_exports(&program).unwrap();
+}

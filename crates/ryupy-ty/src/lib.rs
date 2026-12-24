@@ -29,7 +29,7 @@ pub mod ops;
 mod runtime_function_modes;
 mod ty;
 
-pub use check::{check_module, type_ref_to_ty};
+pub use check::{check_module, check_module_with_mutable_public_functions, type_ref_to_ty};
 pub use ty::*;
 
 #[cfg(test)]

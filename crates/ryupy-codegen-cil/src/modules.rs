@@ -45,7 +45,13 @@ pub(crate) fn emit_module_accessors(
     let frozen_guard = program
         .modules
         .iter()
-        .any(|(_, m)| m.exports.iter().any(|e| e.frozen_callable.is_some()))
+        .any(|(_, m)| {
+            m.exports.iter().any(|e| {
+                e.frozen_callable
+                    .as_ref()
+                    .is_some_and(|binding| binding.is_frozen())
+            })
+        })
         .then(|| {
             let mut method = res[refs.module_set_dynamic].clone();
             method.name = Cow::Borrowed("RequireFrozenCallableValue");
@@ -157,7 +163,11 @@ pub(crate) fn emit_module_accessors(
                 ins[skip] = Instruction::BranchFalsy(ins.len());
                 continue;
             }
-            if export.frozen_callable.is_some() {
+            if export
+                .frozen_callable
+                .as_ref()
+                .is_some_and(|binding| binding.is_frozen())
+            {
                 ins.push(Instruction::LoadStaticField {
                     volatile: false,
                     param0: FieldSource::Definition(refs.global_fields[gid]),

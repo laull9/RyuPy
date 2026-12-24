@@ -5,12 +5,19 @@ use crate::{
     modules::SourceModule,
 };
 use anyhow::{Result, ensure};
-use std::path::PathBuf;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 pub(super) fn validate(sess: &Session) -> Result<()> {
-    if !sess.native_frozen_callables {
+    if !(sess.native_frozen_callables || sess.native_mutable_callables) {
         return Ok(());
     }
+    ensure!(
+        !(sess.native_frozen_callables && sess.native_mutable_callables),
+        "两个公开函数实验模式互斥"
+    );
     ensure!(
         cfg!(all(
             feature = "native-frozen-callable-bindings",
@@ -47,10 +54,66 @@ pub(super) fn eligible(
     plan: &ModuleEnvironmentPlan<'_>,
     roots: &[PathBuf],
 ) -> bool {
-    sess.native_frozen_callables
+    (sess.native_frozen_callables || sess.native_mutable_callables)
         && plan.execution == ryupy_mir::ModuleExecutionKind::LegacySingleton
         && !plan.automatic
         && crate::escaping_initialization::genuine(source, roots)
         // Actual 定义发布前不运行用户代码/不经外部模块回调；不靠名字猜稳定性。
         && ryupy_hir::declarations_only(&source.parsed)
+}
+
+#[derive(Default)]
+pub(super) struct Risk {
+    all: bool,
+    keys: BTreeSet<String>,
+}
+
+#[derive(Default)]
+pub(super) struct Plan<'a> {
+    pub selected: bool,
+    pub risk: Option<&'a Risk>,
+}
+
+impl Plan<'_> {
+    pub fn mutable_targets(&self, hir: &ryupy_hir::Module) -> BTreeSet<ryupy_hir::FuncId> {
+        if !self.selected {
+            return BTreeSet::new();
+        }
+        let Some(risk) = self.risk else {
+            return BTreeSet::new();
+        };
+        ryupy_hir::call_binding_shape::ordinary_direct_targets(hir)
+            .into_iter()
+            .filter(|id| risk.all || risk.keys.contains(hir.functions[*id].name.as_str()))
+            .collect()
+    }
+}
+
+// 真实硬源码图仅提供保守退化选择，不构成实际槽收据。未知接收者留原冷保护。
+pub(super) fn risks(sess: &Session, sources: &[SourceModule]) -> BTreeMap<usize, Risk> {
+    let mut result = BTreeMap::<usize, Risk>::new();
+    if !sess.native_mutable_callables {
+        return result;
+    }
+    let modules: BTreeMap<_, _> = sources
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| {
+            s.hard && !s.candidate && s.catalog.is_none() && s.parse_diagnostics.is_empty()
+        })
+        .map(|(i, s)| (s.name.as_str(), i))
+        .collect();
+    for source in modules.values().map(|i| &sources[*i]) {
+        for risk in ryupy_hir::callable_write_risk::scan(&source.parsed) {
+            if let Some(&index) = modules.get(risk.module.as_str()) {
+                let entry = result.entry(index).or_default();
+                if let Some(key) = risk.key {
+                    entry.keys.insert(key);
+                } else {
+                    entry.all = true;
+                }
+            }
+        }
+    }
+    result
 }

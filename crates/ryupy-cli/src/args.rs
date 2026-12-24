@@ -21,6 +21,16 @@ pub(super) struct Cli {
     #[cfg(feature = "native-frozen-callable-bindings")]
     #[arg(long, global = true, hide = true, requires = "native")]
     pub(super) native_frozen_callables: bool,
+    /// 普通公开函数已知可变槽试点，未证明的写入明确拒绝。
+    #[cfg(feature = "native-frozen-callable-bindings")]
+    #[arg(
+        long,
+        global = true,
+        hide = true,
+        requires = "native",
+        conflicts_with = "native_frozen_callables"
+    )]
+    pub(super) native_mutable_callables: bool,
     /// CPython provider 声明路径，或 auto 自动匹配当前 Python 环境
     #[arg(long, global = true, hide = true)]
     pub(super) cpython_provider: Option<PathBuf>,

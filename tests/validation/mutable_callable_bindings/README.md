@@ -1,0 +1,3 @@
+# Mutable ordinary callable physical fixtures
+
+cross.py / alias.py / subject.py / zero.py retain the exact previous diagnostic (8cca), including the independent unsupported entry mutation (zero). callback.py exercises actual public capture before callback argument evaluation, keyword binding, exception prefix, ordinary dynamic target, saved aliases and old defaults / PreparedCall. unknown.py deliberately differs from CPython only at the unsupported opaque receiver: known write to another slot must still succeed. This profile is explicit and experimental; the fixtures do not establish default behavior or speed.
