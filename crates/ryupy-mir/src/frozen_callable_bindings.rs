@@ -167,6 +167,8 @@ pub(crate) fn bind(
         return errors;
     }
     let records = publications(&program.functions, &wanted);
+    let mutable_targets: FxHashSet<_> = mutable.iter().map(|id| map[id]).collect();
+    let actual = crate::public_callable_witness::dependencies(&program.functions, &mutable_targets);
     let main = &hir.functions[hir.main];
     let mut bound_mutable = FxHashSet::default();
     for id in &hir.top_functions {
@@ -216,12 +218,12 @@ pub(crate) fn bind(
                 if frozen {
                     contains_direct(&program.functions[*id], target)
                 } else {
-                    crate::public_callable_witness::contains_guarded(
+                    crate::public_callable_witness::coverage(
                         &program.functions[*id],
                         target,
                         &program.functions[target],
                         export.value,
-                    )
+                    ) == Some(true)
                 }
             })
             .collect();
@@ -234,6 +236,24 @@ pub(crate) fn bind(
             continue;
         }
         if !frozen {
+            let covered = actual.get(&target).is_some_and(|edges| {
+                edges.iter().all(|caller| {
+                    crate::public_callable_witness::coverage(
+                        &program.functions[*caller],
+                        target,
+                        &program.functions[target],
+                        export.value,
+                    )
+                    .is_some()
+                })
+            });
+            if !covered {
+                errors.push(report(format!(
+                    "函数 `{}` 有未受保护的实际直接调用",
+                    function.name
+                )));
+                continue;
+            }
             bound_mutable.insert(*id);
         }
         export.frozen_callable = Some(FrozenCallableBinding {
@@ -266,6 +286,15 @@ pub(crate) fn validate_linked(program: &LinkedProgram, errors: &mut Vec<String>)
         return;
     }
     let records = publications(&program.functions, &wanted);
+    let mutable_targets: FxHashSet<_> = program
+        .modules
+        .iter()
+        .flat_map(|(_, m)| &m.exports)
+        .filter_map(|e| e.frozen_callable.as_ref())
+        .filter(|b| !b.frozen)
+        .map(|b| b.target)
+        .collect();
+    let actual = crate::public_callable_witness::dependencies(&program.functions, &mutable_targets);
     let mut counts = FxHashMap::default();
     for export in program
         .modules
@@ -299,16 +328,36 @@ pub(crate) fn validate_linked(program: &LinkedProgram, errors: &mut Vec<String>)
                         contains_direct(&program.functions[*id], target)
                     } else {
                         (target.into_raw().into_u32() as usize) < program.functions.len()
-                            && crate::public_callable_witness::contains_guarded(
+                            && crate::public_callable_witness::coverage(
                                 &program.functions[*id],
                                 target,
                                 &program.functions[target],
                                 export.value,
-                            )
+                            ) == Some(true)
                     }
             });
+            let complete = binding.frozen
+                || ((target.into_raw().into_u32() as usize) < program.functions.len()
+                    && program
+                        .source_fn_ranges
+                        .get(owner.into_raw().into_u32() as usize)
+                        .is_some_and(|range| {
+                            actual.get(&target).is_some_and(|edges| {
+                                edges.iter().all(|caller| {
+                                    range.contains(&(caller.into_raw().into_u32() as usize))
+                                        && crate::public_callable_witness::coverage(
+                                            &program.functions[*caller],
+                                            target,
+                                            &program.functions[target],
+                                            export.value,
+                                        )
+                                        .is_some()
+                                })
+                            })
+                        }));
             let valid = same_unit
                 && surviving
+                && complete
                 && module.execution == crate::ModuleExecutionKind::LegacySingleton
                 && !module.is_package
                 && module.package.is_empty()
