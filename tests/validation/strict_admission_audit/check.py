@@ -175,9 +175,9 @@ for ident in selected:
     debug_candidates=[f for p,f in files.items() if f.suffix=='.dbg']
     debug,=debug_candidates;assert buildid(exe)==buildid(debug);verify_debuglink(exe,debug)
     objsha=sha(actual_obj)
-    objsyms=symbol_groups(good(['nm','--defined-only','--format=posix',actual_obj],top,120))
-    finalsyms=symbol_groups(good(['nm','--defined-only','--format=posix',debug],top,120))
-    relocs=symbol_groups(good(['objdump','-rW',actual_obj],top,120))
+    objsyms=symbol_groups(good(['nm','--defined-only','--format=posix',actual_obj],top,limit=120))
+    finalsyms=symbol_groups(good(['nm','--defined-only','--format=posix',debug],top,limit=120))
+    relocs=symbol_groups(good(['objdump','-rw',actual_obj],top,limit=120))
     package_asset,=list((out/(stem+'.build')).rglob('project.assets.json'))
     pkg=packages(package_asset)
     print('ADMIT_ACTUAL_LINK',ident,json.dumps({'obj_sha':sha(actual_obj),'obj_B':actual_obj.stat().st_size,
