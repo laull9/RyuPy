@@ -61,6 +61,8 @@ fn sample() -> (Program, FnId, GlobalId) {
     target.signature_global = Some(signature);
     target.dynamic_origin = Some(DynamicFunctionOrigin {
         owner,
+        #[cfg(feature = "native-source-generator-proof")]
+        source_proof_global: None,
         source_global: Some(source),
     });
     let mut functions = Arena::default();

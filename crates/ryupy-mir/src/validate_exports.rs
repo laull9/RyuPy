@@ -33,6 +33,8 @@ pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String
                 f.signature_global,
                 f.specialization_identity_global,
                 f.dynamic_origin.and_then(|o| o.source_global),
+                #[cfg(feature = "native-source-generator-proof")]
+                f.dynamic_origin.and_then(|o| o.source_proof_global),
             ]
         })
         .flatten()

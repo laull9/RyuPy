@@ -51,6 +51,8 @@ fn example() -> (Vec<u8>, Expected) {
         value.module_state_source = Some(InstanceStateSource::FunctionParameter);
         value.dynamic_origin = Some(DynamicFunctionOrigin {
             owner,
+            #[cfg(feature = "native-source-generator-proof")]
+            source_proof_global: None,
             source_global: None,
         });
         value.signature_global = Some(program.globals.alloc(GlobalDecl {

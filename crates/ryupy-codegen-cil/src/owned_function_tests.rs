@@ -34,6 +34,8 @@ fn check_owned_thunk(provider_namespace: bool) {
     core.instance_capabilities.provider_namespace = provider_namespace;
     core.dynamic_origin = Some(DynamicFunctionOrigin {
         owner,
+        #[cfg(feature = "native-source-generator-proof")]
+        source_proof_global: None,
         source_global: None,
     });
     core.param_meta.push(ParamMeta {

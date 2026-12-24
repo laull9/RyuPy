@@ -94,6 +94,8 @@ fn check_thunk(dynamic: bool, closure: bool) {
     core.signature_global = Some(global(&mut program, "owner_signature"));
     core.dynamic_origin = owner.map(|owner| DynamicFunctionOrigin {
         owner,
+        #[cfg(feature = "native-source-generator-proof")]
+        source_proof_global: None,
         source_global: None,
     });
     let expected_params = core.params.len();
@@ -201,6 +203,8 @@ fn check_generator(with_origin: bool) {
     );
     factory.dynamic_origin = owner.map(|owner| DynamicFunctionOrigin {
         owner,
+        #[cfg(feature = "native-source-generator-proof")]
+        source_proof_global: None,
         source_global: None,
     });
     factory.signature_global = Some(global(&mut program, "generator_signature"));

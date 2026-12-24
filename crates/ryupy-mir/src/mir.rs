@@ -172,6 +172,9 @@ pub struct ParamMeta {
 pub struct DynamicFunctionOrigin {
     pub owner: LocalId,
     pub source_global: Option<GlobalId>,
+    /// 仅实际生成源码站的独立代际receipt；普通外部写不能清除通用直调owner。
+    #[cfg(feature = "native-source-generator-proof")]
+    pub source_proof_global: Option<GlobalId>,
 }
 
 #[derive(Debug)]

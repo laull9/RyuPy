@@ -404,6 +404,8 @@ fn dynamic_owner_keeps_leaf_arity_and_original_fallback() {
     f.params.push(owner);
     f.dynamic_origin = Some(DynamicFunctionOrigin {
         owner,
+        #[cfg(feature = "native-source-generator-proof")]
+        source_proof_global: None,
         source_global: None,
     });
     if let Statement::Assign {
@@ -429,6 +431,8 @@ fn dynamic_owner_is_not_an_arithmetic_parameter() {
     f.params.push(owner);
     f.dynamic_origin = Some(DynamicFunctionOrigin {
         owner,
+        #[cfg(feature = "native-source-generator-proof")]
+        source_proof_global: None,
         source_global: None,
     });
     for stmt in &mut f.body.blocks[f.body.entry].stmts {
