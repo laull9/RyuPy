@@ -361,3 +361,139 @@ language guarantee about exact callback counts. Do not insert fake equality
 calls or optimize based on this small fixture. Unknown custom key hash/
 equality/callback effects remain disqualifying for a future closed graph
 with known native wrapper.
+
+### Exact accepted f31: two complete original package graphs and root-sensitivity question
+
+The independently qualified flat graph is product
+`f31bd2839d4ff459a761c2fb5ec11609db220738`, tree
+`e61f4fb9c3acfce7ea115dd6479318360443f476`. Its physical and
+standard full gates were respectively 51511628226 and 51511684295.
+This section **does not change production or claim package admission**.
+
+New test-only carrier `ea5ffd7e5543c58e495710e7349a9091b2d3d199`
+/ [51518083881](https://github.com/laull9/RyuPy/actions/runs/51518083881)
+job 159215123798 used the exact f31 parent and original locked packages
+and existing entries, not rewritten examples. Locked archives:
+wcwidth 0.2.13 sha256 `72ea0c06399eb286d978fdedb6923a9eb47e1c486ce63e9b4e64fc18303972b5`,
+entry 197 bytes sha `2c537d4bd16d4c33316a28ac74155917ee986b91ab90060bee2875b3ac0c7a55`;
+Tomli 2.0.1 sha `de526c12914f0c550d15924c62d72abc48d6fe7364aa87328337a31007fe8a4f`,
+entry 323 bytes sha `b3c71a8cd016775969afabb64aa9763c094cd37f9a7a575e6afa1d29f808d890`.
+Official own artifact 17740332261, sha256
+`47b0b53dc47cca608914aae5b3cc6211b03424cbf0f4ede9de6818226266de00`
+exact read-only receipt [51518881828](https://github.com/laull9/RyuPy/actions/runs/51518881828)
+job159217679333, carrier `f0eb38f73a0e1d74cdc140698b9a7faa1501b971`,
+no rebuild. Raw MIR files were 3,508,681 B wcwidth
+(sha `65551e69254b1a55f27d0d6355ab99b65bcc74c4948154defc8540fb202447ee`)
+and 715,436 B Tomli
+(sha `fc312f83aef752bbfda7abe5f868f41c7da7ce4d6d72f6f340510cb28ddefc76`).
+
+Real wcwidth graph 7 hard owners, all LegacySingleton/LegacyDiagnostic,
+14 functions, no class, source ranges [0..1,1..2,2..3,3..4,4..5,5..7,7..14],
+actual warm pair parent1/child6, hard_named empty. Owner1 public
+wcwidth/wcswidth exports slots22/23, owner6 slots76/95. Fn1 BB0 imports
+child attributes then publishes globals22/23; Fn0 imports parent's
+attributes then DynCallValue. Public name equality is not module or callable
+identity. Fn12 Catch ImportError protects BB1 (actual ImportAttr
+functools/lru_cache -> slot87); exceptional BB4 actual ImportAttr
+backports.functools_lru_cache/lru_cache -> same slot87 with separate FinallyGuard.
+BB14 actual decorator CallValue(maxsize), source MakeFunction Fn8 defaults
+[Null, local], metadata, decorator CallValue(raw Fn8), publication; Fn9
+also has real defaults and metadata, Fn10/11 are separately decorated.
+Actual runtime op counts include ImportAttr18/ImportModule3, CallValue6,
+CaptureModuleTarget13, FunctionDefaults3, FunctionMetadata6, MakeTuple6290.
+These are structural MIR operation counts, not runtime invocation counts.
+
+Real Tomli 5 hard owners, 50 functions, 5 classes, source ranges
+[0..2,2..3,3..44,44..49,49..50], no warm pairs or hard_named.
+Actual native imports are whole modules __future__, collections.abc, string,
+types, typing, datetime, functools, re. Runtime op counts ImportAttr31 /
+ImportModule3, CallValue5, CaptureModuleTarget64, FunctionDefaults28,
+FunctionMetadata40, SetAttr18, actual class/cell/generator ops.
+Literal from-import of a selected value, direct class/closure callbacks,
+and ordinary data cannot share a single name-only proof.
+
+**Revised conservative fallback contract:** do not eliminate the actual
+ImportError fallback or require proving it dead. A known unresolved literal
+import may be carried unchanged as a *recorded absent target* only when
+the exact ordinary-native resolver, actual selected source graph including
+all parents, candidate/unavailable catalogs, native registrar inventory,
+provider and alias state prove that the target is absent, and authority
+effects cannot change those facts. This preserves actual Import and
+ImportAttr behavior if the branch executes. Unknown is not absent;
+an external source exists under a selected root (even not yet compiled)
+is unknown, not permission to assume a missing module. The native
+`source_probe::runtime_modules()` uses OUT_DIR/runtime_registry.rs from the
+C# literal scanner, which skips dynamic registration expressions and is
+not a reachability/preprocessor proof. It may guide discovery but not
+authorize absence. Verify actual fresh runtime registry identity on the
+same build and all resolver/parent dimensions. Keep actual original
+exception region, try/handler ordering, runtime Import/ImportAttr behavior
+and normal error classes. Do not assume absence because both CP oracles
+complete on this sample.
+
+Next architecture, only after actual physical sensitivity supports it:
+- Preserve the already-validated whole-module registration order and shared
+  C# factories. Define registrar identity/dependency facts for whole
+  registration capabilities, not a business package API whitelist.
+  Eager dependencies include os -> os.path real child publication;
+  collections -> collections.abc real publication; contextlib + typing
+  shared origin guard; textwrap's selected actual re compile capability.
+  Existing factory behavior and dictionary setters stay unchanged.
+- Extend immutable owner proof with actual source ranges, package init/
+  parent links, exact ImportAttr site identity and export/child publication.
+  Record both normal and exceptional outcomes rather than guessing names.
+- Separate ordinary values and data input (including external IO/environment)
+  from module/registry authority. Analyze reachable source bodies with
+  actual callable/capture/default/metadata identity, conservative data
+  containment and unknown authority escape. Actual source call graph may
+  include classes, closures, callbacks and decorated wrappers; the
+  latter's public metadata does not authenticate its private target.
+  Whole native capability effects must explicitly include potential
+  module imports, registration/cache/alias/finder mutation and callback
+  invocation; unknown path retains full ordinary behavior / refuses
+  explicit profile, never silently grants authority. This does not create
+  a sandbox or prove absence of runtime assets.
+- General negative controls: same-name source shadow, absent target with
+  parent namespace/non-package conflict, late external file at original
+  or moved working path, unknown candidate/provider/catalog/alias mutation,
+  actual module/callable escape and native factory with unknown static
+  registry dependency. A runtime branch that calls a literal unresolved
+  target must preserve real prior exception/handler order and exact
+  default-native outcome. Existing CP equal-owner boundaries apply.
+
+### Actual whole-registrar union physical sensitivity (not admission)
+
+Independent test-only carrier `12e0e2e1348152fb82eed77a291ef67c7b8a655e`,
+tree `facbba8027aaea046885072ed71f6bb66241707f12` direct f31,
+[51518751926](https://github.com/laull9/RyuPy/actions/runs/51518751926)
+job159217262347 terminal success. Production Git blobs unchanged.
+Only in disposable candidate checkout, manually replace full registration
+calls in RegisterBase with original whole registrar implementations:
+builtins, re/textwrap, collections/abc, types, functools, contextlib/typing,
+future, datetime, string, warnings, os/path. Core sys startup and SQLite
+resolver, original relative factory order, real setters, SDK assets,
+licenses, strict guards and ordinary PE ABI unchanged. Exact scratch diff,
+runtime source and compiler-embedded runtime/actual ILC SHA saved.
+
+| Original entry | Executable stock → scratch B | .dbg stock → scratch B | Complete dist stock → scratch B |
+| -- | --: | --: | --: |
+| wcwidth | 13,839,272 → 7,550,448 (−45.44%) | 20,598,952 → 10,595,144 | 35,966,665 → 19,674,032 (−45.30%) |
+| Tomli | 13,045,080 → 6,772,720 (−48.08%) | 20,643,992 → 10,649,848 | 35,240,479 → 18,973,974 (−46.16%) |
+
+Both exceed preregistered >=20% executable AND full-dist reductions.
+Unchanged frozen dual CP references, actual native CLI JIT and two
+moved standalone AOT runs per arm exact 8/40-byte stdout/exit0/empty stderr.
+Actual compile source/build tree and reference source removed before execution;
+independent original package archive extraction tree remained under separate
+scratch, outside real resolver paths. Do not claim the runner held no copies
+anywhere. Actual glibc loader traces no CPython/CoreCLR and TMPDIR empty.
+All non-executable/debug/self-manifest sidecar paths, roles, hashes and sizes
+identical; sqlite library/license checked, no compiled Python source inventory.
+Linked SQLite provider count208/207→0, SQLitePCL906→10, SQLite resolver10→10
+(retained InitializeState), Math67→0, resources23→0. Counts are structural,
+not runtime calls. Official own receipt17740044723, SHA256
+`00499dbe5478d7258578bde609dc36c2e60422dd218c5e24a95a35dc1bded310`.
+This manually chosen test-only intervention is not a compiler profile,
+package admission, default change, CPU/RSS claim, or true-single proof.
+Material whole-application linking sensitivity warrants further general
+capability/owner/effect proofs; unknown paths remain conservative.
