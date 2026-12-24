@@ -1,0 +1,47 @@
+name: inspect actual v19 mixed named PE from failed gate
+on:
+  push:
+    branches: [wip/main-mixed-hard-pe-receipt-20261224-v1]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: 原失败产物绑定真实run、实际PE命令和注册/读取顺序
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = a3aa930ab2d323d23498085d3a946d01a44de92e
+          test "$(git rev-parse 'HEAD^^{tree}')" = 4f45e354e606f2b0139ff25775de39383ad86bfc
+          t=$RUNNER_TEMP
+          gh api repos/laull9/RyuPy/actions/artifacts/17736932465 > "$t/api.json"
+          gh api repos/laull9/RyuPy/actions/artifacts/17736932465/zip > "$t/artifact.zip"
+          test "$(sha256sum "$t/artifact.zip" | cut -d' ' -f1)" = d08cc3bcfa3316298a7f39f2239ca16b8fd0e308bacb6b8306c125e5e348c7a4
+          python3 - "$t/api.json" "$t/artifact.zip" <<'PY'
+          import hashlib,json,sys,zipfile
+          meta=json.load(open(sys.argv[1]))
+          assert meta['id']==17736932465 and meta['workflow_run']['id']==51509231343 and meta['workflow_run']['head_sha']=='c2c84709102cab889189cba0161c3fb1477499cd'
+          print('ORIGINAL_ARTIFACT',meta['id'],meta['digest'],meta['workflow_run'],flush=True)
+          with zipfile.ZipFile(sys.argv[2]) as z:
+              for case in ('mixed','named_mixed','named_pure','typed_c3'):
+                  path,=[p for p in z.namelist() if p.endswith('/on/'+case+'/evidence/physical.json')]
+                  data=z.read(path);doc=json.loads(data)
+                  print('ORIGINAL_PE',case,path,len(data),hashlib.sha256(data).hexdigest(),flush=True)
+                  for method in doc['Methods']:
+                      il=method['IL']
+                      for i,op in enumerate(il):
+                          if op['Op']=='call' and 'PyModules::PrepareHardNamedFromList[' in str(op['Arg']):
+                              print('NAMED_PREPARE',case,method['Name'],i,[(x['Offset'], x['Op'],x['Arg'],x['CallArgs']) for x in il[max(0,i-26):i+35]],flush=True)
+                  cold,=[m for m in doc['Methods'] if '::__init_functions[' in m['Name']]
+                  for i,op in enumerate(cold['IL']):
+                      if op['Op']=='call' and 'PyModules::SealHardNamedSource[' in str(op['Arg']):
+                          print('ORIGINAL_SEAL',case,[(x['Offset'],x['Op'],x['Arg']) for x in cold['IL'][i-4:i+1]],flush=True)
+          PY
