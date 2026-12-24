@@ -287,6 +287,8 @@ pub(crate) fn runtime_method(callee: RuntimeFn, refs: &RuntimeRefs) -> MethodRef
             .class_cells
             .value
             .expect("ordinary class namespace read"),
+        RuntimeFn::PublishLinkedSetterHelper => refs.class_cells.publish_setter.expect("exact setter helper receipt"),
+        RuntimeFn::ConstructLinkedSetterValue => refs.class_cells.construct_setter.expect("exact setter construction"),
         RuntimeFn::CaptureLinkedDescriptor => refs
             .class_cells
             .descriptor

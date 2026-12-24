@@ -106,6 +106,10 @@ pub struct LinkedClassSites {
     pub descriptors: rustc_hash::FxHashMap<FuncId, (Name, bool)>,
     /// 外层值按本模块的实际赋值语句区间读取。
     pub values: rustc_hash::FxHashMap<TextRange, Name>,
+    /// 独立 helper 收据；真实直属 ClassId、原公开绑定、定义源码 token。
+    pub setter_helpers: rustc_hash::FxHashMap<ClassId, (Name, String)>,
+    /// 实际已选 class Attr 构造站点；同次 helper ClassId 与实际源 token。
+    pub setter_calls: rustc_hash::FxHashMap<TextRange, (ClassId, ClassId, Name, String)>,
 }
 
 /// 非授予性语句收据：MIR 复核真实绝对模块、成员顺序与同一源范围，再使用目录缺失事实。

@@ -11,7 +11,8 @@ public static partial class PyModules
         if (!cls.IsCompletedOrdinaryLexicalBase || cls.HasForeignHierarchy
             || (cls.HasSlotLayout
                 && (!cls.HasReflectedDictionaryOnlyLayout || !cls.VerifyReflectedDictionaryOnlyLayout())
-                && !cls.VerifyCachedDictionaryOnlyLayout())
+                && !cls.VerifyCachedDictionaryOnlyLayout()
+                && !cls.VerifyLinkedMixedDictionaryLayout())
             || !cls.HasInstanceDictionary || cls.HasDictC3Layout || cls.IsSealedLocalDataclass || PyAbc.IsAbc(cls))
             throw InvalidLinked();
     }

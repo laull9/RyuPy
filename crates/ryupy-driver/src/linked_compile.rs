@@ -570,6 +570,7 @@ pub(super) fn compile_linked_traced(
             anyhow::ensure!(trace_proof.is_none(), "普通类图不能借用 trace 构造");
             ordinary_mi::linked_diamond::select(sess, module, &mut program, &family);
             stop_if_errors(sess)?;
+            ordinary_mi::linked_diamond::setter_receipts::validate(module, &program, &exports, &family)?;
         }
         #[cfg(feature = "native-abc-views")]
         if !plan.instance_globals()

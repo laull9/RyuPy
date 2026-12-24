@@ -29,6 +29,8 @@ public sealed partial class PyClass
             throw new PyNotImplementedError("linked reflected dictionary layout no longer matches actual parent protocol");
         if (_linkedCachedDictionaryProtected && !VerifyCachedDictionaryOnlyLayout())
             throw new PyNotImplementedError("linked cached dictionary layout no longer matches actual parent protocol");
+        if (_linkedMixedDictionaryProtected && !VerifyLinkedMixedDictionaryLayout())
+            throw new PyNotImplementedError("linked mixed dictionary layout no longer matches actual parent protocol");
         _lexicalValidatedVersion = GlobalVersion;
     }
 }

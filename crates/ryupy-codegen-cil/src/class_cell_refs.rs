@@ -12,6 +12,8 @@ pub(crate) struct ClassCells {
     pub function: Option<MethodRefIndex>,
     pub publish_function: Option<MethodRefIndex>,
     pub qualified_base: Option<MethodRefIndex>,
+    pub publish_setter: Option<MethodRefIndex>,
+    pub construct_setter: Option<MethodRefIndex>,
 }
 
 pub(crate) fn for_program(
@@ -24,6 +26,8 @@ pub(crate) fn for_program(
     let mut read_function = false;
     let mut qualified = false;
     let mut publish_function = false;
+    let mut publish_setter = false;
+    let mut construct_setter = false;
     let mut guard = false;
     let mut finish = false;
     for (_, function) in program.functions.iter() {
@@ -38,6 +42,7 @@ pub(crate) fn for_program(
                     ..
                 } = statement
                 {
+                    construct_setter |= *op == RuntimeFn::ConstructLinkedSetterValue;
                     descriptor |= *op == RuntimeFn::CaptureLinkedDescriptor;
                     read_function |= *op == RuntimeFn::CaptureLinkedFunctionValue;
                     qualified |= *op == RuntimeFn::CaptureLinkedQualifiedBase;
@@ -48,6 +53,7 @@ pub(crate) fn for_program(
                     ..
                 }) = statement
                 {
+                    publish_setter |= *op == RuntimeFn::PublishLinkedSetterHelper;
                     publish_function |= *op == RuntimeFn::PublishLinkedFunction;
                     guard |= *op == RuntimeFn::InstanceClassCellGuard;
                     finish |= *op == RuntimeFn::InstanceFinishSubclassCell;
@@ -88,6 +94,16 @@ pub(crate) fn for_program(
             method_ref! { static void @t::PublishLinkedFunction(object,string) },
         )
     });
+    let publish_setter = publish_setter.then(|| {
+        let t = res.push_type_reference(type_ref! {RyuPy.Runtime.PyOps in #runtime});
+        let t: MethodType = BaseType::class(t).into();
+        res.push_method_reference(method_ref! {static void @t::PublishLinkedSetterHelper(object,string,string)})
+    });
+    let construct_setter = construct_setter.then(|| {
+        let t = res.push_type_reference(type_ref! {RyuPy.Runtime.PyOps in #runtime});
+        let t: MethodType = BaseType::class(t).into();
+        res.push_method_reference(method_ref! {static object @t::ConstructLinkedSetterValue(object,string,string)})
+    });
     if !guard && !finish {
         return ClassCells {
             guard: None,
@@ -97,6 +113,8 @@ pub(crate) fn for_program(
             function,
             publish_function,
             qualified_base,
+            publish_setter,
+            construct_setter,
         };
     }
     let owner = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleInstances in #runtime });
@@ -117,5 +135,7 @@ pub(crate) fn for_program(
         function,
         publish_function,
         qualified_base,
+        publish_setter,
+        construct_setter,
     }
 }

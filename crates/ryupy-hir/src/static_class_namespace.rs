@@ -7,14 +7,26 @@ enum Value {
     Data,
     Function,
     Cached,
+    Setter,
     Captured,
 }
 
+#[cfg(test)]
 pub(crate) fn eligible_with(
     c: &ast::StmtClassDef,
     postponed: bool,
     descriptor_name: impl Fn(&str) -> Option<bool>,
     external_name: impl Fn(&str) -> bool,
+) -> bool {
+    eligible_with_setters(c, postponed, descriptor_name, external_name, |_| false)
+}
+
+pub(crate) fn eligible_with_setters(
+    c: &ast::StmtClassDef,
+    postponed: bool,
+    descriptor_name: impl Fn(&str) -> Option<bool>,
+    external_name: impl Fn(&str) -> bool,
+    helper_name: impl Fn(&str) -> bool,
 ) -> bool {
     if c.type_params.is_some() {
         return false;
@@ -72,6 +84,13 @@ pub(crate) fn eligible_with(
                             return false;
                         }
                         v
+                    }
+                    ast::Expr::Call(call)
+                        if call.arguments.args.is_empty() && call.arguments.keywords.is_empty()
+                            && matches!(call.func.as_ref(), ast::Expr::Name(n)
+                                if !locals.contains_key(n.id.as_str()) && helper_name(n.id.as_str())) =>
+                    {
+                        Value::Setter
                     }
                     _ => return false,
                 };
