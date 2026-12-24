@@ -1,0 +1,114 @@
+name: v30 exact native coroutine and async-generator protocol revalidation
+on:
+  push:
+    branches: [wip/main-v30-native-async-protocol-20261224-r2]
+permissions:
+  contents: read
+jobs:
+  actual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      BASE: dd3d544265d78b67497399bfd4e4381268c3c429
+      TREE: 83c424fb03d02b3f5c4a6fcdfa1f03ee01b9680a
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/async-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact accepted source, references and actual three feature arms
+        id: compile
+        run: |
+          set -euxo pipefail
+          t="$RUNNER_TEMP"; e="$t/evidence"; mkdir "$e"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          printf '%s\n' .github/workflows/v30-native-async-protocol.yml tools/v30-native-async-protocol/gate.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          git worktree add --detach "$t/product" "$BASE"
+          test "$(git -C "$t/product" rev-parse HEAD^{tree})" = "$TREE"
+          test -z "$(git -C "$t/product" status --porcelain)"
+          cd "$t/product"
+          echo "E=$e" >> "$GITHUB_ENV"
+          echo "DOTNET_ROOT=$DOTNET_INSTALL_DIR" >> "$GITHUB_ENV"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(dotnet --version)" = 10.0.404
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          for ver in 3.9.25 3.12.13 3.13.3; do
+            uv venv --managed-python --python "$ver" "$t/$ver"
+            "$t/$ver/bin/python" -IBS -c "import sys;assert sys.implementation.name=='cpython' and sys.version.split()[0]=='$ver';print(sys.version)"
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          export PYTHON="$t/3.12.13/bin/python"
+          "$PYTHON" -m py_compile "$GITHUB_WORKSPACE/tools/v30-native-async-protocol/gate.py"
+          unset RYUPY_RUNTIME_DIR
+          sha256sum Cargo.lock tests/coroutines/async_generator/* | tee "$e/sources.sha"
+          # Build embedded Runtime with the normal locked dependency source before constructing the AOT-only offline feed.
+          unset RestoreSources
+          # Shared output caches allowed, but each linked CLI copied and actual driver feature list audited.
+          for arm in default legacy async; do
+            flags=()
+            case "$arm" in
+              legacy) flags=(--features native-coroutines);;
+              async) flags=(--features native-async-generators);;
+            esac
+            cargo build --locked -p ryupy-cli "${flags[@]}" --message-format=json-render-diagnostics > "$e/$arm-build.jsonl"
+            cp target/debug/ryupy "$t/$arm"
+            "$PYTHON" -IBS -c 'import json,sys; a=[x["features"] for x in map(json.loads,open(sys.argv[1])) if x.get("target",{}).get("name")=="ryupy_driver" and x.get("reason")=="compiler-artifact"]; print(sys.argv[2],a); assert a==[{"default":[],"legacy":["native-coroutines"],"async":["native-async-generators","native-coroutines"]}[sys.argv[2]]]' "$e/$arm-build.jsonl" "$arm"
+          done
+          sha256sum "$t/default" "$t/legacy" "$t/async" | tee "$e/cli.sha"
+          test "$(cut -d' ' -f1 "$e/cli.sha" | sort -u | wc -l)" = 3
+          "$PYTHON" -IBS -c 'import json,sys,hashlib,pathlib; a=[pathlib.Path(x["out_dir"]) for x in map(json.loads,open(sys.argv[1])) if x.get("reason")=="build-script-executed" and "ryupy-driver" in x.get("package_id","")]; assert len(a)==1,a; p=a[0]/"dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"; print(hashlib.sha256(p.read_bytes()).hexdigest())' "$e/async-build.jsonl" | tee "$e/runtime.sha"
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$t/pe"
+          export IO_FEED="$t/feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+      - name: Existing native protocol test suites, unchanged inputs and gates
+        if: ${{ always() && steps.compile.conclusion == 'success' }}
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          cd "$t/product"
+          export PYTHON="$t/3.12.13/bin/python"
+          unset RestoreSources RYUPY_RUNTIME_DIR
+          cargo test --locked -p ryupy-hir -p ryupy-mir --lib --features native-async-generators 2>&1 | tee "$E/hir-mir.log"
+          cargo test --locked -p ryupy-e2e --features native-coroutines --test native_coroutines -- --test-threads=1 2>&1 | tee "$E/coroutine-existing.log"
+          cargo test --locked -p ryupy-e2e --features native-async-generators --test native_coroutines -- --test-threads=1 2>&1 | tee "$E/async-existing.log"
+      - name: Actual protocol-only oracle comparison, source deletion, feature and owner boundaries
+        if: ${{ always() && steps.compile.conclusion == 'success' }}
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          cd "$t/product"
+          export RestoreSources="$t/feed" NuGetAudit=false CppCompilerAndLinker=gcc
+          unset RYUPY_RUNTIME_DIR
+          failed=0
+          for arm in jit directory onefile guards; do
+            "$t/3.12.13/bin/python" -IBS "$GITHUB_WORKSPACE/tools/v30-native-async-protocol/gate.py" --cli "$t/async" --legacy "$t/legacy" --default "$t/default" --python39 "$t/3.9.25/bin/python" --python312 "$t/3.12.13/bin/python" --python313 "$t/3.13.3/bin/python" --pe "$t/pe/PeAudit.dll" --runtime-sha "$(cat "$E/runtime.sha")" --out "$E/$arm" --arm "$arm" 2>&1 | tee "$E/$arm.log" || failed=1
+          done
+          test "$failed" = 0
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v30-native-async-protocol-evidence
+          path: ${{ runner.temp }}/evidence
+          retention-days: 5
+          if-no-files-found: warn
