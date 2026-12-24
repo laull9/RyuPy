@@ -1,0 +1,86 @@
+name: Exact certified native package candidate compile and original physical gate
+on:
+  push:
+    branches: [wip/main-perf-20261224-f397-certified-native-package-devgate]
+permissions:
+  contents: read
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: actual exact product, mechanical formatter capture and compiler certificate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = ee73191db4937030221eccc43b6cbd887fb61c37
+          test "$(git rev-parse HEAD~1^{tree})" = 8413d7895013c03f66bfc2e6c5e41d8bdc06d19a
+          root=$(mktemp -d /tmp/pkg-certificate-XXXXXXXX)
+          echo "RYUPY_PACKAGE_EFFECTS_ROOT=$root" >> "$GITHUB_ENV"
+          mkdir -p "$root/receipts"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$root"
+          test "$(dotnet --version)" = 10.0.403
+          cargo fmt --all
+          git diff --name-only | tee "$root/receipts/fmt-paths.txt"
+          git diff > "$root/receipts/mechanical-fmt.diff"
+          while IFS= read -r file; do [ -n "$file" ] || continue; printf 'FMT_FILE %s ' "$file"; base64 -w0 "$file"; printf '\n'; done < "$root/receipts/fmt-paths.txt"
+          cargo build --locked --release -p ryupy-cli
+          python3 -B - <<'PY'
+          import json,pathlib,hashlib,os
+          paths=list(pathlib.Path('target/release/build').glob('ryupy-driver-*/out/closed_native_registry.json'))
+          assert len(paths)==1,paths
+          x=json.loads(paths[0].read_text())
+          if not x:
+              print(paths[0].with_name('closed-native-registry.failure.log').read_text())
+              raise SystemExit('actual compiler omitted strict package certificate')
+          payload=paths[0].with_name('runtime_payload.rs')
+          decl,=[l for l in payload.read_text().splitlines() if l.startswith('("RyuPy.Runtime.dll", include_bytes!(')]
+          real=pathlib.Path(json.loads(decl.removeprefix('("RyuPy.Runtime.dll", include_bytes!(').removesuffix(')),')))
+          assert x['runtime_sha256']==hashlib.sha256(real.read_bytes()).hexdigest()
+          print('ACTUAL_COMPILER_NATIVE_CERTIFICATE',json.dumps(x))
+          with open(os.environ['GITHUB_ENV'],'a') as fh:fh.write('ACTUAL_CERT_PATH='+str(paths[0].resolve())+'\n')
+          PY
+      - name: fixed actual source fixtures and actual linked product plan mutations
+        run: |
+          set -euo pipefail
+          root="$RYUPY_PACKAGE_EFFECTS_ROOT"
+          uv venv --managed-python --python 3.12.13 "$root/c3"
+          uv venv --managed-python --python 3.9.25 "$root/c9"
+          echo "PYTHON=$root/c3/bin/python" >> "$GITHUB_ENV"
+          echo "CP39=$root/c9/bin/python" >> "$GITHUB_ENV"
+          "$root/c3/bin/python" -B tests/validation/certified_native_package/prepare.py
+          cp tests/validation/certified_native_package/mutations.rs crates/ryupy-driver/src/grouped_package_product_tests.rs
+          printf '\n#[cfg(test)]\nmod grouped_package_product_tests;\n' >> crates/ryupy-driver/src/lib.rs
+          cargo test --locked --release -p ryupy-driver --lib actual_product_grouped_authority_mutations -- --nocapture
+      - name: real original package explicit and default actual NativeAOT, source free relocation and negative controls
+        run: |
+          set -euo pipefail
+          "$PYTHON" -B tests/validation/certified_native_package/check.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-certified-native-package-devgate
+          path: ${{ env.RYUPY_PACKAGE_EFFECTS_ROOT }}/receipts
+          if-no-files-found: ignore
+          retention-days: 7
