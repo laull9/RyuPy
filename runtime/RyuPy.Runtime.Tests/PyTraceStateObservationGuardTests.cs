@@ -1,5 +1,6 @@
 // 真实 PE 中的共享观察拒绝边界只允许原 Enabled 读能力，不返回permit，不引入额外状态读写。
 using System.Reflection;
+using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 
