@@ -1,0 +1,60 @@
+name: Qualified leaf closed MIR effect compiler gate
+on:
+  push:
+    branches: [wip/main-qualified-effect-tech-20261224-v3]
+permissions:
+  contents: read
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9.25'
+      - run: echo "CP39=$(which python)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: tests/pinned-python.txt
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact product plus test-only diagnostic carrier
+        run: |
+          set -euxo pipefail
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          test "$(git rev-parse HEAD^)" = 33272abb16d9cdc990ffb7b6165fca969d889bd8
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 0dc1d66a918137d89ff0f913f26f2299e918fddf
+          git diff HEAD^ HEAD --exit-code -- crates runtime tests/cases tests/projects
+          test "$(dotnet --version)" = '10.0.403'
+          test "$("$CP39" -V)" = 'Python 3.9.25'
+          test "$(python -V)" = 'Python 3.12.13'
+      - name: Exact pinned formatting receipt
+        run: |
+          set -euxo pipefail
+          cargo fmt --all
+          git diff --no-ext-diff -- crates
+          cargo fmt --all -- --check
+      - name: Actual finite proof and qualified source guard
+        run: |
+          set -euxo pipefail
+          cargo test --locked -p ryupy-hir legacy_star -- --nocapture
+          cargo test --locked -p ryupy-driver actual_qualified -- --nocapture
+          cargo test --locked -p ryupy-driver exception_publication -- --nocapture
+          cargo build --locked -p ryupy-cli
