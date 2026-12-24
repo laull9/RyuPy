@@ -84,6 +84,9 @@ public sealed partial class PyClass
 
     private void GuardConstructionSet(string name, object? value)
     {
+        // 当前descriptor仅在真实内建根发布；任意用户类的借放/数据优先级未验，不写入其普通类字典。
+        if (value is PyPrimitiveNumberMembers.Descriptor)
+            throw (PyBaseException)PyErrors.PrepareRaise(new PyNotImplementedError("installing numeric primitive descriptors in user classes is not supported"));
         if (!_ordinaryFinalized || name is not ("__new__" or "__init__")) return;
         if (name == "__new__" && (PyBaseObjectMethods.IsRootNew(value) || RootWrapped(value)))
             throw (PyBaseException)PyErrors.PrepareRaise(new PyNotImplementedError("resetting finalized __new__ to the root slot is not supported"));

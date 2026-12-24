@@ -37,6 +37,7 @@ public sealed class PyBuiltinMethod
         "__objclass__" when IsMethodWrapper => _receiver is PyNamedTupleInstance ? PyType.Get("tuple") : PyObject.TypeOf(_receiver),
         "__class__" when IsMethodWrapper => PyType.Get("method-wrapper"),
         "__class__" when _name == "add_note" && _receiver is PyBaseException => PyType.Get("builtin_function_or_method"),
+        "__class__" when PyPrimitiveNumberMembers.HasMethod(_receiver, _name) => PyType.Get("builtin_function_or_method"),
         _ => throw new PyAttributeError($"'{(IsMethodWrapper ? "method-wrapper" : "builtin_function_or_method")}' object has no attribute '{name}'"),
     };
 
@@ -53,6 +54,8 @@ public sealed class PyBuiltinMethod
     public object? Invoke(object?[] args, string[] names, object?[] values)
     {
         if (_name == "from_bytes" && PyOps.IsByteIntegerOwner(_receiver)) return _call(_receiver, _name, args, names, values);
+        if (PyPrimitiveNumberMembers.HasMethod(_receiver, _name))
+            return PyPrimitiveNumberMembers.InvokeBound(_receiver, _name, args.Length, names.Length);
         // 由真实 provider 描述符绑定参数，保留 CPython 的错误消息与关键字协议。
         if (_receiver is string titleText && _name == "title") return PyTextProviderMethods.Title(titleText, args, names, values);
         if (_receiver is string && _name == "encode") return PyOps.EncodeText(_receiver, args, names, values);
@@ -128,6 +131,7 @@ public static partial class PyOps
     public static object? PrepareMethod(object? receiver, string name)
     {
         if (name == "from_bytes" && PyInt.IsInt(receiver)) return BindIntFromBytes(PyObject.TypeOf(receiver));
+        if (PyPrimitiveNumberMembers.HasInstance(receiver, name)) return PyObject.GetAttr(receiver, name);
         // 与 list 根描述符共用参数检查、索引转换和实时存储；不扩大其他双下划线属性。
         if (receiver is PyList exactList && name == "__getitem__")
             return PyListDescriptors.Bind(exactList, name);
