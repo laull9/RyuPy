@@ -272,7 +272,8 @@ for ident in selected:
     assert set(roles)=={v['name'] for v in node_rows} and sum(role_sizes.values())==arch['file_bytes']
     debug_elf=elf(kit_debug)
     assert inner_elf.get('GNU_build_id') and inner_elf['GNU_build_id']==debug_elf.get('GNU_build_id')==pair['elf']['build_id']
-    assert inner_elf['debuglink']['name']==P(detached_name).name and (zlib.crc32(kit_debug.read_bytes())&0xffffffff)==inner_elf['debuglink']['crc32']==pair['elf']['crc32']
+    assert re.fullmatch(r'[0-9a-f]{8}',pair['elf']['crc32']) and pair['elf']['debuglink']==P(detached_name).name
+    assert inner_elf['debuglink']['name']==P(detached_name).name and (zlib.crc32(kit_debug.read_bytes())&0xffffffff)==inner_elf['debuglink']['crc32']==int(pair['elf']['crc32'],16)
     dbg={'name':detached_name,'role':pair['detached']['role'],'bytes':kit_debug.stat().st_size,'sha256':sha(kit_debug),'GNU_build_id':inner_elf['GNU_build_id'],'debuglink':inner_elf['debuglink'],'validated_same_debug_pair':True,'in_separate_retained_kit':True}
     inner_rsp,=list((work/(stem+'.build')).rglob('*.ilc.rsp'))
     inner_inputs=build_response(inner_rsp)
