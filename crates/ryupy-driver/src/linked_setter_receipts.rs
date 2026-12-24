@@ -2,7 +2,10 @@
 use crate::modules::SourceModule;
 use ryupy_base::{Ranged, TextRange};
 use ryupy_hir::LinkedSetterSite;
-use ryupy_mir::{Body, Callee, Constant, FnId, Function, ModuleExport, Operand, Program, RuntimeFn, Rvalue, Statement};
+use ryupy_mir::{
+    Body, Callee, Constant, FnId, Function, ModuleExport, Operand, Program, RuntimeFn, Rvalue,
+    Statement,
+};
 use ryupy_syntax::ast;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,7 +17,15 @@ pub(crate) fn validate(
 ) -> anyhow::Result<()> {
     let sites = ryupy_hir::linked_setter_sites(&source.package, &source.parsed.module.body, family);
     let aliases = aliases(&source.parsed.module.body, &sites);
-    validate_receipts(&sites, &aliases, program.entry, &program.functions[program.entry].body, program.functions.iter(), exports, family)
+    validate_receipts(
+        &sites,
+        &aliases,
+        program.entry,
+        &program.functions[program.entry].body,
+        program.functions.iter(),
+        exports,
+        family,
+    )
 }
 
 #[derive(Debug)]
@@ -26,18 +37,31 @@ struct Alias {
 }
 
 fn aliases(body: &[ast::Stmt], sites: &[LinkedSetterSite]) -> Vec<Alias> {
-    let mut result=Vec::new();
+    let mut result = Vec::new();
     for stmt in body {
-        let ast::Stmt::ClassDef(c)=stmt else {continue};
-        let mut written=BTreeSet::new();
+        let ast::Stmt::ClassDef(c) = stmt else {
+            continue;
+        };
+        let mut written = BTreeSet::new();
         for item in &c.body {
-            let ast::Stmt::Assign(a)=item else {continue};
-            let [ast::Expr::Name(target)]=a.targets.as_slice() else {continue};
-            if sites.iter().any(|site|site.class_range==c.range() && site.store==a.range()) {
+            let ast::Stmt::Assign(a) = item else { continue };
+            let [ast::Expr::Name(target)] = a.targets.as_slice() else {
+                continue;
+            };
+            if sites
+                .iter()
+                .any(|site| site.class_range == c.range() && site.store == a.range())
+            {
                 written.insert(target.id.as_str());
-            } else if let ast::Expr::Name(key)=a.value.as_ref()
-                && written.contains(key.id.as_str()) {
-                result.push(Alias{class:c.name.to_string(),key:key.id.to_string(),target:target.id.to_string(),range:a.range()});
+            } else if let ast::Expr::Name(key) = a.value.as_ref()
+                && written.contains(key.id.as_str())
+            {
+                result.push(Alias {
+                    class: c.name.to_string(),
+                    key: key.id.to_string(),
+                    target: target.id.to_string(),
+                    range: a.range(),
+                });
                 written.insert(target.id.as_str());
             }
         }
@@ -50,9 +74,9 @@ fn validate_receipts<'a>(
     aliases: &[Alias],
     entry_id: FnId,
     entry: &Body,
-    functions: impl Iterator<Item=(FnId,&'a Function)>,
+    functions: impl Iterator<Item = (FnId, &'a Function)>,
     exports: &[ModuleExport],
-    family: &BTreeMap<String,String>,
+    family: &BTreeMap<String, String>,
 ) -> anyhow::Result<()> {
     let mut receipts = Vec::new();
     for (fid, f) in functions {
@@ -202,11 +226,14 @@ fn validate_receipts<'a>(
             );
             let receiver = receipt.3;
             if let Some(old) = receivers.insert(site.class.as_str(), receiver) {
-                anyhow::ensure!(old==receiver,"inconsistent setter receiver identity");
+                anyhow::ensure!(old == receiver, "inconsistent setter receiver identity");
             }
-            orders.push((site.store.start(),receipt.1));
+            orders.push((site.store.start(), receipt.1));
             anyhow::ensure!(
-                entry.blocks.iter().flat_map(|(_,block)| &block.stmts)
+                entry
+                    .blocks
+                    .iter()
+                    .flat_map(|(_, block)| &block.stmts)
                     .filter(|s| matches!(s, Statement::Assign{dest,..} if *dest==receiver))
                     .count()
                     == 1,
@@ -216,30 +243,58 @@ fn validate_receipts<'a>(
         }
     }
     anyhow::ensure!(used.len() == receipts.len(), "unclaimed setter receipt");
-    let statements=&entry.blocks[entry.entry].stmts;
+    let statements = &entry.blocks[entry.entry].stmts;
     for (name, receiver) in &receivers {
-        let own=Operand::Local(*receiver);
-        let mut public=exports.iter().filter(|e|e.name==*name);
-        let global=public.next().ok_or_else(||anyhow::anyhow!("setter receiver has no actual public slot"))?.value;
-        anyhow::ensure!(public.next().is_none(),"duplicate public receiver");
+        let own = Operand::Local(*receiver);
+        let mut public = exports.iter().filter(|e| e.name == *name);
+        let global = public
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("setter receiver has no actual public slot"))?
+            .value;
+        anyhow::ensure!(public.next().is_none(), "duplicate public receiver");
         let finished:Vec<_>=statements.iter().enumerate().filter_map(|(i,s)| matches!(s,Statement::Eval(Rvalue::Call{callee:Callee::Runtime(RuntimeFn::FinalizeOrdinaryClass),args}) if args==&[own.clone()]).then_some(i)).collect();
-        let [finished]=finished.as_slice() else {anyhow::bail!("missing unique mixed receiver finalize");};
-        let written:Vec<_>=statements.iter().enumerate().filter_map(|(i,s)|matches!(s,Statement::SetGlobal{dest,value} if *dest==global && *value==own).then_some(i)).collect();
-        let [written]=written.as_slice() else {anyhow::bail!("missing unique receiver publication");};
-        anyhow::ensure!(finished < written && statements[..*written].iter().all(|s|!matches!(s,Statement::SetGlobal{dest,..} if *dest==global)), "receiver public slot written before actual finalize");
-        for alias in aliases.iter().filter(|a|a.class==*name) {
+        let [finished] = finished.as_slice() else {
+            anyhow::bail!("missing unique mixed receiver finalize");
+        };
+        let written: Vec<_> = statements
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                matches!(s,Statement::SetGlobal{dest,value} if *dest==global && *value==own)
+                    .then_some(i)
+            })
+            .collect();
+        let [written] = written.as_slice() else {
+            anyhow::bail!("missing unique receiver publication");
+        };
+        anyhow::ensure!(
+            finished < written
+                && statements[..*written]
+                    .iter()
+                    .all(|s| !matches!(s,Statement::SetGlobal{dest,..} if *dest==global)),
+            "receiver public slot written before actual finalize"
+        );
+        for alias in aliases.iter().filter(|a| a.class == *name) {
             let reads:Vec<_>=statements[..*finished].iter().enumerate().filter_map(|(i,s)| {
                 let Statement::Assign{dest,value:Rvalue::Call{callee:Callee::Runtime(RuntimeFn::ClassNamespaceGet),args}}=s else {return None};
                 (args==&[own.clone(),Operand::Const(Constant::Str(alias.key.clone()))]
                     && matches!(statements.get(i+1),Some(Statement::Eval(Rvalue::Call{callee:Callee::Runtime(RuntimeFn::SetAttr),args})) if args==&[own.clone(),Operand::Const(Constant::Str(alias.target.clone())),Operand::Local(*dest)]))
                 .then_some(i)
             }).collect();
-            let [read]=reads.as_slice() else {anyhow::bail!("setter alias must use actual raw receiver namespace");};
-            orders.push((alias.range.start(),*read));
+            let [read] = reads.as_slice() else {
+                anyhow::bail!("setter alias must use actual raw receiver namespace");
+            };
+            orders.push((alias.range.start(), *read));
         }
     }
     orders.sort_unstable();
-    anyhow::ensure!(orders.len()==sites.len()+aliases.len() && orders.windows(2).all(|pair|pair[0].0<pair[1].0 && pair[0].1<pair[1].1),"setter namespace source order mismatch");
+    anyhow::ensure!(
+        orders.len() == sites.len() + aliases.len()
+            && orders
+                .windows(2)
+                .all(|pair| pair[0].0 < pair[1].0 && pair[0].1 < pair[1].1),
+        "setter namespace source order mismatch"
+    );
     Ok(())
 }
 
@@ -247,77 +302,202 @@ fn validate_receipts<'a>(
 mod tests {
     use super::*;
 
-    const SOURCE:&str="from functools import cached_property\nclass Helper:\n    def __set__(self, receiver, value): receiver.raw=value\nclass Root:\n    x=Helper()\n    alias=x\n    other=Helper()\n    @cached_property\n    def summary(self): return self.raw\nclass Peer: pass\nclass Join(Root,Peer): pass\n";
+    const SOURCE: &str = "from functools import cached_property\nclass Helper:\n    def __set__(self, receiver, value): receiver.raw=value\nclass Root:\n    x=Helper()\n    alias=x\n    other=Helper()\n    @cached_property\n    def summary(self): return self.raw\nclass Peer: pass\nclass Join(Root,Peer): pass\n";
 
     #[test]
     fn actual_compiled_setter_receipts_reject_mutations() {
         for mutation in 0..8 {
-            let temp=crate::test_temp::Root::new("setter-receipt-mutations");
-            std::fs::write(temp.join("entry.py"),SOURCE).unwrap();
-            let mut session=crate::Session::default();
-            let (mut program,_,_)=crate::compile_linked_locations(&mut session,&temp.join("entry.py"), &[],true,None,true)
-                .unwrap_or_else(|e|panic!("{e}: {:?}",session.diagnostics));
-            let module=program.modules.iter().find(|(_,m)|m.name=="__main__").unwrap().1;
-            let init=module.init;
-            let mut exports=module.exports.clone();
-            let bid=program.functions[init].body.entry;
-            let statements=&program.functions[init].body.blocks[bid].stmts;
-            let family:BTreeMap<_,_>=statements.iter().filter_map(|stmt| {
-                let Statement::Assign{value:Rvalue::Call{callee:Callee::Runtime(RuntimeFn::PrepareSiblingClass),args},..}=stmt else {return None};
-                let [Operand::Const(Constant::Str(name)),Operand::Array(_),Operand::Const(Constant::Str(plan))]=args.as_slice() else {return None};
-                Some((name.clone(),plan.clone()))
-            }).collect();
-            let mut db=ryupy_base::SourceDb::default();
-            let file=db.add("entry.py",SOURCE);
-            let (parsed,diags)=ryupy_syntax::parse(file,SOURCE);
+            let temp = crate::test_temp::Root::new("setter-receipt-mutations");
+            std::fs::write(temp.join("entry.py"), SOURCE).unwrap();
+            let mut session = crate::Session::default();
+            let (mut program, _, _) = crate::compile_linked_locations(
+                &mut session,
+                &temp.join("entry.py"),
+                &[],
+                true,
+                None,
+                true,
+            )
+            .unwrap_or_else(|e| panic!("{e}: {:?}", session.diagnostics));
+            let module = program
+                .modules
+                .iter()
+                .find(|(_, m)| m.name == "__main__")
+                .unwrap()
+                .1;
+            let init = module.init;
+            let mut exports = module.exports.clone();
+            let bid = program.functions[init].body.entry;
+            let statements = &program.functions[init].body.blocks[bid].stmts;
+            let family: BTreeMap<_, _> = statements
+                .iter()
+                .filter_map(|stmt| {
+                    let Statement::Assign {
+                        value:
+                            Rvalue::Call {
+                                callee: Callee::Runtime(RuntimeFn::PrepareSiblingClass),
+                                args,
+                            },
+                        ..
+                    } = stmt
+                    else {
+                        return None;
+                    };
+                    let [
+                        Operand::Const(Constant::Str(name)),
+                        Operand::Array(_),
+                        Operand::Const(Constant::Str(plan)),
+                    ] = args.as_slice()
+                    else {
+                        return None;
+                    };
+                    Some((name.clone(), plan.clone()))
+                })
+                .collect();
+            let mut db = ryupy_base::SourceDb::default();
+            let file = db.add("entry.py", SOURCE);
+            let (parsed, diags) = ryupy_syntax::parse(file, SOURCE);
             assert!(diags.is_empty());
-            let sites=ryupy_hir::linked_setter_sites("",&parsed.module.body,&family);
-            let aliases=aliases(&parsed.module.body,&sites);
-            assert_eq!(sites.len(),2);
-            assert_eq!(aliases.len(),1);
-            let proof = |program:&ryupy_mir::LinkedProgram, exports:&[ModuleExport]| validate_receipts(&sites,&aliases,init,&program.functions[init].body,program.functions.iter(),exports,&family);
-            assert!(proof(&program,&exports).is_ok());
-            let statements=&mut program.functions[init].body.blocks[bid].stmts;
-            let publish=statements.iter().position(|s|matches!(s,Statement::Eval(Rvalue::Call{callee:Callee::Runtime(RuntimeFn::PublishLinkedSetterHelper),..}))).unwrap();
-            let ctor=statements.iter().position(|s|matches!(s,Statement::Assign{value:Rvalue::Call{callee:Callee::Runtime(RuntimeFn::ConstructLinkedSetterValue),..},..})).unwrap();
-            let helper_local=match &statements[publish] {Statement::Eval(Rvalue::Call{args,..})=>args[0].clone(),_=>panic!()};
+            let sites = ryupy_hir::linked_setter_sites("", &parsed.module.body, &family);
+            let aliases = aliases(&parsed.module.body, &sites);
+            assert_eq!(sites.len(), 2);
+            assert_eq!(aliases.len(), 1);
+            let proof = |program: &ryupy_mir::LinkedProgram, exports: &[ModuleExport]| {
+                validate_receipts(
+                    &sites,
+                    &aliases,
+                    init,
+                    &program.functions[init].body,
+                    program.functions.iter(),
+                    exports,
+                    &family,
+                )
+            };
+            assert!(proof(&program, &exports).is_ok());
+            let statements = &mut program.functions[init].body.blocks[bid].stmts;
+            let publish = statements
+                .iter()
+                .position(|s| {
+                    matches!(
+                        s,
+                        Statement::Eval(Rvalue::Call {
+                            callee: Callee::Runtime(RuntimeFn::PublishLinkedSetterHelper),
+                            ..
+                        })
+                    )
+                })
+                .unwrap();
+            let ctor = statements
+                .iter()
+                .position(|s| {
+                    matches!(
+                        s,
+                        Statement::Assign {
+                            value: Rvalue::Call {
+                                callee: Callee::Runtime(RuntimeFn::ConstructLinkedSetterValue),
+                                ..
+                            },
+                            ..
+                        }
+                    )
+                })
+                .unwrap();
+            let helper_local = match &statements[publish] {
+                Statement::Eval(Rvalue::Call { args, .. }) => args[0].clone(),
+                _ => panic!(),
+            };
             match mutation {
-                0=>{
-                    let wrong=exports.iter().find(|e|e.name=="Root").unwrap().value;
-                    exports.iter_mut().find(|e|e.name=="Helper").unwrap().value=wrong;
+                0 => {
+                    let wrong = exports.iter().find(|e| e.name == "Root").unwrap().value;
+                    exports
+                        .iter_mut()
+                        .find(|e| e.name == "Helper")
+                        .unwrap()
+                        .value = wrong;
                 }
-                1=>{
-                    let Statement::Eval(Rvalue::Call{args,..})=&mut statements[publish] else {panic!()};
-                    args[2]=Operand::Const(Constant::Str("1:2".to_owned()));
+                1 => {
+                    let Statement::Eval(Rvalue::Call { args, .. }) = &mut statements[publish]
+                    else {
+                        panic!()
+                    };
+                    args[2] = Operand::Const(Constant::Str("1:2".to_owned()));
                 }
-                2=>{
-                    let Statement::Assign{value:Rvalue::Call{args,..},..}=&mut statements[ctor] else {panic!()};
-                    args[0]=helper_local;
+                2 => {
+                    let Statement::Assign {
+                        value: Rvalue::Call { args, .. },
+                        ..
+                    } = &mut statements[ctor]
+                    else {
+                        panic!()
+                    };
+                    args[0] = helper_local;
                 }
-                3=>{
-                    let statement=statements.remove(publish);
-                    statements.insert(publish-2,statement);
+                3 => {
+                    let statement = statements.remove(publish);
+                    statements.insert(publish - 2, statement);
                 }
-                4=>statements.push(statements[publish].clone()),
-                5=>{
-                    let later=statements.iter().rposition(|s|matches!(s,Statement::Assign{value:Rvalue::Call{callee:Callee::Runtime(RuntimeFn::ConstructLinkedSetterValue),..},..})).unwrap();
-                    statements.swap(ctor,later);
-                    statements.swap(ctor+1,later+1);
+                4 => statements.push(statements[publish].clone()),
+                5 => {
+                    let later = statements
+                        .iter()
+                        .rposition(|s| {
+                            matches!(
+                                s,
+                                Statement::Assign {
+                                    value: Rvalue::Call {
+                                        callee: Callee::Runtime(
+                                            RuntimeFn::ConstructLinkedSetterValue
+                                        ),
+                                        ..
+                                    },
+                                    ..
+                                }
+                            )
+                        })
+                        .unwrap();
+                    statements.swap(ctor, later);
+                    statements.swap(ctor + 1, later + 1);
                 }
-                6=>{
-                    let statement=statements.iter_mut().find(|s|matches!(s,Statement::Assign{value:Rvalue::Call{callee:Callee::Runtime(RuntimeFn::ClassNamespaceGet),..},..})).unwrap();
-                    let Statement::Assign{value:Rvalue::Call{callee,..},..}=statement else {panic!()};
-                    *callee=Callee::Runtime(RuntimeFn::GetAttr);
+                6 => {
+                    let statement = statements
+                        .iter_mut()
+                        .find(|s| {
+                            matches!(
+                                s,
+                                Statement::Assign {
+                                    value: Rvalue::Call {
+                                        callee: Callee::Runtime(RuntimeFn::ClassNamespaceGet),
+                                        ..
+                                    },
+                                    ..
+                                }
+                            )
+                        })
+                        .unwrap();
+                    let Statement::Assign {
+                        value: Rvalue::Call { callee, .. },
+                        ..
+                    } = statement
+                    else {
+                        panic!()
+                    };
+                    *callee = Callee::Runtime(RuntimeFn::DynGetAttr);
                 }
-                7=>{
-                    let root=exports.iter().find(|e|e.name=="Root").unwrap().value;
-                    let publication=statements.iter().position(|s|matches!(s,Statement::SetGlobal{dest,..} if *dest==root)).unwrap();
-                    let statement=statements.remove(publication);
-                    statements.insert(ctor,statement);
+                7 => {
+                    let root = exports.iter().find(|e| e.name == "Root").unwrap().value;
+                    let publication = statements
+                        .iter()
+                        .position(|s| matches!(s,Statement::SetGlobal{dest,..} if *dest==root))
+                        .unwrap();
+                    let statement = statements.remove(publication);
+                    statements.insert(ctor, statement);
                 }
-                _=>unreachable!(),
+                _ => unreachable!(),
             }
-            assert!(proof(&program,&exports).is_err(),"unrejected actual mutant {mutation}");
+            assert!(
+                proof(&program, &exports).is_err(),
+                "unrejected actual mutant {mutation}"
+            );
         }
     }
 }
