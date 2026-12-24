@@ -1,4 +1,5 @@
 //! 逐真实源码核销普通闭图的property setter；只允许原raw读、实际定义、单次调用、同键写入。
+use super::combined_receipts::VerifiedNamespaceEvent;
 use crate::modules::SourceModule;
 use ryupy_base::{Ranged, TextRange};
 use ryupy_hir::{LinkedPropertyAlias, LinkedPropertyPlan, LinkedPropertyUpdate};
@@ -13,7 +14,7 @@ pub(crate) fn validate(
     source: &SourceModule,
     program: &Program,
     family: &BTreeMap<String, String>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<VerifiedNamespaceEvent>> {
     let plans =
         ryupy_hir::linked_property_sites(&source.package, &source.parsed.module.body, family);
     validate_receipts(
@@ -50,7 +51,7 @@ impl Step<'_> {
 }
 
 // 已有动态函数原始定义元数据源自真实AST不可变位置；不使用可变__name__或代码符号猜FuncId。
-fn actual_function(
+pub(super) fn actual_function(
     source: &str,
     class: &ast::StmtClassDef,
     range: TextRange,
@@ -109,7 +110,7 @@ fn actual_function(
     Ok((id, key))
 }
 
-fn single_assignment(body: &Body, local: LocalId) -> bool {
+pub(super) fn single_assignment(body: &Body, local: LocalId) -> bool {
     body.blocks
         .iter()
         .flat_map(|(_, b)| &b.stmts)
@@ -118,7 +119,7 @@ fn single_assignment(body: &Body, local: LocalId) -> bool {
         == 1
 }
 
-fn validate_receipts<'a>(
+pub(super) fn validate_receipts<'a>(
     source: &str,
     body: &[ast::Stmt],
     plans: &[LinkedPropertyPlan],
@@ -126,7 +127,7 @@ fn validate_receipts<'a>(
     entry: &Function,
     functions: impl Iterator<Item = (FnId, &'a Function)>,
     family: &BTreeMap<String, String>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<VerifiedNamespaceEvent>> {
     let functions: Vec<_> = functions.collect();
     let mut receipts = BTreeSet::new();
     for (fid, f) in &functions {
@@ -161,6 +162,7 @@ fn validate_receipts<'a>(
         }
     }
     let mut claimed = BTreeSet::new();
+    let mut events = Vec::new();
     let statements = &entry.body.blocks[entry.body.entry].stmts;
     for plan in plans {
         let mut classes = body.iter().filter_map(|s| match s {
@@ -236,7 +238,8 @@ fn validate_receipts<'a>(
                 "property store order or identity mismatch"
             );
             let previous = &statements[store - 1];
-            match step {
+            let source_range = step.range();
+            let begin = match step {
                 Step::Alias(a) => {
                     anyhow::ensure!(
                         current.get(a.key.as_str()) == Some(&a.generation),
@@ -248,6 +251,7 @@ fn validate_receipts<'a>(
                         "property alias must read raw current class namespace"
                     );
                     current.insert(a.target.as_str(), a.generation);
+                    store - 1
                 }
                 other => {
                     let range = other.range();
@@ -340,8 +344,18 @@ fn validate_receipts<'a>(
                         Step::Alias(_) => unreachable!(),
                     }
                     current.insert(key.as_str(), range);
+                    capture
                 }
-            }
+            };
+            events.push(VerifiedNamespaceEvent {
+                class_range: plan.class_range,
+                receiver,
+                range: source_range,
+                begin,
+                store,
+                target: key.clone(),
+                result: *result,
+            });
             last = store;
         }
     }
@@ -349,7 +363,7 @@ fn validate_receipts<'a>(
         claimed == receipts,
         "unclaimed linked property setter capture"
     );
-    Ok(())
+    Ok(events)
 }
 
 #[cfg(test)]
