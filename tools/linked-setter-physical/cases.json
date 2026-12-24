@@ -1,0 +1,9 @@
+{
+  "descriptor_hard_dag": {
+    "files": {
+      "shapes.py": "class Setter:\n    def __set__(self, instance, value):\n        instance.stored = value\n\nclass Root:\n    field = Setter()\n    alias = field\n\nclass Left(Root):\n    def order(self):\n        return \"left\"\nclass Right(Root):\n    def order(self):\n        return \"right\"\nclass Join(Left, Right):\n    pass\n",
+      "entry.py": "from shapes import Root, Left, Right, Join\n\nx = Join()\nprint(\"descriptor\", Join.field is Root.field, Root.field is Root.alias)\nx.field = 12\nprint(\"first\", x.stored)\nx.alias = 34\nprint(\"alias\", x.stored)\n"
+    },
+    "expect": "static"
+  }
+}
