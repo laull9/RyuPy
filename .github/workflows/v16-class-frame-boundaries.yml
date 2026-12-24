@@ -1,0 +1,57 @@
+name: 已验v16类体前metadata与完成后类错误真实边界
+on:
+  push:
+    branches: [wip/main-v16-class-frame-boundaries-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/v16-class-frame-boundaries-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 已验v16双CP与真实Make/Finish/PE/搬迁
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = d581c7ca9a462d395468c0f80effa7d8572b6319
+          test "$(git rev-parse 'HEAD^^{tree}')" = b7059e6ebbcd73fd5639970efbca91ba6120a08a
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          test "$(dotnet --version)" = 10.0.403
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          CARGO_TARGET_DIR="$t/target" cargo build --locked --release -p ryupy-cli
+          sha256sum "$t/target/release/ryupy"
+          "$PYTHON" -IBS tests/aot/v16_class_frame_boundaries/gate.py "$t/target/release/ryupy" "$t/3.9.25/bin/python" "$t/receipts"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v16-class-frame-boundary-receipts
+          path: ${{ runner.temp }}/receipts/**/evidence/*.*
+          retention-days: 5
