@@ -1,0 +1,38 @@
+name: Package flow receiver final exact registration mutation guard
+on:
+  push:
+    branches: [wip/main-package-flow-receiver-guard-20261224-v3]
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 04f62a96c012ce462d4e451a07181b3171cb7d55
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: Exact new test-only product and production blobs
+        run: |
+          test "$(git rev-parse HEAD)" = 04f62a96c012ce462d4e451a07181b3171cb7d55
+          test "$(git rev-parse HEAD^{tree})" = e75f79a1153b407fc7ff00626e84bdfa5df76507
+          test "$(git rev-parse HEAD^)" = 62099387913dd89f993a75480bac852575a94e1e
+          git diff --exit-code HEAD^ HEAD -- crates runtime/RyuPy.Runtime tests/projects
+          test "$(git diff --name-only HEAD^ HEAD | wc -l)" = 73
+          python - <<'PY'
+          import subprocess
+          files=subprocess.check_output(['git','diff','--name-only','HEAD^','HEAD'],text=True).splitlines()
+          assert [x for x in files if not x.startswith('tests/cases/package_flow_receiver/')] == ['runtime/RyuPy.Runtime.Tests/PyPackageFlowReceiverTests.cs']
+          PY
+      - name: Actual guard for a source re-registered inside its own real cold init
+        run: |
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyPackageFlowReceiverTests' -l 'console;verbosity=normal'
