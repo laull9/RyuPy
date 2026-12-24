@@ -65,18 +65,21 @@ internal static class PyWarningFilters
     internal static void Filter(object?[] args, PyTextDedentCompile compile, Func<PyModule?> importRe)
     {
         // 保标准实际的验证顺序；首次只接受现有普通载体，不试跑未知类型/外来对象的协议。
-        if (args[0] is not string && (args[0] is IPyForeignObject || PyStringLayout.TryGet(args[0], out _)))
+        RejectForeign(args[0], "action");
+        // 仅普通标量的非法action安全repr；未知复合对象可能执行自定义repr或持有外部值。
+        if (args[0] is not (string or null or PyNone or PyNotImplemented or bool or int or long
+            or BigInteger or double or PyComplex or PyBytes or PyByteArray))
             throw Unsupported("requires ordinary string action");
         if (args[0] is not string action || action is not ("default" or "error" or "ignore" or "always" or "module" or "once"))
             throw new PyAssertionError("invalid action: " + PyRepr.Repr(args[0]));
-        string message = FilterString(args[1], "message must be a string");
+        string message = FilterString(args[1], "message");
         object? category = args[2];
-        if (category is IPyForeignObject || category is PyClass { ForeignClass: not null })
-            throw Unsupported("foreign category");
+        RejectForeign(category, "category");
         if (category is not (PyType or PyClass or PyNativeType))
             throw new PyAssertionError("category must be a class");
         if (!IsCategory(category)) throw new PyAssertionError("category must be a Warning subclass");
-        string module = FilterString(args[3], "module must be a string");
+        string module = FilterString(args[3], "module");
+        RejectForeign(args[4], "lineno");
         if (args[4] is not (long or int or bool or BigInteger))
             throw new PyAssertionError("lineno must be an int >= 0");
         BigInteger line = PyInt.ToBigInteger(args[4]!);
@@ -94,18 +97,30 @@ internal static class PyWarningFilters
             if (message.Length != 0) messagePattern = compile.CompileWarningPattern(message, true);
             if (module.Length != 0) modulePattern = compile.CompileWarningPattern(module, false);
         }
+        // 与普通append求真顺序相同：两个合法pattern准备完成后，才消费append。
+        RejectForeign(args[5], "append");
         Add(new Rule(action, category!, line, MessagePattern: messagePattern, ModulePattern: modulePattern), args[5]);
     }
 
     private static PyNotImplementedError Unsupported(string reason) =>
         new("warnings.filterwarnings: " + reason);
 
-    private static string FilterString(object? value, string error)
+    // 只看真实载体，不读外部类型、属性或真值；逐参数验证，保前序普通错误的优先级。
+    private static void RejectForeign(object? value, string parameter)
     {
+        if (value is IPyForeignObject or PyInstance { ForeignInstance: not null }
+            or PyClass { ForeignClass: not null } or PyBaseException { ForeignObject: not null }
+            or PyModule { ForeignObject: not null })
+            throw Unsupported("foreign " + parameter);
+    }
+
+    private static string FilterString(object? value, string parameter)
+    {
+        RejectForeign(value, parameter);
         if (value is string text) return text;
-        if (value is IPyForeignObject || PyStringLayout.TryGet(value, out _))
+        if (PyStringLayout.TryGet(value, out _))
             throw Unsupported("requires ordinary string arguments");
-        throw new PyAssertionError(error);
+        throw new PyAssertionError(parameter + " must be a string");
     }
 
     private static bool SamePattern(PyRegexPattern? left, PyRegexPattern? right) =>

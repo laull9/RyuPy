@@ -37,7 +37,7 @@ public sealed class PyWarningFilterPatternTests
             Call(warnings, "filterwarnings", "default", "x", category, "module");
             var first = Assert.IsType<PyRegexPattern>(Call(re, "compile", "x", 2L));
             var rules = Rules();
-            var rule = Assert.Single(rules.Where(r => r.MessagePattern is not null));
+            var rule = Assert.Single(rules, r => r.MessagePattern is not null);
             Assert.Same(first, rule.MessagePattern);
             Assert.Equal("module", rule.ModulePattern!.Pattern);
             Assert.Equal(34, rule.MessagePattern!.Flags);
@@ -52,11 +52,11 @@ public sealed class PyWarningFilterPatternTests
             // 重复append仍作真实invalidate，不靠读取Rules()触发。
             Assert.Equal("always", PyWarningFilters.ActionKnown("X", actualCategory, "module_tail", 3, environment));
             Assert.Equal("ignore", PyWarningFilters.ActionKnown("X", actualCategory, "module_tail", 3, environment));
-            var same = Assert.Single(Rules().Where(r => r.MessagePattern is not null));
+            var same = Assert.Single(Rules(), r => r.MessagePattern is not null);
             Assert.Same(first, same.MessagePattern);
 
             Call(warnings, "filterwarnings", "default", "x", category, "module");
-            var replaced = Assert.Single(Rules().Where(r => r.MessagePattern is not null));
+            var replaced = Assert.Single(Rules(), r => r.MessagePattern is not null);
             Assert.Same(fresh, replaced.MessagePattern);
             Assert.Same(replaced, Rules()[0]);
         }
@@ -79,7 +79,7 @@ public sealed class PyWarningFilterPatternTests
                 Call(warnings, "filterwarnings", "ignore", "repeat", category, "["));
             // 失败编译不改变旧规则/registry，先实际验证再读取列表。
             Assert.Equal("ignore", PyWarningFilters.ActionKnown("repeat", category, "module", 7, environment));
-            Assert.Empty(Rules().Where(r => r.MessagePattern is not null || r.ModulePattern is not null));
+            Assert.DoesNotContain(Rules(), r => r.MessagePattern is not null || r.ModulePattern is not null);
         }
         finally { PyWarningFilters.Restore(previous); }
     }
@@ -116,6 +116,91 @@ public sealed class PyWarningFilterPatternTests
             re.SetAttr("I", originalFlag);
             PyWarningFilters.Restore(previous);
         }
+    }
+
+    [Fact]
+    public void ActualForeignCarrierPredicateNeverCallsLocalProtocolTrapAndKeepsValidationOrder()
+    {
+        var warnings = Warnings();
+        var previous = PyWarningFilters.Enter();
+        // 纯托管测试哨兵：不安装provider、不加载/调用任何外部组件。
+        var trap = new ForeignProtocolTrap();
+        var wrapper = new PyInstance(new PyClass("WarningFilterForeignCarrierControl"), trap);
+        object category = PyType.Get("Warning");
+        object environment = new();
+        void Reject(string parameter, params object?[] args)
+        {
+            var error = Assert.Throws<PyNotImplementedError>(() => Call(warnings, "filterwarnings", args));
+            Assert.Equal("warnings.filterwarnings: foreign " + parameter, error.PyMessage);
+            Assert.Equal(0, trap.Touches);
+        }
+        try
+        {
+            Call(warnings, "simplefilter", "default");
+            object actualCategory = PyType.Get("UserWarning");
+            Assert.Equal("always", PyWarningFilters.ActionKnown("repeat", actualCategory, "module", 7, environment));
+            Assert.Equal("ignore", PyWarningFilters.ActionKnown("repeat", actualCategory, "module", 7, environment));
+            foreach (object value in new object[] { trap, wrapper })
+            {
+                Reject("action", value);
+                Reject("message", "ignore", value);
+                Reject("category", "ignore", "", value);
+                Reject("module", "ignore", "", category, value);
+                Reject("lineno", "ignore", "", category, "", value);
+                Reject("append", "ignore", "repeat", category, "module", 0L, value);
+                // 同一个未消费外部载体位于后续参数时，之前的普通验证错误仍有优先级。
+                Assert.Equal("invalid action: 'bad'",
+                    Assert.Throws<PyAssertionError>(() => Call(warnings, "filterwarnings", "bad", value)).PyMessage);
+                Assert.Equal("message must be a string",
+                    Assert.Throws<PyAssertionError>(() => Call(warnings, "filterwarnings", "ignore", 1L, value)).PyMessage);
+                Assert.Equal("category must be a class",
+                    Assert.Throws<PyAssertionError>(() => Call(warnings, "filterwarnings", "ignore", "", 1L, value)).PyMessage);
+                Assert.Equal("module must be a string",
+                    Assert.Throws<PyAssertionError>(() => Call(warnings, "filterwarnings", "ignore", "", category, 1L, value)).PyMessage);
+                Assert.Equal("lineno must be an int >= 0",
+                    Assert.Throws<PyAssertionError>(() => Call(warnings, "filterwarnings", "ignore", "", category, "", -1L, value)).PyMessage);
+                Assert.Throws<PyRegexError>(() => Call(warnings, "filterwarnings", "ignore", "[", category, "", 0L, value));
+                Assert.Equal(0, trap.Touches);
+            }
+            // 未证复杂action不调用repr；普通非法标量仍按原验证报错。
+            Assert.Throws<PyNotImplementedError>(() => Call(warnings, "filterwarnings", new PyList([trap])));
+            Assert.Equal("invalid action: 42",
+                Assert.Throws<PyAssertionError>(() => Call(warnings, "filterwarnings", 42L)).PyMessage);
+            Assert.Equal(0, trap.Touches);
+            Assert.Equal("ignore", PyWarningFilters.ActionKnown("repeat", actualCategory, "module", 7, environment));
+        }
+        finally { PyWarningFilters.Restore(previous); }
+    }
+
+    private sealed class ForeignProtocolTrap : PyNativeObject, IPyForeignObject
+    {
+        internal int Touches;
+        private Exception Unexpected() { Touches++; return new InvalidOperationException("foreign test protocol must not be called"); }
+        public override string TypeName => throw Unexpected();
+        public object ForeignType => throw Unexpected();
+        public bool IsExceptionClass => throw Unexpected();
+        public override object? GetAttr(string name) => throw Unexpected();
+        public override void SetAttr(string name, object? value) => throw Unexpected();
+        public override void DelAttr(string name) => throw Unexpected();
+        public override string PythonRepr() => throw Unexpected();
+        public override string PythonStr() => throw Unexpected();
+        public object? Invoke(object?[] args, string[] names, object?[] values) => throw Unexpected();
+        public object ReadScalar(string kind) => throw Unexpected();
+        public object? Item(object? key) => throw Unexpected();
+        public void WriteItem(object? key, object? value, bool deleting) => throw Unexpected();
+        public IPyIterator Iterate() => throw Unexpected();
+        public long Length() => throw Unexpected();
+        public bool Truth() => throw Unexpected();
+        public long Hash() => throw Unexpected();
+        public object Binary(int operation, object? other, bool reverse) => throw Unexpected();
+        public bool Compare(int operation, object? other, bool reverse) => throw Unexpected();
+        public object RichCompare(int operation, object? other, bool reverse) => throw Unexpected();
+        public object Unary(int operation) => throw Unexpected();
+        public bool IsInstanceOf(object type) => throw Unexpected();
+        public bool Accepts(object? value) => throw Unexpected();
+        public bool MatchesException(PyBaseException error) => throw Unexpected();
+        public PyStackFrame[] TracebackFrames() => throw Unexpected();
+        public void SynchronizeException(PyBaseException error, bool write) => throw Unexpected();
     }
 
     [Fact]
