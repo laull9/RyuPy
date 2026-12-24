@@ -1,0 +1,108 @@
+name: f397 guarded grouped native registrar developer gate
+on:
+  push:
+    branches: [wip/main-perf-20261224-f397-grouped-registrars-devgate]
+permissions:
+  contents: read
+env:
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+  RUSTUP_TOOLCHAIN: '1.99.1'
+jobs:
+  develop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: actual runtime and ABI, capture any mechanical Rust formatting separately
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 5b7e9ef2ff6e675b544e637214c645b727a381be
+          test "$(git rev-parse HEAD~1^{tree})" = 447cd4761ee0bb8ba0468a137af28ccf6cd2ed91
+          root="$(mktemp -d /tmp/group-dev-XXXXXXXX)"
+          echo "WORKROOT=$root" >> "$GITHUB_ENV"
+          mkdir -p "$root/receipts"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$root"
+          test "$(dotnet --version)" = 10.0.403
+          cargo fmt --all
+          git diff --name-only | tee "$root/receipts/fmt-paths.txt"
+          git diff > "$root/receipts/mechanical-fmt.diff"
+          cat "$root/receipts/mechanical-fmt.diff"
+          make runtime
+          rustup show active-toolchain
+          cargo test --locked --release -p ryupy-mir --lib closed_native_registrars
+          cargo test --locked --release -p ryupy-codegen-cil --lib
+          runtime="$(realpath runtime/RyuPy.Runtime/bin/Release/net10.0)"
+          sha256sum "$runtime/RyuPy.Runtime.dll" | tee "$root/receipts/runtime-sha.txt"
+          cp -a tests/validation/grouped_registrars/jit "$root/jit"
+          cp -a tests/runtime_hosts/compiled_startup "$root/legacy"
+          dotnet build "$root/jit/Host.csproj" -c Release -p:RuntimeDir="$runtime"
+          cmp "$runtime/RyuPy.Runtime.dll" "$root/jit/bin/Release/net10.0/RyuPy.Runtime.dll"
+          for mode in union order math legacy fresh extra replacement provider; do
+            test "$(dotnet "$root/jit/bin/Release/net10.0/Host.dll" "$mode")" = grouped-abi-ok
+            echo "ACTUAL_GROUP_ABI $mode"
+          done
+          dotnet build "$root/legacy/Startup.csproj" -c Release -p:RuntimeDir="$runtime"
+          cmp "$runtime/RyuPy.Runtime.dll" "$root/legacy/bin/Release/net10.0/RyuPy.Runtime.dll"
+          for mode in legacy-initialize legacy-register initialize register order-initialize order-register closed-core closed-math closed-after-legacy closed-after-existing closed-after-provider; do
+            dotnet "$root/legacy/bin/Release/net10.0/Startup.dll" "$mode"
+            echo "ACTUAL_LEGACY_ABI $mode"
+          done
+      - name: actual test-only static multi-group NativeAOT host and relocation
+        run: |
+          set -euo pipefail
+          runtime="$(realpath runtime/RyuPy.Runtime/bin/Release/net10.0)"
+          cp -a tests/validation/grouped_registrars/aot "$WORKROOT/aot"
+          cp -a tests/validation/grouped_registrars/inspect "$WORKROOT/inspect"
+          dotnet build "$WORKROOT/inspect/Inspect.csproj" -c Release -p:RuntimeDir="$runtime"
+          dotnet publish "$WORKROOT/aot/Host.csproj" -c Release -r linux-x64 --self-contained true -p:PublishAot=true -p:RuntimeDir="$runtime" -o "$WORKROOT/aot/pub"
+          rsp="$(find "$WORKROOT/aot/obj" -name '*.ilc.rsp' -type f)"
+          test -f "$rsp"
+          grep 'RyuPy.Runtime.dll' "$rsp" | head -5
+          "$WORKROOT/inspect/bin/Release/net10.0/Inspect" "$(find "$WORKROOT/aot/obj" -name Host.dll -type f | grep -v '/ref/' | head -1)" | tee "$WORKROOT/receipts/actual-static-methodrefs.txt"
+          python3 - "$rsp" "$runtime/RyuPy.Runtime.dll" <<'PY'
+          import sys,hashlib
+          from pathlib import Path
+          rsp,p=map(Path,sys.argv[1:])
+          rows=[Path(l.strip()[3:].strip('"')) for l in rsp.read_text(encoding="utf-8-sig").splitlines() if l.strip().startswith("-r:") and Path(l.strip()[3:].strip('"')).name=="RyuPy.Runtime.dll"]
+          assert len(rows)==1 and rows[0].read_bytes()==p.read_bytes(),rows
+          print("ACTUAL_GROUP_HOST_ILC_RUNTIME_SHA",hashlib.sha256(p.read_bytes()).hexdigest())
+          PY
+          test -x "$WORKROOT/aot/pub/Host"
+          nm --defined-only --format=posix "$WORKROOT/aot/pub/Host.dbg" > "$WORKROOT/receipts/group-host-symbols.txt"
+          for pattern in PySqlite SQLitePCL InstallSqliteResolver PyFunctools PyRegex PyOs; do
+            echo "ACTUAL_GROUP_HOST_SYM $pattern $(grep -c "$pattern" "$WORKROOT/receipts/group-host-symbols.txt" || true)"
+          done
+          find "$WORKROOT/aot/pub" -type f -printf '%f %s\n' | sort | tee "$WORKROOT/receipts/host-inventory.txt"
+          cp -a "$WORKROOT/aot/pub" "$WORKROOT/moved & host"
+          rm -rf "$WORKROOT/aot"
+          mkdir -p "$WORKROOT/cwd" "$WORKROOT/home" "$WORKROOT/tmp"
+          cd "$WORKROOT/cwd"
+          env -i PATH='' HOME="$WORKROOT/home" TMPDIR="$WORKROOT/tmp" LD_DEBUG=libs LD_DEBUG_OUTPUT="$WORKROOT/receipts/loader" "$WORKROOT/moved & host/Host" > "$WORKROOT/receipts/stdout" 2> "$WORKROOT/receipts/stderr"
+          test "$(cat "$WORKROOT/receipts/stdout")" = grouped-static-host-ok
+          test ! -s "$WORKROOT/receipts/stderr"
+          test -z "$(ls -A "$WORKROOT/tmp")"
+          ! grep -Ei 'libpython|RyuPy\.CPython|libcoreclr|libhostfxr' "$WORKROOT"/receipts/loader.*
+          echo "ACTUAL_GROUP_HOST_MOVED_OK"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-f397-grouped-registrar-devgate
+          path: ${{ env.WORKROOT }}/receipts
+          if-no-files-found: ignore
+          retention-days: 7
