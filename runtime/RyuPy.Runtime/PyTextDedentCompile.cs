@@ -1,4 +1,4 @@
-// dedent首次导入的有限来源见证：只接受实际登记的native compile，不试跑用户代理。
+// 有限冷来源见证：dedent与原生warning匹配复用实际登记的native compile，不试跑用户代理。
 using System;
 
 namespace RyuPy.Runtime;
@@ -29,21 +29,30 @@ internal sealed class PyTextDedentCompile
         originalHasDefault = (bool[])hasDefault.Clone(); originalDefaults = (object?[])defaults.Clone();
     }
 
-    internal bool Supports(PyModule re)
+    internal bool Supports(PyModule re) => Supports(re, "MULTILINE", 8L);
+
+    internal bool SupportsWarnings(PyModule re, bool message)
+    {
+        // warnings的module pattern 使用真正默认flags，无须读取I；空pattern由调用方不进入这里。
+        try { return Supports(re, message ? "I" : null, 2L); }
+        catch (PyAttributeError) { return false; }
+    }
+
+    private bool Supports(PyModule re, string? flagName, long flagValue)
     {
         // 源码成功导入不应反向收窄旧API；此分支不读取源码compile或私有后端。
         if (!re.IsNativeRegistration) return false;
         object?[] currentDefaults = function.Defaults;
         bool reflected = PyFunctionDefaults.TryGet(currentDefaults, out _);
         if (!ReferenceEquals(re.GetAttr("compile"), function)
-            || re.GetAttr("MULTILINE") is not long flags || flags != 8L
+            || flagName is not null && (re.GetAttr(flagName) is not long flags || flags != flagValue)
             || !ReferenceEquals(function.Body, body) || !ReferenceEquals(function.Signature, signature)
             || !ReferenceEquals(signature.Names, names) || !ReferenceEquals(signature.Kinds, kinds)
             || !ReferenceEquals(signature.HasDefault, hasDefault)
             || !reflected && !ReferenceEquals(currentDefaults, defaults))
             return false;
-        // 本消费者固定传pattern和flags=8两个实参，Python默认值不会参与绑定；
-        // 冷状态的专属数组替换可保留资格，仍核对宿主可写数组的原始内容。
+        // dedent与warning message传两个实参，warning module使用真实默认值；
+        // 冷状态的专属数组替换可保留资格，仍核对所有宿主可写数组的原始内容。
         if (names.Length != originalNames.Length || kinds.Length != originalKinds.Length
             || hasDefault.Length != originalHasDefault.Length || currentDefaults.Length != originalDefaults.Length)
             return false;
@@ -66,4 +75,7 @@ internal sealed class PyTextDedentCompile
 
     internal PyRegexPattern Compile(string pattern) =>
         (PyRegexPattern)PyOps.CallValue(function, [pattern, 8L], [], [])!;
+
+    internal PyRegexPattern CompileWarningPattern(string pattern, bool message) =>
+        (PyRegexPattern)PyOps.CallValue(function, message ? [pattern, 2L] : [pattern], [], [])!;
 }

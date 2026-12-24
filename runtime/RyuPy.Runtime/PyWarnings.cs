@@ -9,7 +9,7 @@ public static class PyWarnings
 {
     internal static PyList? Records;
 
-    /// <summary>创建可用函数；复杂正则过滤和启动选项不伪装成已支持。</summary>
+    /// <summary>原宿主入口；实际正则权限只由原生模块注册另行提供。</summary>
     public static Dictionary<string, object?> CreateAttributes() => new()
     {
         ["warn"] = PyNativeFunctions.Create("warn",
@@ -26,6 +26,17 @@ public static class PyWarnings
             a => { PyWarningFilters.Simple(a[0], a[1], a[2], a[3]); return null; }),
         ["catch_warnings"] = ContextType(),
     };
+
+    // 不允许通过旧宿主字典或同名模块冒领正则能力；实际注册收到真实re见证。
+    internal static Dictionary<string, object?> CreateAttributes(PyTextDedentCompile compile, Func<PyModule?> importRe)
+    {
+        var attributes = CreateAttributes();
+        attributes["filterwarnings"] = PyNativeFunctions.Create("filterwarnings",
+            ["action", "message", "category", "module", "lineno", "append"],
+            [null, "", PyType.Get("Warning"), "", 0L, false], 1,
+            a => { PyWarningFilters.Filter(a, compile, importRe); return null; });
+        return attributes;
+    }
 
     // catch_warnings 是类，不以函数对象伪装；仍复用同一关键字参数绑定器。
     private static PyNativeType ContextType()
