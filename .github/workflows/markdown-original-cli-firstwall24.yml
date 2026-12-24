@@ -1,0 +1,83 @@
+name: Exact v31 original locked Markdown console first-wall diagnostic
+on:
+  push:
+    branches: [wip/main-real-markdown-cli-firstwall-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      BASE: 8594af279030a76dbfd9000509df6734b2f4427f
+      TREE: 2b281ae74768cc3b4c8a2eb787dcc690fb6ba615
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 8594af279030a76dbfd9000509df6734b2f4427f
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/markdown-cli-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact source, independent CP3.12 oracle and actual native CLI
+        working-directory: stock
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git -C ../harness rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse 'HEAD:tests/validation/markdown_closure_inputs.tar.gz')" = b4d45c9bce86558d27829f3001a3c7bcb9caf3c9
+          test "$(git rev-parse 'HEAD:tests/projects/lock.tsv')" = ab7ab6b78f952ca41fb2036e971ec9281bff04d4
+          test "$(git rev-parse 'HEAD:tests/projects/entries/markdown_sample.py')" = 932939549543c2d5ac62860f881127dc85a73ef0
+          test "$(git rev-parse 'HEAD:tests/validation/foreach_pe_audit/Program.cs')" = 648c75a1f49d07324771d95d8472fefad72ff20f
+          echo '1894def6b62e570bbb67f591c2555ae03da8ff21a5a391454177d704d94c6ca4  Cargo.lock' | sha256sum -c
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          export WORKROOT="$(mktemp -d "$RUNNER_TEMP/markdown-cli-XXXXXXXX")"
+          echo "RECEIPTS=$WORKROOT" >> "$GITHUB_ENV"
+          mkdir "$WORKROOT/tmp"
+          export TMPDIR="$WORKROOT/tmp"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$WORKROOT"
+          test "$(dotnet --version)" = 10.0.404
+          uv venv --managed-python --python 3.12.13 "$WORKROOT/cp"
+          export PYTHON="$WORKROOT/cp/bin/python"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          checker="$GITHUB_WORKSPACE/harness/tools/markdown-original-cli-firstwall24/check.py"
+          "$PYTHON" -IBS -c 'import ast,sys; ast.parse(open(sys.argv[1],encoding="utf8").read())' "$checker"
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$WORKROOT/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$WORKROOT/build.jsonl"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          "$PYTHON" -B "$checker" 2>&1 | tee "$WORKROOT/diagnostic.log"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: original-markdown-cli-first-wall
+          path: |
+            ${{ env.RECEIPTS }}/receipts
+            ${{ env.RECEIPTS }}/diagnostic.log
+            ${{ env.RECEIPTS }}/build.jsonl
+          retention-days: 5
+          if-no-files-found: warn
