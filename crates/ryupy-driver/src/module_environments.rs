@@ -62,10 +62,11 @@ impl std::fmt::Debug for RegisteredFileDefinitionIssuer<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct NestedClosureSource<'a> {
     index: usize,
     source: &'a SourceModule,
+    witness: Option<crate::returned_owner::Witness>,
 }
 impl std::fmt::Debug for NestedClosureSource<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -85,12 +86,21 @@ impl ModuleEnvironmentPlan<'_> {
                 .is_some_and(|owner| owner.index == index && std::ptr::eq(owner.source, source))
     }
     pub(crate) fn proves_owned_closure_source(&self, source: &SourceModule) -> bool {
-        self.automatic
-            && self.instance_globals()
-            && self.capabilities.direct_globals
+        self.instance_globals()
+            && self.capabilities.owned_closure_reflection
             && self
                 .nested_closure_source
+                .as_ref()
                 .is_some_and(|proof| std::ptr::eq(proof.source, source))
+    }
+    pub(crate) fn discovery_witness(
+        &self,
+        source: &SourceModule,
+    ) -> Option<&crate::returned_owner::Witness> {
+        if !self.proves_owned_closure_source(source) {
+            return None;
+        }
+        self.nested_closure_source.as_ref()?.witness.as_ref()
     }
     pub fn instance_globals(&self) -> bool {
         self.execution == ModuleExecutionKind::InstanceGlobals
@@ -159,6 +169,11 @@ pub(crate) enum AutomaticOwner<'a> {
     None,
     DirectGlobals,
     NestedDirectGlobals(crate::nested_direct_globals::SelectedFile<'a>),
+    ExplicitOwnedClosures(crate::nested_direct_globals::SelectedFile<'a>),
+    DiscoveredOwnedClosures(
+        crate::nested_direct_globals::SelectedFile<'a>,
+        &'a crate::returned_owner::Proof<'a>,
+    ),
     EscapedExecution,
     CyclicExecution,
     RecoveredExecution,
@@ -173,7 +188,12 @@ impl AutomaticOwner<'_> {
         location: Option<&crate::instance_modules::ValidatedAot<'_>>,
     ) -> Option<RegisteredFileDefinitionIssuer<'a>> {
         match self {
-            Self::None | Self::NestedDirectGlobals(_) => return None,
+            Self::None
+            | Self::NestedDirectGlobals(_)
+            | Self::ExplicitOwnedClosures(_)
+            | Self::DiscoveredOwnedClosures(_, _) => {
+                return None;
+            }
             Self::ReflectedNamespace(origin) if !origin.matches(index, source) => return None,
             Self::ReflectedNamespace(_)
             | Self::DirectGlobals
@@ -232,10 +252,66 @@ pub(crate) fn plan_validated<'a>(
             reason: "stock-entry-live-namespace-no-owned-callables".into(),
         };
     }
+    let explicit = match automatic_owner {
+        AutomaticOwner::ExplicitOwnedClosures(ticket) => Some((ticket, None)),
+        AutomaticOwner::DiscoveredOwnedClosures(ticket, proof) => Some((ticket, Some(proof))),
+        _ => None,
+    };
+    if let Some((ticket, discovery)) = explicit {
+        let requested = if let Some(proof) = discovery {
+            session.discover_owned_closures
+                && !session.instance_owned_closures
+                && proof.matches(index, source)
+                && ticket.is_discovered()
+        } else {
+            session.instance_owned_closures
+                && !session.discover_owned_closures
+                && !ticket.is_discovered()
+        };
+        if requested
+            && ticket.is_explicit_owned()
+            && ticket.matches(index, source)
+            && (!aot || validated.is_some_and(|v| v.selects_explicit_owned_at(index, source)))
+        {
+            return ModuleEnvironmentPlan {
+                capabilities: ryupy_base::InstanceCapabilities {
+                    owned_closure_reflection: true,
+                    ordinary_name_handlers: true,
+                    relative_from_import: true,
+                    aot_class_guards: aot,
+                    ..Default::default()
+                },
+                execution: ModuleExecutionKind::InstanceGlobals,
+                automatic: false,
+                definition_issuer: None,
+                nested_closure_source: Some(NestedClosureSource {
+                    index,
+                    source,
+                    witness: discovery.map(|proof| proof.witness.clone()),
+                }),
+                reason: if discovery.is_some() {
+                    "discovered-ordinary-owned-closures"
+                } else {
+                    "explicit-ordinary-owned-closures"
+                }
+                .into(),
+            };
+        }
+        // 错位来源不能退回普通显式实例签发；调用者必须核销请求。
+        return ModuleEnvironmentPlan {
+            capabilities: Default::default(),
+            execution: ModuleExecutionKind::LegacySingleton,
+            automatic: false,
+            definition_issuer: None,
+            nested_closure_source: None,
+            reason: "explicit-owned-closure-unverified".into(),
+        };
+    }
     let admitted = (!aot || validated.is_some_and(|v| v.selects(index)))
         && match automatic_owner {
             AutomaticOwner::NestedDirectGlobals(ticket) => {
-                ticket.matches(index, source)
+                !ticket.is_explicit_owned()
+                    && ticket.matches(index, source)
                     && (!aot || validated.is_some_and(|v| v.selects_nested_at(index, source)))
             }
             _ => true,
@@ -247,6 +323,10 @@ pub(crate) fn plan_validated<'a>(
                 direct_globals: matches!(
                     automatic_owner,
                     AutomaticOwner::DirectGlobals | AutomaticOwner::NestedDirectGlobals(_)
+                ),
+                owned_closure_reflection: matches!(
+                    automatic_owner,
+                    AutomaticOwner::NestedDirectGlobals(_)
                 ),
                 ordinary_name_handlers: true,
                 relative_from_import: true,
@@ -265,7 +345,11 @@ pub(crate) fn plan_validated<'a>(
                 automatic_owner,
                 AutomaticOwner::NestedDirectGlobals(_)
             )
-            .then_some(NestedClosureSource { index, source }),
+            .then_some(NestedClosureSource {
+                index,
+                source,
+                witness: None,
+            }),
             reason: if matches!(automatic_owner, AutomaticOwner::NestedDirectGlobals(_)) {
                 "ordinary-nested-direct-globals"
             } else if matches!(automatic_owner, AutomaticOwner::ReflectedNamespace(_)) {
@@ -336,6 +420,7 @@ pub(crate) fn plan_validated<'a>(
                     && !session.fixed_binding_build
                     && validated.is_some_and(|v| v.selects(index)),
                 direct_globals: package_globals || (session.instance_direct_globals && ordinary),
+                owned_closure_reflection: false,
                 ordinary_name_handlers: package_globals || ordinary,
                 relative_from_import: package_globals || ordinary,
             },
@@ -359,6 +444,7 @@ pub(crate) fn plan_validated<'a>(
         entry_namespace: false,
         aot_class_guards: aot && validated.is_some_and(|v| v.selects(index)),
         direct_globals: false,
+        owned_closure_reflection: false,
         ordinary_name_handlers: true,
         relative_from_import: true,
     };

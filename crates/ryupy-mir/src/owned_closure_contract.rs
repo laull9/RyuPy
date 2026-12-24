@@ -39,7 +39,7 @@ fn validate_definition(
         || function.signature_global.is_none()
         || function.core != FunctionCore::Ordinary
         || function.is_comprehension
-        || !caps.direct_globals
+        || !caps.owned_closure_reflection
         || caps.package_globals
         || caps.entry_namespace
         || caps.provider_namespace
@@ -161,7 +161,7 @@ pub(crate) fn validate_linked(program: &LinkedProgram, errors: &mut Vec<String>)
                     || m.is_package
                     || m.name == "__main__"
                     || m.name.contains('.')
-                    || !m.instance_capabilities.direct_globals
+                    || !m.instance_capabilities.owned_closure_reflection
                     || m.instance_capabilities.provider_namespace
                     || m.instance_capabilities.entry_namespace
                     || m.instance_capabilities.package_globals

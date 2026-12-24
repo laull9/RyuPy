@@ -42,6 +42,11 @@ pub fn validate_instance_aot_nested_direct_globals(parsed: &ParsedModule) -> Vec
     validate_profile(parsed, true, false, None, false, true)
 }
 
+/// 独立显式普通嵌套定义：复用严格词法域，但绝不授予直接 globals()。
+pub fn validate_instance_aot_owned_closures(parsed: &ParsedModule) -> Vec<Diagnostic> {
+    validate_profile(parsed, false, false, None, false, true)
+}
+
 fn validate_profile(
     parsed: &ParsedModule,
     direct_globals: bool,
@@ -60,6 +65,7 @@ fn validate_profile(
             entry_namespace: false,
             aot_class_guards: !package_globals,
             direct_globals,
+            owned_closure_reflection: nested_direct,
             ordinary_name_handlers: true,
             relative_from_import: true,
         },

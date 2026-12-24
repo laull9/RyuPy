@@ -23,12 +23,12 @@ impl DefinitionInfo {
     }
 }
 
-/// driver已核真实闭图及该文件的独立嵌套直接globals票据；逐实际用户定义冻结冷cell资格。
+/// driver已核真实闭图及该文件的独立嵌套来源票据；逐实际用户定义冻结冷cell资格。
 pub fn mark_owned_closure_sites(module: &mut crate::Module) {
     let info = &module.info;
     let caps = info.instance_capabilities;
     if !info.instance_globals
-        || !caps.direct_globals
+        || !caps.owned_closure_reflection
         || caps.package_globals
         || caps.entry_namespace
         || caps.provider_namespace

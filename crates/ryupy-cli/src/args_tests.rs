@@ -493,3 +493,153 @@ fn static_import_omit_compiled_sources_is_never_implied() {
     default.take_command().unwrap();
     assert!(!default.omit_compiled_sources);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn explicit_owned_closure_requires_native_run_or_anchored_aot() {
+    let flag = "--instance-owned-closures";
+    for args in [
+        vec![
+            "ryupy",
+            "--native",
+            "run",
+            "main.py",
+            "--instance-module",
+            "origin",
+            flag,
+        ],
+        vec![
+            "ryupy",
+            "--native",
+            "build",
+            "main.py",
+            "--onefile",
+            "--resources",
+            "resources.json",
+            "--instance-module",
+            "origin",
+            flag,
+        ],
+    ] {
+        let mut cli = Cli::try_parse_from(args.iter().copied()).unwrap();
+        assert!(
+            cli.take_checked_command(args.iter().skip(1).copied().map(std::ffi::OsString::from))
+                .is_ok()
+        );
+        assert!(cli.instance_owned_closures && !cli.instance_direct_globals);
+    }
+    for args in [
+        vec!["ryupy", "--native", "run", "main.py", flag],
+        vec![
+            "ryupy",
+            "--native",
+            "run",
+            "main.py",
+            "--instance-module",
+            "origin",
+            "--instance-direct-globals",
+            flag,
+        ],
+        vec![
+            "ryupy",
+            "--native",
+            "build",
+            "main.py",
+            "--onefile",
+            "--instance-module",
+            "origin",
+            flag,
+        ],
+        vec![
+            "ryupy",
+            "--native",
+            "main.py",
+            "--instance-module",
+            "origin",
+            flag,
+        ],
+        vec![
+            "ryupy",
+            "run",
+            "main.py",
+            "--instance-module",
+            "origin",
+            flag,
+        ],
+    ] {
+        if let Ok(mut cli) = Cli::try_parse_from(args.iter().copied()) {
+            assert!(
+                cli.take_checked_command(
+                    args.iter().skip(1).copied().map(std::ffi::OsString::from)
+                )
+                .is_err()
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn discover_owned_closures_is_independent_and_explicit() {
+    let flag = "--discover-owned-closures";
+    for args in [
+        vec!["ryupy", "--native", "run", "main.py", flag],
+        vec![
+            "ryupy",
+            "--native",
+            "build",
+            "main.py",
+            "--onefile",
+            "--resources",
+            "resources.json",
+            flag,
+        ],
+    ] {
+        let mut cli = Cli::try_parse_from(args.iter().copied()).unwrap();
+        assert!(
+            cli.take_checked_command(args.iter().skip(1).copied().map(std::ffi::OsString::from))
+                .is_ok()
+        );
+        assert!(cli.discover_owned_closures && !cli.instance_owned_closures);
+        assert!(cli.instance_modules.is_empty() && !cli.instance_direct_globals);
+    }
+    for args in [
+        vec!["ryupy", "run", "main.py", flag],
+        vec!["ryupy", "--native", "main.py", flag],
+        vec!["ryupy", "--native", "build", "main.py", "--onefile", flag],
+        vec![
+            "ryupy",
+            "--native",
+            "run",
+            "main.py",
+            "--instance-module",
+            "origin",
+            flag,
+        ],
+        vec![
+            "ryupy",
+            "--native",
+            "run",
+            "main.py",
+            "--instance-owned-closures",
+            flag,
+        ],
+        vec![
+            "ryupy",
+            "--native",
+            "run",
+            "main.py",
+            "--instance-direct-globals",
+            flag,
+        ],
+    ] {
+        if let Ok(mut cli) = Cli::try_parse_from(args.iter().copied()) {
+            assert!(
+                cli.take_checked_command(
+                    args.iter().skip(1).copied().map(std::ffi::OsString::from)
+                )
+                .is_err()
+            );
+        }
+    }
+}

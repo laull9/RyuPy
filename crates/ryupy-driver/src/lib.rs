@@ -45,6 +45,7 @@ mod native_module_requirements;
 mod native_module_requirements_tests;
 mod nested_direct_globals;
 mod reflection_namespaces;
+mod returned_owner;
 mod warm_source_pairs;
 use linked_compile::compile_linked_traced;
 mod distribution_metadata;
@@ -161,6 +162,31 @@ type CompileModuleInputs<'a> = (
     Option<&'a hard_named_sites::Sites>,
 );
 
+/// 同一真实文件角色供最终降级和无授权的来源发现预览复用。
+fn ordinary_file_roles(
+    sess: &Session,
+    module: &modules::SourceModule,
+    leaves: &ryupy_hir::legacy_star::Leaves,
+) -> (bool, bool, bool) {
+    // 仅由真实文件入口的图角色签发；不改变显式/外来/固定绑定/trace能力。
+    let native_script = module.kind == modules::SourceKind::Entry
+        && module.hard
+        && !module.candidate
+        && module.catalog.is_none()
+        && module.parse_diagnostics.is_empty()
+        && module.logical_source == format!("entry/{}", module.file)
+        && module_environments::default_direct_allowed(sess);
+    let flow_alias_role =
+        ryupy_hir::legacy_star::has_flow_alias_conflicts(&module.parsed, &module.package, leaves)
+            && ordinary_source::eligible(sess, module)
+            && ordinary_source::physical(module);
+    (
+        native_script,
+        ordinary_annotations::source_role(sess, module),
+        flow_alias_role,
+    )
+}
+
 /// 运行前端 + 中端，返回 MIR。任何阶段出错都在阶段边界停止。
 /// 编译一个模块到 MIR，并在阶段边界检查诊断。
 fn compile_module(
@@ -191,18 +217,8 @@ fn compile_module(
         .map(|bank| bank.sites(module, &info))
         .transpose()?
         .flatten();
-    // 仅由真实文件入口的图角色签发；不改变显式/外来/固定绑定/trace能力。
-    let native_script = module.kind == modules::SourceKind::Entry
-        && module.hard
-        && !module.candidate
-        && module.catalog.is_none()
-        && module.parse_diagnostics.is_empty()
-        && module.logical_source == format!("entry/{}", module.file)
-        && module_environments::default_direct_allowed(sess);
-    let flow_alias_role =
-        ryupy_hir::legacy_star::has_flow_alias_conflicts(&module.parsed, &module.package, leaves)
-            && ordinary_source::eligible(sess, module)
-            && ordinary_source::physical(module);
+    let (native_script, annotation_role, flow_alias_role) =
+        ordinary_file_roles(sess, module, leaves);
     let (mut hir, diags) = ryupy_hir::lower::lower_with_file_role(
         direct,
         #[cfg(feature = "native-forward")]
@@ -214,7 +230,7 @@ fn compile_module(
         leaves,
         package_key_guards,
         native_script,
-        ordinary_annotations::source_role(sess, module),
+        annotation_role,
         flow_alias_role,
     );
     hir.native_fromlist_targets = fromlist.clone();
@@ -223,6 +239,18 @@ fn compile_module(
         && let Some(sites) = named_sites
     {
         hir.hard_named_sites = sites.clone();
+    }
+    if let Some(witness) = plan.discovery_witness(module)
+        && (!diags.is_empty() || !returned_owner::verify_final(&hir, witness))
+    {
+        sess.diagnostics.push(
+            ryupy_base::Diagnostic::error(
+                ryupy_base::Span::new(module.parsed.file, ryupy_base::TextRange::default()),
+                "返回函数所有者在最终真实HIR中无法重证同源分支与定义位置",
+            )
+            .with_code("E0100"),
+        );
+        stop_if_errors(sess)?;
     }
     if plan.proves_owned_closure_source(module) {
         ryupy_hir::mark_owned_closure_sites(&mut hir);
