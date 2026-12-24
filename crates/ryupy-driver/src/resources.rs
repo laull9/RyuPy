@@ -11,6 +11,9 @@ mod paths;
 #[cfg(target_os = "linux")]
 #[path = "resources_sdist.rs"]
 pub(crate) mod sdist;
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[path = "resources_wheel.rs"]
+pub(crate) mod wheel;
 #[path = "resources_stage.rs"]
 mod stage;
 use paths::{Kind, Targets};
@@ -62,6 +65,8 @@ pub(crate) struct ResourcePlan {
     pub(super) selected: BTreeSet<usize>,
     pub(crate) automatic: Option<crate::default_aot::Audit>,
     pub(super) declared: bool,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    wheel: Option<wheel::WheelProof>,
     #[cfg(target_os = "linux")]
     evidence: Vec<(PathBuf, String)>,
 }
@@ -100,6 +105,8 @@ impl ResourcePlan {
             selected: BTreeSet::new(),
             automatic: None,
             declared: true,
+            #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+            wheel: None,
             #[cfg(target_os = "linux")]
             evidence: Vec::new(),
         };
@@ -187,6 +194,8 @@ impl ResourcePlan {
             selected: (0..sources.len()).collect(),
             automatic: None,
             declared: false,
+            #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+            wheel: None,
             #[cfg(target_os = "linux")]
             evidence: Vec::new(),
         })

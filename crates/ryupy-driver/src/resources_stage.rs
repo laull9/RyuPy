@@ -22,6 +22,8 @@ pub(crate) struct StagedResources {
     anchors: Vec<String>,
     pub(crate) automatic: Option<crate::default_aot::Audit>,
     pub(crate) declared: bool,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    wheel: Option<super::wheel::WheelStaged>,
 }
 
 pub(super) fn checked_total(current: u64, additional: u64) -> Result<u64> {
@@ -66,6 +68,8 @@ fn same_target_source(first: usize, next: usize, snapshots: &[Snapshot]) -> bool
 pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources> {
     #[cfg(target_os = "linux")]
     super::sdist::recheck(&plan.evidence)?;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    if let Some(wheel) = &plan.wheel { wheel.recheck()?; }
     let stage = root.join("resource-staging");
     std::fs::create_dir(&stage).context("资源 staging 必须为本次独占新目录")?;
     // 编译源码全部持活句柄，禁止资源经 hardlink/其它后缀部署源码。Windows 相等仅保守拒绝。
@@ -111,6 +115,10 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
             source_bytes[id] == plan.source_bytes[module_id],
             "编译源码在资源冻结前已变化"
         );
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        if let Some(wheel) = &plan.wheel {
+            wheel.verify_source(module_id, &compiled[id].as_file().metadata()?, &source_bytes[id])?;
+        }
         source_ids.push(id);
     }
     let mut anchors: BTreeMap<&str, usize> = BTreeMap::new();
@@ -239,17 +247,29 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
         }
         let snapshot = &snapshots[chosen.context("资源声明缺少来源")?];
         total = checked_total(total, snapshot.size)?;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        let digest = plan.wheel.as_ref().map(|wheel| wheel.resource_digest(target, &snapshot.identity.as_file().metadata()?, &snapshot.path, &consumers)).transpose()?.unwrap_or_default();
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
+        let digest = String::new();
         records.push(ResourceRecord {
             relative_path: target.clone(),
             size: snapshot.size,
-            sha256: String::new(),
+            sha256: digest,
             consumer_module_ids: consumers.into_iter().collect(),
         });
         files.push(snapshot.path.clone());
     }
     #[cfg(target_os = "linux")]
     super::sdist::recheck(&plan.evidence)?;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    let wheel = plan.wheel.as_ref().map(|wheel| {
+        let staged = wheel.stage_aux(&stage, &records, &plan.locations)?;
+        wheel.recheck()?;
+        Ok::<_, anyhow::Error>(staged)
+    }).transpose()?;
     Ok(StagedResources {
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        wheel,
         locations: if let Some(audit) = &plan.automatic {
             plan.locations
                 .iter()
@@ -317,6 +337,8 @@ impl StagedResources {
         for record in &self.records {
             targets.insert(&record.relative_path, Kind::Resource)?;
         }
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        if let Some(wheel) = &self.wheel { wheel.insert_targets(&mut targets)?; }
         targets.include_publish(root)?;
         for (index, (record, source)) in self.records.iter().zip(&self.files).enumerate() {
             unchanged(&self.metadata[index], &plain_metadata(source)?)?;
@@ -349,7 +371,13 @@ impl StagedResources {
                 "资源发布字节与快照不同"
             );
         }
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        if let Some(wheel) = &self.wheel { wheel.publish(root)?; }
         Ok(())
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    pub(crate) fn wheel_seal(&self) -> Option<super::wheel::WheelSeal> {
+        self.wheel.as_ref().map(super::wheel::WheelStaged::seal)
     }
     pub(crate) fn mark_artifacts(&self, artifacts: &mut [FileDigest]) -> Result<()> {
         for resource in &self.records {
@@ -360,6 +388,8 @@ impl StagedResources {
             ensure!(artifact.size == resource.size, "资源清单大小不一致");
             artifact.role = "declared_resource".to_owned();
         }
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        if let Some(wheel) = &self.wheel { wheel.mark_artifacts(artifacts)?; }
         Ok(())
     }
 }

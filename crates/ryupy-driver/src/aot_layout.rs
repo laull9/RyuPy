@@ -33,8 +33,19 @@ struct LegacyOwner {
 /// 仅外层排他创建attempt后可构造；调用者不能靠目录名字伪造资格。
 pub(crate) struct OwnedAttempt {
     root: PathBuf,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    wheel_expected: bool,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    wheel: std::cell::RefCell<Option<crate::resources::wheel::WheelSeal>>,
 }
 impl OwnedAttempt {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    pub(crate) fn register_wheel_seal(&self, seal: Option<crate::resources::wheel::WheelSeal>) -> Result<()> {
+        let mut slot = self.wheel.borrow_mut();
+        ensure!(self.wheel_expected == seal.is_some() && slot.is_none(), "wheel 同attempt证明缺失或重复");
+        *slot = seal;
+        Ok(())
+    }
     pub(crate) fn create_child(&self, parent: &Path, name: &str) -> Result<PathBuf> {
         ensure!(
             matches!(name, "ryupy-binding-0" | "ryupy-aot-0"),
@@ -79,6 +90,13 @@ pub(crate) fn build(
     opts: &BuildOptions,
     compile: impl FnOnce(&BuildOptions, &OwnedAttempt) -> Result<Artifacts>,
 ) -> Result<Artifacts> {
+    build_inner(opts, false, compile)
+}
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+pub(crate) fn build_wheel(opts: &BuildOptions, compile: impl FnOnce(&BuildOptions, &OwnedAttempt) -> Result<Artifacts>) -> Result<Artifacts> {
+    build_inner(opts, true, compile)
+}
+fn build_inner(opts: &BuildOptions, _wheel_expected: bool, compile: impl FnOnce(&BuildOptions, &OwnedAttempt) -> Result<Artifacts>) -> Result<Artifacts> {
     ensure!(opts.aot, "布局事务只用于AOT");
     crate::aot::validate_before_build(&opts.input, true)?;
     let stem = crate::assembly_name(&opts.input);
@@ -118,9 +136,20 @@ pub(crate) fn build(
     inner.out_dir = attempt.clone();
     let owned = OwnedAttempt {
         root: attempt.clone(),
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        wheel_expected: _wheel_expected,
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        wheel: std::cell::RefCell::new(None),
     };
-    let result = compile(&inner, &owned)
-        .and_then(|artifacts| install(&attempt, &dist, &stem, &owner.dist, artifacts));
+    let result = compile(&inner, &owned).and_then(|artifacts| {
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        if owned.wheel_expected {
+            let slot = owned.wheel.borrow();
+            let seal = slot.as_ref().context("wheel 同attempt发布证明缺失")?;
+            return install_inner(&attempt, &dist, &stem, &owner.dist, artifacts, Some(seal));
+        }
+        install(&attempt, &dist, &stem, &owner.dist, artifacts)
+    });
     match result {
         Ok(artifacts) => {
             owner.dist = Some(files::snapshot(&dist, false)?);
@@ -262,7 +291,13 @@ fn install(
     dist: &Path,
     stem: &str,
     old: &Option<Vec<files::Node>>,
-    mut artifacts: Artifacts,
+    artifacts: Artifacts,
+) -> Result<Artifacts> {
+    install_inner(attempt, dist, stem, old, artifacts, #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))] None)
+}
+fn install_inner(
+    attempt: &Path, dist: &Path, stem: &str, old: &Option<Vec<files::Node>>, mut artifacts: Artifacts,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))] wheel: Option<&crate::resources::wheel::WheelSeal>,
 ) -> Result<Artifacts> {
     let native = artifacts
         .native_exe
@@ -301,8 +336,12 @@ fn install(
     };
     let candidate = attempt.join("dist-candidate");
     files::verify_manifest(source)?;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    if let Some(wheel) = wheel { wheel.verify(source)?; }
     files::copy_tree(source, &candidate)?;
     files::relocate(&candidate, native_name, &name)?;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    if let Some(wheel) = wheel { wheel.verify(&candidate)?; }
     let ready = files::snapshot(&candidate, false)?;
     verify_dist(dist, old)?;
     let backup = attempt.join("previous-dist");
@@ -313,6 +352,8 @@ fn install(
             "rename后dist内容/权限变化"
         );
         files::verify_manifest(dist)?;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        if let Some(wheel) = wheel { wheel.verify(dist)?; }
         Ok(())
     })();
     if let Err(error) = verified {

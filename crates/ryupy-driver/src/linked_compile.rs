@@ -75,6 +75,7 @@ pub(super) fn compile_linked_traced(
         || !reflections.is_empty();
     let needs_glob_locations = aot_locations && has_auto_owner;
     let prior_automatic = default_aot::needed(sess, &sources);
+    anyhow::ensure!(!sess.wheel_resources || (!has_auto_owner && !prior_automatic && explicit_owned.is_empty() && resource_request.is_some()), "wheel 资源首切不授权自动/显式实例、候选源码或缺请求");
     if sess.discover_owned_closures && (has_auto_owner || prior_automatic) {
         sess.diagnostics.push(
             ryupy_base::Diagnostic::error(
@@ -211,9 +212,14 @@ pub(super) fn compile_linked_traced(
     )?;
     let instance_star =
         legacy_star::instance::validate(sess, &sources, entry_index, aot_locations)?;
-    let mut resource_plan = resource_request
-        .map(|path| resources::ResourcePlan::read(path, &sources))
-        .transpose()?;
+    let mut resource_plan = if sess.wheel_resources {
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        { Some(resources::wheel::read(resource_request.context("wheel 资源缺请求")?, &sources, &roots, &sess.include_modules)?) }
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
+        anyhow::bail!("wheel 资源首切仅支持 Linux glibc x64");
+    } else {
+        resource_request.map(|path| resources::ResourcePlan::read(path, &sources)).transpose()?
+    };
     #[cfg(target_os = "linux")]
     if resource_plan.is_none() {
         resource_plan = inventory.plan(&sources)?;
