@@ -1,0 +1,108 @@
+name: Independent captureWarnings old warning and logging actual controls
+on:
+  push:
+    branches: [wip/main-integrated-20261224-v39-capture-oldcontrols]
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      BASE: 7203fc596fac22de30215a4e8baa6e5f005e5488
+      TREE: 5a7c1921ba3446e1316d78bc4cf60e7519d1fcde
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 7203fc596fac22de30215a4e8baa6e5f005e5488
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/warning-filter-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact source, independent CP3.9/3.12 oracles and actual native CLI
+        working-directory: stock
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git -C ../harness rev-parse HEAD^)" = "$BASE"
+          test "$(git -C ../harness rev-parse 'HEAD:tools/warnings-filter-baseline24/check.py')" = cf59796208c5b4b720f818b819e9e988d675712d
+          test "$(git -C ../harness rev-parse 'HEAD:tools/warnings-filter-baseline24/entry.py')" = de308a86c9e61ec915db8fb55a3eea81227f2535
+          test "$(git -C ../harness rev-parse 'HEAD:tools/warnings-filter-baseline24/issuer_a.py')" = e45f046e68db3fa2e8c78bb834d0d584c44565d2
+          test "$(git -C ../harness rev-parse 'HEAD:tools/warnings-filter-baseline24/IssuerUpper.py')" = e45f046e68db3fa2e8c78bb834d0d584c44565d2
+          test "$(git rev-parse 'HEAD:tests/validation/foreach_pe_audit/Program.cs')" = 648c75a1f49d07324771d95d8472fefad72ff20f
+          echo '1894def6b62e570bbb67f591c2555ae03da8ff21a5a391454177d704d94c6ca4  Cargo.lock' | sha256sum -c
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          export WORKROOT="$(mktemp -d "$RUNNER_TEMP/warning-filter-XXXXXXXX")"
+          echo "RECEIPTS=$WORKROOT" >> "$GITHUB_ENV"
+          mkdir "$WORKROOT/tmp"
+          export TMPDIR="$WORKROOT/tmp"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$WORKROOT"
+          test "$(dotnet --version)" = 10.0.404
+          uv venv --managed-python --python 3.12.13 "$WORKROOT/cp"
+          uv venv --managed-python --python 3.9.25 "$WORKROOT/cp39"
+          export CP39="$WORKROOT/cp39/bin/python"
+          export PYTHON="$WORKROOT/cp/bin/python"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          checker="$GITHUB_WORKSPACE/harness/tools/warnings-filter-baseline24/check.py"
+          "$PYTHON" -IBS -c 'import ast,sys; ast.parse(open(sys.argv[1],encoding="utf8").read())' "$checker"
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          cargo fmt --all -- --check
+          cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$WORKROOT/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$WORKROOT/build.jsonl"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          test "$(git rev-parse HEAD:tests/fixtures/native_warning_filter/entry.py)" = de308a86c9e61ec915db8fb55a3eea81227f2535
+          test "$(git rev-parse HEAD:tests/fixtures/native_warning_filter/issuer_a.py)" = e45f046e68db3fa2e8c78bb834d0d584c44565d2
+          test "$(git rev-parse HEAD:tests/fixtures/native_warning_filter/IssuerUpper.py)" = e45f046e68db3fa2e8c78bb834d0d584c44565d2
+          # Same CLI/runtime; former logging checker has only pinned SDK expectation updated to 10.0.404.
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(git -C ../harness rev-parse HEAD:tools/logging-null-real23/cross.py)" = 5cf55c7ac32a5c204ff4ff620000eaeb7964dba0
+          test "$(git -C ../harness rev-parse HEAD:tools/logging-null-real23/warnings_cross.py)" = d713785150d382eba8cd65c09f48394d99bfd272
+          test "$(git -C ../harness rev-parse HEAD:tools/logging-null-real23/formatter_boundary.py)" = 92f59c54fe14a5662debc6f2cad5c66984ce98a2
+          find target/release/build -path '*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll' -exec sha256sum {} + | cut -d' ' -f1 | sort -u > "$WORKROOT/runtime.sha256"
+          test "$(wc -l < "$WORKROOT/runtime.sha256")" = 1
+          sha="$(cat "$WORKROOT/runtime.sha256")"
+          logtools="$GITHUB_WORKSPACE/harness/tools/logging-null-real23"
+          cli="$PWD/target/release/ryupy"
+          export ARM="v39-capture"
+          "$PYTHON" -IBS "$logtools/warnings_cross.py" "$cli" "$CP39" "$sha" 2>&1 | tee "$WORKROOT/logging-cross.log"
+          "$PYTHON" -IBS "$logtools/formatter_boundary.py" "$cli" "$CP39" "$sha" 2>&1 | tee "$WORKROOT/formatter.log"
+          "$PYTHON" -IBS -c 'import runpy,sys;from pathlib import Path; c=runpy.run_path(sys.argv[1]);c["trial"]("stream_control",Path(sys.argv[2]),sys.argv[3],sys.argv[4],{"worker.py":c["WORKER"]},c["CONTROL"]); print("EXACT_OLD_STREAM_CONTROL",flush=True)' "$logtools/check.py" "$cli" "$CP39" "$sha" 2>&1 | tee "$WORKROOT/stream.log"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-capture-old-controls
+          path: |
+            ${{ env.RECEIPTS }}/receipts
+            ${{ env.RECEIPTS }}/diagnostic.log
+            ${{ env.RECEIPTS }}/build.jsonl
+            ${{ env.RECEIPTS }}/logging-cross.log
+            ${{ env.RECEIPTS }}/formatter.log
+            ${{ env.RECEIPTS }}/stream.log
+            ${{ env.RECEIPTS }}/runtime.sha256
+          retention-days: 5
+          if-no-files-found: warn
