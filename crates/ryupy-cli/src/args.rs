@@ -90,7 +90,7 @@ pub(super) struct Cli {
     /// 单一顶层源码包的静态 NativeAOT，必须具备完整显式资源锚点。
     #[arg(long, global = true, hide = true)]
     pub(super) native_aot_package: bool,
-    /// 独立静态原生注册根试点；只接受可证明的单硬源数值应用。
+    /// 独立静态原生注册根试点；只接受可证明的有限硬源数值图。
     #[arg(long, global = true, hide = true, requires = "native", conflicts_with_all = ["licenses", "help_advanced"])]
     pub(super) experimental_closed_native_registration: bool,
     /// 实验：将受守卫循环累加展开成直接 CIL（不保证更快；默认使用 holder）

@@ -1,6 +1,6 @@
 //! 有限静态原生注册根的链接后复验。只描述入口注册选择，不授予运行时导入权限。
 use crate::{
-    Callee, Constant, LinkedProgram, ModuleExecutionKind, ModuleLocation, Operand, RuntimeFn,
+    ClosedGraphNode, Callee, Constant, LinkedProgram, ModuleExecutionKind, ModuleLocation, Operand, RuntimeFn,
     Rvalue, Statement, Terminator,
 };
 
@@ -49,10 +49,11 @@ pub fn closed_math_constant(name: &str) -> bool {
 }
 
 /// 真实单源码入口通过 driver 域检查后签发；字段私有，发射前重验已链接实际导入。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClosedNativeRegistrationPlan {
     entry: u32,
     roots: ClosedNativeRoots,
+    graph: Option<Vec<ClosedGraphNode>>,
 }
 impl ClosedNativeRegistrationPlan {
     pub fn check_linked_source(
@@ -62,15 +63,26 @@ impl ClosedNativeRegistrationPlan {
         let plan = Self {
             entry: program.entry.into_raw().into_u32(),
             roots,
+            graph: None,
         };
         plan.validate(program)?;
         Ok(plan)
     }
-    pub fn roots(self) -> ClosedNativeRoots {
+    pub fn check_linked_graph(roots: ClosedNativeRoots, graph: Vec<ClosedGraphNode>, program: &LinkedProgram) -> Result<Self,String> {
+        let plan=Self { entry:program.entry.into_raw().into_u32(),roots,graph:Some(graph) };
+        plan.validate(program)?;
+        Ok(plan)
+    }
+    pub fn graph(&self) -> Option<&[ClosedGraphNode]> { self.graph.as_deref() }
+    pub fn roots(&self) -> ClosedNativeRoots {
         self.roots
     }
 
-    pub fn validate(self, program: &LinkedProgram) -> Result<(), String> {
+    pub fn validate(&self, program: &LinkedProgram) -> Result<(), String> {
+        if let Some(graph)=&self.graph {
+            crate::closed_graph_plan::validate_linked_graph_structure(self.roots,graph,program)?;
+            return crate::closed_graph_plan::validate_linked_graph_values(self,graph,program);
+        }
         let require = |ok: bool, message: &str| {
             if ok {
                 Ok(())
@@ -148,7 +160,7 @@ impl ClosedNativeRegistrationPlan {
     }
 
     fn check_value(
-        self,
+        &self,
         program: &LinkedProgram,
         value: &Rvalue,
         imports: &mut usize,
@@ -223,8 +235,8 @@ impl ClosedNativeRegistrationPlan {
         }
     }
 
-    fn check_runtime(
-        self,
+    pub(crate) fn check_runtime(
+        &self,
         callee: RuntimeFn,
         args: &[Operand],
         imports: &mut usize,

@@ -264,6 +264,10 @@ fn scan_detected(
 }
 
 /// 从完整 C# 编译源生成的字面注册事实；动态注册仍须另行登记覆盖。
+pub(crate) fn runtime_registered_name(name: &str) -> bool {
+    let facts: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/runtime_registry.rs"));
+    facts.iter().any(|(candidate,_)| *candidate==name)
+}
 fn runtime_modules() -> BTreeMap<String, Vec<String>> {
     let facts: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/runtime_registry.rs"));
     let mut modules = BTreeMap::<String, Vec<String>>::new();

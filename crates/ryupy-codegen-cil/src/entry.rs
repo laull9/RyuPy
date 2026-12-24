@@ -39,7 +39,7 @@ pub(crate) fn closed_initializer(
     res: &mut Resolution<'static>,
     module_class: TypeIndex,
     runtime: AssemblyRefIndex,
-    plan: ryupy_mir::ClosedNativeRegistrationPlan,
+    plan: &ryupy_mir::ClosedNativeRegistrationPlan,
 ) -> MethodIndex {
     let system = res.push_type_reference(type_ref! { RyuPy.Runtime.PySystem in #runtime });
     let system: MethodType = BaseType::class(system).into();

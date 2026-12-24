@@ -22,16 +22,95 @@ def validate_options(options):
         raise ManifestError('distribution_metadata必须是冻结的元数据报告对象')
     if 'closed_native_registration' in options:
         plan = options['closed_native_registration']
-        if (type(plan) is not dict or set(plan) != {'schema_version', 'entry_module', 'source_domain', 'registrars', 'runtime_dependency_closure_proven'}
-                or type(plan['schema_version']) is not int or plan['schema_version'] != 1
+        common = {'schema_version', 'entry_module', 'source_domain', 'registrars', 'runtime_dependency_closure_proven'}
+        if (type(plan) is not dict or not common <= set(plan)
+                or type(plan['schema_version']) is not int
                 or type(plan['entry_module']) is not int or plan['entry_module'] != 0
-                or plan['source_domain'] != 'single-hard-numeric-v1'
                 or plan['registrars'] not in (['core'], ['core', 'math'])
                 or plan['runtime_dependency_closure_proven'] is not False):
             raise ManifestError('未知或越界的静态原生注册根审计记录')
+        if plan['schema_version'] == 1:
+            if set(plan) != common or plan['source_domain'] != 'single-hard-numeric-v1':
+                raise ManifestError('未知或越界的静态原生注册根审计记录')
+        elif plan['schema_version'] == 2:
+            if set(plan) != common | {'source_graph'} or plan['source_domain'] != 'flat-hard-numeric-v2':
+                raise ManifestError('未知多硬源注册根审计记录')
+            validate_closed_graph(plan['source_graph'], plan['registrars'])
+        else:
+            raise ManifestError('未知静态原生注册根审计schema')
     modules = options['instance_modules']
     # Session允许重复的显式选择；这里只验真实序列/字符串，不凭空去重或扩大选择能力。
     if type(modules) is not list or any(type(name) is not str or not name for name in modules):
         raise ManifestError('instance_modules必须是非空字符串组成的列表（空列表允许）')
     if type(options['module_environment_policy']) is not str or options['module_environment_policy'] not in POLICIES:
         raise ManifestError('未知module_environment_policy')
+
+
+def validate_closed_graph(rows, registrars):
+    """只验证审计输出形状，不把报告当作运行时授权。"""
+    import re
+    def bad():
+        raise ManifestError('多硬源静态注册根图审计不符')
+    if type(rows) is not list or not 2 <= len(rows) <= 256:
+        bad()
+    names = set()
+    end = 0
+    edges = []
+    math = False
+    for i, row in enumerate(rows):
+        if (type(row) is not dict or set(row) != {'module_id', 'name', 'logical_source', 'source_sha256', 'function_range', 'imports'}
+                or type(row['module_id']) is not int or row['module_id'] != i
+                or type(row['name']) is not str or not re.fullmatch(r'[A-Za-z_]\w*', row['name'], re.ASCII)
+                or row['name'] in names or (i == 0) != (row['name'] == '__main__')
+                or type(row['logical_source']) is not str
+                or type(row['source_sha256']) is not str or not re.fullmatch(r'[0-9a-f]{64}', row['source_sha256'])
+                or type(row['function_range']) is not list or len(row['function_range']) != 2
+                or any(type(x) is not int for x in row['function_range'])
+                or row['function_range'][0] != end or row['function_range'][1] <= end
+                or type(row['imports']) is not list):
+            bad()
+        logical = row['logical_source']
+        if i == 0:
+            if not logical.startswith('entry/') or not logical[6:] or '/' in logical[6:] or '\\' in logical[6:]:
+                bad()
+        elif logical != 'modules/' + row['name'] + '.py':
+            bad()
+        names.add(row['name'])
+        end = row['function_range'][1]
+        bindings = set()
+        children = []
+        for edge in row['imports']:
+            if (type(edge) is not dict or not {'binding', 'kind'} <= set(edge)
+                    or type(edge['binding']) is not str or edge['binding'] in bindings):
+                bad()
+            bindings.add(edge['binding'])
+            if edge['kind'] == 'source':
+                if (set(edge) != {'binding', 'kind', 'module_id'}
+                        or type(edge['module_id']) is not int or not 0 < edge['module_id'] < len(rows)
+                        or edge['module_id'] == i):
+                    bad()
+                children.append((edge['module_id'], edge['binding']))
+            elif edge['kind'] == 'native':
+                if set(edge) != {'binding', 'kind', 'registrar'} or edge['binding'] != 'math' or edge['registrar'] != 'math':
+                    bad()
+                math = True
+            else:
+                bad()
+        edges.append(children)
+    if math != (registrars == ['core', 'math']) or (math and 'math' in names):
+        bad()
+    state = [0] * len(rows)
+    def visit(i):
+        if state[i] == 1:
+            bad()
+        if state[i] == 2:
+            return
+        state[i] = 1
+        for child, binding in edges[i]:
+            if rows[child]['name'] != binding:
+                bad()
+            visit(child)
+        state[i] = 2
+    visit(0)
+    if state != [2] * len(rows):
+        bad()

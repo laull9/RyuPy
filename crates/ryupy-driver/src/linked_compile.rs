@@ -627,7 +627,7 @@ pub(super) fn compile_linked_traced(
     linked.metadata_unavailable = sess.default_source_state.plan.metadata_unavailable.clone();
     if let Some(proof) = closed_registration {
         linked.native_modules.closed_registration =
-            Some(proof.finish(&linked, resource_plan.is_none())?);
+            Some(proof.finish(&linked, &sources, resource_plan.is_none())?);
     }
     trace.mark("end", "link", "-");
     trace.mark("begin", "export-check", "-");

@@ -1,27 +1,40 @@
-//! 仅独占、单硬源的数值/列表静态注册根实验；拒未知，非通用Python可达性分析或沙箱。
+//! 有限数值/列表硬源图的静态注册根实验；拒未知，非通用Python可达性分析或沙箱。
 use crate::{
     Session,
     modules::{self, SourceKind, SourceModule},
 };
 use anyhow::{Result, ensure};
-use ryupy_mir::{ClosedNativeRegistrationPlan, ClosedNativeRoots};
+use ryupy_mir::{ClosedNativeRegistrationPlan, ClosedNativeRoots, ClosedGraphNode, ClosedGraphEdge, ClosedGraphTarget};
+use sha2::{Digest, Sha256};
 use ryupy_syntax::ast::{
     self,
     visitor::{Visitor, walk_expr, walk_stmt},
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-pub(crate) struct Proof(ClosedNativeRoots);
+pub(crate) enum Proof {
+    Single(ClosedNativeRoots),
+    Graph(ClosedNativeRoots, Vec<ClosedGraphNode>),
+}
 impl Proof {
     pub(crate) fn finish(
         self,
         linked: &ryupy_mir::LinkedProgram,
+        sources: &[SourceModule],
         resources_absent: bool,
     ) -> Result<ClosedNativeRegistrationPlan> {
         ensure!(resources_absent, "静态原生注册根：实际资源计划不为空");
-        ClosedNativeRegistrationPlan::check_linked_source(self.0, linked)
-            .map_err(anyhow::Error::msg)
+        match self {
+            Self::Single(roots) => ClosedNativeRegistrationPlan::check_linked_source(roots, linked),
+            Self::Graph(roots, nodes) => {
+                ensure!(nodes.len() == sources.len() && nodes.iter().zip(sources).all(|(node, src)| {
+                    node.name == src.name && node.file == src.file && node.logical == src.logical_source
+                    && node.source_sha256 == format!("{:x}", Sha256::digest(src.text.as_bytes()))
+                }), "静态原生注册根：实际编译源身份或字节发生变化");
+                ClosedNativeRegistrationPlan::check_linked_graph(roots, nodes, linked)
+            }
+        }.map_err(anyhow::Error::msg)
     }
 }
 
@@ -84,6 +97,9 @@ pub(crate) fn freeze(
             && !sess.experimental_packed_slp,
         "静态原生注册根：仅支持无provider/绑定/资源/并行实验的单硬源直接目录AOT"
     );
+    if sources.len() > 1 {
+        return freeze_graph(sources, entry, roots).map(Some);
+    }
     ensure!(
         sources.len() == 1 && entry == 0,
         "静态原生注册根：实际来源不唯一（含本地遮蔽或候选）"
@@ -126,6 +142,8 @@ pub(crate) fn freeze(
     }
     let mut scan = Scan {
         functions,
+        graph: None,
+        all_metadata: false,
         math,
         imports: 0,
         depth: 0,
@@ -138,11 +156,93 @@ pub(crate) fn freeze(
         scan.valid && scan.imports == if math { 1 } else { 0 },
         "静态原生注册根：不在已证的数值、列表与普通直调源码域（未知、别名、反射或外部文件能力）"
     );
-    Ok(Some(Proof(if math {
+    Ok(Some(Proof::Single(if math {
         ClosedNativeRoots::CoreMath
     } else {
         ClosedNativeRoots::Core
     })))
+}
+
+
+fn freeze_graph(sources: &[SourceModule], entry: usize, roots: &[PathBuf]) -> Result<Proof> {
+    ensure!(entry == 0 && sources.len() <= 256, "静态原生注册根：多硬源入口或来源预算不符");
+    let cwd = std::env::current_dir()?;
+    let mut by_name = BTreeMap::new();
+    let mut functions = Vec::new();
+    for (i, src) in sources.iter().enumerate() {
+        let flat_name = !src.name.is_empty() && src.name.bytes().enumerate().all(|(n, b)| {
+            if n == 0 { b.is_ascii_alphabetic() || b == b'_' }
+            else { b.is_ascii_alphanumeric() || b == b'_' }
+        });
+        ensure!(src.hard && !src.candidate && src.catalog.is_none()
+            && src.resource_discovery.is_none() && src.parse_diagnostics.is_empty()
+            && src.package.is_empty() && flat_name
+            && if i == entry {
+                src.kind == SourceKind::Entry && src.name == "__main__"
+            } else {
+                src.kind == SourceKind::ModuleFile && !reserved(&src.name)
+                    && !crate::source_probe::runtime_registered_name(&src.name)
+                    && modules::resolve_in(roots, &src.name).is_some_and(|(path, kind)| {
+                        (if path.is_absolute() { path } else { cwd.join(path) }) == src.resolved_source_path && kind == src.kind
+                    })
+            }, "静态原生注册根：实际多硬源owner不符合合同（包、候选、遮蔽或未知来源）: {}", src.name);
+        ensure!(by_name.insert(src.name.clone(), i).is_none(),
+            "静态原生注册根：多硬源身份重复");
+        let mut names = BTreeSet::new();
+        for stmt in &src.parsed.module.body {
+            if let ast::Stmt::FunctionDef(f) = stmt {
+                ensure!(!reserved(f.name.as_str()) && names.insert(f.name.as_str().to_owned()),
+                    "静态原生注册根：重复或保留名函数");
+            }
+        }
+        functions.push(names);
+    }
+    let mut nodes = Vec::new();
+    let mut math_root = false;
+    for (i, src) in sources.iter().enumerate() {
+        let requests = ryupy_hir::imports::collect_all_imports(&src.parsed.module.body, "");
+        let mut edges = Vec::new();
+        let mut bindings = BTreeMap::new();
+        let mut math = false;
+        for req in &requests {
+            ensure!(req.module == req.bind && req.name.is_none() && !req.bind_root
+                && !functions[i].contains(&req.bind),
+                "静态原生注册根：多硬源未知导入、别名或函数遮蔽: {} → {}", src.name, req.module);
+            let (target, members) = if req.module == "math" {
+                ensure!(modules::resolve_in(roots, "math").is_none() && !math,
+                    "静态原生注册根：math真实同名源码遮蔽或重复绑定");
+                math_root = true;
+                math = true;
+                (ClosedGraphTarget::Math, BTreeSet::new())
+            } else if let Some(&target) = by_name.get(&req.module) {
+                ensure!(target != entry && target != i, "静态原生注册根：多硬源自导入或入口导入");
+                (ClosedGraphTarget::Source(target as u32), functions[target].clone())
+            } else {
+                anyhow::bail!("静态原生注册根：多硬源未知native/源码导入: {} → {}", src.name, req.module);
+            };
+            ensure!(bindings.insert(req.bind.clone(), members).is_none(),
+                "静态原生注册根：多硬源重复导入绑定");
+            edges.push(ClosedGraphEdge { binding: req.bind.clone(), target });
+        }
+        let mut scan = Scan {
+            functions: functions[i].clone(),
+            graph: Some(&bindings),
+            all_metadata: false,
+            math, imports: 0, depth: 0, valid: true,
+        };
+        for stmt in &src.parsed.module.body { scan.visit_stmt(stmt); }
+        ensure!(scan.valid && scan.imports == requests.len(),
+            "静态原生注册根：多硬源未知能力（别名、回调、反射、文件、状态观察或未证源码域）: {}", src.name);
+        nodes.push(ClosedGraphNode {
+            name: src.name.clone(), file: src.file.clone(), logical: src.logical_source.clone(),
+            source_sha256: format!("{:x}", Sha256::digest(src.text.as_bytes())),
+            functions: functions[i].clone(), imports: edges,
+        });
+    }
+    let roots = if math_root { ClosedNativeRoots::CoreMath } else { ClosedNativeRoots::Core };
+    // 在真实链接前也拒绝普通闭图之外的循环、不可达源和错误边。
+    ryupy_mir::validate_closed_graph_structure(roots, &nodes).map_err(anyhow::Error::msg)?;
+    Ok(Proof::Graph(roots, nodes))
 }
 
 // Python内建由实际HIR解析表确认；补充特殊内建槽与未支持动态请求的名字。
@@ -174,16 +274,28 @@ fn reserved(name: &str) -> bool {
         )
 }
 
-struct Scan {
+struct Scan<'a> {
     functions: BTreeSet<String>,
+    graph: Option<&'a BTreeMap<String, BTreeSet<String>>>,
+    all_metadata: bool,
     math: bool,
     imports: usize,
     depth: usize,
     valid: bool,
 }
-impl Scan {
+impl Scan<'_> {
     fn variable(&self, name: &str) -> bool {
         !reserved(name) && !self.functions.contains(name)
+            && self.graph.is_none_or(|bindings| !bindings.contains_key(name))
+    }
+    fn allowed_builtin(&self, name: &str) -> bool {
+        ryupy_mir::closed_numeric_builtin(name) || (self.graph.is_some() && ryupy_mir::closed_graph_builtin(name))
+    }
+    fn module_member(&self, expr: &ast::Expr, call: bool) -> bool {
+        if self.math_member(expr, call) { return true; }
+        call && matches!(expr, ast::Expr::Attribute(a) if a.ctx == ast::ExprContext::Load
+            && matches!(a.value.as_ref(), ast::Expr::Name(n) if n.ctx == ast::ExprContext::Load
+                && self.graph.and_then(|g| g.get(n.id.as_str())).is_some_and(|members| members.contains(a.attr.as_str()))))
     }
     fn math_member(&self, expr: &ast::Expr, call: bool) -> bool {
         self.math
@@ -195,15 +307,15 @@ impl Scan {
     }
 }
 
-impl<'a> Visitor<'a> for Scan {
+impl<'a> Visitor<'a> for Scan<'_> {
     fn visit_stmt(&mut self, stmt: &'a ast::Stmt) {
         match stmt {
             ast::Stmt::Import(i) => {
-                self.valid &= self.depth == 0
-                    && self.math
-                    && i.names.len() == 1
-                    && i.names[0].name.as_str() == "math"
-                    && i.names[0].asname.is_none();
+                self.valid &= self.depth == 0 && i.names.len() == 1
+                    && i.names[0].asname.is_none()
+                    && if let Some(bindings) = self.graph {
+                        bindings.contains_key(i.names[0].name.as_str())
+                    } else { self.math && i.names[0].name.as_str() == "math" };
                 self.imports += 1;
                 return;
             }
@@ -229,6 +341,14 @@ impl<'a> Visitor<'a> for Scan {
                     self.visit_stmt(child);
                 }
                 self.depth -= 1;
+                return;
+            }
+            ast::Stmt::Assign(a) if self.graph.is_some() && self.depth == 0
+                && a.targets.len() == 1 && matches!(&a.targets[0], ast::Expr::Name(n) if n.id.as_str() == "__all__") => {
+                // 无星号/模块对象逃逸的闭图中，仅纯字面量函数导出表不扩大能力。
+                let values = match a.value.as_ref() { ast::Expr::List(v) => &v.elts, ast::Expr::Tuple(v) => &v.elts, _ => { self.valid=false; return; } };
+                self.valid &= !self.all_metadata && values.iter().all(|v| matches!(v, ast::Expr::StringLiteral(s) if self.functions.contains(s.value.to_str())));
+                self.all_metadata = true;
                 return;
             }
             ast::Stmt::Assign(_)
@@ -258,9 +378,9 @@ impl<'a> Visitor<'a> for Scan {
                     ast::Expr::Name(n) => {
                         n.ctx == ast::ExprContext::Load
                             && (self.functions.contains(n.id.as_str())
-                                || ryupy_mir::closed_numeric_builtin(n.id.as_str()))
+                                || self.allowed_builtin(n.id.as_str()))
                     }
-                    target => self.math_member(target, true),
+                    target => self.module_member(target, true),
                 };
                 self.valid &= c.arguments.keywords.is_empty();
                 // 不遍历callee作为普通值；只认可这里已验证的真实直接调用语法。

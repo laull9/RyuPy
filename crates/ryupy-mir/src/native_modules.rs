@@ -4,7 +4,7 @@
 pub enum NativeInterfacePolicy {
     TextUtf8V1,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeModuleRequirements {
     pub inspect: bool,
     pub interfaces: Option<NativeInterfacePolicy>,

@@ -506,12 +506,27 @@ fn build_with_resources_inner(
             &emitted.bytes,
             sess,
         )?;
-        if let Some(plan) = linked.native_modules.closed_registration {
-            context.options["closed_native_registration"] = serde_json::json!({
-                "schema_version": 1, "entry_module": linked.entry.into_raw().into_u32(),
-                "source_domain": "single-hard-numeric-v1", "registrars": plan.roots().names(),
-                "runtime_dependency_closure_proven": false
-            });
+        if let Some(plan) = &linked.native_modules.closed_registration {
+            context.options["closed_native_registration"] = if let Some(graph) = plan.graph() {
+                let rows=graph.iter().enumerate().map(|(i,node)| {
+                    let imports=node.imports.iter().map(|edge| match edge.target {
+                        ryupy_mir::ClosedGraphTarget::Source(id)=>serde_json::json!({"binding":edge.binding,"kind":"source","module_id":id}),
+                        ryupy_mir::ClosedGraphTarget::Math=>serde_json::json!({"binding":edge.binding,"kind":"native","registrar":"math"}),
+                    }).collect::<Vec<_>>();
+                    let range=&linked.source_fn_ranges[i];
+                    serde_json::json!({"module_id":i,"name":node.name,"logical_source":node.logical,"source_sha256":node.source_sha256,
+                        "function_range":[range.start,range.end],"imports":imports})
+                }).collect::<Vec<_>>();
+                serde_json::json!({"schema_version":2,"entry_module":linked.entry.into_raw().into_u32(),
+                    "source_domain":"flat-hard-numeric-v2","registrars":plan.roots().names(),
+                    "runtime_dependency_closure_proven":false,"source_graph":rows})
+            } else {
+                serde_json::json!({
+                    "schema_version": 1, "entry_module": linked.entry.into_raw().into_u32(),
+                    "source_domain": "single-hard-numeric-v1", "registrars": plan.roots().names(),
+                    "runtime_dependency_closure_proven": false
+                })
+            };
         }
         (emitted.bytes, Some(context))
     } else {

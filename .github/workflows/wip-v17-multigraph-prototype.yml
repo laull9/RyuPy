@@ -1,0 +1,57 @@
+name: Flat hard-source graph prototype diagnostics (not final qualification)
+on:
+  push:
+    branches: [wip/main-perf-20261224-v17-multigraph-prototype]
+permissions:
+  contents: read
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  prototype:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Mechanical formatting observation, compiler and runtime build
+        run: |
+          set -euo pipefail
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/multigraph-cp"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/multigraph-cp39"
+          export PYTHON="$RUNNER_TEMP/multigraph-cp/bin/python"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          test "$(dotnet --version)" = 10.0.403
+          "$PYTHON" -B -c 'import pathlib; [compile(p.read_bytes(),str(p),"exec") for p in (pathlib.Path("tests/validation/multigraph_prototype/check.py"),pathlib.Path("tests/aot/manifest_options.py"))]'
+          cargo fmt --all
+          git diff --check
+          echo 'ACTUAL_MECHANICAL_FMT_DIFF_START'
+          git diff -- crates
+          echo 'ACTUAL_MECHANICAL_FMT_DIFF_END'
+          make runtime
+          cargo build --locked --release -p ryupy-cli
+      - name: Real closed-directory CLI prototype, old original sources and unknown negative controls
+        run: |
+          "$RUNNER_TEMP/multigraph-cp/bin/python" -B tests/validation/multigraph_prototype/check.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prototype-multigraph-real-observation
+          path: ${{ runner.temp }}/multi-prototype/receipts
+          if-no-files-found: ignore
+          retention-days: 7
