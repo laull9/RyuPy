@@ -1,0 +1,43 @@
+name: Read own exact class inventory receipt without build
+on:
+  push:
+    branches: [wip/main-perf-20261224-f3cd-class-receipt-boundcall]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact source run and artifact metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = f3cd3bd84b9378af62be09fbf166dc07363eebca
+          test "$(git rev-parse 'HEAD^1^{tree}')" = f4e4bade6651b20b0d4d284d269249d4c4cb349f
+          gh api repos/laull9/RyuPy/actions/artifacts/17749726362 > "$RUNNER_TEMP/receipt-metadata.json"
+          python3 - "$RUNNER_TEMP/receipt-metadata.json" <<'PY'
+          import json,sys
+          x=json.load(open(sys.argv[1]))
+          assert x['id']==17749726362 and x['workflow_run']['id']==51540960458 and x['workflow_run']['head_sha']=='db6eb60c1e0bb24c7103044c2723d03593a5bf07'
+          assert x['digest']=='sha256:66feae10eca77a7d12984d3725082423bcbf340c0f0a529a9dbbcba54b15c27c'
+          assert x['size_in_bytes']==140581 and not x['expired']
+          print('EXACT_OWN_ARTIFACT',x['id'],x['digest'])
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          name: actual-original-linked-class-inventory
+          path: ${{ runner.temp }}/class-receipt
+          run-id: 51540960458
+          repository: laull9/RyuPy
+          github-token: ${{ github.token }}
+      - name: Read actual saved bound source receiver call operands
+        env:
+          CLASS_RECEIPT: ${{ runner.temp }}/class-receipt
+        run: python3 -B tests/validation/native_class_inventory/read_bound.py
