@@ -211,6 +211,12 @@ fn compile_module(
         && module.parse_diagnostics.is_empty()
         && module.logical_source == format!("entry/{}", module.file)
         && module_environments::default_direct_allowed(sess);
+    // 仅真实普通顶层文件/入口消费新的成功出口证明；旧源计划不受影响。
+    let filtered;
+    let leaves=if leaves.values().any(|p|p.requires_exception_flow()) && (!module.package.is_empty() || plan.instance_globals() || !ordinary_source::eligible(sess,module) || !ordinary_source::physical(module)) {
+        filtered=leaves.iter().filter(|(_,p)|!p.requires_exception_flow()).map(|(n,p)|(n.clone(),p.clone())).collect();
+        &filtered
+    } else { leaves };
     let flow_alias_role =
         ryupy_hir::legacy_star::has_flow_alias_conflicts(&module.parsed, &module.package, leaves)
             && ordinary_source::eligible(sess, module)

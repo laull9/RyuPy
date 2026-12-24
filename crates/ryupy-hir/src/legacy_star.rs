@@ -10,6 +10,7 @@ pub use flow_alias::{PackageFlowEdge, has_flow_alias_conflicts, package_flow_edg
 mod instance;
 mod leaf;
 pub use leaf::{plan, plan_annotated, plan_composed};
+pub use flow::plan_exception;
 mod ordered;
 pub use instance::{instance_edge, stable_instance_edge};
 pub use ordered::{ordered_instance_edges, ordered_with_publication, prove_ordered_sites};
@@ -38,6 +39,8 @@ pub struct StarExports {
     // 新模式必须有真实急切注解或已认证依赖；不能退回旧 flow/hidden ABI。
     pub(crate) annotation_flow: bool,
     pub(crate) own_eager_annotations: bool,
+    // 新异常成功出口证明仅在源码图上标识；运行时仍消费原普通 Flow 收据。
+    pub(crate) exception_flow: bool,
     // 语法声明但所有成功路径未写入的精确公开槽；真实外部写入仍会记账。
     pub(crate) unpublished_annotations: BTreeSet<String>,
     pub(crate) explicit: bool,
@@ -54,6 +57,7 @@ impl StarExports {
     pub fn requires_annotation_flow(&self) -> bool {
         self.annotation_flow
     }
+    pub fn requires_exception_flow(&self) -> bool { self.exception_flow }
 }
 
 /// 只考虑模块体直属语句，绝不把非法局部导入变成合法导入。
@@ -194,6 +198,7 @@ pub fn facade(
                 hidden_flow: false,
                 annotation_flow: false,
                 own_eager_annotations: false,
+                exception_flow: false,
                 unpublished_annotations: Default::default(),
                 explicit: true,
                 names: exports,
@@ -218,6 +223,7 @@ pub fn facade(
             hidden_flow: false,
             annotation_flow: false,
             own_eager_annotations: false,
+                exception_flow: false,
             unpublished_annotations: Default::default(),
             explicit: false,
             names: names.into_iter().collect(),
@@ -267,6 +273,8 @@ pub(crate) fn register(
         {
             continue;
         }
+        // 新的成功出口证明不授予递归中转、包或静态消费权限。
+        if plan.exception_flow && (!package.is_empty() || leaves.contains_key(&info.name) || flow_alias::has_static_use(parsed,&plan.names)) { continue; }
         // 不可覆盖已经静态解析的函数、类、特例导入身份。其余写回与后续读取使用同一动态槽。
         // 同源同名绑定及隐式包内后续的单名自读都走动态槽。不开放其它导入身份。
         let self_read = owner
@@ -297,6 +305,7 @@ pub(crate) fn register(
             .map(String::as_str)
             .collect();
         if !conflicts.is_empty() {
+            if plan.exception_flow { continue; }
             if plan.flow {
                 if (!globals.ordinary_flow_alias_role
                     && !globals.package_flow_alias_sites.contains(&range))

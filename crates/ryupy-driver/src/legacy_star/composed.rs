@@ -1,6 +1,6 @@
 //! 仅在实际选入的普通源码文件之间组合星号计划；环、缺失来源或不确定形状不授予导出资格。
 use crate::modules::SourceModule;
-use ryupy_hir::legacy_star::{Leaves, edges, plan, plan_annotated, plan_composed};
+use ryupy_hir::legacy_star::{Leaves, edges, plan, plan_annotated, plan_composed, plan_exception};
 use std::collections::{BTreeMap, BTreeSet};
 
 // 新控制流来源必须是实际硬源码解析出的唯一物理普通文件；不借候选或别名签发。
@@ -37,7 +37,9 @@ pub(super) fn leaves<'a>(
     let mut ready = Vec::new();
     let mut waiting = BTreeMap::new();
     let mut users: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    let mut known_sources=BTreeMap::new();
     for src in sources {
+        known_sources.insert(src.name.as_str(),src);
         if let Some(proof) = plan(&src.parsed).or_else(|| {
             // 有依赖的源仍须等待依赖实际证明；独立源不借名字列表制造权限。
             if edges(&src.parsed, &src.package).next().is_some() {
@@ -49,6 +51,9 @@ pub(super) fn leaves<'a>(
             } else {
                 None
             }
+        }).or_else(|| {
+            if !src.package.is_empty() || edges(&src.parsed,&src.package).next().is_some() || !crate::ordinary_source::eligible(sess,src) {return None;}
+            plan_exception(&src.parsed,&src.package,&leaves)
         }) && (!proof.requires_flow() || flow_source(src))
         {
             leaves.insert(src.name.clone(), proof);
@@ -87,6 +92,11 @@ pub(super) fn leaves<'a>(
                             return None;
                         }
                         plan_annotated(&src.parsed, &src.package, &leaves, own)
+                    }).or_else(|| {
+                        if !src.package.is_empty() || !crate::ordinary_source::eligible(sess,src) {return None;}
+                        let proof=plan_exception(&src.parsed,&src.package,&leaves)?;
+                        // 仅新增证明成功才核物理依赖，旧静态图不增加磁盘查找。
+                        edges(&src.parsed,&src.package).all(|(_,dependency)|known_sources.get(dependency.as_str()).is_some_and(|dep|dep.package.is_empty() && crate::ordinary_source::eligible(sess,dep) && flow_source(dep))).then_some(proof)
                     })
                 && (!proof.requires_flow() || flow_source(src))
             {
@@ -102,6 +112,51 @@ pub(super) fn leaves<'a>(
 mod tests {
     use crate::{ModuleEnvironmentPolicy, Session, module_environments};
     use std::fs;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn actual_exception_publication_uses_only_old_flow_and_plain_certified_owners() {
+        use ryupy_mir::{Callee,RuntimeFn,Rvalue,Statement};
+        let root=crate::test_temp::Root::new("exception-publication");
+        fs::write(root.join("entry.py"),"from relay import *\nprint(alpha,base,end)\n").unwrap();
+        fs::write(root.join("first.py"),"base=1\n").unwrap();
+        fs::write(root.join("second.py"),"end=3\n").unwrap();
+        fs::write(root.join("relay.py"),"from first import *\ntry:\n alpha=1\nexcept ValueError:\n alpha=2\nfrom second import *\n").unwrap();
+        let entry=root.join("entry.py");
+        let prove=||{
+            let mut sess=Session::default();
+            crate::compile_linked_locations(&mut sess,&entry,&[],true,None,false)
+        };
+        let (program,_,_)=prove().unwrap();
+        let mut counts=[0;3];
+        for (_,f) in program.functions.iter(){
+            for (_,b) in f.body.blocks.iter(){
+                for stmt in &b.stmts{
+                    match stmt{
+                        Statement::Eval(Rvalue::Call{callee:Callee::Runtime(RuntimeFn::OpenFlowStar),..})=>counts[0]+=1,
+                        Statement::Eval(Rvalue::Call{callee:Callee::Runtime(RuntimeFn::ImportFlowStar),..})=>counts[1]+=1,
+                        Statement::Eval(Rvalue::Call{callee:Callee::Runtime(RuntimeFn::ImportStar),..})=>counts[2]+=1,
+                        _=>{}
+                    }
+                }
+            }
+        }
+        assert_eq!(counts,[1,1,2]);
+        fs::hard_link(root.join("relay.py"),root.join("alias.py")).unwrap();
+        assert!(prove().is_err());
+        fs::remove_file(root.join("alias.py")).unwrap();
+        fs::hard_link(root.join("first.py"),root.join("alias.py")).unwrap();
+        assert!(prove().is_err());
+        fs::remove_file(root.join("alias.py")).unwrap();
+        // 新来源不能递归晋升为另一普通导出源，也不能借顶层包接收资格。
+        fs::write(root.join("middle.py"),"from relay import *\ntry:\n item=1\nexcept ValueError:\n item=2\n").unwrap();
+        fs::write(&entry,"from middle import *\n").unwrap();
+        assert!(prove().is_err());
+        fs::create_dir(root.join("pkg")).unwrap();
+        fs::write(root.join("pkg/__init__.py"),"from relay import *\n").unwrap();
+        fs::write(&entry,"import pkg\n").unwrap();
+        assert!(prove().is_err());
+    }
 
     #[test]
     fn chains_require_every_source_and_do_not_guess_cycles() {

@@ -1,6 +1,8 @@
 //! 仅证明普通源码模块的公开键首次写入顺序。不折叠条件、不传播值或导入身份；
 //! 每个成功出口必须具有同一顺序，真正的发布、导出值与缓存身份由执行期收据校验。
 use super::{Leaves, StarExports, allowed};
+mod exception;
+pub use exception::plan_exception;
 use ryupy_syntax::{
     ParsedModule,
     ast::{
@@ -182,6 +184,7 @@ impl Flow {
                         if plan.facade
                             || plan.instance.is_some()
                             || plan.explicit
+                            || plan.exception_flow
                             || (plan.annotation_flow && !mode.annotated)
                         {
                             return None;
@@ -283,6 +286,7 @@ fn plan_mode(
         hidden_flow: state.hidden && !mode.annotated,
         annotation_flow: mode.annotated,
         own_eager_annotations: mode.own_eager,
+        exception_flow: false,
         unpublished_annotations: state.annotation_only,
         explicit: false,
         names: state.keys,
