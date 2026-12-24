@@ -14,6 +14,7 @@ pub(crate) struct ClassCells {
     pub qualified_base: Option<MethodRefIndex>,
     pub publish_setter: Option<MethodRefIndex>,
     pub construct_setter: Option<MethodRefIndex>,
+    pub property_setter: Option<MethodRefIndex>,
 }
 
 pub(crate) fn for_program(
@@ -28,6 +29,7 @@ pub(crate) fn for_program(
     let mut publish_function = false;
     let mut publish_setter = false;
     let mut construct_setter = false;
+    let mut property_setter = false;
     let mut guard = false;
     let mut finish = false;
     for (_, function) in program.functions.iter() {
@@ -43,6 +45,7 @@ pub(crate) fn for_program(
                 } = statement
                 {
                     construct_setter |= *op == RuntimeFn::ConstructLinkedSetterValue;
+                    property_setter |= *op == RuntimeFn::CaptureLinkedPropertySetter;
                     descriptor |= *op == RuntimeFn::CaptureLinkedDescriptor;
                     read_function |= *op == RuntimeFn::CaptureLinkedFunctionValue;
                     qualified |= *op == RuntimeFn::CaptureLinkedQualifiedBase;
@@ -108,6 +111,11 @@ pub(crate) fn for_program(
             method_ref! {static object @t::ConstructLinkedSetterValue(object,string,string)},
         )
     });
+    let property_setter=property_setter.then(|| {
+        let t=res.push_type_reference(type_ref! {RyuPy.Runtime.PyOps in #runtime});
+        let t:MethodType=BaseType::class(t).into();
+        res.push_method_reference(method_ref! {static object @t::CaptureLinkedPropertySetter(object,string)})
+    });
     if !guard && !finish {
         return ClassCells {
             guard: None,
@@ -119,6 +127,7 @@ pub(crate) fn for_program(
             qualified_base,
             publish_setter,
             construct_setter,
+            property_setter,
         };
     }
     let owner = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleInstances in #runtime });
@@ -141,5 +150,6 @@ pub(crate) fn for_program(
         qualified_base,
         publish_setter,
         construct_setter,
+        property_setter,
     }
 }

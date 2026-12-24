@@ -552,7 +552,13 @@ impl FunctionBuilder<'_> {
                     decorators,
                 } => {
                     // 装饰器先求值，再求默认值/创建原始函数，最后逆序应用。
-                    let value = if let Some((key, cached)) =
+                    let value = if let Some((_, key)) = self.hir.linked_class_sites.property_setters.get(&func) {
+                        let key=Operand::Const(Constant::Str(key.to_string()));
+                        // 保存真实之前的raw property所绑定的规范setter，再创建本次原始函数。
+                        let target=self.expr_builder().runtime_call(RuntimeFn::CaptureLinkedPropertySetter,vec![class_object.clone(),key],MirType::Dynamic);
+                        let function=self.create_function(func);
+                        self.expr_builder().runtime_call(RuntimeFn::CallValue,vec![target,Operand::Array(vec![function]),Operand::Array(vec![]),Operand::Array(vec![])],MirType::Dynamic)
+                    } else if let Some((key, cached)) =
                         self.hir.linked_class_sites.descriptors.get(&func)
                     {
                         let key = Operand::Const(Constant::Str(key.to_string()));

@@ -462,6 +462,8 @@ pub enum RuntimeFn {
     Decorate,
     /// 默认 C3 的真实类域/模块/内建查找，核对当前描述符实物，绝不调用同名替代物。
     CaptureLinkedDescriptor,
+    /// 当前真实类命名空间前序规范property的原生setter访问器。
+    CaptureLinkedPropertySetter,
     /// 默认闭图中读取真实外层值；只接受无自定义描述符协议的受支持原生值。
     CaptureLinkedNamespaceValue,
     /// 已选的真实顶层 def 完成求值后签发当次执行凭据。

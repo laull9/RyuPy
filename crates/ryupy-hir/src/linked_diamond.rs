@@ -7,6 +7,9 @@ use ryupy_syntax::ast;
 #[path = "linked_setter_helpers.rs"]
 mod setter_helpers;
 pub use setter_helpers::{LinkedSetterSite, linked_setter_sites};
+#[path = "linked_property_updates.rs"]
+mod property_updates;
+pub use property_updates::{LinkedPropertyPlan, LinkedPropertyUpdate, LinkedPropertyAlias, linked_property_sites};
 
 /// 编译器各阶段共用的普通图直接父数上限；原生冷入口另核 ABI。
 pub const ORDINARY_GRAPH_BASE_LIMIT: usize = 8;
@@ -173,6 +176,11 @@ fn candidates(
     } else {
         FxHashMap::default()
     };
+    let property_plans = if plain && local_module.is_some() {
+        property_updates::plans(package, body)
+    } else {
+        FxHashMap::default()
+    };
     let cached = linked_cached_aliases(body);
     let stable_builtins = !excluded.contains(&Name::from("__builtins__"));
     let postponed = local_module.is_some() && crate::future_imports::annotations(body);
@@ -245,6 +253,7 @@ fn candidates(
                             .get(key)
                             .is_some_and(|range| range.start() < c.range.start())
                     },
+                    property_plans.get(&c.range).map_or(&[], |plan| plan.updates.as_slice()),
                 ))
             || !c.decorator_list.is_empty()
             || c.type_params.is_some()
