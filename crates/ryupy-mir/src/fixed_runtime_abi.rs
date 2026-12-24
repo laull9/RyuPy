@@ -91,7 +91,10 @@ pub(crate) fn valid_values(runtime: RuntimeFn, args: &[Operand]) -> bool {
         return matches!(args, [_, Operand::Const(Constant::Str(name))]
             if !name.is_empty() && !name.starts_with("__") && !name.contains('\0'));
     }
-    if matches!(runtime, RuntimeFn::PublishLinkedSetterHelper | RuntimeFn::ConstructLinkedSetterValue) {
+    if matches!(
+        runtime,
+        RuntimeFn::PublishLinkedSetterHelper | RuntimeFn::ConstructLinkedSetterValue
+    ) {
         return matches!(args, [Operand::Local(_), Operand::Const(Constant::Str(name)), Operand::Const(Constant::Str(token))]
             if !name.is_empty() && !name.starts_with("__") && !name.contains('\0')
                 && token.split_once(':').is_some_and(|(a,b)| a.parse::<u32>().ok().zip(b.parse::<u32>().ok()).is_some_and(|(x,y)| x < y)));

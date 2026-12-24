@@ -6,6 +6,7 @@ namespace RyuPy.Runtime;
 
 public static partial class PyOps
 {
+    /// <summary>实际同源普通根类终结并公开之后签发独立 helper 凭据。</summary>
     public static void PublishLinkedSetterHelper(object? value, string binding, string token)
     {
         if (value is not PyClass helper || PyTraceback.CallerSource(1).Origin is not ModuleExecutionSource owner)
@@ -13,6 +14,7 @@ public static partial class PyOps
         PyModules.PublishSetterHelper(owner, helper, binding, token);
     }
 
+    /// <summary>当前受证类体只对真实前序 helper 调用一次并保留原对象。</summary>
     public static object ConstructLinkedSetterValue(object? value, string binding, string token)
     {
         if (value is not PyClass target || PyTraceback.CallerSource(1).Origin is not ModuleExecutionSource owner)

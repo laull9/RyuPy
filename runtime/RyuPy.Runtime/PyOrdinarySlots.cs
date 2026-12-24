@@ -119,8 +119,13 @@ public sealed partial class PyClass
         }
         _slotLayoutReady = true;
         FreezeReflectedDictionaryOnlyLayout(parents, own, cached, setter);
-        FreezeLinkedMixedDictionaryLayout(parents, own, cached, setter);
-        if (!HasLinkedMixedDictionaryLayout) FreezeLinkedCachedDictionaryOnlyLayout(parents, own, cached, setter);
+        if (_pendingLinkedSetters is not null || parents.Exists(static parent => parent._linkedMixedDictionaryProtected))
+        {
+            FreezeLinkedMixedDictionaryLayout(parents, own, cached, setter);
+            if (!HasLinkedMixedDictionaryLayout)
+                throw new PyNotImplementedError("linked mixed dictionary requires an exact frozen setter and cache layout");
+        }
+        else FreezeLinkedCachedDictionaryOnlyLayout(parents, own, cached, setter);
         return setter;
     }
 

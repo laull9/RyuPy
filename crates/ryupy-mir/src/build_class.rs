@@ -82,9 +82,23 @@ impl FunctionBuilder<'_> {
             || needs_deferred_namespace(&cls.body);
         // 已请求的真实实例字典布局必须在类可被用户构造前冻结。
         // 普通控制块只延期实际发布，不获得动态基类合同，不改变类cell守卫。
-        let setter_helper = self.hir.linked_class_sites.setter_helpers.get(&cls_id).cloned();
-        let setter_receiver = self.hir.linked_class_sites.setter_calls.values().any(|(owner, _, _, _)| *owner == cls_id);
-        let publish_after_finalize = deferred_publication || materialize_dictionary || cls.ordinary_control_publication || setter_helper.is_some() || setter_receiver;
+        let setter_helper = self
+            .hir
+            .linked_class_sites
+            .setter_helpers
+            .get(&cls_id)
+            .cloned();
+        let setter_receiver = self
+            .hir
+            .linked_class_sites
+            .setter_calls
+            .values()
+            .any(|(owner, _, _, _)| *owner == cls_id);
+        let publish_after_finalize = deferred_publication
+            || materialize_dictionary
+            || cls.ordinary_control_publication
+            || setter_helper.is_some()
+            || setter_receiver;
         let is_exception = cls.is_exception;
         let items = cls.body.clone();
         let mir_cls = self.class_map[&cls_id];
@@ -317,7 +331,11 @@ impl FunctionBuilder<'_> {
         if let Some((binding, token)) = setter_helper {
             self.push_stmt(Statement::Eval(Rvalue::Call {
                 callee: Callee::Runtime(RuntimeFn::PublishLinkedSetterHelper),
-                args: vec![class_object.clone(), Operand::Const(Constant::Str(binding.to_string())), Operand::Const(Constant::Str(token))],
+                args: vec![
+                    class_object.clone(),
+                    Operand::Const(Constant::Str(binding.to_string())),
+                    Operand::Const(Constant::Str(token)),
+                ],
             }));
         }
         if let Some(cell) = class_cell {
@@ -489,9 +507,19 @@ impl FunctionBuilder<'_> {
                     self.emit_set_attr(class_object.clone(), name.as_str(), result);
                 }
                 ClassItemKind::Attr { name, value } => {
-                    let v = if let Some((_, _, binding, token)) = self.hir.linked_class_sites.setter_calls.get(&item.range) {
-                        let args = vec![class_object.clone(), Operand::Const(Constant::Str(binding.to_string())), Operand::Const(Constant::Str(token.clone()))];
-                        self.expr_builder().runtime_call(RuntimeFn::ConstructLinkedSetterValue, args, MirType::Dynamic)
+                    let v = if let Some((_, _, binding, token)) =
+                        self.hir.linked_class_sites.setter_calls.get(&item.range)
+                    {
+                        let args = vec![
+                            class_object.clone(),
+                            Operand::Const(Constant::Str(binding.to_string())),
+                            Operand::Const(Constant::Str(token.clone())),
+                        ];
+                        self.expr_builder().runtime_call(
+                            RuntimeFn::ConstructLinkedSetterValue,
+                            args,
+                            MirType::Dynamic,
+                        )
                     } else if let Some(key) = self.hir.linked_class_sites.values.get(&item.range) {
                         let name = Operand::Const(Constant::Str(key.to_string()));
                         let mut args = vec![class_object.clone(), name];

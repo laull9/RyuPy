@@ -240,7 +240,11 @@ fn candidates(
                             && (aliases.contains_key(key)
                                 || crate::scope::resolve_builtin(key).is_some())
                     },
-                    |key| setters.get(key).is_some_and(|range| range.start() < c.range.start()),
+                    |key| {
+                        setters
+                            .get(key)
+                            .is_some_and(|range| range.start() < c.range.start())
+                    },
                 ))
             || !c.decorator_list.is_empty()
             || c.type_params.is_some()

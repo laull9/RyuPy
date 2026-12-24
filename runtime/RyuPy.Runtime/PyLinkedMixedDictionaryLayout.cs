@@ -25,7 +25,7 @@ public sealed partial class PyClass
     private void FreezeLinkedMixedDictionaryLayout(List<PyClass> parents, bool ownSlots, bool cached, bool setter)
     {
         if (_publication?.Linked is not { } plan || !plan.StartsWith("@live:", StringComparison.Ordinal)
-            || ownSlots || !HasSlotLayout || !(_pendingLinkedSetters is not null
+            || ownSlots || !HasSlotLayout || !(cached && setter && _pendingLinkedSetters is not null
                 || parents.Exists(static parent => parent._linkedMixedDictionaryProtected)))
             return;
         Dictionary<string, PyCachedProperty>? caches = null;

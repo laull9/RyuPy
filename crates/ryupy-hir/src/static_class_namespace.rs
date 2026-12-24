@@ -86,7 +86,8 @@ pub(crate) fn eligible_with_setters(
                         v
                     }
                     ast::Expr::Call(call)
-                        if call.arguments.args.is_empty() && call.arguments.keywords.is_empty()
+                        if call.arguments.args.is_empty()
+                            && call.arguments.keywords.is_empty()
                             && matches!(call.func.as_ref(), ast::Expr::Name(n)
                                 if !locals.contains_key(n.id.as_str()) && helper_name(n.id.as_str())) =>
                     {

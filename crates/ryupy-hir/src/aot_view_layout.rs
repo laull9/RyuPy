@@ -80,7 +80,7 @@ fn relative_bindings(body: &[ast::Stmt]) -> FxHashSet<&str> {
 
 #[path = "static_class_namespace.rs"]
 mod static_class_namespace;
-pub(crate) use static_class_namespace::{eligible_with_setters as plain_dictionary_class_with_setters};
+pub(crate) use static_class_namespace::eligible_with_setters as plain_dictionary_class_with_setters;
 
 // 两种纯原生类体证明共用方法定义期合同；不会执行或忽略装饰器及动态注解。
 fn safe_method(f: &ast::StmtFunctionDef) -> bool {

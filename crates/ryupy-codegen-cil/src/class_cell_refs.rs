@@ -97,12 +97,16 @@ pub(crate) fn for_program(
     let publish_setter = publish_setter.then(|| {
         let t = res.push_type_reference(type_ref! {RyuPy.Runtime.PyOps in #runtime});
         let t: MethodType = BaseType::class(t).into();
-        res.push_method_reference(method_ref! {static void @t::PublishLinkedSetterHelper(object,string,string)})
+        res.push_method_reference(
+            method_ref! {static void @t::PublishLinkedSetterHelper(object,string,string)},
+        )
     });
     let construct_setter = construct_setter.then(|| {
         let t = res.push_type_reference(type_ref! {RyuPy.Runtime.PyOps in #runtime});
         let t: MethodType = BaseType::class(t).into();
-        res.push_method_reference(method_ref! {static object @t::ConstructLinkedSetterValue(object,string,string)})
+        res.push_method_reference(
+            method_ref! {static object @t::ConstructLinkedSetterValue(object,string,string)},
+        )
     });
     if !guard && !finish {
         return ClassCells {
