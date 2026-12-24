@@ -3,7 +3,7 @@ events=[]
 def tick(label,value):
     events.append(label)
     return value
-n=int("123456789123456789123456789")
+n=builtins.int("123456789123456789123456789")
 method=n.as_integer_ratio
 old=n
 n=10
