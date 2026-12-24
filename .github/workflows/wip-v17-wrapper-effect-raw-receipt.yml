@@ -1,0 +1,53 @@
+name: Exact own wrapper-effect stdout receipt only
+on:
+  push:
+    branches: [wip/main-perf-20261224-v17-wrapper-effect-raw-receipt]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  stdout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify prior exact run, head and artifact digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/laull9/RyuPy/actions/artifacts/17738543958 | python3 -c 'import json,sys; a=json.load(sys.stdin); assert a["id"]==17738543958 and a["name"]=="native-wrapper-private-target-effect-observations" and not a["expired"] and a["size_in_bytes"]==12865; assert a["workflow_run"]["id"]==51515725644 and a["workflow_run"]["head_sha"]=="3ab28ba1ee07fb6ae53d371a134ec3ccea0dbc80"; assert a["digest"]=="sha256:cfb8bbc4f5b8a04cff8e873bf773c1b6cf595803328f1a3af442db67f7b43777"; print("WRAPPER_ACTUAL_RECEIPT",a["id"],a["digest"])'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: laull9/RyuPy
+          run-id: '51515725644'
+          name: native-wrapper-private-target-effect-observations
+          path: ${{ runner.temp }}/wrapper-receipt
+      - name: Compare actual raw stdout and effect order without executing or rebuilding
+        env:
+          RECEIPT_ROOT: ${{ runner.temp }}/wrapper-receipt
+        run: |
+          python3 - <<'PY'
+          import ast,collections,hashlib,json,os
+          from pathlib import Path
+          root=Path(os.environ['RECEIPT_ROOT'])
+          def read(name,cap):
+              p=root/name;assert p.is_file() and not p.is_symlink() and p.stat().st_size<=cap
+              return p.read_bytes()
+          def sha(data):return hashlib.sha256(data).hexdigest()
+          report=json.loads(read('results.json',500000))
+          for case in ('wrapped_rebound','hash_eq_effects'):
+              r=report[case];raw={}
+              for kind,row in [('cp0',r['cp'][0]),('cp1',r['cp'][1]),('jit',r['jit']),('aot',r['aot'])]:
+                  data=read(case+'-'+kind+'.stdout',1024);err=read(case+'-'+kind+'.stderr',1024)
+                  assert len(data)==row['stdout_bytes'] and sha(data)==row['stdout_sha'] and row['exit']==0 and err==b'' and row['stderr_bytes']==0
+                  raw[kind]=data
+                  print('WRAPPER_RAW_STDOUT',case,kind,repr(data.decode('utf-8')),flush=True)
+              assert raw['cp0']==raw['cp1'] and raw['jit']==raw['aot']
+              if case=='wrapped_rebound':assert raw['cp0']==raw['aot']
+              else:
+                  cp=raw['cp0'].decode().splitlines();actual=raw['aot'].decode().splitlines()
+                  assert cp[0]==actual[0]=='1 1 2'
+                  ce=ast.literal_eval(cp[1]);ae=ast.literal_eval(actual[1])
+                  missing=collections.Counter(ce)-collections.Counter(ae);additional=collections.Counter(ae)-collections.Counter(ce)
+                  print('WRAPPER_CALLBACK_ORDER',json.dumps({'cp_events':ce,'aot_events':ae,'cp_count':len(ce),'aot_count':len(ae),'missing':list(missing.items()),'additional':list(additional.items())},ensure_ascii=False),flush=True)
+          PY
