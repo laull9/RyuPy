@@ -850,3 +850,55 @@ fn direct_resources_reject_ambiguous_or_unverified_modes() {
         assert!(rejected(args.clone()), "{args:?}");
     }
 }
+
+#[test]
+fn exact_wheel_resources_only_accepts_direct_ordinary_native_directory() {
+    let accepted = |args: Vec<&str>| {
+        Cli::try_parse_from(args.clone()).is_ok_and(|mut cli| {
+            cli.take_checked_command(args.into_iter().skip(1).map(std::ffi::OsString::from))
+                .is_ok()
+        })
+    };
+    let base = [
+        "ryupy",
+        "app.py",
+        "--native",
+        "--standalone",
+        "--wheel-resources",
+        "wheel.json",
+    ];
+    assert_eq!(
+        accepted(base.to_vec()),
+        cfg!(all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))
+    );
+    for extra in [
+        vec!["--resources", "old.json"],
+        vec!["--instance-module", "x"],
+        vec!["--onefile"],
+        vec!["--distribution-metadata", "old.json"],
+        vec!["--native-aot-package"],
+        vec!["--bundle-data", "old.json"],
+    ] {
+        assert!(!accepted(base.iter().copied().chain(extra).collect()));
+    }
+    assert!(!accepted(vec![
+        "ryupy",
+        "--native",
+        "build",
+        "app.py",
+        "--aot",
+        "--wheel-resources",
+        "wheel.json"
+    ]));
+    assert!(!accepted(vec![
+        "ryupy",
+        "app.py",
+        "--native",
+        "--wheel-resources",
+        "wheel.json"
+    ]));
+}

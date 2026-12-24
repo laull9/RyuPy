@@ -42,6 +42,7 @@ pub fn build_onefile(
     resources: Option<&Path>,
     binding: Option<&Path>,
 ) -> Result<Artifacts> {
+    ensure!(!sess.wheel_resources, "wheel 资源不支持OneFile");
     sess.onefile_compression.validate()?;
     if sess.detached_onefile {
         ensure!(

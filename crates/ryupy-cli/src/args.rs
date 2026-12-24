@@ -196,6 +196,9 @@ pub(super) struct Application {
     /// 显式原生目录发布资源清单（与旧 build --resources 相同）。
     #[arg(long, requires = "native", conflicts_with_all = ["licenses", "help_advanced"])]
     pub resources: Option<PathBuf>,
+    /// 显式同根原wheel库存及精确字节资源schema2（Linux glibc x64）。
+    #[arg(long, requires = "native", conflicts_with_all = ["resources", "licenses", "help_advanced"])]
+    pub wheel_resources: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -225,7 +228,31 @@ impl Cli {
         argv: impl IntoIterator<Item = std::ffi::OsString>,
     ) -> Result<Command> {
         let legacy = self.command.is_some();
-        if self.application.resources.is_some() {
+        if self.application.wheel_resources.is_some() {
+            anyhow::ensure!(
+                cfg!(all(
+                    target_os = "linux",
+                    target_arch = "x86_64",
+                    target_env = "gnu"
+                )),
+                "--wheel-resources 仅支持 Linux glibc x64"
+            );
+            anyhow::ensure!(
+                self.cpython_provider.is_none()
+                    && self.cpython_native_components.is_none()
+                    && self.bundle_data.is_none()
+                    && !self.cpython_entry
+                    && self.cpython_modules.is_empty()
+                    && self.cpython_dynamic_modules.is_empty()
+                    && !self.require_cil_import_plan
+                    && !self.omit_compiled_sources
+                    && self.experimental_instance_star_source.is_none()
+                    && !self.experimental_instance_star_overlap
+                    && self.experimental_instance_star_plan.is_none(),
+                "--wheel-resources 不接受provider/额外数据或实验性来源权限"
+            );
+        }
+        if self.application.resources.is_some() || self.application.wheel_resources.is_some() {
             anyhow::ensure!(
                 !legacy
                     && self.native
@@ -670,7 +697,7 @@ impl Cli {
             aot: !matches!(mode, Mode::Jit),
             onefile: matches!(mode, Mode::Onefile),
             macos_app,
-            resources: app.resources,
+            resources: app.resources.or(app.wheel_resources),
             native_binding: None,
             search_paths: app.search_paths,
             include_modules: app.include_modules,

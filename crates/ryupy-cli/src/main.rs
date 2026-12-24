@@ -33,6 +33,7 @@ fn main() -> ExitCode {
             }
         };
     }
+    let wheel_resources = cli.application.wheel_resources.is_some();
     let command = match cli.take_command() {
         Ok(command) => command,
         Err(error) => {
@@ -41,6 +42,7 @@ fn main() -> ExitCode {
         }
     };
     let mut sess = Session {
+        wheel_resources,
         #[cfg(feature = "native-text-abi")]
         experimental_native_text_abi: cli.experimental_native_text_abi,
         onefile_compression: cli.compression(),

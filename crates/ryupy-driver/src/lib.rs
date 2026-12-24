@@ -467,6 +467,10 @@ pub fn build_configured(
         resources.is_none() || opts.aot,
         "--resources 仅可与 --aot 同用"
     );
+    anyhow::ensure!(
+        !sess.wheel_resources || binding.is_none(),
+        "wheel 资源不支持原生绑定"
+    );
     if let Some(path) = binding {
         return if opts.aot {
             aot_layout::build(opts, |inner, owned| {
@@ -490,6 +494,64 @@ pub fn build_with_resources(
         resource_request.is_none() || opts.aot,
         "--resources 仅可与 --aot 同用"
     );
+    if sess.wheel_resources {
+        anyhow::ensure!(
+            opts.aot
+                && resource_request.is_some()
+                && !sess.legacy_onefile_layout
+                && !sess.detached_onefile
+                && !sess.fixed_binding_build
+                && sess.cpython_provider.is_none()
+                && sess.native_locales.is_none()
+                && sess.distribution_metadata.is_none()
+                && sess.bundle_data.is_none()
+                && sess.instance_modules.is_empty()
+                && !sess.instance_direct_globals
+                && !sess.instance_owned_closures
+                && !sess.discover_owned_closures
+                && !sess.native_aot_package
+                && !sess.experimental_package_globals
+                && !sess.experimental_stock_thin_functions
+                && !sess.experimental_stock_module_namespaces
+                && !sess.trace_product_v1
+                && !sess.cpython_entry
+                && sess.cpython_modules.is_empty()
+                && sess.cpython_dynamic_modules.is_empty()
+                && sess.cpython_native_components.is_none()
+                && !sess.require_cil_import_plan
+                && !sess.omit_compiled_sources
+                && sess.experimental_instance_star_source.is_none()
+                && !sess.experimental_instance_star_overlap
+                && sess.experimental_instance_star_plan.is_none()
+                && sess.module_environment_policy == ModuleEnvironmentPolicy::CatalogOnly
+                && !sess.experimental_direct_accumulator
+                && !sess.experimental_foreach_accumulator
+                && !sess.experimental_records_increment
+                && !sess.experimental_leaf_inline
+                && !sess.diagnostic_scalar_slp
+                && !sess.experimental_packed_slp
+                && sess.exclude_site_hook.is_none()
+                && !sess.strip_libpython_debug
+                && !sess.compact_provider_report,
+            "wheel 资源只接受普通原生显式目录发布"
+        );
+        #[cfg(feature = "native-forward")]
+        anyhow::ensure!(
+            sess.frozen_forward_bank.is_none(),
+            "wheel 资源不接受实验性转发"
+        );
+        #[cfg(feature = "native-text-abi")]
+        anyhow::ensure!(
+            !sess.experimental_native_text_abi,
+            "wheel 资源不接受实验性文本ABI"
+        );
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        return aot_layout::build_wheel(opts, |inner, owned| {
+            build_with_resources_inner(sess, inner, resource_request, Some(owned))
+        });
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
+        anyhow::bail!("wheel 资源首切仅支持 Linux glibc x64");
+    }
     if opts.aot {
         return aot_layout::build(opts, |inner, owned| {
             build_with_resources_inner(sess, inner, resource_request, Some(owned))

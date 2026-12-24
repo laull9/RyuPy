@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 /// 一次编译会话。诊断累积在这里，由调用方（CLI / 测试）决定如何打印。
 #[derive(Default)]
 pub struct Session {
+    /// 仅显式独立schema2 wheel资源入口；不改变历史资源清单。
+    #[doc(hidden)]
+    pub wheel_resources: bool,
     #[cfg(feature = "native-forward")]
     pub frozen_forward_bank: Option<crate::frozen_forward::Bank>,
     /// 只作用于外层单文件封装；不改变内层发布或其来源清单。
