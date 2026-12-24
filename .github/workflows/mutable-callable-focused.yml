@@ -1,0 +1,44 @@
+name: Mutable ordinary callable focused actual diagnostic
+on:
+  push:
+    branches: [wip/main-mutable-callable-bindings-check-20261224-v1]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  MSBUILDDISABLENODEREUSE: '1'
+  UseSharedCompilation: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {fetch-depth: 4, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Exact source product and focused compiler proof
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = e80d71fab14eddb2c0b6354a341d042db0a8272d
+          test "$(git rev-parse HEAD^^{tree})" = 3b1a1d058968ffc3914af21ccfea2f36df7b87b3
+          test "$(git rev-parse HEAD^^)" = 3205d837dd2b45ae31c572941c69c95fca86132e
+          git diff --exit-code HEAD^ HEAD -- crates runtime Cargo.lock docs
+          cargo fmt --all -- --check
+          cargo test --locked -p ryupy-hir callable_write_risk -- --nocapture
+          cargo test --locked -p ryupy-driver --features native-frozen-callable-bindings native_callable_selection_tests -- --nocapture
+          cargo build --locked -p ryupy-cli --features native-frozen-callable-bindings
+      - name: Actual old and new native mode dual CPython JIT
+        run: |
+          set -euo pipefail
+          for r in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$r";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          uv python install 3.9.25 3.12.13
+          "$(uv python find --managed-python 3.12.13)" -EBS tests/validation/mutable_callable_bindings/check_jit.py "$PWD" "$RUNNER_TEMP/actual" "$PWD/target/debug/ryupy" "$(uv python find --managed-python 3.9.25)" "$(uv python find --managed-python 3.12.13)"
