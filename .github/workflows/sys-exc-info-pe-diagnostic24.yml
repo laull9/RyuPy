@@ -1,0 +1,49 @@
+name: Exact sys.exc_info Trace V1 PE violation diagnostic
+on:
+  push:
+    branches: [wip/main-native-sys-exc-info-pe-diagnostic-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  pe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      BASE: bd9a22a6e823c4ce8e07e8f02ced3fda34bc3145
+      TREE: b02e8dac3aa4009a9ca80e59313e544ba6ec2c7f
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/pe-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - name: Produce actual candidate PE and full violation list
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/sys-exc-info-pe-diagnostic24.yml
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          git worktree add --detach "$RUNNER_TEMP/product" "$BASE"
+          cd "$RUNNER_TEMP/product"
+          test "$(dotnet --version)" = 10.0.403
+          export RYUPY_TRACE_EVIDENCE_DIR="$RUNNER_TEMP/evidence"
+          set +e
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release --filter 'FullyQualifiedName~ProducedAssemblyHasOnlyApprovedV1BridgesAndNoCoreInitializers' --logger 'console;verbosity=detailed'
+          status=$?
+          set -e
+          echo "ACTUAL_PE_TEST_EXIT=$status"
+          test "$status" != 0
+          python3 - <<'PY'
+          import json,os,pathlib
+          p=pathlib.Path(os.environ["RYUPY_TRACE_EVIDENCE_DIR"])/"candidate-pe.json"
+          m=json.loads(p.read_text())
+          print("ACTUAL_VIOLATIONS",json.dumps(m["Violations"],ensure_ascii=False))
+          assert m["Violations"]
+          PY
