@@ -32,6 +32,14 @@ pub(super) struct Cli {
     /// 仅 Linux glibc x64，须显式 --onefile。新建不可覆盖的 .detached 套件；仅分发 onefile/ 中的程序。
     #[arg(long, value_parser = ["detached"])]
     pub(super) onefile_symbols: Option<String>,
+    /// Linux glibc x64 纯原生目录发布：只外置本轮可证的 SDK 调试映像。
+    #[arg(
+        long,
+        value_parser = ["detached"],
+        requires = "native",
+        conflicts_with_all = ["licenses", "help_advanced", "onefile_symbols", "onefile_compression", "strip_libpython_debug", "native_aot_package", "trace_product_v1", "instance_modules", "instance_direct_globals", "instance_owned_closures", "discover_owned_closures", "experimental_package_globals", "experimental_stock_thin_functions", "native_locales", "distribution_metadata"]
+    )]
+    pub(super) standalone_symbols: Option<String>,
     /// 显式原生组件来源、许可证与ABI清单（需CPython provider）
     #[arg(long, global = true, conflicts_with = "native")]
     pub(super) cpython_native_components: Option<PathBuf>,
@@ -222,6 +230,24 @@ impl Cli {
         argv: impl IntoIterator<Item = std::ffi::OsString>,
     ) -> Result<Command> {
         let legacy = self.command.is_some();
+        if self.standalone_symbols.is_some() {
+            anyhow::ensure!(
+                !legacy
+                    && self.native
+                    && !self.application.onefile
+                    && (self.application.standalone
+                        || matches!(self.application.mode, Some(Mode::Standalone))),
+                "--standalone-symbols detached 仅支持 --native 应用入口显式 --standalone 或 --mode standalone"
+            );
+            anyhow::ensure!(
+                cfg!(all(
+                    target_os = "linux",
+                    target_arch = "x86_64",
+                    target_env = "gnu"
+                )),
+                "--standalone-symbols detached 仅支持 Linux glibc x64"
+            );
+        }
         if self.onefile_symbols.is_some() {
             anyhow::ensure!(
                 !legacy

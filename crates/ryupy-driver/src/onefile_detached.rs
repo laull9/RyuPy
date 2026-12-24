@@ -357,6 +357,10 @@ pub(crate) fn build(sess: &mut Session, opts: &BuildOptions) -> Result<Artifacts
     compile().with_context(|| format!("独立套件未提交；本轮私有工作目录 {}", work.display()))
 }
 
+#[path = "standalone_detached.rs"]
+mod standalone;
+pub(crate) use standalone::build_standalone;
+
 #[cfg(test)]
 #[path = "onefile_detached_tests.rs"]
 mod tests;

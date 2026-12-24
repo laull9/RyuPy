@@ -189,6 +189,76 @@ pub(super) fn copy_tree(source: &Path, target: &Path) -> Result<()> {
     );
     Ok(())
 }
+/// Explicit standalone detachment only: the complete source remains intact.
+/// A copied tree may differ in exactly the one proved debug file and manifest.
+pub(super) fn verify_single_detachment(
+    source: &Path,
+    candidate: &Path,
+    detached: &str,
+    manifest: &str,
+) -> Result<()> {
+    files::safe_relative(detached)?;
+    files::safe_relative(manifest)?;
+    ensure!(detached != manifest, "独立目录符号不得替换清单");
+    let original = snapshot(source, false)?;
+    let reduced = snapshot(candidate, false)?;
+    ensure!(
+        original.iter().any(|n| n.path == detached && !n.directory)
+            && original.iter().any(|n| n.path == manifest && !n.directory)
+            && reduced.iter().any(|n| n.path == manifest && !n.directory)
+            && !reduced.iter().any(|n| n.path == detached),
+        "独立目录符号或清单记录不符"
+    );
+    let keep: Vec<_> = original
+        .iter()
+        .filter(|n| n.path != detached && n.path != manifest)
+        .collect();
+    let actual: Vec<_> = reduced.iter().filter(|n| n.path != manifest).collect();
+    ensure!(keep == actual, "独立目录保留文件或目录元数据变化");
+    // Only the explicit kit verifies every retained file's bytes, not default manifests.
+    let mut a = vec![0u8; 64 * 1024];
+    let mut b = vec![0u8; 64 * 1024];
+    for node in keep.into_iter().filter(|n| !n.directory) {
+        let from = source.join(&node.path);
+        let to = candidate.join(&node.path);
+        let ma = files::plain_metadata(&from)?;
+        let mb = files::plain_metadata(&to)?;
+        let mut fa = std::fs::File::open(&from)?;
+        let mut fb = std::fs::File::open(&to)?;
+        ensure!(
+            ma.is_file()
+                && mb.is_file()
+                && ma.len() == node.size
+                && mb.len() == node.size
+                && files::unchanged(&ma, &fa.metadata()?)?
+                && files::unchanged(&mb, &fb.metadata()?)?,
+            "独立目录保留文件打开时变化"
+        );
+        let mut left = node.size;
+        while left != 0 {
+            let n = left.min(a.len() as u64) as usize;
+            fa.read_exact(&mut a[..n])?;
+            fb.read_exact(&mut b[..n])?;
+            ensure!(a[..n] == b[..n], "独立目录保留载荷字节变化：{}", node.path);
+            left -= n as u64;
+        }
+        ensure!(
+            fa.read(&mut a[..1])? == 0
+                && fb.read(&mut b[..1])? == 0
+                && files::unchanged(&ma, &fa.metadata()?)?
+                && files::unchanged(&mb, &fb.metadata()?)?
+                && files::unchanged(&ma, &files::plain_metadata(&from)?)?
+                && files::unchanged(&mb, &files::plain_metadata(&to)?)?,
+            "独立目录保留文件在核验期间变化"
+        );
+    }
+    ensure!(
+        snapshot(source, false)? == original && snapshot(candidate, false)? == reduced,
+        "独立目录保留树在核验期间变化"
+    );
+    Ok(())
+}
+
 /// 原清单在SDK阶段已验证；这里再次严格核全部文件集合/长度/路径，绝不忽略未分类旁件。
 pub(super) fn verify_manifest(root: &Path) -> Result<serde_json::Value> {
     let path = crate::application_layout::manifest_path(root)?;

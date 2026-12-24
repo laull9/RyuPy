@@ -643,3 +643,41 @@ fn discover_owned_closures_is_independent_and_explicit() {
         }
     }
 }
+
+#[test]
+fn standalone_symbols_is_explicit_native_canonical_and_independent() {
+    let accepts = |args: &[&str]| -> bool {
+        let Ok(mut cli) = Cli::try_parse_from(["ryupy"].into_iter().chain(args.iter().copied()))
+        else {
+            return false;
+        };
+        cli.take_checked_command(args.iter().map(std::ffi::OsString::from))
+            .is_ok()
+    };
+    let flag = "--standalone-symbols";
+    for bad in [
+        vec!["main.py", "--mode", "standalone", flag, "detached"],
+        vec!["main.py", "--native", flag, "detached"],
+        vec!["main.py", "--native", "--onefile", flag, "detached"],
+        vec!["main.py", "--native", "--mode", "jit", flag, "detached"],
+        vec!["main.py", "--native", "--mode", "app", flag, "detached"],
+        vec!["main.py", "--native", "--standalone", flag, "strip"],
+        vec!["main.py", "--native", "--standalone", flag, "detached", flag, "detached"],
+        vec!["main.py", "--native", "--standalone", flag, "detached", "--onefile-symbols", "detached"],
+        vec!["main.py", "--native", "--standalone", flag, "detached", "--onefile-compression", "balanced"],
+        vec!["main.py", "--native", "--standalone", flag, "detached", "--discover-owned-closures"],
+        vec!["build", "main.py", "--native", "--aot", flag, "detached"],
+        vec!["--native", "--licenses", flag, "detached"],
+    ] {
+        assert!(!accepts(&bad), "{bad:?}");
+    }
+    for good in [
+        vec!["main.py", "--native", "--standalone", flag, "detached"],
+        vec!["main.py", "--native", "--mode", "standalone", "--standalone-symbols=detached"],
+    ] {
+        assert_eq!(accepts(&good), cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")), "{good:?}");
+    }
+    let mut default = Cli::try_parse_from(["ryupy", "main.py", "--native", "--mode", "standalone"]).unwrap();
+    assert!(default.standalone_symbols.is_none() && default.onefile_symbols.is_none());
+    assert!(default.take_checked_command(["main.py", "--native", "--mode", "standalone"].into_iter().map(std::ffi::OsString::from)).is_ok());
+}

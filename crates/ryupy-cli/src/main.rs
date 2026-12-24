@@ -45,6 +45,7 @@ fn main() -> ExitCode {
         experimental_native_text_abi: cli.experimental_native_text_abi,
         onefile_compression: cli.compression(),
         detached_onefile: cli.onefile_symbols.is_some(),
+        detached_standalone: cli.standalone_symbols.is_some(),
         native_locales: cli.native_locales,
         distribution_metadata: cli.distribution_metadata,
         #[cfg(feature = "native-forward")]
@@ -196,6 +197,8 @@ fn run(command: Command, sess: &mut Session) -> Result<ExitCode> {
             }
             let build = if onefile {
                 ryupy_driver::build_onefile
+            } else if sess.detached_standalone {
+                ryupy_driver::build_standalone_detached
             } else {
                 ryupy_driver::build_configured
             };
@@ -209,6 +212,14 @@ fn run(command: Command, sess: &mut Session) -> Result<ExitCode> {
                 eprintln!("CIL 中间产物：{}", artifacts.dll.display());
                 if sess.detached_onefile
                     && let Some(kit) = artifacts.manifest.as_ref().and_then(|p| p.parent())
+                {
+                    eprintln!(
+                        "私有调试套件（请单独保留，不随应用分发）：{}",
+                        kit.display()
+                    );
+                }
+                if sess.detached_standalone
+                    && let Some(kit) = exe.parent().and_then(|p| p.parent()).map(|p| p.join("symbols"))
                 {
                     eprintln!(
                         "私有调试套件（请单独保留，不随应用分发）：{}",

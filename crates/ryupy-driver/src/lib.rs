@@ -425,6 +425,26 @@ pub fn build(sess: &mut Session, opts: &BuildOptions) -> Result<Artifacts> {
     build_with_resources(sess, opts, None)
 }
 
+/// 独立纯原生 standalone 调试档案，发布时不改变常规目录或 OneFile 契约。
+pub fn build_standalone_detached(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    resources: Option<&Path>,
+    binding: Option<&Path>,
+) -> Result<Artifacts> {
+    anyhow::ensure!(
+        sess.detached_standalone && resources.is_none() && binding.is_none(),
+        "独立目录调试套件仅接受显式普通原生应用构建"
+    );
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    return aot_layout::detached::build_standalone(sess, opts);
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
+    {
+        let _ = opts;
+        anyhow::bail!("--standalone-symbols detached 仅支持 Linux glibc x64");
+    }
+}
+
 /// 资源计划与原生绑定共同进入构建及发布流程，声明错误在输出写入前拒绝。
 pub fn build_configured(
     sess: &mut Session,

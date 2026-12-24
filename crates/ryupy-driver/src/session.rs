@@ -13,6 +13,8 @@ pub struct Session {
     pub onefile_compression: crate::onefile::Compression,
     /// 显式独立套件；不改变默认单文件事务。
     pub detached_onefile: bool,
+    /// 显式目录调试套件；正常 canonical standalone 布局仍按原路径发布。
+    pub detached_standalone: bool,
     /// 单文件的私有解包载荷保留旧布局；其它应用交付统一canonical internal。
     #[doc(hidden)]
     pub legacy_onefile_layout: bool,
