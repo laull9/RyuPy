@@ -2387,3 +2387,23 @@ helper 构造仍保留旧静态拒绝。
 显式/固定槽或混合反射布局不借本证明获得权限。任意用户构造、元类、动态源码、
 property updater、缓存文档转移和完整第三方项目仍不因此受支持。未据此宣称性能提升。
 逐字正回归和明确非CP边界见 `tests/aot/ordinary_mi/setter_dictionary_README.md`。
+
+
+### 普通链接类有序同名 property setter 更新
+
+在既有默认 NativeAOT 的真实 `@linked:@live` 普通类体上，现在允许同一当前命名空间
+中，先声明规范 `property`（或经此前真实绝对 `from builtins import property` 绑定的
+稳定别名），再执行同一个实际绑定的 `@value.setter` 方法定义。每个重复 setter 的
+更新只消费之前实际存入本类的规范 property 对象；实际源码定义位置、HIR Method FuncId、
+MIR 当前 receiver/原本裸装饰器/真实函数创建/单次调用和同键写入均核销，先取访问器、
+再按原顺序创建新函数并调用真实原生访问器。规范 property 生成新的描述符，保留原
+getter；先前原始类域别名仍持有前一代对象及其 setter，读写采用实际实例。
+没有通过属性短名、继承、模块或内建回退取得 updater 权限，也不增加实例布局、C3/owner
+签发或热查找路径。旧普通根/单基类和 JIT 保持原路径。
+
+别名本身作为另一个更新目标、外部/继承的 property、getter/deleter 更新、未知装饰器、
+元类/专用/slots 布局以及同一类同时引入新 setter helper 或 cached_property 的未证组合
+仍保持拒绝。真实运行时在先前模块别名被改为其他规范描述符后，raw 并非真正 property，
+新冷入口明确拒绝、不执行未知访问器；这是非 CP 等价的保护边界。
+未据此宣称任意 descriptor、类体动态源码、完整第三方库或性能提升。
+逐字正回归、保留的静态拒绝与实际外部改绑见 `tests/validation/linked_property_setter_gate/`。
