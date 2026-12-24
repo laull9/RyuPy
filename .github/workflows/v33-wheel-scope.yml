@@ -1,0 +1,128 @@
+name: v37 exact existing wheel, named and receiver scope cross
+on:
+  push:
+    branches: [wip/main-integrated-20261224-v37-wheel-cross]
+permissions:
+  contents: read
+env:
+  BASE: f2e14241956af07b4b72d49629a8d16a0a4ac9c6
+  TREE: 684f9effc16334264189cdbcc8404a4a9904191e
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  DOTNET_NOLOGO: '1'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+jobs:
+  actual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/v33-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact product and unchanged wheel helpers
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/src/linked_compile.rs")" = '1b6a10f25c50b4924c98750ba0b19a3d0cfbcaf9'
+          test "$(git rev-parse "$BASE:crates/ryupy-cli/src/args.rs")" = '0795d6e5dfcf58c6c14d5168fd0026dce87b2b01'
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/src/lib.rs")" = '76144e2e0bd6021d8e5c2fc77ec7e653c38f1bdd'
+          test "$(git rev-parse HEAD:tools/wheel-byte-data-boundary-physical24/check.py)" = '51d260b3eff62b9466fb5027c69dd50dc0bf85d3'
+          test "$(git rev-parse HEAD:tools/wheel-byte-data-boundary-physical24/Inspect.csproj)" = '5c7eaaaad559c5ca575c09fa28f1a41f61a9b9b1'
+          test "$(git rev-parse HEAD:tools/wheel-byte-data-boundary-physical24/inspect.cs)" = 'ad4c776241c7afac4c8e8588b55d7d3e873976ab'
+          test "$(git rev-parse HEAD:tools/v32-wheel-receiver-intersection/driver_probe.rs)" = '180c8cc558bbe79894ceb6bf3d8ff99b440d2e65'
+          test "$(git rev-parse HEAD:tools/v33-wheel-scope/remaining.py)" = 'c8b25fd1850747f044dd91ac9fd7c6acc2de777c'
+          test "$(git rev-parse HEAD:tools/v33-wheel-scope/check.py)" = 'e0759531e3ac6fff39e400a7a56017a46d5aae82'
+          printf '%s\n' .github/workflows/v33-wheel-scope.yml tools/v32-wheel-receiver-intersection/driver_probe.rs tools/v33-wheel-scope/check.py tools/v33-wheel-scope/positive_prefix.py tools/v33-wheel-scope/remaining.py tools/wheel-byte-data-boundary-physical24/Inspect.csproj tools/wheel-byte-data-boundary-physical24/check.py tools/wheel-byte-data-boundary-physical24/inspect.cs | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          test "$(dotnet --version)" = 10.0.404
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/oracle39"
+          "$RUNNER_TEMP/oracle/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,12,13)'
+          "$RUNNER_TEMP/oracle39/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,9,25)'
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+      - name: Product release CLI and actual embedded Runtime
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"; out="$t/work"; mkdir "$out"
+          py="$t/oracle/bin/python"
+          "$py" -B -m py_compile tools/v33-wheel-scope/remaining.py tools/v33-wheel-scope/positive_prefix.py tools/v33-wheel-scope/check.py
+          git worktree add --detach "$t/product" "$BASE"
+          (
+            cd "$t/product"
+            test "$(git rev-parse HEAD^{tree})" = "$TREE"
+            test "$(dotnet --version)" = 10.0.404
+            test -z "$(git status --porcelain)"
+            export PYTHON="$py"
+            cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$out/build.jsonl"
+            "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$out/build.jsonl"
+            export IO_FEED="$t/feed"
+            "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          )
+          find "$t/product/target/release/build" -path '*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll' -exec sha256sum {} + | cut -d' ' -f1 | sort -u > "$out/runtime.sha256"
+          test "$(wc -l < "$out/runtime.sha256")" = 1
+          sha256sum "$t/product/target/release/ryupy" | tee "$out/cli.sha256"
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$t/actual-pe"
+          dotnet build tools/wheel-byte-data-boundary-physical24/Inspect.csproj -c Release -o "$t/wheel-pe"
+      - name: Remaining true preemit authority negatives (already verified wheel/named/cache not repeated)
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"; out="$t/work"
+          export WORKROOT="$out/scope" CP39="$t/oracle39/bin/python" PE_INSPECTOR="$t/wheel-pe/Inspect.dll" ACTUAL_PE="$t/actual-pe/PeAudit.dll"
+          export V32_INTERSECTION_SPEC="$out/v32-linked-input.json"
+          mkdir "$WORKROOT"
+          export RestoreSources="$t/feed" NuGetAudit=false CppCompilerAndLinker=gcc
+          unset RYUPY_RUNTIME_DIR
+          cd "$t/product"
+          mkdir "$out/positive-scope"
+          WORKROOT="$out/positive-scope" "$t/oracle/bin/python" -IBS "$GITHUB_WORKSPACE/tools/v33-wheel-scope/positive_prefix.py" 2>&1 | tee "$out/positive-scope.log"
+          "$t/oracle/bin/python" -IBS "$GITHUB_WORKSPACE/tools/v33-wheel-scope/remaining.py" 2>&1 | tee "$out/scope.log"
+          test -f "$V32_INTERSECTION_SPEC"
+          test -z "$(git diff --name-only -- crates runtime)"
+          test ! -e crates/ryupy-driver/src/v32_intersection_probe.rs
+          cleanup() {
+            git show HEAD:crates/ryupy-driver/src/lib.rs > crates/ryupy-driver/src/lib.rs
+            rm -f crates/ryupy-driver/src/v32_intersection_probe.rs
+          }
+          trap cleanup EXIT
+          cp "$GITHUB_WORKSPACE/tools/v32-wheel-receiver-intersection/driver_probe.rs" crates/ryupy-driver/src/v32_intersection_probe.rs
+          printf '\n#[cfg(test)]\n#[path = "v32_intersection_probe.rs"]\nmod v32_intersection_probe;\n' >> crates/ryupy-driver/src/lib.rs
+          cargo test --locked --release -p ryupy-driver --lib v32_intersection_probe::actual_wheel_and_receiver_permissions_remain_disjoint -- --nocapture 2>&1 | tee "$out/linked-guard.log"
+          cleanup
+          trap - EXIT
+          git diff --exit-code -- crates runtime
+          test ! -e crates/ryupy-driver/src/v32_intersection_probe.rs
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v33-wheel-owner-remaining-proof
+          path: |
+            ${{ runner.temp }}/work/build.jsonl
+            ${{ runner.temp }}/work/runtime.sha256
+            ${{ runner.temp }}/work/cli.sha256
+            ${{ runner.temp }}/work/scope.log
+            ${{ runner.temp }}/work/positive-scope.log
+            ${{ runner.temp }}/work/positive-scope/wheel-byte-data-receipts
+            ${{ runner.temp }}/work/linked-guard.log
+            ${{ runner.temp }}/work/v32-linked-input.json
+            ${{ runner.temp }}/work/scope/wheel-byte-data-receipts
+          retention-days: 5
+          if-no-files-found: warn
