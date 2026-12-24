@@ -14,30 +14,13 @@
 //! 为什么绑定错误不在编译期报：Python 的绑定失败是**运行时** `TypeError`，用户可以
 //! `try/except` 捕获。编译期只做“能不能走快路径”的判断，绝不因此拒绝程序。
 
+use ryupy_hir::call_binding_shape::{ArgSlot, BindPlan, plan_binding};
 use ryupy_hir::{CallArg, ExprId, ExprKind, FuncId, ParamKind};
 use ryupy_ty::{Ty, type_ref_to_ty};
 
 use crate::build::ty_to_mir;
 use crate::expr_builder::ExprBuilder;
 use crate::mir::{Callee, Constant, MirType, Operand, RuntimeFn, Rvalue, Statement};
-
-/// 一个实参在绑定计划中的去向。
-#[derive(Clone, Copy, Debug)]
-enum ArgSlot {
-    /// 绑定到某个形参（具体下标记录在 `BindPlan::assigned`）。
-    Param,
-    /// 多出来的位置实参，进 `*args`。
-    ExtraPositional,
-    /// 多出来的关键字实参，进 `**kwargs`。
-    ExtraKeyword,
-}
-
-/// 编译期绑定计划：每个实参去哪个形参，以及每个形参由哪个实参提供。
-struct BindPlan {
-    slots: Vec<ArgSlot>,
-    /// 形参下标 → 提供它的实参下标。
-    assigned: Vec<Option<usize>>,
-}
 
 impl ExprBuilder<'_> {
     pub(crate) fn build_call(
@@ -89,7 +72,7 @@ impl ExprBuilder<'_> {
         if has_star || (dynamic && !self.fn_sources.contains_key(&fn_id)) {
             return self.call_published_function(fn_id, args, call_ty);
         }
-        let Some(plan) = self.plan_binding(fn_id, args) else {
+        let Some(plan) = plan_binding(&self.hir.functions[fn_id], args) else {
             return self.call_defaults_or_published(fn_id, args, call_ty);
         };
         // 冻结的是实际函数引用；参数副作用之后仍从此对象取defaults和Module。
@@ -99,6 +82,16 @@ impl ExprBuilder<'_> {
             call_args.push(origin);
         }
         let mir_fn = self.fn_map[&fn_id];
+        // 仅此真实未守卫直调边产生冻结依赖；旧defaults/PreparedCall/实际对象入口不签发。
+        let caller = &self.hir.functions[self.current_hir_fn];
+        if caller.kind == ryupy_hir::FunctionKind::User
+            && !caller.is_generator
+            && !caller.is_coroutine
+            && caller.closure.free.is_empty()
+            && let Some(calls) = self.frozen_callable_calls.as_deref_mut()
+        {
+            calls.insert(mir_fn);
+        }
         let ret_ty = self.types.sigs[fn_id].ret.clone();
         let call = Rvalue::Call {
             callee: Callee::Fn(mir_fn),
@@ -112,88 +105,6 @@ impl ExprBuilder<'_> {
         let dest = self.alloc_temp(ty_to_mir(&ret_ty));
         self.push_stmt(Statement::Assign { dest, value: call });
         self.coerce(Operand::Local(dest), &ret_ty, &ty_to_mir(call_ty))
-    }
-
-    /// 纯编译期绑定：只读 HIR 元数据，不求值任何表达式。
-    ///
-    /// 返回 `None` 表示这组实参无法按 Python 规则绑定（过多 / 缺少 / 重复 / 未知关键字，
-    /// 或位置-only 参数被按关键字传入），调用方应改走运行时 binder。
-    fn plan_binding(&self, fn_id: FuncId, args: &[CallArg]) -> Option<BindPlan> {
-        let func = &self.hir.functions[fn_id];
-        let params = &func.params;
-        let positional_slots: Vec<usize> = params
-            .iter()
-            .enumerate()
-            .filter(|(_, param)| {
-                matches!(
-                    param.kind,
-                    ParamKind::PositionalOnly | ParamKind::PositionalOrKeyword
-                )
-            })
-            .map(|(index, _)| index)
-            .collect();
-        let var_positional = params
-            .iter()
-            .position(|param| param.kind == ParamKind::VarPositional);
-        let var_keyword = params
-            .iter()
-            .position(|param| param.kind == ParamKind::VarKeyword);
-
-        let mut assigned: Vec<Option<usize>> = vec![None; params.len()];
-        let mut slots = Vec::with_capacity(args.len());
-        let mut position = 0usize;
-
-        for (arg_index, arg) in args.iter().enumerate() {
-            match arg {
-                CallArg::Positional(_) => {
-                    if position < positional_slots.len() {
-                        let param_index = positional_slots[position];
-                        if assigned[param_index].is_some() {
-                            return None;
-                        }
-                        assigned[param_index] = Some(arg_index);
-                        slots.push(ArgSlot::Param);
-                        position += 1;
-                    } else if var_positional.is_some() {
-                        slots.push(ArgSlot::ExtraPositional);
-                    } else {
-                        return None;
-                    }
-                }
-                CallArg::Keyword(name, _) => {
-                    let matched = params.iter().position(|param| {
-                        matches!(
-                            param.kind,
-                            ParamKind::PositionalOrKeyword | ParamKind::KeywordOnly
-                        ) && func.body.locals[param.local].name.as_str() == name.as_str()
-                    });
-                    if let Some(param_index) = matched {
-                        if assigned[param_index].is_some() {
-                            return None;
-                        }
-                        assigned[param_index] = Some(arg_index);
-                        slots.push(ArgSlot::Param);
-                    } else if var_keyword.is_some() {
-                        slots.push(ArgSlot::ExtraKeyword);
-                    } else {
-                        return None;
-                    }
-                }
-                CallArg::Starred(_) | CallArg::DoubleStarred(_) => return None,
-            }
-        }
-
-        // 省略参数由当前函数对象绑定：默认tuple/dict可经任意别名修改或删除，
-        // 定义期的默认值不能证明本次调用仍有默认值。完整实参继续保留直调。
-        for (index, param) in params.iter().enumerate() {
-            let is_variadic =
-                matches!(param.kind, ParamKind::VarPositional | ParamKind::VarKeyword);
-            if !is_variadic && assigned[index].is_none() {
-                return None;
-            }
-        }
-
-        Some(BindPlan { slots, assigned })
     }
 
     /// 按参数顺序生成直调实参：已提供的实参、`*args` 收集、`**kwargs` 收集、默认值。

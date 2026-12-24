@@ -133,6 +133,7 @@ fn sample() -> LinkedProgram {
         module.file = "shared/__init__.py".into();
         module.file_backed_by_global = true;
         module.exports = vec![ModuleExport {
+            frozen_callable: None,
             name: "__name__".into(),
             value: name,
             guard: ryupy_mir::ExportGuard::BoundFlag(bound),
@@ -443,6 +444,7 @@ fn append_binding(program: &mut LinkedProgram) -> crate::fixed_bindings::FixedI3
     module.package.clear();
     module.init = initializer;
     module.exports = vec![ModuleExport {
+        frozen_callable: None,
         name: "add".into(),
         value: export,
         guard: ryupy_mir::ExportGuard::ValueSentinel,

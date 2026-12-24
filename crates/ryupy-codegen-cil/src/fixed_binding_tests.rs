@@ -39,6 +39,7 @@ pub(crate) fn fixture() -> (LinkedProgram, FixedI32Binding) {
         file: String::new(),
         init: initializer,
         exports: vec![ModuleExport {
+            frozen_callable: None,
             name: "add".into(),
             value: export,
             guard: ExportGuard::ValueSentinel,

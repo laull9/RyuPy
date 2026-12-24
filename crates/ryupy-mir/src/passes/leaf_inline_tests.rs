@@ -286,6 +286,7 @@ fn identity_slots_cannot_be_written_reused_or_exported() {
                 file: "test.py".into(),
                 protected_exports: vec![],
                 exports: vec![ModuleExport {
+                    frozen_callable: None,
                     name: "leak".into(),
                     value: anchor,
                     guard: ExportGuard::ValueSentinel,

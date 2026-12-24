@@ -47,6 +47,7 @@ public sealed class PyModule
     private readonly bool legacyResourceMetadata;
     // 真正字典存储独立于来源元数据；公开新模块不伪造Metadata来启用槽语义。
     private readonly bool instanceGlobals;
+    private readonly PyFrozenCallableExports? frozenCallableExports;
 
     internal PyModuleMetadata? Metadata { get; set; }
 
@@ -63,7 +64,8 @@ public sealed class PyModule
         bool fileBackedByGlobal = false,
         bool legacyResourceMetadata = false,
         bool instanceGlobals = false,
-        bool isNativeRegistration = false
+        bool isNativeRegistration = false,
+        PyFrozenCallableExports? frozenCallableExports = null
     )
     {
         IsNativeRegistration = isNativeRegistration;
@@ -76,6 +78,10 @@ public sealed class PyModule
         this.init = init;
         this.get = get;
         this.set = set;
+        this.frozenCallableExports = frozenCallableExports;
+        if (frozenCallableExports is not null && (instanceGlobals || isNativeRegistration
+            || !frozenCallableExports.Owns(init, get, set)))
+            throw new PyNotImplementedError("invalid frozen callable module owner");
     }
 
 #if NATIVE_FROZEN_FORWARD
@@ -88,6 +94,15 @@ public sealed class PyModule
         !instanceGlobals && init==i && get==g && set==s;
 
     internal void RunInit() => init();
+
+    internal bool RedirectFrozenCallable(string name, object? value)
+    {
+        if (frozenCallableExports is null || !frozenCallableExports.Contains(name)) return false;
+        if (ForeignObject is not null || !frozenCallableExports.Owns(init, get, set))
+            throw new PyNotImplementedError("invalid frozen callable module owner");
+        PyFrozenCallableExports.Redirect(this, name, value);
+        return true;
+    }
 
     // PyProvider.Module 也允许无 ForeignObject 的自定义访问器；不能用缺失外来指针冒领描述符。
     internal bool NativeClassDescriptor => ForeignObject is null && (!instanceGlobals || PyModuleInstances.IsInstance(this));
@@ -184,10 +199,12 @@ public static partial class PyModules
         ResourceLocation? resourceLocation = null,
         bool metadataEnabled = false,
         PyCompiledModuleCode? instanceCode = null,
-        bool nativeRegistration = false
+        bool nativeRegistration = false,
+        PyFrozenCallableExports? frozenCallableExports = null
     )
     {
         public bool NativeRegistration { get; } = nativeRegistration;
+        public PyFrozenCallableExports? FrozenCallableExports { get; } = frozenCallableExports;
         public bool GuardsFailedGeneration { get; init; }
         public bool GuardsCallableGeneration { get; init; }
 #if RYUPY_NATIVE_TEXT_ABI
@@ -329,7 +346,8 @@ public static partial class PyModules
             registration.Set,
             registration.FileBackedByGlobal,
             registration.ResourceLocation is not null && !registration.MetadataEnabled,
-            isNativeRegistration: registration.NativeRegistration
+            isNativeRegistration: registration.NativeRegistration,
+            frozenCallableExports: registration.FrozenCallableExports
         );
         if (registration.InstanceCode is null && registration.MetadataEnabled && registration.ResourceLocation is { } source)
             module.Metadata = source.Kind == 0
@@ -453,6 +471,13 @@ public static partial class PyModules
     public static void MissingAttr(string module, string name) =>
         throw new PyAttributeError($"module '{module}' has no attribute '{name}'");
 
+    /// <summary>只由实际冻结字段setter调用；同一已发布函数引用仍沿旧成功存储。</summary>
+    public static void RequireFrozenCallableValue(object? current, object? value)
+    {
+        if (current is not PyFunction || !ReferenceEquals(current, value))
+            throw (PyBaseException)PyErrors.PrepareRaise(new PyNotImplementedError("rebinding a frozen compiled callable is not supported"));
+    }
+
     /// <summary>legacy未声明属性写动态字典；实例模块仍写唯一globals。</summary>
     public static void SetDynamic(PyModule module, string name, object? value)
     {
@@ -465,6 +490,6 @@ public static partial class PyModules
         if (module.IsNativeRegistration && module.Name == PyXmlElementTree.ModuleName && name == "ParseError")
             module.SetAttr(name, value);
         else if (PyModuleInstances.IsInstance(module)) module.SetAttr(name, value);
-        else module.DynamicAttributes[name] = value;
+        else if (!module.RedirectFrozenCallable(name, value)) module.DynamicAttributes[name] = value;
     }
 }

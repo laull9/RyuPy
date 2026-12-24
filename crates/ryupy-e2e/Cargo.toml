@@ -7,6 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
+native-frozen-callable-bindings = ["ryupy-driver/native-frozen-callable-bindings"]
 native-async-generators = ["native-coroutines", "ryupy-driver/native-async-generators"]
 native-coroutines = ["ryupy-driver/native-coroutines"]
 

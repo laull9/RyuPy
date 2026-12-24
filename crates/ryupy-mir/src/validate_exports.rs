@@ -9,6 +9,7 @@ mod ordered_star;
 /// 验证导出槽与绑定守卫。错误由 driver 在阶段边界报告，不留给后端索引 panic。
 pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
+    crate::frozen_callable_bindings::validate_linked(program, &mut errors);
     if !hard_named::owners(program) {
         errors.push("绝对具名导入缺少真实普通源签发方".into());
     }

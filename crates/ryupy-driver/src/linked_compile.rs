@@ -14,6 +14,7 @@ pub(super) fn compile_linked_traced(
     Vec<manifest::SourceSummary>,
     Option<resources::ResourcePlan>,
 )> {
+    native_callable_selection::validate(sess)?;
     accumulator_options::validate(sess)?;
     let distribution_payload = distribution_metadata::prepare(sess)?;
     sess.module_environment_report.clear();
@@ -354,6 +355,7 @@ pub(super) fn compile_linked_traced(
                     None,
                     None,
                     None,
+                    false,
                 ),
                 trace,
                 trace_request,
@@ -361,6 +363,7 @@ pub(super) fn compile_linked_traced(
             )?)
         } else {
             let compile = |sess: &mut Session| {
+                let frozen = native_callable_selection::eligible(sess, module, &plan, &roots);
                 compile_module(
                     sess,
                     module,
@@ -374,6 +377,7 @@ pub(super) fn compile_linked_traced(
                         linked_functions.get(&module.name),
                         package_captures.get(&module.name),
                         named_plan.callers.get(&module.name),
+                        frozen,
                     ),
                     trace,
                     trace_request,

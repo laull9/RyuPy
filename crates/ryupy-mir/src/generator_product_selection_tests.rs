@@ -247,6 +247,7 @@ fn unknown_helper_does_not_mask_token_owner_or_private_slot_in_either_order() {
                             .find_map(|(_, f)| f.defaults_global)
                             .unwrap();
                         high.exports.push(ModuleExport {
+                            frozen_callable: None,
                             name: "leaked_private".into(),
                             value: slot,
                             guard: ExportGuard::None,

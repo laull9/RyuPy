@@ -136,6 +136,7 @@ fn public_file_dynamic_setter_stores_original_object_without_string_conversion()
     let module = &mut program.modules[program.entry];
     module.file_backed_by_global = true;
     module.exports.push(ryupy_mir::ModuleExport {
+        frozen_callable: None,
         name: "__file__".into(),
         value: file,
         guard: ryupy_mir::ExportGuard::ValueSentinel,

@@ -184,6 +184,7 @@ fn role_guards_declarations_alias_exports_and_bad_ids_are_errors() {
             3 => f.program.globals[slot].ty = MirType::Str,
             _ => {
                 f.exports.push(ModuleExport {
+                    frozen_callable: None,
                     name: "alias".into(),
                     value: slot,
                     guard: ExportGuard::ValueSentinel,

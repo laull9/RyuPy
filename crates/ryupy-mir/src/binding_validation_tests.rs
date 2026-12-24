@@ -139,6 +139,7 @@ fn linked_export_guards_reject_invalid_slots_and_types() {
         (flag, ExportGuard::BoundFlag(value)),
     ] {
         linked.modules[linked.entry].exports = vec![ModuleExport {
+            frozen_callable: None,
             name: "x".into(),
             value: slot,
             guard,
@@ -146,6 +147,7 @@ fn linked_export_guards_reject_invalid_slots_and_types() {
         assert!(crate::validate::validate_linked_exports(&linked).is_err());
     }
     linked.modules[linked.entry].exports = vec![ModuleExport {
+        frozen_callable: None,
         name: "x".into(),
         value,
         guard: ExportGuard::BoundFlag(flag),

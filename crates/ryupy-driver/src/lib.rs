@@ -42,6 +42,9 @@ mod legacy_star;
 mod linked_compile;
 mod linked_finish;
 use compile_unit::compile_module;
+mod native_callable_selection;
+#[cfg(all(test, feature = "native-frozen-callable-bindings", target_os = "linux"))]
+mod native_callable_selection_tests;
 mod native_locales;
 mod native_module_requirements;
 #[cfg(test)]

@@ -92,6 +92,7 @@ fn declare(program: &mut ryupy_mir::LinkedProgram, name: &str) -> FixedI32Bindin
         file: String::new(),
         init: initializer,
         exports: vec![ModuleExport {
+            frozen_callable: None,
             name: "add".into(),
             value: export,
             guard: ExportGuard::ValueSentinel,

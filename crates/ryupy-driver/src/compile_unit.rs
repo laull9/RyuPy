@@ -10,6 +10,7 @@ type CompileModuleInputs<'a> = (
     Option<&'a ordinary_mi::linked_diamond::functions::FunctionSites>,
     Option<&'a ordinary_mi::linked_diamond::transits::Sites>,
     Option<&'a hard_named_sites::Sites>,
+    bool,
 );
 
 /// 运行前端 + 中端，返回 MIR。任何阶段出错都在阶段边界停止。
@@ -18,7 +19,17 @@ pub(super) fn compile_module(
     sess: &mut Session,
     module: &modules::SourceModule,
     native_exceptions: &[&str],
-    (plan, leaves, package_key_guards, direct, linked, functions, package_captures, named_sites): CompileModuleInputs<'_>,
+    (
+        plan,
+        leaves,
+        package_key_guards,
+        direct,
+        linked,
+        functions,
+        package_captures,
+        named_sites,
+        frozen_callables,
+    ): CompileModuleInputs<'_>,
     trace: &stage_trace::StageTrace,
     trace_request: trace_product::Request,
     (generic_defaults, fromlist): (bool, &ryupy_hir::NativeFromListTargets),
@@ -99,7 +110,9 @@ pub(super) fn compile_module(
         return Ok(compiled);
     }
     trace.mark("begin", "mir-build", &module.name);
-    let (mut mir, exports, diags) = if generic_defaults {
+    let (mut mir, exports, diags) = if frozen_callables {
+        ryupy_mir::build_program_with_frozen_callables(&hir, &types, generic_defaults)
+    } else if generic_defaults {
         ryupy_mir::build::build_program_with_generic(&hir, &types)
     } else {
         ryupy_mir::build_program(&hir, &types)

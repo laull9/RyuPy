@@ -246,6 +246,7 @@ fn multi_export_pe_has_distinct_wrappers_and_one_registration() {
             ty: MirType::Dynamic,
         });
         program.modules[first.module].exports.push(ModuleExport {
+            frozen_callable: None,
             name: name.into(),
             value: export,
             guard: ExportGuard::ValueSentinel,

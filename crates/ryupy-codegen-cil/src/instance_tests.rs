@@ -176,6 +176,7 @@ fn legacy_pe_keeps_static_field_and_zero_argument_init() {
     });
     let module = &mut program.modules[program.entry];
     module.exports.push(ryupy_mir::ModuleExport {
+        frozen_callable: None,
         name: "x".into(),
         value: global,
         guard: ryupy_mir::ExportGuard::None,

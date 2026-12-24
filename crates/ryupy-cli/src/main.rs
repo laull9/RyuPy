@@ -40,7 +40,16 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    #[cfg(feature = "native-frozen-callable-bindings")]
+    if cli.native_frozen_callables
+        && (!cli.native || !matches!(command, Command::Run { .. } | Command::Build { .. }))
+    {
+        eprintln!("error: --native-frozen-callables requires explicit --native run/build");
+        return ExitCode::FAILURE;
+    }
     let mut sess = Session {
+        #[cfg(feature = "native-frozen-callable-bindings")]
+        native_frozen_callables: cli.native_frozen_callables,
         #[cfg(feature = "native-text-abi")]
         experimental_native_text_abi: cli.experimental_native_text_abi,
         onefile_compression: cli.compression(),

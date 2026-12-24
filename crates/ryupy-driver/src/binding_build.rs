@@ -295,6 +295,7 @@ fn declare(p: &mut ryupy_mir::LinkedProgram, plan: &BindingPlan) -> Vec<FixedI32
             .iter()
             .zip(&exports)
             .map(|(e, &value)| ModuleExport {
+                frozen_callable: None,
                 name: e.name.clone(),
                 value,
                 guard: ExportGuard::ValueSentinel,

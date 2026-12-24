@@ -276,6 +276,7 @@ fn private_signature_export_and_legacy_metadata_override_are_rejected() {
                 .find_map(|(_, f)| f.signature_global)
                 .unwrap();
             linked.modules[linked.entry].exports.push(ModuleExport {
+                frozen_callable: None,
                 name: "leaked_signature".into(),
                 value: signature,
                 guard: ExportGuard::ValueSentinel,

@@ -96,6 +96,7 @@ pub(crate) fn validate(
             )
             || !matches!(export.guard, ExportGuard::ValueSentinel)
             || !module.protected_exports.is_empty()
+            || module.exports.iter().any(|e| e.frozen_callable.is_some())
             || !module.file.is_empty()
             || !matches!(module.location, ryupy_mir::ModuleLocation::LegacyDiagnostic)
         {

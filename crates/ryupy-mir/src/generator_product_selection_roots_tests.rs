@@ -122,6 +122,7 @@ fn optional_property_slot_is_not_a_publication_or_read_capability() {
         );
         if mutation == 0 {
             high.exports.push(ModuleExport {
+                frozen_callable: None,
                 name: "leaked_optional".into(),
                 value: slot,
                 guard: ExportGuard::None,

@@ -132,6 +132,8 @@ pub struct ModuleExport {
     pub name: String,
     pub value: GlobalId,
     pub guard: ExportGuard,
+    /// 优化前真实未守卫直调依赖；仅已验证实际公开函数字段可以冻结。
+    pub frozen_callable: Option<crate::FrozenCallableBinding>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

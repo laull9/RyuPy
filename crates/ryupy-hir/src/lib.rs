@@ -224,3 +224,5 @@ mod reentry_relay;
 pub use reentry_relay::{declarations_only, transparent_import_target};
 mod recoverable_imports;
 pub use recoverable_imports::{potential_reentry, recoverable_imports};
+
+pub mod call_binding_shape;

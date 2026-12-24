@@ -17,6 +17,10 @@ use std::path::PathBuf;
     after_help = "常用：ryupy main.py --onefile\n目录发布：ryupy main.py --mode standalone\nmacOS 应用：ryupy main.py --mode app --app-name MyApp\n原生执行域：ryupy main.py --native\n高级参数：ryupy --help-advanced"
 )]
 pub(super) struct Cli {
+    /// 冻结真实未守卫直调的普通声明叶子；未知写入明确拒绝，不是完整Python可变槽语义。
+    #[cfg(feature = "native-frozen-callable-bindings")]
+    #[arg(long, global = true, hide = true, requires = "native")]
+    pub(super) native_frozen_callables: bool,
     /// CPython provider 声明路径，或 auto 自动匹配当前 Python 环境
     #[arg(long, global = true, hide = true)]
     pub(super) cpython_provider: Option<PathBuf>,

@@ -318,9 +318,42 @@ pub(crate) fn build_program_with_generic(
     Vec<crate::ModuleExport>,
     Vec<ryupy_base::Diagnostic>,
 ) {
+    build_program_with_options(hir, types, generic, false)
+}
+
+/// 仅实际driver源图选中的普通声明叶子记录未守卫直调依赖。
+pub fn build_program_with_frozen_callables(
+    hir: &ryupy_hir::Module,
+    types: &ryupy_ty::ModuleTypes,
+    generic: bool,
+) -> (
+    Program,
+    Vec<crate::ModuleExport>,
+    Vec<ryupy_base::Diagnostic>,
+) {
+    build_program_with_options(hir, types, generic, true)
+}
+
+fn build_program_with_options(
+    hir: &ryupy_hir::Module,
+    types: &ryupy_ty::ModuleTypes,
+    generic: bool,
+    frozen_callable_bindings: bool,
+) -> (
+    Program,
+    Vec<crate::ModuleExport>,
+    Vec<ryupy_base::Diagnostic>,
+) {
     let mut deferred = crate::generator_product::DeferredGenerators::default();
-    let (mut program, exports, diagnostics) =
-        crate::build::build_program_cores(hir, types, None, Some(&mut deferred), false, generic);
+    let (mut program, exports, diagnostics) = crate::build::build_program_cores(
+        hir,
+        types,
+        None,
+        Some(&mut deferred),
+        false,
+        generic,
+        frozen_callable_bindings,
+    );
     #[cfg(feature = "generator-sum-experiment")]
     let prepared = crate::generator_sum_emit::prepare(&program, &deferred);
     let fallback: Vec<_> = deferred

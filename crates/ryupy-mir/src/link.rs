@@ -300,6 +300,10 @@ pub(crate) fn link_with_origins(
             .exports
             .iter()
             .map(|export| crate::mir::ModuleExport {
+                frozen_callable: export
+                    .frozen_callable
+                    .clone()
+                    .map(|receipt| receipt.remap(|id| fn_map[&id])),
                 name: export.name.clone(),
                 value: global_map[&export.value],
                 guard: match export.guard {

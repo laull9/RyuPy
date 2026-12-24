@@ -79,6 +79,7 @@ pub(crate) fn exports(
                 .copied()
                 .map_or(ExportGuard::ValueSentinel, ExportGuard::BoundFlag);
             exports.push(ModuleExport {
+                frozen_callable: None,
                 name: var.name.as_str().to_owned(),
                 value,
                 guard,
@@ -94,6 +95,7 @@ pub(crate) fn exports(
                 .and_then(|id| program.functions[*id].function_global)
         {
             exports.push(ModuleExport {
+                frozen_callable: None,
                 name: name.to_owned(),
                 value,
                 guard: ExportGuard::ValueSentinel,
@@ -106,6 +108,7 @@ pub(crate) fn exports(
             && let Some(&value) = classes.get(id)
         {
             exports.push(ModuleExport {
+                frozen_callable: None,
                 name: name.to_owned(),
                 value,
                 guard: ExportGuard::ValueSentinel,

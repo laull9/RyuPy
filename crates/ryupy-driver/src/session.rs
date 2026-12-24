@@ -20,6 +20,8 @@ pub struct Session {
     pub experimental_stock_thin_functions: bool,
     /// 显式全图InstanceGlobals与provider真实模块字典；不选择薄函数core。
     pub experimental_stock_module_namespaces: bool,
+    /// 仅显式普通声明叶子的未守卫直调冻结试点；默认关闭。
+    pub native_frozen_callables: bool,
     /// 只给权威模块字典增加静态导入门，不更换执行器，不声称覆盖动态执行。
     pub require_cil_import_plan: bool,
     /// 受限导入门的显式发布选项；不删除模块位置、编译来源与数据布局约束。

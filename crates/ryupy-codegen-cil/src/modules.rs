@@ -41,6 +41,20 @@ pub(crate) fn emit_module_accessors(
     let py_module_type = refs.py_module_type.clone();
     let mut getters = Vec::new();
     let mut setters = Vec::new();
+    // 默认产品不添加任何新runtime方法引用，只有真实冻结字段存在才发射冷helper。
+    let frozen_guard = program
+        .modules
+        .iter()
+        .any(|(_, m)| m.exports.iter().any(|e| e.frozen_callable.is_some()))
+        .then(|| {
+            let mut method = res[refs.module_set_dynamic].clone();
+            method.name = Cow::Borrowed("RequireFrozenCallableValue");
+            method.signature.parameters = vec![
+                Parameter::value(object_type.clone()),
+                Parameter::value(object_type.clone()),
+            ];
+            res.push_method_reference(method)
+        });
 
     for (index, (_, module)) in program.modules.iter().enumerate() {
         if module.execution == ryupy_mir::ModuleExecutionKind::InstanceGlobals {
@@ -142,6 +156,16 @@ pub(crate) fn emit_module_accessors(
                 ins.push(Instruction::Throw);
                 ins[skip] = Instruction::BranchFalsy(ins.len());
                 continue;
+            }
+            if export.frozen_callable.is_some() {
+                ins.push(Instruction::LoadStaticField {
+                    volatile: false,
+                    param0: FieldSource::Definition(refs.global_fields[gid]),
+                });
+                ins.push(Instruction::LoadArgument(2));
+                ins.push(Instruction::call(
+                    frozen_guard.expect("validated frozen callable field"),
+                ));
             }
             ins.push(Instruction::LoadArgument(2));
             let ty = program.globals[*gid].ty.clone();
@@ -267,6 +291,23 @@ pub(crate) fn append_module_registration(
         Guard::PossibleCallable,
         "RegisterCallableRetrySourceLocated",
     );
+    let frozen_registration = program
+        .modules
+        .iter()
+        .any(|(_, m)| m.exports.iter().any(|e| e.frozen_callable.is_some()))
+        .then(|| {
+            let mut method = res[refs.module_register_source_located].clone();
+            method.name = Cow::Borrowed("RegisterFrozenCallableSourceLocated");
+            method
+                .signature
+                .parameters
+                .push(Parameter::value(BaseType::String.into()));
+            method
+                .signature
+                .parameters
+                .push(Parameter::value(BaseType::Int64.into()));
+            res.push_method_reference(method)
+        });
     let Some(method) = res[init_functions].body.as_mut() else {
         return;
     };
@@ -349,7 +390,26 @@ pub(crate) fn append_module_registration(
             )));
             instructions.push(Instruction::NewObject(UserMethod::Reference(ctor)));
         }
-        instructions.push(Instruction::call(if declared {
+        let frozen: Vec<_> = module
+            .exports
+            .iter()
+            .filter(|e| e.frozen_callable.is_some())
+            .map(|e| e.name.as_str())
+            .collect();
+        if !frozen.is_empty() {
+            // 既有失败代际三态仍由真实同一个原子注册保留。
+            instructions.push(Instruction::load_string(frozen.join("\0")));
+            instructions.push(Instruction::LoadConstantInt64(
+                match module.guard_failed_generation {
+                    Guard::None => 0,
+                    Guard::ReturnedModule => 1,
+                    Guard::PossibleCallable => 2,
+                },
+            ));
+        }
+        instructions.push(Instruction::call(if !frozen.is_empty() {
+            frozen_registration.expect("validated frozen callable registration")
+        } else if declared {
             binding_context
                 .expect("validated binding references")
                 .1

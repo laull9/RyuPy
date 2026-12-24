@@ -44,14 +44,30 @@ public static partial class PyModules
         RegisterResourceSource(name,package,diagnosticFile,locationKind,locationValue,true,false,init,get,set,true,true,mayOwnCallable);
     }
 
+    /// <summary>实际编译普通模块的原子冷注册；只增加本次实际导出字段写保护。</summary>
+    public static void RegisterFrozenCallableSourceLocated(string name, string package, string diagnosticFile,
+        long locationKind, string locationValue, bool fileBackedByGlobal, bool isPackage,
+        PyModuleInit init, PyModuleGet get, PyModuleSet set, string keys, long retryGuard)
+    {
+        if (PyProvider.Current is not null || name.Length == 0 || name == "__main__" || name.Contains('.')
+            || package.Length != 0 || isPackage || !fileBackedByGlobal || locationKind is not (0 or 1 or 2)
+            || retryGuard is not (0 or 1 or 2))
+            throw new PyNotImplementedError("frozen callable exports require a located ordinary module");
+        var receipt = new PyFrozenCallableExports(keys, init, get, set);
+        RegisterResourceSource(name, package, diagnosticFile, locationKind, locationValue, true, false,
+            init, get, set, true, retryGuard != 0, retryGuard == 2, receipt);
+    }
+
     private static void RegisterResourceSource(string name, string package, string diagnosticFile, long locationKind,
         string locationValue, bool fileBackedByGlobal, bool isPackage, PyModuleInit init, PyModuleGet get, PyModuleSet set,
-        bool metadataEnabled,bool guardFailedGeneration=false,bool mayOwnCallable=false)
+        bool metadataEnabled,bool guardFailedGeneration=false,bool mayOwnCallable=false,
+        PyFrozenCallableExports? frozenCallableExports=null)
     {
         EnsureRegistrationAvoidsCacheAliases(name);
         string resolved = PyModuleLocations.Resolve(locationKind, locationKind == 0 ? diagnosticFile : locationValue);
         Registry[name] = new Registration(package, diagnosticFile, init, get, set, resolved, fileBackedByGlobal,
-            new ResourceLocation(isPackage, locationKind, resolved), metadataEnabled) { GuardsFailedGeneration=guardFailedGeneration, GuardsCallableGeneration=mayOwnCallable };
+            new ResourceLocation(isPackage, locationKind, resolved), metadataEnabled,
+            frozenCallableExports: frozenCallableExports) { GuardsFailedGeneration=guardFailedGeneration, GuardsCallableGeneration=mayOwnCallable };
         PyProvider.Current?.Registered(name);
     }
 

@@ -65,7 +65,7 @@ pub(crate) fn build_program_mode(
     deferred: Option<&mut crate::generator_product::DeferredGenerators>,
     trace_product: bool,
 ) -> (Program, Vec<crate::mir::ModuleExport>, Vec<Diagnostic>) {
-    build_program_cores(hir, types, origins, deferred, trace_product, false)
+    build_program_cores(hir, types, origins, deferred, trace_product, false, false)
 }
 
 pub(crate) fn build_program_cores(
@@ -75,6 +75,7 @@ pub(crate) fn build_program_cores(
     deferred: Option<&mut crate::generator_product::DeferredGenerators>,
     trace_product: bool,
     generic: bool,
+    frozen_callable_bindings: bool,
 ) -> (Program, Vec<crate::mir::ModuleExport>, Vec<Diagnostic>) {
     let mut functions = Arena::default();
     let mut classes = Arena::default();
@@ -320,6 +321,7 @@ pub(crate) fn build_program_cores(
     }
 
     let eager_deletes = crate::eager_delete::slots(hir);
+    let mut frozen_callable_calls: FxHashMap<FnId, FxHashSet<FnId>> = FxHashMap::default();
     // 2. 逐函数构建函数体
     for (hir_fn_id, mir_fn_id, is_generic) in work {
         let hir_fn = &hir.functions[hir_fn_id];
@@ -339,6 +341,9 @@ pub(crate) fn build_program_cores(
             hir_fn_id,
         );
 
+        if frozen_callable_bindings {
+            builder.frozen_callable_calls = Some(FxHashSet::default());
+        }
         if let Some(slots) = eager_deletes.get(&hir_fn_id) {
             builder.eager_delete_slots = slots;
         }
@@ -474,6 +479,14 @@ pub(crate) fn build_program_cores(
         }
 
         builder.finish_function();
+        if let Some(calls) = builder.frozen_callable_calls.take() {
+            for target in calls {
+                frozen_callable_calls
+                    .entry(target)
+                    .or_default()
+                    .insert(mir_fn_id);
+            }
+        }
 
         diagnostics.extend(builder.diagnostics);
 
@@ -539,7 +552,7 @@ pub(crate) fn build_program_cores(
         deferred,
     );
 
-    let exports = crate::module_bindings::exports(
+    let mut exports = crate::module_bindings::exports(
         hir,
         &program,
         &module_var_ids,
@@ -547,6 +560,16 @@ pub(crate) fn build_program_cores(
         &fn_map,
         &hir_class_globals,
     );
+
+    if frozen_callable_bindings {
+        diagnostics.extend(crate::frozen_callable_bindings::bind(
+            hir,
+            &program,
+            &fn_map,
+            &frozen_callable_calls,
+            &mut exports,
+        ));
+    }
 
     if let Some(origins) = origins {
         origins.functions = fn_map;
