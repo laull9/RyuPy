@@ -1,0 +1,36 @@
+name: 已验v16真实源码class activation所有权与冷守卫库存
+on:
+  push:
+    branches: [wip/main-v16-class-frame-source-inventory-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: 固定旧产品，仅读实际跟踪源码完整引用
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = d581c7ca9a462d395468c0f80effa7d8572b6319
+          test "$(git rev-parse 'HEAD^^{tree}')" = b7059e6ebbcd73fd5639970efbca91ba6120a08a
+          git grep -n -E 'FinalizeOrdinaryClass\(|FinalizeReflectedOrdinaryClass\(|FinalizeOrdinaryConstructionCore\(|GuardCellDescriptors\(|GetCallerModule\(|CallerSource\(|TryGetClassDefinitionModule\(|ContainsActiveModuleExecution\(|_origins\[' -- runtime/RyuPy.Runtime | tee "$RUNNER_TEMP/runtime-source.txt"
+          git grep -n -E 'fn frame_origin\(|fn receive_native_traceback\(|StmtKind::ClassDef\(|ClassItemKind::Method|fn line_of\(|GlobalStorage::CodeSource' -- crates/ryupy-hir/src crates/ryupy-mir/src crates/ryupy-codegen-cil/src | tee "$RUNNER_TEMP/compiler-source.txt"
+          git grep -l -E 'FinalizeOrdinaryConstructionCore\(|public static void FinalizeOrdinaryClass\(|public static void FinalizeReflectedOrdinaryClass\(|GuardCellDescriptors\(' -- runtime/RyuPy.Runtime | while IFS= read -r file; do
+            echo "=== SOURCE $file $(git hash-object "$file") ==="
+            git show "HEAD^:$file"
+          done > "$RUNNER_TEMP/finalize-source.txt"
+          cat "$RUNNER_TEMP/finalize-source.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v16-class-frame-source-inventory
+          path: |
+            ${{ runner.temp }}/runtime-source.txt
+            ${{ runner.temp }}/compiler-source.txt
+            ${{ runner.temp }}/finalize-source.txt
+          retention-days: 5
