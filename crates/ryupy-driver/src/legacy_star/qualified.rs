@@ -6,73 +6,9 @@ use crate::{
     ordinary_source,
 };
 use ryupy_hir::legacy_star::edges;
-use ryupy_syntax::ast::{
-    self,
-    visitor::{Visitor, walk_expr, walk_stmt},
-};
 use std::collections::{BTreeMap, BTreeSet};
 
-// 这不是变量的静态类型推断。新的限定发布域不承担未知名字/属性协议写入，
-// 既有普通导入和原 flow 不受此检查影响。
-fn dynamic_metadata(name: &str) -> bool {
-    matches!(
-        name,
-        "__dict__"
-            | "__spec__"
-            | "__getattribute__"
-            | "__setattr__"
-            | "__delattr__"
-            | "__import__"
-            | "getattr"
-            | "setattr"
-            | "delattr"
-            | "globals"
-            | "locals"
-            | "vars"
-            | "exec"
-            | "eval"
-    )
-}
-
-fn identity_name(name: &str) -> bool {
-    matches!(name, "__package__" | "__spec__" | "__name__" | "__loader__")
-}
-
-#[derive(Default)]
-struct MetadataWrites(bool);
-impl<'a> Visitor<'a> for MetadataWrites {
-    fn visit_stmt(&mut self, stmt: &'a ast::Stmt) {
-        match stmt {
-            ast::Stmt::ImportFrom(i) => {
-                self.0 |= i.names.iter().any(|n| dynamic_metadata(n.name.as_str()));
-            }
-            ast::Stmt::FunctionDef(d) => self.0 |= identity_name(d.name.as_str()),
-            ast::Stmt::ClassDef(d) => self.0 |= identity_name(d.name.as_str()),
-            _ => {}
-        }
-        if !self.0 {
-            walk_stmt(self, stmt);
-        }
-    }
-    fn visit_expr(&mut self, expr: &'a ast::Expr) {
-        match expr {
-            ast::Expr::Name(n) => {
-                self.0 |= dynamic_metadata(n.id.as_str())
-                    || (identity_name(n.id.as_str())
-                        && matches!(n.ctx, ast::ExprContext::Store | ast::ExprContext::Del));
-            }
-            ast::Expr::Attribute(a) => {
-                self.0 |= dynamic_metadata(a.attr.as_str())
-                    || (identity_name(a.attr.as_str())
-                        && matches!(a.ctx, ast::ExprContext::Store | ast::ExprContext::Del));
-            }
-            _ => {}
-        }
-        if !self.0 {
-            walk_expr(self, expr);
-        }
-    }
-}
+pub(crate) mod effect;
 
 pub(crate) fn sources(
     sess: &Session,
@@ -87,13 +23,6 @@ pub(crate) fn sources(
         .collect();
     if by_name.len() != sources.len() {
         return BTreeSet::new();
-    }
-    let mut metadata = MetadataWrites::default();
-    for s in sources {
-        metadata.visit_body(&s.parsed.module.body);
-        if metadata.0 {
-            return BTreeSet::new();
-        }
     }
     let mut consumers: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
     for (i, s) in sources.iter().enumerate() {
@@ -260,4 +189,24 @@ mod tests {
         std::fs::write(root.join(owner), leaf).unwrap();
         assert!(compile().is_ok());
     }
+    #[test]
+    fn actual_qualified_effect_rejects_opaque_warm_publication_not_named_import() {
+        let root = Root::new("qualified-closed-effect");
+        std::fs::create_dir_all(root.join("orchard")).unwrap();
+        for (path, text) in [
+            ("orchard/__init__.py", ""),
+            ("orchard/leaf.py", "try:\n value=['warm']\nexcept ValueError:\n value=['other']\n"),
+            ("entry.py", "import operator,builtins\nfrom orchard import leaf\nedit=operator.attrgetter('setattr')(builtins)\nedit(leaf,'__package__','renamed')\nfrom orchard.leaf import *\nprint(value)\n"),
+        ] {
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        let entry=root.join("entry.py");
+        let mut s=Session::default();
+        assert!(compile_linked_locations(&mut s,&entry,&[],true,None,false).is_err());
+        assert!(s.render_diagnostics(false).contains("闭合值/效果"));
+        std::fs::write(&entry,"import operator,builtins\nfrom orchard import leaf\nedit=operator.attrgetter('setattr')(builtins)\nedit(leaf,'__package__','renamed')\nfrom orchard.leaf import value\nprint(value)\n").unwrap();
+        let mut s=Session::default();
+        assert!(compile_linked_locations(&mut s,&entry,&[],true,None,false).is_ok());
+    }
+
 }

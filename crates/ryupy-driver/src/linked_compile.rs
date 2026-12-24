@@ -734,6 +734,23 @@ pub(super) fn compile_linked_traced(
     trace.mark("end", "link", "-");
     trace.mark("begin", "export-check", "-");
     check_linked_exports(sess, &linked, entry_file)?;
+    #[cfg(target_os = "linux")]
+    if let Some(source) = sources.iter().find(|s| {
+        !s.package.is_empty()
+            && stars
+                .for_module(&s.name)
+                .get(&s.name)
+                .is_some_and(|p| p.requires_exception_flow())
+    }) && let Err(reason) = legacy_star::qualified::effect::verify(&linked) {
+        sess.diagnostics.push(
+            ryupy_base::Diagnostic::error(
+                ryupy_base::Span::new(source.parsed.file, ryupy_base::TextRange::default()),
+                format!("限定普通叶子尚未证明闭合值/效果: {reason}"),
+            )
+            .with_code("E0100"),
+        );
+        stop_if_errors(sess)?;
+    }
     #[cfg(feature = "native-instance-factory")]
     for record in &registrations {
         record.linked(&linked)?;
