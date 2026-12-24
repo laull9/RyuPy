@@ -1,0 +1,77 @@
+name: Exact old and new startup ABI focused original assertion
+on:
+  push:
+    branches: [wip/main-perf-20261224-f397-grouped-abi-original-red]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f39732a50760f05753292d6e48ab9718300c33ab
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: exact old and new actual test failure detail and metadata signatures
+        run: |
+          set -euo pipefail
+          test "$(git -C stock rev-parse HEAD)" = f39732a50760f05753292d6e48ab9718300c33ab
+          test "$(git -C stock rev-parse HEAD^{tree})" = 26f25def813f71f4942dd33b6d893d3eb636d9d2
+          test "$(git -C candidate rev-parse HEAD^)" = e1eba9f3eb7d1d6500cb207ab89448459764e390
+          test "$(git -C candidate rev-parse HEAD~1^{tree})" = 1b17308821ccb7600199f4f630d34d2c829f4f64
+          root="$RUNNER_TEMP/grouped-focused"
+          mkdir -p "$root"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$root"
+          test "$(dotnet --version)" = 10.0.403
+          for arm in stock candidate; do
+            mkdir -p "$root/$arm"
+            set +e
+            (cd "$arm" && dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release --filter FullyQualifiedName~CompiledStartupAddsOnlyTheDeclaredInitializerAndPreservesLegacyAbi --logger 'console;verbosity=detailed' --logger "trx;LogFileName=focused.trx" --results-directory "$root/$arm") > "$root/$arm/stdout" 2>"$root/$arm/stderr"
+            rc=$?
+            set -e
+            cat "$root/$arm/stdout" "$root/$arm/stderr"
+            echo "$rc" > "$root/$arm/exit"
+            cp "$arm/runtime/RyuPy.Runtime.Tests/bin/Release/net10.0/RyuPy.Runtime.dll" "$root/$arm/"
+          done
+          python3 -B - "$root" <<'PY'
+          from pathlib import Path
+          import sys,xml.etree.ElementTree as ET
+          root=Path(sys.argv[1])
+          for name,want in (('stock','Passed'),('candidate','Failed')):
+              p=root/name
+              assert int((p/'exit').read_text())==(0 if want=='Passed' else 1)
+              rows=list(ET.parse(p/'focused.trx').iterfind('.//{*}UnitTestResult'))
+              assert len(rows)==1 and rows[0].attrib['outcome']==want and 'CompiledStartupAddsOnlyTheDeclaredInitializerAndPreservesLegacyAbi' in rows[0].attrib['testName']
+              if want=='Failed':
+                  msg=rows[0].find('.//{*}Message').text
+                  assert 'InitializeClosedNativeCorePlan' in msg and 'Assert.Equal' in msg,msg
+                  print('ACTUAL_ORIGINAL_ABI_RED',msg)
+          PY
+          cp -a candidate/tests/validation/grouped_abi_red "$root/inspect"
+          dotnet run --project "$root/inspect/Inspect.csproj" -c Release -- "$root/stock/RyuPy.Runtime.dll" "$root/candidate/RyuPy.Runtime.dll"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-grouped-old-abi-focused
+          path: |
+            ${{ runner.temp }}/grouped-focused/*/focused.trx
+            ${{ runner.temp }}/grouped-focused/*/stdout
+            ${{ runner.temp }}/grouped-focused/*/stderr
+            ${{ runner.temp }}/grouped-focused/*/exit
+          if-no-files-found: ignore
+          retention-days: 7
