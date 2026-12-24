@@ -55,7 +55,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang zlib1g-dev patchelf binutils
-      - name: Exact original app standalone CLI: full canonical directory, source removal and relocated loader
+      - name: Exact original app standalone CLI with full canonical directory, source removal and relocated loader
         working-directory: stock
         shell: pwsh
         run: |
