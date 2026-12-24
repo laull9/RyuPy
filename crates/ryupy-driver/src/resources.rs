@@ -13,7 +13,10 @@ mod paths;
 pub(crate) mod sdist;
 #[path = "resources_stage.rs"]
 mod stage;
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 #[path = "resources_wheel.rs"]
 pub(crate) mod wheel;
 use paths::{Kind, Targets};
@@ -65,7 +68,10 @@ pub(crate) struct ResourcePlan {
     pub(super) selected: BTreeSet<usize>,
     pub(crate) automatic: Option<crate::default_aot::Audit>,
     pub(super) declared: bool,
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     wheel: Option<wheel::WheelProof>,
     #[cfg(target_os = "linux")]
     evidence: Vec<(PathBuf, String)>,
@@ -105,7 +111,10 @@ impl ResourcePlan {
             selected: BTreeSet::new(),
             automatic: None,
             declared: true,
-            #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+            #[cfg(any(
+                all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+                all(target_os = "macos", target_arch = "aarch64")
+            ))]
             wheel: None,
             #[cfg(target_os = "linux")]
             evidence: Vec::new(),
@@ -194,7 +203,10 @@ impl ResourcePlan {
             selected: (0..sources.len()).collect(),
             automatic: None,
             declared: false,
-            #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+            #[cfg(any(
+                all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+                all(target_os = "macos", target_arch = "aarch64")
+            ))]
             wheel: None,
             #[cfg(target_os = "linux")]
             evidence: Vec::new(),

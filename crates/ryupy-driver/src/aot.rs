@@ -176,7 +176,10 @@ pub(crate) struct ManifestPublication {
     pub manifest: PathBuf,
 }
 struct Publication {
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     wheel: Option<crate::resources::wheel::WheelSeal>,
     executable: PathBuf,
     manifest: Option<PathBuf>,
@@ -299,7 +302,10 @@ fn publish_internal(
     let result = publish_owned(
         &root, &host, input_name, &dll, &runtime, context, resources, canonical,
     );
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     let result = result.and_then(|mut publication| {
         if let Some(owned) = owned {
             owned.register_wheel_seal(publication.wheel.take())?;
@@ -539,16 +545,25 @@ fn publish_owned(
             }
             None
         };
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         let wheel = staged
             .as_ref()
             .and_then(crate::resources::StagedResources::wheel_seal);
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         if let Some(wheel) = &wheel {
             wheel.verify(&publish)?;
         }
         Ok(Publication {
-            #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+            #[cfg(any(
+                all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+                all(target_os = "macos", target_arch = "aarch64")
+            ))]
             wheel,
             executable,
             manifest,

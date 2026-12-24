@@ -115,8 +115,63 @@ fn plain_ancestors(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+// APFS 可用不同大小写打开同一实际文件；逐真实目录项核原 spelling，
+// 仅冷 wheel 证明使用，不 canonicalize、fold 或改变普通解析身份。
+#[cfg(target_os = "macos")]
+fn exact_spelling(path: &Path) -> Result<()> {
+    ensure!(path.is_absolute(), "wheel macOS 路径必须为绝对路径");
+    let mut current = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::RootDir => current.push(component.as_os_str()),
+            Component::Normal(name) => {
+                let mut found = false;
+                for (index, entry) in std::fs::read_dir(&current)?.enumerate() {
+                    ensure!(index < 100_000, "wheel macOS 实际目录枚举超过预算");
+                    if entry?.file_name() == name {
+                        found = true;
+                        break;
+                    }
+                }
+                ensure!(
+                    found,
+                    "wheel macOS 实际路径拼写不符：{}",
+                    current.join(name).display()
+                );
+                current.push(name);
+                crate::manifest_files::plain_metadata(&current)?;
+            }
+            _ => anyhow::bail!("wheel macOS 路径含未证明组件"),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn root_identity(path: &Path) -> Result<(u64, u64)> {
+    exact_spelling(path)?;
+    let before = crate::manifest_files::plain_metadata(path)?;
+    ensure!(before.is_dir(), "wheel macOS 根不是普通目录");
+    let file = File::open(path)?;
+    let opened = file.metadata()?;
+    let after = crate::manifest_files::plain_metadata(path)?;
+    exact_spelling(path)?;
+    ensure!(
+        opened.is_dir()
+            && after.is_dir()
+            && before.dev() == opened.dev()
+            && before.ino() == opened.ino()
+            && after.dev() == opened.dev()
+            && after.ino() == opened.ino(),
+        "wheel macOS 实际根目录身份变化"
+    );
+    Ok((opened.dev(), opened.ino()))
+}
+
 fn read_plain(path: &Path, limit: u64) -> Result<(Vec<u8>, Evidence)> {
     plain_ancestors(path)?;
+    #[cfg(target_os = "macos")]
+    exact_spelling(path)?;
     let before = crate::manifest_files::plain_metadata(path)?;
     ensure!(
         before.is_file() && before.nlink() == 1 && before.len() <= limit,
@@ -142,6 +197,8 @@ fn read_plain(path: &Path, limit: u64) -> Result<(Vec<u8>, Evidence)> {
     evidence.same_identity(&file.metadata()?)?;
     evidence.same_identity(&crate::manifest_files::plain_metadata(path)?)?;
     plain_ancestors(path)?;
+    #[cfg(target_os = "macos")]
+    exact_spelling(path)?;
     Ok((bytes, evidence))
 }
 
@@ -247,6 +304,8 @@ struct NoticeProof {
 pub(super) struct WheelProof {
     root: PathBuf,
     roots: Vec<PathBuf>,
+    #[cfg(target_os = "macos")]
+    root_ids: Vec<(u64, u64)>,
     root_index: usize,
     dist_info: String,
     archive_name: String,
@@ -282,6 +341,8 @@ fn lexical_root(path: &Path) -> Result<PathBuf> {
         path
     })?;
     plain_ancestors(&absolute)?;
+    #[cfg(target_os = "macos")]
+    exact_spelling(&absolute)?;
     ensure!(
         crate::manifest_files::plain_metadata(&absolute)?.is_dir(),
         "wheel -I 根不是普通目录"
@@ -444,6 +505,19 @@ fn byte_data(
 
 impl WheelProof {
     pub(super) fn recheck(&self) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        {
+            ensure!(
+                self.roots.len() == self.root_ids.len(),
+                "wheel macOS 根证明数量变化"
+            );
+            for (root, expected) in self.roots.iter().zip(&self.root_ids) {
+                ensure!(
+                    root_identity(root)? == *expected,
+                    "wheel macOS 实际根目录不再是已冻结身份"
+                );
+            }
+        }
         ensure!(
             inventory(&self.root)? == self.dist_infos,
             "wheel 同根发行库存变化"
@@ -619,7 +693,8 @@ mod tests {
             inventory(&root).unwrap(),
             BTreeSet::from(["known.dist-info".to_owned()])
         );
-        std::fs::rename(root.join("known.dist-info"), root.join("known.DIST-INFO")).unwrap();
+        std::fs::rename(root.join("known.dist-info"), root.join("intermediate")).unwrap();
+        std::fs::rename(root.join("intermediate"), root.join("known.DIST-INFO")).unwrap();
         assert!(inventory(&root).is_err());
         std::fs::remove_dir(root.join("known.DIST-INFO")).unwrap();
         for name in [
@@ -633,5 +708,20 @@ mod tests {
             std::fs::remove_file(root.join(name)).unwrap();
         }
         assert!(inventory(&root).unwrap().is_empty());
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn exact_spelling_and_live_root_identity_are_not_casefolded() {
+        let root = crate::test_temp::Root::new("wheel-mac-case");
+        let actual = root.join("package");
+        std::fs::create_dir(&actual).unwrap();
+        let original = root_identity(&actual).unwrap();
+        std::fs::write(actual.join("LICENSE"), b"plain text").unwrap();
+        exact_spelling(&actual.join("LICENSE")).unwrap();
+        assert!(exact_spelling(&root.join("PACKAGE")).is_err());
+        assert!(read_plain(&actual.join("license"), 32).is_err());
+        std::fs::rename(&actual, root.join("previous-package")).unwrap();
+        std::fs::create_dir(&actual).unwrap();
+        assert_ne!(root_identity(&actual).unwrap(), original);
     }
 }

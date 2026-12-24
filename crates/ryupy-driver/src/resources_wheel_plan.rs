@@ -122,6 +122,18 @@ pub(crate) fn read(
         roots.len() <= 256 && roots.iter().collect::<BTreeSet<_>>().len() == roots.len(),
         "wheel -I 根重复或超限"
     );
+    #[cfg(target_os = "macos")]
+    let root_ids = {
+        let ids = roots
+            .iter()
+            .map(|path| root_identity(path))
+            .collect::<Result<Vec<_>>>()?;
+        ensure!(
+            ids.iter().copied().collect::<BTreeSet<_>>().len() == ids.len(),
+            "wheel macOS 真实根目录互为别名"
+        );
+        ids
+    };
     let root_index = input
         .wheel
         .search_root_index
@@ -204,6 +216,8 @@ pub(crate) fn read(
     let mut proof = WheelProof {
         root: root.clone(),
         roots,
+        #[cfg(target_os = "macos")]
+        root_ids,
         root_index,
         dist_info: dist_info.clone(),
         archive_name,
