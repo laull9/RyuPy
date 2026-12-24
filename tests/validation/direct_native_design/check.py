@@ -55,7 +55,7 @@ runtime=P(runtime_path)
 assert runtime.resolve()==(payload_index.parent/'dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll').resolve()
 runtime_sha=sha(runtime)
 
-selected=('sortedcontainers','pyfiglet','sqlite-portable');results={}
+selected=('pyfiglet','sqlite-portable');results={}  # Sorted 已通过前次物理门51482992401；仅续未完两项
 def run_direct(exe,args,cwd,tmp,audit):
     cwd.mkdir();audit.mkdir();e=clean(cwd/'home',tmp)
     e.update(PYTHONHOME='/absent',PYTHONPATH='/absent',DOTNET_ROOT='/absent',LD_DEBUG='libs',LD_DEBUG_OUTPUT=str(audit/'ld'))
@@ -117,7 +117,7 @@ for ident in selected:
     if ident=='pyfiglet':
         resource='internal/resources/v1/modules/pyfiglet/fonts/standard.flf'
         assert resource in expected
-        source_font,=[p for inc in incs for p in inc.rglob('standard.flf') if p.parent.name=='fonts']
+        source_font,=[p for inc in incs for p in P(inc).rglob('standard.flf') if p.parent.name=='fonts']
         assert expected[resource]['sha256']==sha(source_font)
         assert any(a.get('relative_path')==resource for a in manifest['resources'])
         assert any(x['relative_file'].startswith('internal/resources/v1/modules/pyfiglet/') for x in manifest['module_locations'])
@@ -139,6 +139,7 @@ for ident in selected:
         if ident=='sqlite-portable':
             dbcheck(cwd)
             assert str(moved/'internal/libe_sqlite3.so').encode() in data,(ident,'actual internal SQLite loader not observed')
+            assert any(b'calling init:' in line and str(moved/'internal/libe_sqlite3.so').encode() in line for line in data.splitlines()),(ident,'actual internal SQLite init not observed')
         assert inventory(moved,manifest)==expected
         evidence['moved_runs'].append({'receipt':receipt(r),'one_direct_loader_process':True,'no_cpython_or_coreclr':True,'actual_internal_sqlite_loader':ident=='sqlite-portable','temporary_directory_empty_after_exit':True})
     dump(ident,evidence);results[ident]=evidence
