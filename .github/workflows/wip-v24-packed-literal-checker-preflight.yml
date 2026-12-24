@@ -1,0 +1,65 @@
+name: Packed literal checker preflight from exact own prior PE and synthetic shapes
+on:
+  push:
+    branches: [wip/main-perf-20261224-v24-packed-literal-checker-preflight]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Exact own raw artifacts only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/laull9/RyuPy/actions/artifacts/17762599795 > "$RUNNER_TEMP/raw-meta.json"
+          python3 - "$RUNNER_TEMP/raw-meta.json" <<'PY'
+          import json,sys
+          x=json.load(open(sys.argv[1]))
+          assert x['id']==17762599795 and x['workflow_run']['id']==51572607090 and x['workflow_run']['head_sha']=='95ea63d63ec125bc21349fafae4ec3e4524e79f0'
+          assert x['digest']=='sha256:25e9044d6981fb5dd22fa2b799f7c2e3c4c75014b428a33089c4685ceb7fa46a' and x['size_in_bytes']==2233521 and not x['expired']
+          print("EXACT_OWN_RAW_PACKED_RUNTIME_RECEIPT",x["id"],x["digest"])
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          name: v24-packed-literal-physical-v2
+          path: ${{ runner.temp }}/raw
+          run-id: 51572607090
+          repository: laull9/RyuPy
+          github-token: ${{ github.token }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: Read actual two raw PEs with original whole parser and approved attribute parser, no execution
+        run: |
+          set -euo pipefail
+          s="$RUNNER_TEMP/raw/stock-RyuPy.Runtime.dll"
+          c="$RUNNER_TEMP/raw/candidate-actual-RyuPy.Runtime.dll"
+          echo "d2f9ad9938c6860e2b6fbf7b5f1cd068bf52e850d2b243bb682d92ffa003f6c7  $s" | sha256sum -c -
+          echo "99e9d6e153bb6fab03e27c586ae7f4fca97294290e496c6aecb559239517e960  $c" | sha256sum -c -
+          h=tests/validation/packed_literal_physical
+          for tool in AuditPE Attr; do
+            d="$RUNNER_TEMP/tool-$tool";mkdir "$d"
+            cp "$h/$tool.cs" "$d/Program.cs"
+            printf '%s\n' '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup></Project>' > "$d/$tool.csproj"
+            (cd "$d"; dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable; dotnet build -c Release -o out)
+          done
+          mkdir "$RUNNER_TEMP/out"
+          "$RUNNER_TEMP/tool-AuditPE/out/AuditPE" "$s" "$RUNNER_TEMP/out/stock-pe.json"
+          "$RUNNER_TEMP/tool-AuditPE/out/AuditPE" "$c" "$RUNNER_TEMP/out/candidate-pe.json"
+          "$RUNNER_TEMP/tool-Attr/out/Attr" "stock=$s" "candidate=$c" | tee "$RUNNER_TEMP/out/attributes.json"
+          python3 -B "$h/checker_preflight.py" "$RUNNER_TEMP/out/stock-pe.json" "$RUNNER_TEMP/out/candidate-pe.json" "$RUNNER_TEMP/out/attributes.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: packed-literal-checker-preflight
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
+          retention-days: 7

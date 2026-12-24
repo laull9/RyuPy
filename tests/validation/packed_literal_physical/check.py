@@ -103,7 +103,7 @@ print('PACKED_RUNTIME_IDENTITIES_BEFORE_ASSERT',json.dumps(now,sort_keys=True),f
 dump(receipts/'actual-runtime-input-identities.json',now)
 shutil.copy2(new_runtime,receipts/'candidate-actual-RyuPy.Runtime.dll')
 frozen=json.loads((receipts/'stock-identity-summary.json').read_bytes())['stock']
-assert frozen['actual_include_path']==str(old_runtime) and frozen['actual_sha']==old_sha==H(receipts/'stock-RyuPy.Runtime.dll')
+assert frozen['actual_include_path']==str(old_runtime) and frozen['actual_sha']==old_sha==H((receipts/'stock-RyuPy.Runtime.dll').read_bytes())
 assert old_sha=='d2f9ad9938c6860e2b6fbf7b5f1cd068bf52e850d2b243bb682d92ffa003f6c7' and new_sha!=old_sha
 def audit_pe(path,dest):
     r=invoke([reader,path,dest],top,env,300)
