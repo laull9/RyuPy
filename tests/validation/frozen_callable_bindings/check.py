@@ -12,7 +12,7 @@ def run(args,cwd=None,env=None,code=0):
     return r
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 expected={}
-for name in ("entry","controls","guard","boundary"):
+for name in ("entry","controls","controls_native","guard","boundary"):
     a=run([cp39,"-EBS",source/(name+".py")],source)
     b=run([cp312,"-EBS",source/(name+".py")],source)
     assert (a.stdout,a.stderr)==(b.stdout,b.stderr) and not a.stderr
@@ -21,6 +21,7 @@ old_guard=b"same True True\nstable accepted\ndynamic accepted\nFalse False 6 ('o
 frozen_guard=b"same True True\nstable refused\ndynamic refused\nTrue True 6 ('old', 5) 6\nhost replacement (3, 4)\n"
 old_boundary=b"initialization effect\n('unfrozen', 5) 6\n"
 assert expected["guard"]!=old_guard and expected["guard"]!=frozen_guard and expected["boundary"]!=old_boundary
+assert expected["controls"]==expected["controls_native"]
 print("ACTUAL_EXPLICIT_NEGATIVE_IS_NOT_CP_COMPATIBILITY",flush=True)
 def wanted(name,selected):
     if name=="guard":return frozen_guard if selected else old_guard
@@ -66,23 +67,37 @@ def audit_receipt(image,keys,module_name):
         assert not any("RequireFrozenCallableValue" in str(x["Arg"]) for x in arm)
     print("ACTUAL_FROZEN_REGISTRATION",module_name,keys,il[i-1]["Arg"],flush=True)
 products=[];entry_images={};host_assets=None
-for arm,cli,selected,names in (
-    ("old",old,False,("entry","controls","guard","boundary")),
+arms=(
+    ("old",old,False,("entry","controls_native","guard","boundary","controls")),
     ("default",default,False,("entry","guard")),
     ("featureoff",feature,False,("entry","guard")),
-    ("frozen",feature,True,("entry","controls","guard","boundary")),
-):
+    ("frozen",feature,True,("entry","controls_native","guard","boundary","controls")),
+)
+# 保留原 controls.py 中 v17 尚缺的 gcd 真实负控；先完成所有JIT而不耗费物理构建掩盖首错。
+negative={}
+for arm,cli,selected,names in arms:
     flags=["--native"]+(["--native-frozen-callables"] if selected else [])
     for name in names:
-        script=source/(name+".py");correct=wanted(name,selected)
-        r=run([cli,*flags,"run",script],source);assert r.stdout==correct and not r.stderr
+        script=source/(name+".py")
+        if name=="controls":
+            r=run([cli,*flags,"run",script],source,code=1)
+            assert not r.stdout and b"AttributeError: module 'math' has no attribute 'gcd'" in r.stderr
+            negative[arm]=r.stderr
+            print("ACTUAL_OLD_GCD_LIMIT_PRESERVED",arm,flush=True)
+        else:
+            r=run([cli,*flags,"run",script],source);assert r.stdout==wanted(name,selected) and not r.stderr
+assert negative["old"]==negative["frozen"]
+for arm,cli,selected,names in arms:
+    flags=["--native"]+(["--native-frozen-callables"] if selected else [])
+    for name in names:
+        script=source/(name+".py");correct=b"" if name=="controls" else wanted(name,selected)
         out=work/(arm+"-"+name);run([cli,*flags,"build",script,"--onefile","-o",out],source)
         rsp,=list((out/(name+".build")).rglob("*.ilc.rsp"))
         refs=[s.strip().removeprefix("-r:").strip('"') for s in rsp.read_text().splitlines()]
         pe,=[pathlib.Path(x) for x in refs if x.endswith("/"+name+".dll")]
         image=methods(pe)
-        keys=("stable","same_target","dynamic") if selected and name in ("entry","guard") else ("quote",) if selected and name=="controls" else ()
-        audit_receipt(image,keys,"behavior" if name=="controls" else "subject")
+        keys=("stable","same_target","dynamic") if selected and name in ("entry","guard") else ("quote",) if selected and name.startswith("controls") else ()
+        audit_receipt(image,keys,"behavior" if name.startswith("controls") else "subject")
         if name=="entry":entry_images[arm]=image
         if arm=="frozen" and name=="entry":
             host_assets=work/"host-assets";host_assets.mkdir()
@@ -97,7 +112,7 @@ for arm,cli,selected,names in (
             print("ACTUAL_FROZEN_HOST_ILC",sha(pe),sha(runtime),flush=True)
         exe=out/(name+".onefile")/name;assert list(exe.parent.iterdir())==[exe]
         moved=work/("moved-"+arm+"-"+name);moved.mkdir();app=moved/"app";shutil.copy2(exe,app);shutil.rmtree(out)
-        products.append((app,moved,correct,arm,name))
+        products.append((app,moved,correct,arm,name,1 if name=="controls" else 0,negative.get(arm,b"") if name=="controls" else b""))
 def method_contracts(image):return {n:(m["Signature"],m["IL"]) for n,m in image.items()}
 assert method_contracts(entry_images["old"])==method_contracts(entry_images["default"])==method_contracts(entry_images["featureoff"])
 for name in ("inside","inside_same","inside_dynamic","stable","same_target","dynamic"):
@@ -123,11 +138,11 @@ runtime_deps={pathlib.Path(n).name for target in deps["targets"].values() for co
 for n in ("RyuPy.Runtime.dll",*depnames):
     assert n in runtime_deps and sha(host/n)==sha(host_assets/n)
 shutil.rmtree(source)
-for app,moved,correct,arm,name in products:
+for app,moved,correct,arm,name,code,stderr in products:
     for n in ("empty","home","tmp"):(moved/n).mkdir()
     env={"PATH":"","LC_ALL":"C.UTF-8","HOME":str(moved/"home"),"TMPDIR":str(moved/"tmp"),
          "PYTHONHOME":"/absent","DOTNET_ROOT":"/absent","LD_DEBUG":"libs","LD_DEBUG_OUTPUT":str(moved/"ld")}
-    r=run([app],moved/"empty",env);assert r.stdout==correct and not r.stderr
+    r=run([app],moved/"empty",env,code=code);assert (r.stdout,r.stderr)==(correct,stderr)
     logs=list(moved.glob("ld.*"));assert len(logs)>=2 and all(x.stat().st_size for x in logs)
     assert not any(token in x.read_text(errors="replace").lower() for x in logs for token in ("libpython","ryupy.cpython","libcoreclr","libhostfxr"))
     print("ACTUAL_FROZEN_MOVED_ONEFILE",arm,name,sha(app),flush=True)
