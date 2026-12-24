@@ -1,0 +1,195 @@
+{
+  "deep": {
+    "files": {
+      "entry.py": "class Root:\n    def __init__(self, value):\n        self.value=value\n    def chain(self):\n        return \"root\"\n    def owner(self):\n        return Root\nclass Left(Root):\n    def chain(self):\n        return \"left/\" + super().chain()\nclass Right(Root):\n    def chain(self):\n        return \"right/\" + super().chain()\nclass Both(Left,Right):\n    def chain(self):\n        return \"both/\" + super().chain()\nclass Leaf(Both):\n    def chain(self):\n        return \"leaf/\" + super().chain()\nclass Other(Root):\n    def chain(self):\n        return \"other/\" + super().chain()\nclass Tip(Leaf,Other):\n    def chain(self):\n        return \"tip/\" + super().chain()\nx=Tip(17)\nm=x.owner\nprint(\"mro\",Tip.__mro__==(Tip,Leaf,Both,Left,Right,Other,Root,object),Tip.__bases__==(Leaf,Other),Leaf.__base__ is Both)\nprint(\"call\",x.chain(),x.value,m() is Root,m.__self__ is x,m.__func__ is Root.owner)\nprint(\"type\",type(x) is Tip,isinstance(x,Both),isinstance(x,Other),issubclass(Tip,Right))\nx.value=31\nprint(\"receiver\",m() is Root,x.value,Tip.owner is Root.owner)\n"
+    },
+    "expect": [
+      "static",
+      "pass"
+    ],
+    "linked": 7
+  },
+  "mixed": {
+    "files": {
+      "entry.py": "class A: pass\nclass Base: pass\nclass B(Base): pass\nclass D(A,B): pass\nd=D()\nprint(\"graph\",D.__mro__==(D,A,B,Base,object),D.__bases__==(A,B),D.__base__ is A,type(d) is D,isinstance(d,A),isinstance(d,B),issubclass(D,Base))\nd.value=37\nprint(\"field\",d.value)\n"
+    },
+    "expect": [
+      "static",
+      "pass"
+    ],
+    "linked": 4
+  },
+  "descriptors": {
+    "files": {
+      "entry.py": "class Root:\n    def __init__(self, value):\n        self.data=value\n    @property\n    def total(self):\n        return self.data+1\n    @classmethod\n    def family(cls):\n        return cls\n    @staticmethod\n    def add(value):\n        return value+2\n    def method(self):\n        return Root,self.data\n    alias=method\nclass Left(Root):\n    pass\nclass Right(Root):\n    @property\n    def right(self):\n        return self.data*2\nclass Both(Left,Right):\n    pass\nclass Leaf(Both):\n    pass\nx=Leaf(9)\nm=x.alias\nc=x.family\ns=x.add\nprint(\"mro\",Leaf.__mro__==(Leaf,Both,Left,Right,Root,object))\nprint(\"values\",x.total,x.right,s(5),x.method()[0] is Root)\nprint(\"owners\",m.__self__ is x,m.__func__ is Root.method,c.__self__ is Leaf,c() is Leaf,s is Root.add)\nx.data=12\nprint(\"saved\",m()[1],x.total,x.right,Leaf.family() is Leaf)\n"
+    },
+    "expect": [
+      "static",
+      "pass"
+    ],
+    "linked": 5
+  },
+  "independent": {
+    "files": {
+      "entry.py": "class First:\n    def choose(self):\n        return \"first\"\nclass Second:\n    def choose(self):\n        return \"second\"\n    def payload(self):\n        return 7\nclass Join(First,Second):\n    def join(self):\n        return super().choose()\nclass Tail(Join):\n    def joined(self):\n        return self.join()\nclass Side(Second):\n    def choose(self):\n        return \"side\"\nclass Cross(Tail,Side):\n    pass\nclass Reverse(Second,First):\n    pass\na=Cross()\nb=Reverse()\nprint(\"order\",Cross.__mro__==(Cross,Tail,Join,First,Side,Second,object),Reverse.__mro__==(Reverse,Second,First,object))\nprint(\"calls\",a.choose(),a.joined(),a.payload(),b.choose(),b.payload())\nprint(\"identity\",type(a) is Cross,issubclass(Cross,Second),issubclass(Reverse,Join),Cross.payload is Second.payload)\n"
+    },
+    "expect": [
+      "static",
+      "pass"
+    ],
+    "linked": 7
+  },
+  "sibling": {
+    "files": {
+      "entry.py": "# 普通独立根类组：固定 C3 次序、接收者和基类属性变更后的下一次调用。\nclass Prefix:\n    def emit(self):\n        return \"p/\" + super().emit()\n\nclass Middle:\n    def emit(self):\n        return \"m/\" + super().emit()\n\nclass End:\n    def emit(self):\n        return \"end\"\n\nclass All(Prefix, Middle, End):\n    pass\n\nclass Pair(Middle, End):\n    pass\n\nclass Swap(Middle, Prefix, End):\n    pass\n\nprint(All.__bases__ == (Prefix, Middle, End))\nprint(All.__mro__ == (All, Prefix, Middle, End, object))\nprint(All().emit(), Pair().emit(), Swap().emit())\nprint(issubclass(All, End), isinstance(Pair(), Prefix))\ndef changed(self):\n    return \"new\"\nEnd.emit = changed\nprint(All().emit(), Pair().emit(), Swap().emit())\n"
+    },
+    "expect": [
+      "pass",
+      "pass"
+    ],
+    "siblings": 6
+  },
+  "duplicate": {
+    "files": {
+      "entry.py": "class A: pass\nclass B: pass\nclass Bad(A,B,A): pass\n"
+    },
+    "expect": [
+      "static",
+      "static"
+    ],
+    "negative": true
+  },
+  "hardlink": {
+    "files": {
+      "entry.py": "class Root:\n    def __init__(self, value):\n        self.value=value\n    def chain(self):\n        return \"root\"\n    def owner(self):\n        return Root\nclass Left(Root):\n    def chain(self):\n        return \"left/\" + super().chain()\nclass Right(Root):\n    def chain(self):\n        return \"right/\" + super().chain()\nclass Both(Left,Right):\n    def chain(self):\n        return \"both/\" + super().chain()\nclass Leaf(Both):\n    def chain(self):\n        return \"leaf/\" + super().chain()\nclass Other(Root):\n    def chain(self):\n        return \"other/\" + super().chain()\nclass Tip(Leaf,Other):\n    def chain(self):\n        return \"tip/\" + super().chain()\nx=Tip(17)\nm=x.owner\nprint(\"mro\",Tip.__mro__==(Tip,Leaf,Both,Left,Right,Other,Root,object),Tip.__bases__==(Leaf,Other),Leaf.__base__ is Both)\nprint(\"call\",x.chain(),x.value,m() is Root,m.__self__ is x,m.__func__ is Root.owner)\nprint(\"type\",type(x) is Tip,isinstance(x,Both),isinstance(x,Other),issubclass(Tip,Right))\nx.value=31\nprint(\"receiver\",m() is Root,x.value,Tip.owner is Root.owner)\n"
+    },
+    "expect": [
+      "static",
+      "static"
+    ],
+    "hardlink": true
+  },
+  "explicit_sibling": {
+    "files": {
+      "entry.py": "import ledger\nfrom typed import bump\nprint(\"typed\",bump(41))\nimport plugin\nfirst,peer=plugin.current,plugin.peer\nother,other_peer=plugin.install(\"audit\")\nprint(\"start\",first(\"open\"),peer(),other(\"open\"),first.__wrapped__ is plugin.canonical)\ntry:\n    view=first.__globals__\nexcept NotImplementedError:\n    print(\"map-refused\")\nelse:\n    print(\"owner\",view is peer.__globals__,view is plugin.__dict__,first.__globals__ is view)\n    view[\"marker\"]=\"dict\"\n    print(\"dict\",first(\"tick\"),plugin.marker,other_peer())\n    plugin.marker=\"module\"\n    print(\"module\",view[\"marker\"],peer())\n    view[\"extra\"]=13\n    print(\"extra\",plugin.extra)\n    del view[\"marker\"]\n    try:\n        peer()\n    except NameError:\n        print(\"deleted\")\n    view[\"marker\"]=\"restored\"\n    print(\"restored\",first(\"done\"))\n    try:\n        first.__globals__={}\n    except AttributeError:\n        print(\"map-readonly\")\ntry:\n    cells=first.__closure__\nexcept NotImplementedError:\n    print(\"cell-refused\")\nelse:\n    print(\"cells\",cells is first.__closure__,cells[0] is peer.__closure__[0],cells[1] is peer.__closure__[1],cells[0] is not other.__closure__[0])\n    cells[0].cell_contents=40\n    cells[1].cell_contents=\"shifted\"\n    print(\"cell-write\",first(\"last\"),peer(),other(\"control\"))\n    del cells[1].cell_contents\n    try:\n        peer()\n    except NameError:\n        print(\"cell-empty\")\n    cells[1].cell_contents=\"ready\"\n    print(\"cell-restore\",peer())\n\n# 普通独立根类组：固定 C3 次序、接收者和基类属性变更后的下一次调用。\nclass Prefix:\n    def emit(self):\n        return \"p/\" + super().emit()\n\nclass Middle:\n    def emit(self):\n        return \"m/\" + super().emit()\n\nclass End:\n    def emit(self):\n        return \"end\"\n\nclass All(Prefix, Middle, End):\n    pass\n\nclass Pair(Middle, End):\n    pass\n\nclass Swap(Middle, Prefix, End):\n    pass\n\nprint(All.__bases__ == (Prefix, Middle, End))\nprint(All.__mro__ == (All, Prefix, Middle, End, object))\nprint(All().emit(), Pair().emit(), Swap().emit())\nprint(issubclass(All, End), isinstance(Pair(), Prefix))\ndef changed(self):\n    return \"new\"\nEnd.emit = changed\nprint(All().emit(), Pair().emit(), Swap().emit())\n",
+      "plugin.py": "import ledger\nfrom functools import update_wrapper\nmarker=\"old\" if ledger.generation==0 else \"new\"\ndef canonical(event): return event\ndef install(prefix):\n    count=0\n    def dispatch(event):\n        nonlocal count\n        count=count+1\n        return marker,prefix,event,count\n    def peek():\n        return marker,prefix,count\n    return update_wrapper(dispatch,canonical),peek\ncurrent,peer=install(\"orders\")\nif ledger.fail and ledger.generation==0:\n    ledger.old=current\n    ledger.old_peer=peer\n    ledger.generation=1\n    raise ValueError(\"first\")\n",
+      "ledger.py": "fail=False\ngeneration=0\nold=None\nold_peer=None\n",
+      "typed.py": "def bump(value:int)->int: return value+1\n"
+    },
+    "flags": [
+      "--instance-module",
+      "plugin",
+      "--instance-owned-closures"
+    ],
+    "expect": [
+      "pass",
+      "pass"
+    ],
+    "siblings": 6,
+    "owner": "plugin"
+  },
+  "explicit_deep": {
+    "files": {
+      "entry.py": "import ledger\nfrom typed import bump\nprint(\"typed\",bump(41))\nimport plugin\nfirst,peer=plugin.current,plugin.peer\nother,other_peer=plugin.install(\"audit\")\nprint(\"start\",first(\"open\"),peer(),other(\"open\"),first.__wrapped__ is plugin.canonical)\ntry:\n    view=first.__globals__\nexcept NotImplementedError:\n    print(\"map-refused\")\nelse:\n    print(\"owner\",view is peer.__globals__,view is plugin.__dict__,first.__globals__ is view)\n    view[\"marker\"]=\"dict\"\n    print(\"dict\",first(\"tick\"),plugin.marker,other_peer())\n    plugin.marker=\"module\"\n    print(\"module\",view[\"marker\"],peer())\n    view[\"extra\"]=13\n    print(\"extra\",plugin.extra)\n    del view[\"marker\"]\n    try:\n        peer()\n    except NameError:\n        print(\"deleted\")\n    view[\"marker\"]=\"restored\"\n    print(\"restored\",first(\"done\"))\n    try:\n        first.__globals__={}\n    except AttributeError:\n        print(\"map-readonly\")\ntry:\n    cells=first.__closure__\nexcept NotImplementedError:\n    print(\"cell-refused\")\nelse:\n    print(\"cells\",cells is first.__closure__,cells[0] is peer.__closure__[0],cells[1] is peer.__closure__[1],cells[0] is not other.__closure__[0])\n    cells[0].cell_contents=40\n    cells[1].cell_contents=\"shifted\"\n    print(\"cell-write\",first(\"last\"),peer(),other(\"control\"))\n    del cells[1].cell_contents\n    try:\n        peer()\n    except NameError:\n        print(\"cell-empty\")\n    cells[1].cell_contents=\"ready\"\n    print(\"cell-restore\",peer())\n\nclass Root:\n    def __init__(self, value):\n        self.value=value\n    def chain(self):\n        return \"root\"\n    def owner(self):\n        return Root\nclass Left(Root):\n    def chain(self):\n        return \"left/\" + super().chain()\nclass Right(Root):\n    def chain(self):\n        return \"right/\" + super().chain()\nclass Both(Left,Right):\n    def chain(self):\n        return \"both/\" + super().chain()\nclass Leaf(Both):\n    def chain(self):\n        return \"leaf/\" + super().chain()\nclass Other(Root):\n    def chain(self):\n        return \"other/\" + super().chain()\nclass Tip(Leaf,Other):\n    def chain(self):\n        return \"tip/\" + super().chain()\nx=Tip(17)\nm=x.owner\nprint(\"mro\",Tip.__mro__==(Tip,Leaf,Both,Left,Right,Other,Root,object),Tip.__bases__==(Leaf,Other),Leaf.__base__ is Both)\nprint(\"call\",x.chain(),x.value,m() is Root,m.__self__ is x,m.__func__ is Root.owner)\nprint(\"type\",type(x) is Tip,isinstance(x,Both),isinstance(x,Other),issubclass(Tip,Right))\nx.value=31\nprint(\"receiver\",m() is Root,x.value,Tip.owner is Root.owner)\n",
+      "plugin.py": "import ledger\nfrom functools import update_wrapper\nmarker=\"old\" if ledger.generation==0 else \"new\"\ndef canonical(event): return event\ndef install(prefix):\n    count=0\n    def dispatch(event):\n        nonlocal count\n        count=count+1\n        return marker,prefix,event,count\n    def peek():\n        return marker,prefix,count\n    return update_wrapper(dispatch,canonical),peek\ncurrent,peer=install(\"orders\")\nif ledger.fail and ledger.generation==0:\n    ledger.old=current\n    ledger.old_peer=peer\n    ledger.generation=1\n    raise ValueError(\"first\")\n",
+      "ledger.py": "fail=False\ngeneration=0\nold=None\nold_peer=None\n",
+      "typed.py": "def bump(value:int)->int: return value+1\n"
+    },
+    "flags": [
+      "--instance-module",
+      "plugin",
+      "--instance-owned-closures"
+    ],
+    "expect": [
+      "static",
+      "static"
+    ],
+    "owner": "plugin"
+  },
+  "discover_control": {
+    "files": {
+      "entry.py": "import origin\nfrom relay import acquire\nfrom typed import bump\nfirst=acquire(True,\"orders\")\nif bump(0)==1:\n    second=acquire(False,\"audit\")\nelse:\n    second=acquire(True,\"backup\")\nsaved=first\nprint(\"typed\",bump(41))\nprint(\"calls\",first(\"open\"),second(\"open\"),saved is first)\ntry:\n    mapping=saved.__globals__\nexcept NotImplementedError:\n    print(\"map-refused\")\nelse:\n    print(\"map\",mapping is origin.__dict__,mapping is second.__globals__,mapping is first.__globals__)\n    mapping[\"marker\"]=\"changed\"\n    print(\"changed\",first(\"tick\"),second(\"tick\"),origin.marker)\n    del mapping[\"marker\"]\n    try:\n        first(\"missing\")\n    except NameError:\n        print(\"deleted\")\n    mapping[\"marker\"]=\"restored\"\n    print(\"restored\",first(\"done\"),second(\"done\"))\ntry:\n    l=first.__closure__; r=second.__closure__\nexcept NotImplementedError:\n    print(\"cell-refused\")\nelse:\n    print(\"cells\",l is saved.__closure__,l[0] is not r[0],l[1] is not r[1])\n    l[1].cell_contents=\"retuned\"\n    print(\"cell\",first(\"last\"),second(\"last\"))\n",
+      "origin.py": "import ledger\nmarker=\"old\" if ledger.generation==0 else \"new\"\ndef make(kind,prefix):\n    count=0\n    if kind:\n        def add(event):\n            nonlocal count\n            count=count+1\n            return marker,prefix,event,count\n        chosen=add\n    else:\n        def double(event):\n            nonlocal count\n            count=count+2\n            return marker,prefix,event,count\n        chosen=double\n    return chosen\ndef open_ticket(kind,prefix):\n    local=make(kind,prefix)\n    return local\nif ledger.fail and ledger.generation==0:\n    ledger.old=open_ticket(True,\"retained\")\n    ledger.generation=1\n    raise ValueError(\"transient\")\n",
+      "ledger.py": "fail=False\ngeneration=0\nold=None\n",
+      "typed.py": "def bump(value:int)->int: return value+1\n",
+      "relay.py": "from origin import open_ticket as build\ndef acquire(kind,prefix):\n    local=build(kind,prefix)\n    return local\n"
+    },
+    "flags": [
+      "--discover-owned-closures"
+    ],
+    "expect": [
+      "pass",
+      "pass"
+    ],
+    "owner": "origin"
+  },
+  "discover_deep": {
+    "files": {
+      "entry.py": "import origin\nfrom relay import acquire\nfrom typed import bump\nfirst=acquire(True,\"orders\")\nif bump(0)==1:\n    second=acquire(False,\"audit\")\nelse:\n    second=acquire(True,\"backup\")\nsaved=first\nprint(\"typed\",bump(41))\nprint(\"calls\",first(\"open\"),second(\"open\"),saved is first)\ntry:\n    mapping=saved.__globals__\nexcept NotImplementedError:\n    print(\"map-refused\")\nelse:\n    print(\"map\",mapping is origin.__dict__,mapping is second.__globals__,mapping is first.__globals__)\n    mapping[\"marker\"]=\"changed\"\n    print(\"changed\",first(\"tick\"),second(\"tick\"),origin.marker)\n    del mapping[\"marker\"]\n    try:\n        first(\"missing\")\n    except NameError:\n        print(\"deleted\")\n    mapping[\"marker\"]=\"restored\"\n    print(\"restored\",first(\"done\"),second(\"done\"))\ntry:\n    l=first.__closure__; r=second.__closure__\nexcept NotImplementedError:\n    print(\"cell-refused\")\nelse:\n    print(\"cells\",l is saved.__closure__,l[0] is not r[0],l[1] is not r[1])\n    l[1].cell_contents=\"retuned\"\n    print(\"cell\",first(\"last\"),second(\"last\"))\n\nclass Root:\n    def __init__(self, value):\n        self.value=value\n    def chain(self):\n        return \"root\"\n    def owner(self):\n        return Root\nclass Left(Root):\n    def chain(self):\n        return \"left/\" + super().chain()\nclass Right(Root):\n    def chain(self):\n        return \"right/\" + super().chain()\nclass Both(Left,Right):\n    def chain(self):\n        return \"both/\" + super().chain()\nclass Leaf(Both):\n    def chain(self):\n        return \"leaf/\" + super().chain()\nclass Other(Root):\n    def chain(self):\n        return \"other/\" + super().chain()\nclass Tip(Leaf,Other):\n    def chain(self):\n        return \"tip/\" + super().chain()\nx=Tip(17)\nm=x.owner\nprint(\"mro\",Tip.__mro__==(Tip,Leaf,Both,Left,Right,Other,Root,object),Tip.__bases__==(Leaf,Other),Leaf.__base__ is Both)\nprint(\"call\",x.chain(),x.value,m() is Root,m.__self__ is x,m.__func__ is Root.owner)\nprint(\"type\",type(x) is Tip,isinstance(x,Both),isinstance(x,Other),issubclass(Tip,Right))\nx.value=31\nprint(\"receiver\",m() is Root,x.value,Tip.owner is Root.owner)\n",
+      "origin.py": "import ledger\nmarker=\"old\" if ledger.generation==0 else \"new\"\ndef make(kind,prefix):\n    count=0\n    if kind:\n        def add(event):\n            nonlocal count\n            count=count+1\n            return marker,prefix,event,count\n        chosen=add\n    else:\n        def double(event):\n            nonlocal count\n            count=count+2\n            return marker,prefix,event,count\n        chosen=double\n    return chosen\ndef open_ticket(kind,prefix):\n    local=make(kind,prefix)\n    return local\nif ledger.fail and ledger.generation==0:\n    ledger.old=open_ticket(True,\"retained\")\n    ledger.generation=1\n    raise ValueError(\"transient\")\n",
+      "ledger.py": "fail=False\ngeneration=0\nold=None\n",
+      "typed.py": "def bump(value:int)->int: return value+1\n",
+      "relay.py": "from origin import open_ticket as build\ndef acquire(kind,prefix):\n    local=build(kind,prefix)\n    return local\n"
+    },
+    "flags": [
+      "--discover-owned-closures"
+    ],
+    "expect": [
+      "diagnostic",
+      "diagnostic"
+    ],
+    "linked": 7,
+    "owner": "origin"
+  },
+  "package_control": {
+    "files": {
+      "entry.py": "import p\nprint('result',p.key,hasattr(p,'absent'))\n",
+      "p/__init__.py": "from .initial import value as key\nprint('before',key)\nfrom .leaf import *\nprint('after',key)\n",
+      "p/initial.py": "value=['old']\n",
+      "p/leaf.py": "key=11\nabsent:int\n"
+    },
+    "expect": [
+      "pass",
+      "pass"
+    ],
+    "package": true
+  },
+  "package_deep": {
+    "files": {
+      "entry.py": "import p\nprint('result',p.key,hasattr(p,'absent'))\n\nclass Root:\n    def __init__(self, value):\n        self.value=value\n    def chain(self):\n        return \"root\"\n    def owner(self):\n        return Root\nclass Left(Root):\n    def chain(self):\n        return \"left/\" + super().chain()\nclass Right(Root):\n    def chain(self):\n        return \"right/\" + super().chain()\nclass Both(Left,Right):\n    def chain(self):\n        return \"both/\" + super().chain()\nclass Leaf(Both):\n    def chain(self):\n        return \"leaf/\" + super().chain()\nclass Other(Root):\n    def chain(self):\n        return \"other/\" + super().chain()\nclass Tip(Leaf,Other):\n    def chain(self):\n        return \"tip/\" + super().chain()\nx=Tip(17)\nm=x.owner\nprint(\"mro\",Tip.__mro__==(Tip,Leaf,Both,Left,Right,Other,Root,object),Tip.__bases__==(Leaf,Other),Leaf.__base__ is Both)\nprint(\"call\",x.chain(),x.value,m() is Root,m.__self__ is x,m.__func__ is Root.owner)\nprint(\"type\",type(x) is Tip,isinstance(x,Both),isinstance(x,Other),issubclass(Tip,Right))\nx.value=31\nprint(\"receiver\",m() is Root,x.value,Tip.owner is Root.owner)\n",
+      "p/__init__.py": "from .initial import value as key\nprint('before',key)\nfrom .leaf import *\nprint('after',key)\n",
+      "p/initial.py": "value=['old']\n",
+      "p/leaf.py": "key=11\nabsent:int\n"
+    },
+    "expect": [
+      "diagnostic",
+      "diagnostic"
+    ],
+    "package": true,
+    "linked": 7
+  },
+  "alias_control": {
+    "files": {
+      "entry.py": "from initial import value as key\ndef current(): return key\nprint('before',current())\nfrom origin import *\nprint('after',current())\n",
+      "initial.py": "value=4\n",
+      "origin.py": "if True:\n key=11\nelse:\n key=12\n"
+    },
+    "expect": [
+      "pass",
+      "pass"
+    ],
+    "flow": true
+  },
+  "star_class_alias": {
+    "files": {
+      "entry.py": "from initial import value as key\nfrom origin import *\nclass Root:\n    captured=key\n    def __init__(self, value):\n        self.value=value\n    def chain(self):\n        return \"root\"\n    def owner(self):\n        return Root\nclass Left(Root):\n    def chain(self):\n        return \"left/\" + super().chain()\nclass Right(Root):\n    def chain(self):\n        return \"right/\" + super().chain()\nclass Both(Left,Right):\n    def chain(self):\n        return \"both/\" + super().chain()\nclass Leaf(Both):\n    def chain(self):\n        return \"leaf/\" + super().chain()\nclass Other(Root):\n    def chain(self):\n        return \"other/\" + super().chain()\nclass Tip(Leaf,Other):\n    def chain(self):\n        return \"tip/\" + super().chain()\nx=Tip(17)\nm=x.owner\nprint(\"mro\",Tip.__mro__==(Tip,Leaf,Both,Left,Right,Other,Root,object),Tip.__bases__==(Leaf,Other),Leaf.__base__ is Both)\nprint(\"call\",x.chain(),x.value,m() is Root,m.__self__ is x,m.__func__ is Root.owner)\nprint(\"type\",type(x) is Tip,isinstance(x,Both),isinstance(x,Other),issubclass(Tip,Right))\nx.value=31\nprint(\"receiver\",m() is Root,x.value,Tip.owner is Root.owner)\n\nprint('captured',Root.captured)\n",
+      "initial.py": "value=4\n",
+      "origin.py": "if True:\n key=11\nelse:\n key=12\n"
+    },
+    "expect": [
+      "static",
+      "static"
+    ],
+    "negative": true
+  }
+}

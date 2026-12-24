@@ -1,0 +1,198 @@
+name: Final unexecuted wheel mixed AOT boundary and actual selected data scope
+on:
+  push:
+    branches: [wip/main-v30-wheel-combination-20261224-last]
+permissions:
+  contents: read
+env:
+  BASE: dd3d544265d78b67497399bfd4e4381268c3c429
+  TREE: 83c424fb03d02b3f5c4a6fcdfa1f03ee01b9680a
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  DOTNET_NOLOGO: '1'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+jobs:
+  actual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/v30-last-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact product identity and original physical checkers
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git rev-parse "$BASE:Cargo.lock")" = '0bff6d6e1053cf9d6918ca0e550aa2ae8637552c'
+          test "$(git rev-parse "$BASE:crates/ryupy-cli/src/args.rs")" = '73cff233274fa9d816afff29bc038ba88aff0518'
+          test "$(git rev-parse "$BASE:crates/ryupy-cli/src/args_tests.rs")" = 'eb52bf458b8e8dcea91f98e0f05dc88a0a72151d'
+          test "$(git rev-parse "$BASE:crates/ryupy-cli/src/main.rs")" = '0f4998c447ff8683f30d30a5ea1e54b3969ab37d'
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/Cargo.toml")" = 'c5e4a6f2d7a0bcc9efce7f0d83df7f227ce2bb01'
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/src/aot.rs")" = '41428aefb99a4885c13b55f7e887485376173868'
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/src/aot_layout.rs")" = '2fd343ed5b681f3f59b3c3f30a2aa2d1fb7f4611'
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/src/lib.rs")" = 'b44d20cb7ab351e778a6c43b98ddf6bf193918ec'
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/src/linked_compile.rs")" = '3f3d3e2144dcb51d16057a38d6ba3297f2390b4e'
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/src/onefile_publication.rs")" = 'eee05ee458228ac2ea392af84c8fb427a2129944'
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/src/resources.rs")" = '1af901993b065f7861aaad225b56cbf7ef077d34'
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/src/resources_stage.rs")" = 'baa3eb787823f81b64b46d7a608276c5397dde12'
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/src/resources_wheel.rs")" = '7de51246e34c0323ac38a52c81dd3bfa5150e394'
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/src/resources_wheel_archive.rs")" = 'bf17bfa5ac9d542b6b0e9ef3d1f691a2b10b3238'
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/src/resources_wheel_plan.rs")" = '130535047ce4a6c62cf0bf079ba8b24f6cb04d25'
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/src/resources_wheel_publish.rs")" = '5a147dab6e9ed76f306a665856367b3a99fe59a6'
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/src/session.rs")" = 'ea1eda20d9e475ee32c2d6ddd965b92b49d4be24'
+          test "$(git rev-parse "$BASE:docs/wheel-byte-data.md")" = '4b4f6624000031b0f835173b4f38747408c3dc13'
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyCachedProperty.cs")" = '87bf13a6b2712d6b83d3d008ec664f641c6976d5'
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyLexicalClassGuard.cs")" = '50640c859de107198833f4aac1043c5375faa50f'
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyLinkedCachedDictionaryLayout.cs")" = '49156f4e536e89efcea4887828bf98c2fcb09e4c'
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyLinkedDag.cs")" = '92570c59daf9abb45878b92bc46d55f4db1c1c21'
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyLinkedDiamond.cs")" = '30f6a32e8154eecf667a2146c8e883e857c81b52'
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyOrdinarySlots.cs")" = 'd4dd2f2d4d15d49b8d02b3cd6363d6cbec82934e'
+          test "$(git rev-parse "$BASE:tests/aot/ordinary_mi/cached_dictionary_controls.py")" = '123bf01ef420c6212326d1b576d57f92bdb0d144'
+          test "$(git rev-parse "$BASE:tests/e2e/phase3/m3_13_ordinary_mi_cached_entry.py")" = '960537c3be42d77dac1e65d497ad02934abf7866'
+          test "$(git rev-parse HEAD:tests/validation/deletion_flow_physical/check.py)" = '66a9e960262e890e6147ccfbe65b7db12de5ea73'
+          test "$(git rev-parse HEAD:tests/validation/deletion_flow_physical/hard_pe.py)" = 'b65a9464da18a5df22d09b9ae406b07bb9cc2445'
+          test "$(git rev-parse HEAD:tests/validation/package_flow_receiver_gate/fixtures.py)" = '3e9dc14bce6fad47adb9d7120b1b4c6e6bdeded2'
+          test "$(git rev-parse HEAD:tests/validation/package_flow_receiver_gate/hard_pe.py)" = 'b65a9464da18a5df22d09b9ae406b07bb9cc2445'
+          test "$(git rev-parse HEAD:tests/validation/package_flow_receiver_gate/package_pe.py)" = 'a64ac12dcbeaaea03ceb3fcd7bff4740f890ac34'
+          test "$(git rev-parse HEAD:tests/validation/package_flow_receiver_gate/pe/Inspect.csproj)" = '5c7eaaaad559c5ca575c09fa28f1a41f61a9b9b1'
+          test "$(git rev-parse HEAD:tests/validation/package_flow_receiver_gate/pe/inspect.cs)" = '6dc951278babdd146acfdcd2d59780ba53dccb0c'
+          test "$(git rev-parse HEAD:tests/validation/package_flow_receiver_gate/probe.py)" = '19a42ee2ff7a5eef83405ca1762ff62c5a04f163'
+          test "$(git rev-parse HEAD:tests/validation/package_flow_receiver_gate/slot_pe.py)" = 'c590e8491864fe011e1701f5ac0fadf8364b7865'
+          test "$(git rev-parse HEAD:tools/discover-owned-physical24/check.py)" = '04ce34600c1fcdbd893ba4a499bb6fb2be6624a5'
+          test "$(git rev-parse HEAD:tools/discover-owned-physical24/cross.py)" = '7e5e5cf25f1591587a833d063d1bd2c899f17d99'
+          test "$(git rev-parse HEAD:tools/discover-owned-physical24/old_boundaries.py)" = '2769cf4449553b3c71e0fbabdc65a7ebd77a1ba4'
+          test "$(git rev-parse HEAD:tools/discover-owned-physical24/owned_pe.py)" = '3b4cb095d1a412e3b996b772c3c593e523a5983b'
+          test "$(git rev-parse HEAD:tools/v16-static-globals24/check.py)" = '7f852059a0925ead4672d05fa8b5fea16b8981a5'
+          test "$(git rev-parse HEAD:tools/v25-package-owner-cross/check.py)" = 'db57fc31960b642bd61e88c383c9e16ad7013f0e'
+          test "$(git rev-parse HEAD:tools/v26-entry-combination/cases.json)" = '39b8b0ba74b74535dca6f692b9133dde3fb92d89'
+          test "$(git rev-parse HEAD:tools/v26-entry-combination/check.py)" = '05f1cb8945587747738f15b26a60b298e661b1a4'
+          test "$(git rev-parse HEAD:tools/v26-entry-combination/common.py)" = '002bee9a0b18b10546bd2042e40057c04bd2c8c5'
+          test "$(git rev-parse HEAD:tools/v27-deletion-combination/check.py)" = '4851b77f460a7ab5ad7109761554bae41f54edc4'
+          test "$(git rev-parse HEAD:tools/cached-layout-physical/check.py)" = '3df23c29852a6556d7bb955703d8a70c903776bb'
+          test "$(git rev-parse HEAD:tools/cached-layout-physical/common.py)" = '3fef23eae6532190f4b8daa6384f5f088f560cce'
+          test "$(git rev-parse HEAD:tools/cached-layout-physical/cases.json)" = '6e34ab785fb2705f93cd45f7abf5389d2908e251'
+          test "$(git rev-parse HEAD:tools/cached-layout-extra/check.py)" = '687f9f587c24ee2f8aee99b74ea0e2cfb9a15699'
+          test "$(git rev-parse HEAD:tools/cached-layout-extra/common.py)" = '3fef23eae6532190f4b8daa6384f5f088f560cce'
+          test "$(git rev-parse HEAD:tools/cached-layout-extra/cases.json)" = '5c3698ce5b67091ec3eebdc7d9cdb481b5e941dd'
+          test "$(git rev-parse HEAD:tools/cached-layout-owner-proof/check.py)" = 'b7c1273035ead727712d619aea395361765d8437'
+          test "$(git rev-parse HEAD:tools/cached-layout-owner-proof/common.py)" = '3fef23eae6532190f4b8daa6384f5f088f560cce'
+          test "$(git rev-parse HEAD:tools/cached-layout-owner-proof/cases.json)" = '11ef6bb3634460f569162f3a24928a5c96658bad'
+          test "$(git rev-parse HEAD:tools/v29-cache-combination/check.py)" = '815aba03f3f25be7609b90ac723a269a0399f5a9'
+          test "$(git rev-parse HEAD:tools/v28-resource-ingress-cross/check.py)" = '685d0cd9a189605dcb3c25847ee901217124bb8b'
+          test "$(git rev-parse HEAD:tools/wheel-byte-data-boundary-physical24/check.py)" = '51d260b3eff62b9466fb5027c69dd50dc0bf85d3'
+          test "$(git rev-parse HEAD:tools/wheel-byte-data-boundary-physical24/Inspect.csproj)" = '5c7eaaaad559c5ca575c09fa28f1a41f61a9b9b1'
+          test "$(git rev-parse HEAD:tools/wheel-byte-data-boundary-physical24/inspect.cs)" = 'ad4c776241c7afac4c8e8588b55d7d3e873976ab'
+          test "$(git rev-parse HEAD:tools/v30-wheel-combination/graph.py)" = '60a67e7ee11678b0563713cbcd71e61d300c1f15'
+          test "$(git rev-parse HEAD:tools/v30-wheel-combination/supplement.py)" = '9673e945229c16f9e7976cfbd45b3796270acadf'
+          test "$(git rev-parse HEAD:tools/v30-wheel-combination/last.py)" = 'e63b4d3abc93d040765dd975bbcded4e6769c219'
+          printf '%s\n' .github/workflows/v30-wheel-combination-last.yml tests/validation/deletion_flow_physical/check.py tests/validation/deletion_flow_physical/hard_pe.py tests/validation/package_flow_receiver_gate/fixtures.py tests/validation/package_flow_receiver_gate/hard_pe.py tests/validation/package_flow_receiver_gate/package_pe.py tests/validation/package_flow_receiver_gate/pe/Inspect.csproj tests/validation/package_flow_receiver_gate/pe/inspect.cs tests/validation/package_flow_receiver_gate/probe.py tests/validation/package_flow_receiver_gate/slot_pe.py tools/cached-layout-extra/cases.json tools/cached-layout-extra/check.py tools/cached-layout-extra/common.py tools/cached-layout-owner-proof/cases.json tools/cached-layout-owner-proof/check.py tools/cached-layout-owner-proof/common.py tools/cached-layout-physical/cases.json tools/cached-layout-physical/check.py tools/cached-layout-physical/common.py tools/discover-owned-physical24/check.py tools/discover-owned-physical24/cross.py tools/discover-owned-physical24/old_boundaries.py tools/discover-owned-physical24/owned_pe.py tools/v16-static-globals24/check.py tools/v25-package-owner-cross/check.py tools/v26-entry-combination/cases.json tools/v26-entry-combination/check.py tools/v26-entry-combination/common.py tools/v27-deletion-combination/check.py tools/v28-resource-ingress-cross/check.py tools/v29-cache-combination/check.py tools/v30-wheel-combination/graph.py tools/v30-wheel-combination/last.py tools/v30-wheel-combination/supplement.py tools/wheel-byte-data-boundary-physical24/Inspect.csproj tools/wheel-byte-data-boundary-physical24/check.py tools/wheel-byte-data-boundary-physical24/inspect.cs | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse '33ffc0a78544e944ecb6ebf4aff9d3b8ea197113^{tree}')" = 6cdbd30b679bfd28502814a609cf1ec1db1a1057
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          test "$(dotnet --version)" = 10.0.404
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/oracle39"
+          "$RUNNER_TEMP/oracle/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,12,13)'
+          "$RUNNER_TEMP/oracle39/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,9,25)'
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+      - name: Exact native CLI and embedded Runtime
+        id: compile
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"; out="$t/work"; mkdir "$out"
+          py="$t/oracle/bin/python"
+          "$py" -B -m py_compile tools/v30-wheel-combination/last.py tools/v30-wheel-combination/supplement.py tools/v30-wheel-combination/graph.py tools/v29-cache-combination/check.py tools/v27-deletion-combination/check.py tools/v28-resource-ingress-cross/check.py
+          git worktree add --detach "$t/product" "$BASE"
+          (
+            cd "$t/product"
+            test "$(git rev-parse HEAD^{tree})" = "$TREE"
+            test "$(dotnet --version)" = 10.0.404
+            test -z "$(git status --porcelain)"
+            export PYTHON="$py"
+            cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$out/build.jsonl"
+            "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$out/build.jsonl"
+            export IO_FEED="$t/feed"
+            "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          )
+          git worktree add --detach "$t/old" 33ffc0a78544e944ecb6ebf4aff9d3b8ea197113
+          (
+            cd "$t/old"
+            test "$(git rev-parse HEAD^{tree})" = 6cdbd30b679bfd28502814a609cf1ec1db1a1057
+            test -z "$(git status --porcelain)"
+            export PYTHON="$py"
+            cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$out/old-build.jsonl"
+            "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$out/old-build.jsonl"
+          )
+          find "$t/old/target/release/build" -path '*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll' -exec sha256sum {} + | cut -d' ' -f1 | sort -u > "$out/old-runtime.sha256"
+          test "$(wc -l < "$out/old-runtime.sha256")" = 1
+          sha256sum "$t/old/target/release/ryupy" | tee "$out/old-cli.sha256"
+          find "$t/product/target/release/build" -path '*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll' -exec sha256sum {} + | cut -d' ' -f1 | sort -u > "$out/runtime.sha256"
+          test "$(wc -l < "$out/runtime.sha256")" = 1
+          sha256sum "$t/product/target/release/ryupy" | tee "$out/cli.sha256"
+          dotnet build tests/validation/package_flow_receiver_gate/pe/Inspect.csproj -c Release -o "$t/receiver-pe"
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$t/actual-pe"
+          dotnet build tools/wheel-byte-data-boundary-physical24/Inspect.csproj -c Release -o "$t/wheel-pe"
+      - name: Original same selected input, only two previously unexecuted AOT refusals
+        if: ${{ always() && steps.compile.conclusion == 'success' }}
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"; out="$t/work"
+          export WORKROOT="$out/old-boundary" CP39="$t/oracle39/bin/python" PE_INSPECTOR="$t/wheel-pe/Inspect.dll"
+          export OLD_CLI="$t/old/target/release/ryupy" OLD_RUNTIME_SHA="$(cat "$out/old-runtime.sha256")"
+          export V30_LAST_MODE="old-boundary"
+          mkdir "$WORKROOT"
+          export RestoreSources="$t/feed" NuGetAudit=false CppCompilerAndLinker=gcc
+          unset RYUPY_RUNTIME_DIR
+          cd "$t/product"
+          "$t/oracle/bin/python" -IBS "$GITHUB_WORKSPACE/tools/v30-wheel-combination/last.py" "$t/product/target/release/ryupy" "$t/oracle39/bin/python" "$t/receiver-pe/Inspect.dll" "$t/actual-pe/PeAudit.dll" "$out/old-boundary-proof" "$(cat "$out/runtime.sha256")" 2>&1 | tee "$out/old-boundary.log"
+      - name: New minimal actual hard named and wheel data, three independent AOT arms
+        if: ${{ always() && steps.compile.conclusion == 'success' }}
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"; out="$t/work"
+          export WORKROOT="$out/reachable" CP39="$t/oracle39/bin/python" PE_INSPECTOR="$t/wheel-pe/Inspect.dll"
+          export OLD_CLI="$t/old/target/release/ryupy" OLD_RUNTIME_SHA="$(cat "$out/old-runtime.sha256")"
+          export V30_LAST_MODE="reachable"
+          mkdir "$WORKROOT"
+          export RestoreSources="$t/feed" NuGetAudit=false CppCompilerAndLinker=gcc
+          unset RYUPY_RUNTIME_DIR
+          cd "$t/product"
+          "$t/oracle/bin/python" -IBS "$GITHUB_WORKSPACE/tools/v30-wheel-combination/last.py" "$t/product/target/release/ryupy" "$t/oracle39/bin/python" "$t/receiver-pe/Inspect.dll" "$t/actual-pe/PeAudit.dll" "$out/reachable-proof" "$(cat "$out/runtime.sha256")" 2>&1 | tee "$out/reachable.log"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v30-wheel-combination-last-proof
+          path: |
+            ${{ runner.temp }}/work/build.jsonl
+            ${{ runner.temp }}/work/runtime.sha256
+            ${{ runner.temp }}/work/cli.sha256
+            ${{ runner.temp }}/work/old-boundary-proof
+            ${{ runner.temp }}/work/reachable-proof
+            ${{ runner.temp }}/work/old-boundary.log
+            ${{ runner.temp }}/work/reachable.log
+            ${{ runner.temp }}/work/old-build.jsonl
+            ${{ runner.temp }}/work/old-runtime.sha256
+            ${{ runner.temp }}/work/old-cli.sha256
+            ${{ runner.temp }}/work/old-boundary/wheel-byte-data-receipts
+            ${{ runner.temp }}/work/reachable/wheel-byte-data-receipts
+          retention-days: 5
+          if-no-files-found: warn
