@@ -57,6 +57,13 @@ SOURCES={
  'functools_rebound_export':{'main.py':b'import functools\nfrom backup import lru_cache as replacement\nfunctools.lru_cache=replacement\nfrom functools import lru_cache\nprint(lru_cache is replacement)\ndef raw(x=3):\n    return x*2\nmemo=lru_cache(maxsize=2)(raw)\nprint(memo is raw,memo())\n','backup.py':FUN_BACKUP},
  'math_cache_alias':{'main.py':b'import sys\nimport math\nimport types\ndef fake(x):\n    return 88\nshadow=types.ModuleType("math")\nshadow.sqrt=fake\nsys.modules["math"]=shadow\nfrom math import sqrt\nprint(sqrt is fake,sqrt(4))\n'},
 }
+SOURCES.update({
+ 'wrapped_rebound':{'main.py':b'from functools import lru_cache\ncalls=[]\ndef raw(x=3):\n    calls.append(("raw",x))\n    return x*2\ndef alternative(x=3):\n    calls.append(("alternative",x))\n    return x*9\nmemo=lru_cache(maxsize=2)(raw)\nprint(memo.__wrapped__ is raw,memo(3))\nmemo.__wrapped__=alternative\nprint(memo.__wrapped__ is alternative,memo(3),memo(4))\nprint(calls)\ninfo=memo.cache_info()\nprint(info.hits,info.misses)\n'},
+ 'hash_eq_effects':{'main.py':b'from functools import lru_cache\nevents=[]\nclass Key:\n    def __init__(self,value):\n        self.value=value\n    def __hash__(self):\n        events.append(("hash",self.value))\n        return 0\n    def __eq__(self,other):\n        events.append(("eq",self.value,other.value))\n        return self.value==other.value\n@lru_cache(maxsize=4)\ndef f(k):\n    events.append(("call",k.value))\n    return k.value\nprint(f(Key(1)),f(Key(1)),f(Key(2)))\nprint(events)\n'},
+})
+chosen=os.environ.get('RYUPY_IMPORT_EFFECT_FILTER')
+assert chosen=='wrapped_rebound,hash_eq_effects'
+SOURCES={k:SOURCES[k] for k in chosen.split(',')}
 if len(sys.argv)>1:
     assert sys.argv[1:]==['--prepare']
     cases.mkdir(parents=True);receipts.mkdir()
