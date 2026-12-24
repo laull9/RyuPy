@@ -2151,6 +2151,19 @@ CPython 事件循环、Task 和 Future 驱动 CIL 协程，覆盖定义点状态
 伪造代码身份。普通调用不创建帧对象，TraceV1 与既有异常文本保持独立合同。
 事件循环、IO、真正调度取消和 contextvars 继续属于后续阶段。
 
+### 原生 sys.exc_info 当前异常三元组
+
+首次真实本机 sys 的属性表登记零参数 exc_info，后续公开改绑不重新签发。仅使用实际
+编译调用点与当前 handler 上下文；无当前异常返回新的 (None, None, None) 元组；
+有已接收的真实原生 traceback 时，返回异常真实 type、同一异常对象以及同一活链头。
+不根据显示用 Frames、最近一次抛出、模块名或 Python 属性覆盖构造或重放传播链。
+回调、嵌套处理、finally 的真实 pending 状态及生成器切换沿用既有处理节点，无新增热路径字段。
+
+原生接口按当前 CPython 3.12 从活异常值读取类型与链头；3.9 在某些嵌套重抛或 traceback
+改动后仍返回进入 handler 时捕获的 traceback，不宣称这些版本差异等价。异常头赋值/删除、
+ExceptionGroup、未证异常 traceback 覆盖、外部异常/provider、无已知编译来源、只有旧显示栈的
+宿主异常及 Trace V1 保持明确不支持。本接口不改变 formatter、原生接收通知或 provider 权威。
+
 ### 原生 async for 的耗尽边界（ADR-0218）
 
 显式 native-coroutines 候选在循环前调用一次类型级 __aiter__，每轮重新取得类型级
