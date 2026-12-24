@@ -1,0 +1,98 @@
+{
+  "property_root": {
+    "files": {
+      "entry.py": "class Root:\n    def __init__(self, initial=2):\n        self.raw=initial\n    @property\n    def value(self):\n        \"getter\"\n        return self.raw\n    previous=value\n    @value.setter\n    def value(self, supplied):\n        self.raw=supplied\n    current=value\n\na=Root()\nb=Root(9)\nprint(\"descriptors\",Root.previous is not Root.value,Root.current is Root.value,Root.value is Root.value,Root.previous.fset is None,Root.value.fget is Root.previous.fget,Root.value.fset is not None)\nprint(\"before\",a.value,a.previous,b.value)\na.value=7\nprint(\"after\",a.previous,a.current,b.value)\ntry:\n    a.previous=3\nexcept AttributeError:\n    print(\"old alias readonly\",a.value)\n"
+    }
+  },
+  "property_single": {
+    "files": {
+      "entry.py": "class Root:\n    def __init__(self, initial=2):\n        self.raw=initial\n    @property\n    def value(self):\n        \"getter\"\n        return self.raw\n    previous=value\n    @value.setter\n    def value(self, supplied):\n        self.raw=supplied\n    current=value\n\nclass Child(Root): pass\n\na=Child()\nb=Child(9)\nprint(\"descriptors\",Root.previous is not Root.value,Root.current is Root.value,Child.value is Root.value,Root.previous.fset is None,Root.value.fget is Root.previous.fget,Root.value.fset is not None)\nprint(\"before\",a.value,a.previous,b.value)\na.value=7\nprint(\"after\",a.previous,a.current,b.value)\ntry:\n    a.previous=3\nexcept AttributeError:\n    print(\"old alias readonly\",a.value)\n"
+    }
+  },
+  "property_entry_dag": {
+    "files": {
+      "entry.py": "class Root:\n    def __init__(self, initial=2):\n        self.raw=initial\n    @property\n    def value(self):\n        \"getter\"\n        return self.raw\n    previous=value\n    @value.setter\n    def value(self, supplied):\n        self.raw=supplied\n    current=value\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n\na=Join()\nb=Join(9)\nprint(\"descriptors\",Root.previous is not Root.value,Root.current is Root.value,Join.value is Root.value,Root.previous.fset is None,Root.value.fget is Root.previous.fget,Root.value.fset is not None)\nprint(\"before\",a.value,a.previous,b.value)\na.value=7\nprint(\"after\",a.previous,a.current,b.value)\ntry:\n    a.previous=3\nexcept AttributeError:\n    print(\"old alias readonly\",a.value)\n"
+    }
+  },
+  "property_hard_dag": {
+    "files": {
+      "shapes.py": "class Root:\n    def __init__(self, initial=2):\n        self.raw=initial\n    @property\n    def value(self):\n        \"getter\"\n        return self.raw\n    previous=value\n    @value.setter\n    def value(self, supplied):\n        self.raw=supplied\n    current=value\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n",
+      "entry.py": "from shapes import Root,Join\n\na=Join()\nb=Join(9)\nprint(\"descriptors\",Root.previous is not Root.value,Root.current is Root.value,Join.value is Root.value,Root.previous.fset is None,Root.value.fget is Root.previous.fget,Root.value.fset is not None)\nprint(\"before\",a.value,a.previous,b.value)\na.value=7\nprint(\"after\",a.previous,a.current,b.value)\ntry:\n    a.previous=3\nexcept AttributeError:\n    print(\"old alias readonly\",a.value)\n"
+    }
+  },
+  "property_shadow": {
+    "files": {
+      "shapes.py": "property=staticmethod\nclass Root:\n    def __init__(self, initial=2):\n        self.raw=initial\n    @property\n    def value(self):\n        \"getter\"\n        return self.raw\n    previous=value\n    @value.setter\n    def value(self, supplied):\n        self.raw=supplied\n    current=value\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n",
+      "entry.py": "try:\n    from shapes import Join\nexcept AttributeError:\n    print(\"wrong property root\")\n"
+    }
+  },
+  "repeat_hard": {
+    "files": {
+      "shapes.py": "from builtins import property as accessor\n\nclass Root:\n    def __init__(self, raw=2):\n        self.raw=raw\n        self.problem=ValueError(\"bad\")\n\n    @accessor\n    def cell(self):\n        return self.raw\n    original=cell\n\n    @cell.setter\n    def cell(self, supplied):\n        if supplied is self.problem:\n            raise supplied\n        self.seen=self\n        self.raw=supplied+1\n    middle=cell\n\n    @cell.setter\n    def cell(self, supplied):\n        if supplied is self.problem:\n            raise supplied\n        self.seen=self\n        self.raw=supplied+100\n    current=cell\n",
+      "side.py": "class Peer:\n    def route(self): return 'peer'\n",
+      "leaf.py": "from shapes import Root\nfrom side import Peer\nclass Both(Peer,Root): pass\nclass Desc(Both): pass\n",
+      "entry.py": "from shapes import Root\nfrom leaf import Both,Desc\nx=Desc()\ny=Desc(9)\nprint(\"same getter\",Root.original.fget is Root.middle.fget,Root.middle.fget is Root.current.fget,Root.current is Root.cell,Desc.cell is Root.cell)\nprint(\"setter versions\",Root.original.fset is None,Root.middle.fset is not None,Root.current.fset is not Root.middle.fset,Root.original is not Root.middle,Root.middle is not Root.current)\nprint(\"initial\",x.cell,x.original,y.cell,x.route())\nx.middle=5\nprint(\"old setter\",x.cell,x.original,x.seen is x,y.cell)\nx.cell=7\nprint(\"new setter\",x.cell,x.middle,x.seen is x,y.cell)\ntry:\n    x.original=4\nexcept AttributeError:\n    print(\"readonly\",x.cell)\ntry:\n    x.middle=x.problem\nexcept ValueError as e:\n    print(\"old error\",e is x.problem,x.cell)\ntry:\n    x.current=x.problem\nexcept ValueError as e:\n    print(\"new error\",e is x.problem,x.cell)\n"
+    }
+  },
+  "alias_target": {
+    "files": {
+      "shapes.py": "class Root:\n    def __init__(self): self.raw=3\n    @property\n    def value(self): return self.raw\n    alias=value\n    @alias.setter\n    def alias(self,x): self.raw=x+10\nclass Left(Root): pass\nclass Right(Root): pass\nclass Join(Left,Right): pass\n",
+      "entry.py": "from shapes import Root,Join\nx=Join()\nprint(\"alias distinct\",Root.alias is not Root.value,Root.alias.fget is Root.value.fget,Root.value.fset is None)\nx.alias=2\nprint(\"changed\",x.value,x.alias)\n"
+    }
+  },
+  "inherited_access": {
+    "files": {
+      "shapes.py": "class Base:\n    def __init__(self): self.raw=3\n    @property\n    def value(self): return self.raw\nclass Root(Base):\n    @Base.value.setter\n    def value(self,x): self.raw=x+10\nclass Left(Root): pass\nclass Right(Root): pass\nclass Join(Left,Right): pass\n",
+      "entry.py": "from shapes import Base,Root,Join\nx=Join()\nprint(\"inherited\",Base.value is not Root.value,Root.value.fget is Base.value.fget)\nx.value=2\nprint(x.value)\n"
+    }
+  },
+  "global_access": {
+    "files": {
+      "shapes.py": "def get(self): return self.raw\noutside=property(get)\nclass Root:\n    def __init__(self): self.raw=3\n    @outside.setter\n    def value(self,x): self.raw=x+10\nclass Left(Root): pass\nclass Right(Root): pass\nclass Join(Left,Right): pass\n",
+      "entry.py": "from shapes import outside,Root,Join\nx=Join()\nprint(\"global\",outside is not Root.value,outside.fget is Root.value.fget,outside.fset is None)\nx.value=2\nprint(x.value)\n"
+    }
+  },
+  "getter_update": {
+    "files": {
+      "shapes.py": "class Root:\n    def __init__(self): self.raw=3\n    @property\n    def value(self): return self.raw\n    old=value\n    @value.getter\n    def value(self): return self.raw+10\nclass Left(Root): pass\nclass Right(Root): pass\nclass Join(Left,Right): pass\n",
+      "entry.py": "from shapes import Root,Join\nx=Join()\nprint(\"getter\",Root.old is not Root.value,Root.old.fget is not Root.value.fget,x.old,x.value)\n"
+    }
+  },
+  "deleter_update": {
+    "files": {
+      "shapes.py": "class Root:\n    def __init__(self): self.raw=3\n    @property\n    def value(self): return self.raw\n    old=value\n    @value.deleter\n    def value(self): self.raw=15\nclass Left(Root): pass\nclass Right(Root): pass\nclass Join(Left,Right): pass\n",
+      "entry.py": "from shapes import Root,Join\nx=Join()\nprint(\"deleter\",Root.old is not Root.value,Root.old.fget is Root.value.fget,Root.old.fdel is None)\ndel x.value\nprint(x.value)\n"
+    }
+  },
+  "local_shadow": {
+    "files": {
+      "shapes.py": "class Root:\n    property=staticmethod\n    @property\n    def value(self): return 3\n    @value.setter\n    def value(self,x): pass\nclass Left(Root): pass\nclass Right(Root): pass\nclass Join(Left,Right): pass\n",
+      "entry.py": "try:\n    from shapes import Join\nexcept AttributeError:\n    print(\"local shadow\")\n"
+    }
+  },
+  "external_shadow": {
+    "files": {
+      "shapes.py": "from builtins import property as accessor\nimport mutator\nclass Root:\n    @accessor\n    def value(self): return 3\n    @value.setter\n    def value(self,x): pass\nclass Left(Root): pass\nclass Right(Root): pass\nclass Join(Left,Right): pass\n",
+      "mutator.py": "import shapes\nfrom builtins import staticmethod as replacement\nprint(\"before\",shapes.accessor is replacement)\nshapes.accessor=replacement\nprint(\"after\",shapes.accessor is replacement)\n",
+      "entry.py": "try:\n    from shapes import Join\nexcept AttributeError:\n    print(\"actual external shadow\")\n"
+    }
+  },
+  "fake_accessor": {
+    "files": {
+      "shapes.py": "class Fake:\n    def __call__(self,f):\n        print(\"fake decorator\")\n        return self\n    def setter(self,f):\n        print(\"fake accessor\")\n        return f\nfake=Fake()\nclass Root:\n    @fake\n    def value(self): return 3\n    @value.setter\n    def value(self,x): return x+2\nclass Left(Root): pass\nclass Right(Root): pass\nclass Join(Left,Right): pass\n",
+      "entry.py": "from shapes import Join\nprint(\"fake result\",Join().value(4))\n"
+    }
+  },
+  "slots": {
+    "files": {
+      "shapes.py": "class Root:\n    __slots__=()\n    @property\n    def value(self): return 3\n    @value.setter\n    def value(self,x): pass\nclass Left(Root): pass\nclass Right(Root): pass\nclass Join(Left,Right): pass\n",
+      "entry.py": "from shapes import Join\nx=Join()\nx.value=4\nprint(\"slots\",x.value)\n"
+    }
+  },
+  "metaclass": {
+    "files": {
+      "shapes.py": "class Meta(type): pass\nclass Root(metaclass=Meta):\n    @property\n    def value(self): return 3\n    @value.setter\n    def value(self,x): pass\nclass Left(Root): pass\nclass Right(Root): pass\nclass Join(Left,Right): pass\n",
+      "entry.py": "from shapes import Join\nx=Join()\nx.value=4\nprint(\"metaclass\",x.value)\n"
+    }
+  }
+}
