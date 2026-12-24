@@ -131,6 +131,10 @@ pub(super) struct Cli {
     #[cfg(feature = "native-text-abi")]
     #[arg(long, global=true, requires="native", conflicts_with_all=["omit_compiled_sources","require_cil_import_plan","native_aot_package","experimental_package_globals","native_locales","instance_modules","trace_product_v1"])]
     pub(super) experimental_native_text_abi: bool,
+    /// 实验：在真实原生硬图中组合独立硬包家族与普通嵌套实例来源。
+    #[cfg(feature = "native-mixed-hard-families")]
+    #[arg(long, global = true, requires = "native", hide = true)]
+    pub(super) experimental_mixed_hard_families: bool,
     /// 强制使用纯 RyuPy 执行域
     #[arg(long, global = true, conflicts_with = "cpython_provider")]
     pub(super) native: bool,
@@ -241,6 +245,35 @@ impl Cli {
             );
         }
         let argv: Vec<_> = argv.into_iter().collect();
+        #[cfg(feature = "native-mixed-hard-families")]
+        if self.experimental_mixed_hard_families {
+            let mut counts = [0; 2];
+            for arg in argv.iter().take_while(|arg| *arg != "--") {
+                match arg.to_str() {
+                    Some("--experimental-mixed-hard-families") => counts[0] += 1,
+                    Some("--native") => counts[1] += 1,
+                    _ => {}
+                }
+            }
+            anyhow::ensure!(
+                counts == [1, 1]
+                    && self.native
+                    && self.onefile_symbols.is_none()
+                    && match &command {
+                        Command::Build {
+                            resources: None,
+                            native_binding: None,
+                            macos_app: None,
+                            search_paths,
+                            include_modules,
+                            ..
+                        } | Command::Run { search_paths, include_modules, .. } =>
+                            search_paths.is_empty() && include_modules.is_empty(),
+                        _ => false,
+                    },
+                "--experimental-mixed-hard-families 仅支持单根 --native run/build，禁止显式资源/绑定/额外源"
+            );
+        }
         anyhow::ensure!(
             !self.omit_compiled_sources || self.require_cil_import_plan,
             "--omit-compiled-sources 需要 --require-cil-import-plan"

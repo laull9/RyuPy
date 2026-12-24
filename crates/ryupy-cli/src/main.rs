@@ -41,6 +41,8 @@ fn main() -> ExitCode {
         }
     };
     let mut sess = Session {
+        #[cfg(feature = "native-mixed-hard-families")]
+        experimental_mixed_hard_families: cli.experimental_mixed_hard_families,
         #[cfg(feature = "native-text-abi")]
         experimental_native_text_abi: cli.experimental_native_text_abi,
         onefile_compression: cli.compression(),

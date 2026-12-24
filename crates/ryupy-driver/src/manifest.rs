@@ -60,6 +60,10 @@ impl ManifestContext {
                 "module_environment_policy": session.module_environment_policy.identity()}),
         };
         let mut context = context;
+        #[cfg(feature = "native-mixed-hard-families")]
+        if session.experimental_mixed_hard_families {
+            context.options["experimental_mixed_hard_families"] = json!(true);
+        }
         if session.native_aot_package {
             context.options["native_aot_package"] = json!(true);
         }

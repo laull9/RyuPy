@@ -44,6 +44,10 @@ mod native_module_requirements;
 #[cfg(test)]
 mod native_module_requirements_tests;
 mod nested_direct_globals;
+#[cfg(all(target_os = "linux", feature = "native-mixed-hard-families"))]
+mod mixed_hard_families;
+#[cfg(feature = "native-mixed-hard-families")]
+mod mixed_hard_options;
 mod reflection_namespaces;
 mod warm_source_pairs;
 use linked_compile::compile_linked_traced;

@@ -7,6 +7,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
+# 显式独立硬包家族与普通嵌套实例来源组合；编译功能及每次请求开关均须开启。
+native-mixed-hard-families = ["ryupy-driver/native-mixed-hard-families"]
 # 只签发真实 module 直接派生布局，与编译期私名机制独立。
 native-module-subclass = ["ryupy-driver/native-module-subclass"]
 # 整数派生布局使用独立的冷发布入口，默认关闭。

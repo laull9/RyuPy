@@ -15,6 +15,8 @@ pub(super) fn compile_linked_traced(
     Option<resources::ResourcePlan>,
 )> {
     accumulator_options::validate(sess)?;
+    #[cfg(feature = "native-mixed-hard-families")]
+    crate::mixed_hard_options::validate(sess, search_paths, resource_request)?;
     let distribution_payload = distribution_metadata::prepare(sess)?;
     sess.module_environment_report.clear();
     trace.mark("begin", "graph-load", "-");
@@ -88,6 +90,8 @@ pub(super) fn compile_linked_traced(
     let hard_locations: Option<resources::ResourcePlan> = None;
     #[cfg(target_os = "linux")]
     let raw_named = hard_named_sites::collect(&sources);
+    #[cfg(all(target_os = "linux", feature = "native-mixed-hard-families"))]
+    let mut mixed_hard = None;
     // 新嵌套实例选择不能使本来能签发的普通硬导入悄悄退回静态旧路。
     // 仅检查原无自动owner、当前唯一新增域为真实嵌套实例的同一图；
     // 不借用 hard_active（它仍要求无 Instance），也不发布额外来源权限。
@@ -120,19 +124,42 @@ pub(super) fn compile_linked_traced(
                 sites.contains_key(&(site.range.start().to_usize(), site.range.end().to_usize()))
             })
         }) {
-            let source = sources
-                .iter()
-                .find(|source| source.name == caller)
-                .expect("硬导入站点的真实调用源码");
-            sess.diagnostics.push(
-                ryupy_base::Diagnostic::error(
-                    ryupy_base::Span::new(source.parsed.file, site.range),
-                    "普通嵌套 globals 与已认证具名/相对导入的同图执行尚未证明",
-                )
-                .with_code("E0100"),
-            );
-            stop_if_errors(sess)?;
+            #[cfg(feature = "native-mixed-hard-families")]
+            let admitted = if sess.experimental_mixed_hard_families {
+                mixed_hard = Some(crate::mixed_hard_families::Proof::freeze(
+                    sess,
+                    &sources,
+                    entry_index,
+                    legacy_sources.context("缺少原硬家族物理证明")?,
+                    legacy_sites,
+                    &raw_named,
+                    &nested_direct,
+                )?);
+                true
+            } else {
+                false
+            };
+            #[cfg(not(feature = "native-mixed-hard-families"))]
+            let admitted = false;
+            if !admitted {
+                let source = sources
+                    .iter()
+                    .find(|source| source.name == caller)
+                    .expect("硬导入站点的真实调用源码");
+                sess.diagnostics.push(
+                    ryupy_base::Diagnostic::error(
+                        ryupy_base::Span::new(source.parsed.file, site.range),
+                        "普通嵌套 globals 与已认证具名/相对导入的同图执行尚未证明",
+                    )
+                    .with_code("E0100"),
+                );
+                stop_if_errors(sess)?;
+            }
         }
+    }
+    #[cfg(all(target_os = "linux", feature = "native-mixed-hard-families"))]
+    if sess.experimental_mixed_hard_families && mixed_hard.is_none() && has_auto_owner {
+        crate::mixed_hard_families::reject_unproved(sess, &sources, &raw_named)?;
     }
     #[cfg(target_os = "linux")]
     let mut named_plan = if !raw_named.is_empty()
@@ -294,6 +321,10 @@ pub(super) fn compile_linked_traced(
     {
         named_plan = hard_named_sites::Plan::default();
     }
+    #[cfg(all(target_os = "linux", feature = "native-mixed-hard-families"))]
+    if let Some(proof) = &mixed_hard {
+        named_plan = proof.activate(sess, &sources, &plans, aot_locations, validated_aot.as_ref())?;
+    }
     module_environments::record(sess, &sources, &plans);
     let candidate_names = sources
         .iter()
@@ -351,6 +382,15 @@ pub(super) fn compile_linked_traced(
     };
     let mut linked_functions =
         ordinary_mi::linked_diamond::functions::plan(&sources, &plans, &linked_classes);
+    #[cfg(all(target_os = "linux", feature = "native-mixed-hard-families"))]
+    if let Some(proof) = &mixed_hard {
+        proof.reject_class_intersection(
+            sess,
+            linked_classes.keys().cloned(),
+            linked_functions.keys().cloned(),
+            &package_captures,
+        )?;
+    }
     #[cfg(feature = "native-instance-factory")]
     let mut registrations = Vec::new();
     let mut mapping = vec![None; sources.len()];
@@ -660,7 +700,14 @@ pub(super) fn compile_linked_traced(
     linked.candidate_modules = candidate_names;
     linked.warm_source_pairs = warm_source_pairs::plan(sess, &sources, &linked);
     linked.hard_named_sources = named_plan.participants;
-    linked.optional_sources = if automatic {
+    #[cfg(all(target_os = "linux", feature = "native-mixed-hard-families"))]
+    let mixed_payload = if let Some(proof) = &mixed_hard {
+        anyhow::ensure!(!automatic, "混合硬源不能替换原自动权限");
+        proof.finish(sess, &roots, &mapping, &linked, resource_plan.as_ref(), aot_locations)?
+    } else {
+        None
+    };
+    let payload = if automatic {
         let plan = resource_plan.as_mut().context("自动位置计划丢失")?;
         let (payload, audit) =
             default_aot::finish(sess, &sources, &selected, mapping, plan, hard_active)?;
@@ -670,6 +717,19 @@ pub(super) fn compile_linked_traced(
     } else {
         sess.default_source_state.plan.runtime_payload()?
     };
+    #[cfg(all(target_os = "linux", feature = "native-mixed-hard-families"))]
+    let payload = if let Some((authority, audit)) = mixed_payload {
+        anyhow::ensure!(payload.is_none(), "混合硬源实验不能替换既有可选来源权限");
+        resource_plan
+            .as_mut()
+            .context("混合硬源真实实例锚丢失")?
+            .automatic = Some(audit);
+        sess.default_source_state.plan.generated_payload = Some(authority.clone());
+        Some(authority)
+    } else {
+        payload
+    };
+    linked.optional_sources = payload;
     linked.metadata_unavailable = sess.default_source_state.plan.metadata_unavailable.clone();
     trace.mark("end", "link", "-");
     trace.mark("begin", "export-check", "-");
