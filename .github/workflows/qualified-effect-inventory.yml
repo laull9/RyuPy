@@ -1,0 +1,59 @@
+name: Qualified source linked effect and nested receipt diagnostic
+on:
+  push:
+    branches: [wip/main-qualified-effect-inventory-20261224-v2]
+permissions:
+  contents: read
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9.25'
+      - run: echo "CP39=$(which python)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: tests/pinned-python.txt
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact product plus test-only diagnostic carrier
+        run: |
+          set -euxo pipefail
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          test "$(git rev-parse HEAD^)" = 12220d4d428470c571efc0818e9c5ff143357384
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 011092b3f62c45f276d13a013d8d9935a778a6ef
+          git diff HEAD^ HEAD --exit-code -- crates runtime tests/cases tests/projects
+          test "$(dotnet --version)" = '10.0.403'
+          test "$("$CP39" -V)" = 'Python 3.9.25'
+          test "$(python -V)" = 'Python 3.12.13'
+      - run: cargo fmt --all -- --check
+      - name: Actual linked MIR owner and effect inventory (test only)
+        run: |
+          set -euxo pipefail
+          f=crates/ryupy-driver/src/legacy_star/qualified.rs
+          cat tests/validation/qualified_effect_inventory/mir_probe.rs >> "$f"
+          cargo test --locked -p ryupy-driver actual_linked_qualified_effect_inventory -- --nocapture
+          git checkout HEAD^ -- "$f"
+          git diff HEAD^ --exit-code -- crates runtime tests/cases tests/projects
+      - run: cargo build --locked -p ryupy-cli
+      - run: dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$RUNNER_TEMP/reader"
+      - run: python -B tests/validation/qualified_effect_inventory/check.py target/debug/ryupy "$CP39" "$(which python)" "$RUNNER_TEMP/reader/PeAudit.dll"
