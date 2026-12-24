@@ -5,8 +5,7 @@ public static partial class PySystem
 {
     internal static PyTuple ReadNativeExceptionInfo()
     {
-        if (PyTraceProduct.Enabled)
-            throw new PyNotImplementedError("sys.exc_info is not supported in trace V1");
+        PyTracebackModule.RequireObservationAllowed();
         if (PyProvider.Current is not null)
             throw new PyNotImplementedError("native sys.exc_info does not observe provider exception state");
 

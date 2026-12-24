@@ -128,8 +128,8 @@ internal sealed partial class PyTraceStateV1ArtifactContract
         // 仅迁移实际 formatter 的完整签名，保留原 Suppress 单目标，不授权整类。
         Rule(S("PyTraceback", "AppendSingle", "Void", "System.Text.StringBuilder", "PyBaseException",
             "Nullable<Int64>", "System.Collections.Generic.List`1<String>"), [], suppress);
-        // 模块观察入口只能读取启用状态并拒绝 V1，不允许接收/终结或抑制传播。
-        Rule(S("PyTracebackModule", "Parts", "String[]", "Object", "Object"), [], enabled);
+        // 原 Parts 的唯一只读资格迁移到共享 void 拒绝边界，不给 Parts 或其它观察入口保留直接边。
+        Rule(S("PyTracebackModule", "RequireObservationAllowed", "Void"), [], enabled);
         Rule(S("PyTraceback", "Report", "Void", "PyBaseException"), [], Call(P("Terminal", "Void", "PyBaseException")), suppress);
         // CLR映射由终端报告与provider回调共享；权限随完整签名迁移，不保留旧ReportClr许可。
         Rule(S("PyErrors", "FromClr", "PyBaseException", "System.Exception"), [], enabled, FreshCall("PyBaseException"));

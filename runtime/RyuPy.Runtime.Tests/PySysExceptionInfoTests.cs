@@ -128,7 +128,10 @@ public class PySysExceptionInfoTests
         PyTraceProduct.Enter(1);
         try
         {
-            Assert.Throws<PyNotImplementedError>(() => PySystem.ReadNativeExceptionInfo());
+            var info = Assert.Throws<PyNotImplementedError>(() => PySystem.ReadNativeExceptionInfo());
+            var guard = Assert.Throws<PyNotImplementedError>(() => PyTracebackModule.RequireObservationAllowed());
+            Assert.Equal("traceback observation is not supported in trace V1", info.PyMessage);
+            Assert.Equal(info.PyMessage, guard.PyMessage);
             Assert.Null(PyErrors.Current);
             Assert.Equal(0, PyTraceback.CaptureDepth());
         }

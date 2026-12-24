@@ -73,7 +73,12 @@ public class PyTracebackModuleTests
         PyTraceProduct.Enter(1);
         try
         {
-            Assert.Throws<PyNotImplementedError>(() => Call("format_exc"));
+            var format = Assert.Throws<PyNotImplementedError>(() => Call("format_exc"));
+            var writer = new Writer();
+            var print = Assert.Throws<PyNotImplementedError>(() => Call("print_exc", PyNone.Instance, writer));
+            Assert.Equal("traceback observation is not supported in trace V1", format.PyMessage);
+            Assert.Equal(format.PyMessage, print.PyMessage);
+            Assert.Empty(writer.Parts);
             Assert.Null(PyErrors.Current);
             Assert.Equal(0, PyTraceback.CaptureDepth());
         }

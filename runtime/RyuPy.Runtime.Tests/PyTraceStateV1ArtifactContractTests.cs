@@ -147,10 +147,12 @@ public sealed class PyTraceStateV1ArtifactContractTests
         Assert.False(contract.Allows(good with { Source = C.Method("PyTraceProduct", "Hidden", "Void") }));
         Assert.False(contract.Allows(new("PyIO", C.Method("PyIO", "Guard", "Object", false, "System.Func`1<Object>"), "IL",
             "call PyTraceProduct::NativeFresh[16;1;1](!!0)->!!0<PyTypeError>")));
-        // traceback 窄接口只获得状态只读边；签名迁移不保留旧 formatter 入口权限。
-        string parts = C.Method("PyTracebackModule", "Parts", "String[]", false, "Object", "Object");
-        var observer = new C.Edge("PyTracebackModule", parts, "IL", "call " + C.Method("PyTraceProduct", "get_Enabled", "Boolean"));
+        // 唯一已获准的观察状态边迁移到精确 void deny-only helper；旧直接入口不保留权限。
+        string guard = C.Method("PyTracebackModule", "RequireObservationAllowed", "Void");
+        var observer = new C.Edge("PyTracebackModule", guard, "IL", "call " + C.Method("PyTraceProduct", "get_Enabled", "Boolean"));
         Assert.True(contract.Allows(observer));
+        Assert.False(contract.Allows(observer with {
+            Owner = "PySystem", Source = C.Method("PySystem", "ReadNativeExceptionInfo", "PyTuple") }));
         foreach (string target in new[] {
             C.Method("PyTraceProduct", "Receive", "Void", false, "Object", "Int64", "TraceReceiveKind"),
             C.Method("PyTraceProduct", "Terminal", "Void", false, "PyBaseException"),
@@ -160,7 +162,11 @@ public sealed class PyTraceStateV1ArtifactContractTests
         foreach (string op in new[] { "callvirt ", "ldftn " })
             Assert.False(contract.Allows(observer with { Target = op + C.Method("PyTraceProduct", "get_Enabled", "Boolean") }));
         foreach (string wrong in new[] {
-            C.Method("PyTracebackModule", "Other", "String[]", false, "Object", "Object"),
+            C.Method("PyTracebackModule", "Parts", "String[]", false, "Object", "Object"),
+            C.Method("PyTracebackModule", "Other", "Void"),
+            C.Method("PyTracebackModule", "RequireObservationAllowed", "Boolean"),
+            C.Method("PyTracebackModule", "RequireObservationAllowed", "Void", false, "Object"),
+            C.Method("PyTracebackModule", "RequireObservationAllowed", "Void", true),
             C.Method("PyTracebackModule", "Parts", "Object", false, "Object", "Object"),
             C.Method("PyTracebackModule", "Parts", "String[]", true, "Object", "Object") })
             Assert.False(contract.Allows(observer with { Source = wrong }));

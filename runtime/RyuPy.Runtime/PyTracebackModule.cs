@@ -24,11 +24,17 @@ internal static class PyTracebackModule
             }),
     };
 
-    private static string[] Parts(object? limit, object? chain)
+    // 共享的拒绝边界只读启用状态，绝不返回能力、读取owner、接收或终结传播。
+    // 从原 Parts 精确迁移这一条已获准的 V1 只读边。
+    internal static void RequireObservationAllowed()
     {
-        // V1 尚未完成可观察 traceback API 准入；不能调用 Terminal 改变异常传播状态。
         if (PyTraceProduct.Enabled)
             throw new PyNotImplementedError("traceback observation is not supported in trace V1");
+    }
+
+    private static string[] Parts(object? limit, object? chain)
+    {
+        RequireObservationAllowed();
         PyBaseException? current = PyErrors.Current;
         // 即使没有当前异常，也先校验 limit，再求值 chain 一次；失败不能跳过用户副作用顺序。
         long? count = limit is null or PyNone ? null : Limit(limit);

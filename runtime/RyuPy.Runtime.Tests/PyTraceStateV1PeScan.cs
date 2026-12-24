@@ -111,6 +111,7 @@ public partial class PyTraceStateArtifactTests
         if (!C.Core.SetEquals(found)) violations.Add("原 17 Core 集合缺失。");
         if (!C.Carriers.SetEquals(carriers)) violations.Add("V1 三承载体集合缺失。");
         CheckV1InstructionBoundaries(bodies, violations);
+        CheckObservationGuard(bodies, violations);
         return new(found.OrderBy(x => x, StringComparer.Ordinal).ToArray(), bodies.Count, operands, edges.ToArray(), violations.ToArray());
 
         void Attributes(string owner, string source, CustomAttributeHandleCollection handles)
