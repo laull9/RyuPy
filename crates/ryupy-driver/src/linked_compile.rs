@@ -334,7 +334,7 @@ pub(super) fn compile_linked_traced(
                     module_environments::AutomaticOwner::NestedDirectGlobals(ticket)
                 } else if let Some(ticket) = receiver_star.receiver(index) {
                     module_environments::AutomaticOwner::ReceiverStar(ticket)
-                } else if let Some(ticket)=receiver_star.publisher(index) {
+                } else if let Some(ticket) = receiver_star.publisher(index) {
                     module_environments::AutomaticOwner::StarPublisher(ticket)
                 } else if direct_globals.contains(&index) {
                     module_environments::AutomaticOwner::DirectGlobals

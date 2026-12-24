@@ -238,10 +238,10 @@ pub fn lower_with_receiver_star_sites(
             && !info.stock_thin_functions
             && !info.instance_capabilities.provider_namespace
             && !receiver_sites.is_empty()
-            && crate::ordinary_receiver_star_request(parsed).is_some_and(|request|
-                request.sites()==receiver_sites
-                    && request.direct_globals()==info.instance_capabilities.direct_globals)
-        {
+            && crate::ordinary_receiver_star_request(parsed).is_some_and(|request| {
+                request.sites() == receiver_sites
+                    && request.direct_globals() == info.instance_capabilities.direct_globals
+            }) {
             receiver_sites
                 .iter()
                 .map(|s| (s.range(), s.clone()))

@@ -209,8 +209,8 @@ mod direct_globals_tests;
 
 mod direct_globals;
 pub use direct_globals::{
-    ReceiverStarRequest, ReceiverStarSite,
-    ordinary_receiver_star_request, ordinary_direct_globals_required, ordinary_nested_direct_globals_required,
+    ReceiverStarRequest, ReceiverStarSite, ordinary_direct_globals_required,
+    ordinary_nested_direct_globals_required, ordinary_receiver_star_request,
     ordinary_receiver_star_sites, package_direct_globals_required,
 };
 

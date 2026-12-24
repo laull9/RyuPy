@@ -118,11 +118,14 @@ pub(super) fn validate(p: &LinkedProgram) -> bool {
                 && kind(m) != 0
         };
         let source_role = match site.publisher {
-            ReceiverPublisherKind::ExistingDirectGlobals=>
-                source.environment_reason=="ordinary-direct-globals" && source.instance_capabilities.direct_globals,
-            ReceiverPublisherKind::DemandedNamespace=>{
+            ReceiverPublisherKind::ExistingDirectGlobals => {
+                source.environment_reason == "ordinary-direct-globals"
+                    && source.instance_capabilities.direct_globals
+            }
+            ReceiverPublisherKind::DemandedNamespace => {
                 publishers.insert(site.source);
-                source.environment_reason=="ordinary-star-publisher" && !source.instance_capabilities.direct_globals
+                source.environment_reason == "ordinary-star-publisher"
+                    && !source.instance_capabilities.direct_globals
             }
         };
         if site.owner == site.source
@@ -132,7 +135,7 @@ pub(super) fn validate(p: &LinkedProgram) -> bool {
             || site.start < 0
             || site.end <= site.start
             || owner.environment_reason != "ordinary-receiver-star"
-            || owner.instance_capabilities.direct_globals!=site.receiver_direct_globals
+            || owner.instance_capabilities.direct_globals != site.receiver_direct_globals
             || !source_role
             || !valid(owner)
             || !valid(source)
@@ -167,9 +170,11 @@ pub(super) fn validate(p: &LinkedProgram) -> bool {
         ));
     }
     // 新的 owner 角色必须由对应真实链接站点完整消费；旧reason字符串不能独立授予资格。
-    if p.modules.iter().any(|(id,m)|
-        (m.environment_reason=="ordinary-star-publisher" && !publishers.contains(&id))
-        || (m.environment_reason=="ordinary-receiver-star" && !receiving.iter().any(|(owner,_)|*owner==id))) {
+    if p.modules.iter().any(|(id, m)| {
+        (m.environment_reason == "ordinary-star-publisher" && !publishers.contains(&id))
+            || (m.environment_reason == "ordinary-receiver-star"
+                && !receiving.iter().any(|(owner, _)| *owner == id))
+    }) {
         return false;
     }
     // 不接受漏掉站点、额外helper、跨函数调用、排序或重复站点。

@@ -358,7 +358,7 @@ pub(crate) fn plan_validated<'a>(
             }),
             reason: if matches!(automatic_owner, AutomaticOwner::ReceiverStar(_)) {
                 "ordinary-receiver-star"
-            } else if matches!(automatic_owner,AutomaticOwner::StarPublisher(_)) {
+            } else if matches!(automatic_owner, AutomaticOwner::StarPublisher(_)) {
                 "ordinary-star-publisher"
             } else if matches!(automatic_owner, AutomaticOwner::NestedDirectGlobals(_)) {
                 "ordinary-nested-direct-globals"
