@@ -1,0 +1,68 @@
+name: Actual known native plain contract/authority controls
+on:
+  push:
+    branches: [wip/main-perf-20261224-f397-native-plain-contract-qualname]
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: actual native member identities and plain result controls, clean environment
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 2d68386e78e25b8a642b51dbee0984d3debce9a1
+          test "$(git rev-parse HEAD~1^{tree})" = 8cc84ae62a1f36dbd16f08128e445cea770866c0
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          test "$(dotnet --version)" = 10.0.403
+          make runtime
+          root="$RUNNER_TEMP/native-plain"
+          mkdir -p "$root/receipts" "$root/home" "$root/temp" "$root/work"
+          cp -a tests/validation/native_plain_contract "$root/host"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$root"
+          runtime="$(realpath runtime/RyuPy.Runtime/bin/Release/net10.0)"
+          dotnet build "$root/host/Host.csproj" -c Release -p:RuntimeDir="$runtime"
+          dll="$root/host/bin/Release/net10.0"
+          cmp "$dll/RyuPy.Runtime.dll" "$runtime/RyuPy.Runtime.dll"
+          dotnet_path="$(command -v dotnet)"
+          for mode in base grouped; do
+            set +e
+            (cd "$root/work" && env -i PATH="$(dirname "$dotnet_path"):/usr/bin:/bin" HOME="$root/home" TMPDIR="$root/temp" LANG=C.UTF-8 LC_ALL=C.UTF-8 RYUPY_AUTHORITY_OWN_TEST_KEY=own-value "$dotnet_path" "$dll/Host.dll" "$mode") > "$root/receipts/$mode.json" 2> "$root/receipts/$mode.stderr"
+            rc=$?
+            set -e
+            cat "$root/receipts/$mode.json" "$root/receipts/$mode.stderr"
+            test "$rc" = 0
+          done
+          python3 -B - "$root/receipts" <<'PY'
+          import json,sys,re
+          from pathlib import Path
+          root=Path(sys.argv[1]);a,b=(json.loads((root/(mode+'.json')).read_text()) for mode in ('base','grouped'))
+          expected=sorted(re.findall(r'values\.Set\("([^"]+)"',Path("runtime/RyuPy.Runtime/PyModuleBuiltins.cs").read_text()))
+          assert a['builtin_keys']==b['builtin_keys']==expected and a['runtime_sha']==b['runtime_sha']
+          assert a['lru_delegate']==b['lru_delegate'] and a['warn_delegate']==b['warn_delegate']
+          assert a['env_type']==b['env_type'] and a['version_type']==b['version_type'] and a['future_type']==b['future_type']
+          assert not a['omitted_dynamic_import_fails'] and b['omitted_dynamic_import_fails']
+          warning=(root/'base.stderr').read_bytes()
+          assert warning==(root/'grouped.stderr').read_bytes() and warning==b'authority-host.py:1: UserWarning: authority-owned-warning\n',warning
+          assert a['all_native_files_empty'] and b['all_native_files_empty'] and not a['source_authority_proven'] and not b['source_authority_proven']
+          print('ACTUAL_NATIVE_PLAIN_CONTRACT_IDENTITY',len(expected),a['runtime_sha'],a['lru_delegate'],a['warn_delegate'])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-f397-native-plain-contract-qualname
+          path: ${{ runner.temp }}/native-plain/receipts
+          if-no-files-found: ignore
+          retention-days: 7
