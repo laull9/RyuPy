@@ -822,7 +822,7 @@ fn publication(
         .exports
         .iter()
         .find(|e| e.value == slot)
-        .ok_or_else(|| format!("not actual export"))?;
+        .ok_or_else(|| "not actual export".to_owned())?;
     ensure!(
         matches!(e.guard, crate::ExportGuard::ValueSentinel),
         "non-sentinel export not certified"
@@ -861,7 +861,7 @@ fn publication(
             }
         }
     }
-    let (block, site, producer) = pubsite.ok_or_else(|| format!("no actual value publication"))?;
+    let (block, site, producer) = pubsite.ok_or_else(|| "no actual value publication".to_owned())?;
     // This is only about the unique value after a SUCCESSFULLY completed
     // initializer, never the unbound/active/failed state. Compiler leaves
     // many real function/class LegacyStatic export slots at CLR initial null,
@@ -888,7 +888,7 @@ fn publication(
                     }
                 )
             })
-            .ok_or_else(|| format!("no actual source entry prologue"))?;
+            .ok_or_else(|| "no actual source entry prologue".to_owned())?;
         ensure!(reset_i < trace, "reset not in original compiler prelude");
     }
 
@@ -1000,7 +1000,7 @@ fn definite_read(
     };
     let slot = site
         .export_slot
-        .ok_or_else(|| format!("no declared export slot"))?;
+        .ok_or_else(|| "no declared export slot".to_owned())?;
     ensure!(
         site.function == report.owners[site.owner].init && !reaches(graph, owner, site.owner),
         "target can be active on explicit initializer stack"
@@ -1248,7 +1248,7 @@ fn metadata_sites(
                 .exports
                 .iter()
                 .find(|e| e.name == *key)
-                .ok_or_else(|| format!("missing actual metadata export"))?
+                .ok_or_else(|| "missing actual metadata export".to_owned())?
                 .value;
             let stores=block.stmts.iter().enumerate().skip(i+1).take_while(|(_,x)|!matches!(x,Statement::Assign{dest:l,..} if l==dest))
                 .filter_map(|(j,x)|matches!(x,Statement::SetGlobal{dest:g,value:Operand::Local(l)} if *g==slot&&l==dest).then_some(j)).collect::<Vec<_>>();
@@ -1529,11 +1529,11 @@ impl<'a> AuthorityUniverse<'a> {
             }
             IsModule => val(0)
                 .into_iter()
-                .filter_map(|a| match a {
+                .map(|a| match a {
                     Cap::Plain | Cap::Text(_) | Cap::Native(_) | Cap::Source(_) => {
-                        Some(Cap::Flag(Box::new(a)))
+                        Cap::Flag(Box::new(a))
                     }
-                    _ => Some(Cap::Unknown),
+                    _ => Cap::Unknown,
                 })
                 .collect(),
             CaptureModuleTarget => Self::arg_string(args, 1).map_or_else(bad_set, |n| {
