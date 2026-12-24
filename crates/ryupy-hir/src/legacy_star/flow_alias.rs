@@ -64,7 +64,12 @@ pub fn package_flow_edges(
             }
             let source = format!("{package}.{raw}");
             let plan = leaves.get(&source)?;
-            if !plan.flow || plan.facade || plan.explicit || plan.exception_flow || plan.instance.is_some() {
+            if !plan.flow
+                || plan.facade
+                || plan.explicit
+                || plan.exception_flow
+                || plan.instance.is_some()
+            {
                 return None;
             }
             let aliases: Vec<_> = plan
@@ -149,10 +154,10 @@ impl<'a> Visitor<'a> for StaticSites {
     }
 }
 
-pub(super) fn has_static_use(parsed:&ParsedModule,names:&[String])->bool {
-    let mut sites=StaticSites::default();
+pub(super) fn has_static_use(parsed: &ParsedModule, names: &[String]) -> bool {
+    let mut sites = StaticSites::default();
     sites.visit_body(&parsed.module.body);
-    sites.type_params || names.iter().any(|n|sites.names.0.contains(n))
+    sites.type_params || names.iter().any(|n| sites.names.0.contains(n))
 }
 
 // 采集真实直属导入的准确HIR位置（Import按alias，From按整条语句）。

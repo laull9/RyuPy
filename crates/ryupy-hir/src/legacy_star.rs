@@ -9,8 +9,8 @@ pub(crate) use flow_alias::validate_slots as validate_flow_alias_slots;
 pub use flow_alias::{PackageFlowEdge, has_flow_alias_conflicts, package_flow_edges};
 mod instance;
 mod leaf;
-pub use leaf::{plan, plan_annotated, plan_composed};
 pub use flow::plan_exception;
+pub use leaf::{plan, plan_annotated, plan_composed};
 mod ordered;
 pub use instance::{instance_edge, stable_instance_edge};
 pub use ordered::{ordered_instance_edges, ordered_with_publication, prove_ordered_sites};
@@ -57,7 +57,9 @@ impl StarExports {
     pub fn requires_annotation_flow(&self) -> bool {
         self.annotation_flow
     }
-    pub fn requires_exception_flow(&self) -> bool { self.exception_flow }
+    pub fn requires_exception_flow(&self) -> bool {
+        self.exception_flow
+    }
 }
 
 /// 只考虑模块体直属语句，绝不把非法局部导入变成合法导入。
@@ -223,7 +225,7 @@ pub fn facade(
             hidden_flow: false,
             annotation_flow: false,
             own_eager_annotations: false,
-                exception_flow: false,
+            exception_flow: false,
             unpublished_annotations: Default::default(),
             explicit: false,
             names: names.into_iter().collect(),
@@ -274,7 +276,13 @@ pub(crate) fn register(
             continue;
         }
         // 新的成功出口证明不授予递归中转、包或静态消费权限。
-        if plan.exception_flow && (!package.is_empty() || leaves.contains_key(&info.name) || flow_alias::has_static_use(parsed,&plan.names)) { continue; }
+        if plan.exception_flow
+            && (!package.is_empty()
+                || leaves.contains_key(&info.name)
+                || flow_alias::has_static_use(parsed, &plan.names))
+        {
+            continue;
+        }
         // 不可覆盖已经静态解析的函数、类、特例导入身份。其余写回与后续读取使用同一动态槽。
         // 同源同名绑定及隐式包内后续的单名自读都走动态槽。不开放其它导入身份。
         let self_read = owner
@@ -305,7 +313,9 @@ pub(crate) fn register(
             .map(String::as_str)
             .collect();
         if !conflicts.is_empty() {
-            if plan.exception_flow { continue; }
+            if plan.exception_flow {
+                continue;
+            }
             if plan.flow {
                 if (!globals.ordinary_flow_alias_role
                     && !globals.package_flow_alias_sites.contains(&range))

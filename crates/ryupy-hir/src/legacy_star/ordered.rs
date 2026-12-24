@@ -256,7 +256,7 @@ pub fn prove_ordered_sites(
                 hidden_flow: false,
                 annotation_flow: false,
                 own_eager_annotations: false,
-        exception_flow: false,
+                exception_flow: false,
                 unpublished_annotations: Default::default(),
                 explicit: false,
                 names: Vec::new(),
