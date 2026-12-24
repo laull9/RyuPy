@@ -14,6 +14,18 @@ namespace RyuPy.Runtime;
 /// </remarks>
 public static class PyExceptionHierarchy
 {
+    // DBAPI 的有序类别属于 Python 异常身份，不属于 SQLite provider 实现或连接初始化。
+    // 完整名称与 Parents/Factories 保持同一原合同；两个消费者读取同一只读库存。
+    private static readonly (string Category, string Qualified)[] DbApiNames =
+    [
+        ("Warning", "sqlite3.Warning"), ("Error", "sqlite3.Error"),
+        ("InterfaceError", "sqlite3.InterfaceError"), ("DatabaseError", "sqlite3.DatabaseError"),
+        ("DataError", "sqlite3.DataError"), ("OperationalError", "sqlite3.OperationalError"),
+        ("IntegrityError", "sqlite3.IntegrityError"), ("InternalError", "sqlite3.InternalError"),
+        ("ProgrammingError", "sqlite3.ProgrammingError"), ("NotSupportedError", "sqlite3.NotSupportedError"),
+    ];
+    internal static ReadOnlySpan<(string Category, string Qualified)> DbApiExceptionNames => DbApiNames;
+
     private static readonly Dictionary<string, string?> Parents = new(StringComparer.Ordinal)
     {
         ["BaseException"] = null,

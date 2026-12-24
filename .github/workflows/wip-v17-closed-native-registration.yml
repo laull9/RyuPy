@@ -16,7 +16,7 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8
-      CLOSED_CANDIDATE_ONLY: '1'
+      CLOSED_CANDIDATE_ONLY: '0'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -70,7 +70,13 @@ jobs:
           make runtime
           cargo build --locked --release -p ryupy-cli
           Pop-Location
-          # Stock compiler remains exact prior verified baseline; this pass only qualifies candidate roots.
+          Push-Location stock
+          make runtime
+          cargo build --locked --release -p ryupy-cli
+          Pop-Location
+      - name: Focused managed SQLite taxonomy and old startup ABI
+        working-directory: candidate
+        run: dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj --filter 'FullyQualifiedName~PySqliteTests|FullyQualifiedName~CompiledStartupAddsOnlyTheDeclaredInitializerAndPreservesLegacyAbi' -v minimal
       - name: Actual default and closed CIL and native roots with negative source controls
         working-directory: candidate
         shell: pwsh

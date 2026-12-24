@@ -48,7 +48,8 @@ def debuglink(exe,debug):
 groups={'sqlite_runtime':r'PySqlite(?:Connection|Cursor|Statement)?[_.$]','sqlite_pcl':r'SQLitePCL',
         'sqlite_resolver':r'PyApplicationLayout.*(?:ResolveSqlite|InstallSqliteResolver)',
         'math':r'PyMathModule[_.$]','resources':r'PyImportlibResources',
-        'closed_init':r'InitializeClosedNativeCore|FinishClosedNativeRegistration|__init_closed_native'}
+        'closed_init':r'InitializeClosedNativeCore|FinishClosedNativeRegistration|__init_closed_native',
+        'sqlite_error':r'PySqliteError','exception_match':r'PyExceptionMatch.*cctor','dbapi_taxonomy':r'PyExceptionHierarchy.*DbApi'}
 def symbols(raw):
     lines=raw.decode('utf-8','replace').splitlines()
     return {k:{'count':sum(bool(re.search(p,line,re.I)) for line in lines),'examples':[line[:300] for line in lines if re.search(p,line,re.I)][:5]} for k,p in groups.items()}
@@ -59,6 +60,15 @@ def runtime_path(repo):
 candidate_only=os.environ.get('CLOSED_CANDIDATE_ONLY')=='1'
 runtime_shas={label:sha(runtime_path(repo)) for label,repo in [('stock',stock),('candidate',candidate)] if not candidate_only or label=='candidate'}
 if not candidate_only:assert runtime_shas['stock']!=runtime_shas['candidate']
+for label,repo in [('stock',stock),('candidate',candidate)]:
+    if label not in runtime_shas:continue
+    metadata=json.loads(good(['dotnet',inspect,'--matcher',runtime_path(repo)],top))
+    refs=metadata['references']
+    if label=='stock':assert any(x['owner']=='PySqlite' and x['name']=='Errors' and x['opcode']=='ldsfld' for x in refs),metadata
+    else:
+        assert not any(x['owner']=='PySqlite' for x in refs),metadata
+        assert any(x['owner']=='PyExceptionHierarchy' and x['name']=='get_DbApiExceptionNames' and x['opcode']=='call' for x in refs),metadata
+    dump('actual-managed-matcher-'+label,metadata);print('CLOSED_MANAGED_MATCHER',label,json.dumps(metadata,ensure_ascii=False),flush=True)
 # 独立进程实际候选Runtime ABI：原升级顺序与窄根Fresh/封口/混合拒绝，非默认状态模拟。
 host=top/'startup-host';host.mkdir()
 for name in ('Program.cs','Startup.csproj'):
@@ -121,7 +131,10 @@ for name,source in controls.items():
     dump('negative',negative)
 dump('negative',negative);print('CLOSED_NEGATIVE',len(negative),flush=True)
 entries={'sieve':stock/'tests/benchmarks/sieve.py','bigint':stock/'tests/benchmarks/bigint.py',
-         'math_control':P(__file__).resolve().parent/'math_control.py'}
+         'math_control':P(__file__).resolve().parent/'math_control.py',
+         'sqlite_taxonomy':P(__file__).resolve().parent/'sqlite_taxonomy.py',
+         'sqlite_dbapi':stock/'tests/e2e/phase3/m3_sqlite3_dbapi.py'}
+default_sqlite={'sqlite_taxonomy','sqlite_dbapi'}
 results={}
 problems=[]
 for ident,source in entries.items():
@@ -132,7 +145,7 @@ for ident,source in entries.items():
             refs[ver]=invoke([cp,'-SB',source],c,env,300)
         ref=refs['3.12.13'];assert eq(*refs.values()) and ref.returncode==0 and ref.stdout and not ref.stderr,(ident,receipt(ref))
         print('CLOSED_DUAL_CP',ident,receipt(ref),flush=True);arms={}
-        arm_names=(['closed'] if candidate_only else ['stock','closed']+(['default'] if ident=='sieve' else []))
+        arm_names=(['closed'] if candidate_only else (['stock','default'] if ident in default_sqlite else ['stock','closed','default']))
         for arm in arm_names:
             repo_label='stock' if arm=='stock' else 'candidate'
             work=case/arm;work.mkdir();src=work/'src';src.mkdir();entry=src/source.name;entry.write_bytes(source.read_bytes());out=src/'out';stem=entry.stem
@@ -170,14 +183,29 @@ for ident,source in entries.items():
             assert obj.is_file() and obj.is_relative_to(outer)
             debug,=[p for p in files.values() if p.suffix=='.dbg']
             b_id=buildid(exe);assert b_id==buildid(debug);debuglink(exe,debug)
-            objsymbols=symbols(good(['nm','--defined-only','--format=posix',obj],top,limit=120))
+            obj_nm=good(['nm','--defined-only','--format=posix',obj],top,limit=120)
+            objsymbols=symbols(obj_nm)
             linked=symbols(good(['nm','--defined-only','--format=posix',debug],top,limit=120))
+            (matcher,match_start,match_size),=re.findall(rb'(?m)^(\S*PyExceptionMatch___cctor) [Tt] ([0-9a-fA-F]+) ([0-9a-fA-F]+)
+            matcher_dis=good(['objdump','-drw','--disassemble='+matcher,obj],top,limit=120).decode('utf-8','replace')
+            assert '<'+matcher+'>:' in matcher_dis
+            # 实际matcher对象指令及其已知相关重定位；不能用未命中的名字推定整个闭包。
+            matcher_rel=[]
+            for line in matcher_dis.splitlines():
+                rel=re.search(r'^\s*([0-9a-fA-F]+):?\s+R_X86_64_',line)
+                if rel and match_start<=int(rel.group(1),16)<match_start+match_size:matcher_rel.append(line.strip())
+            matcher_provider=[l for l in matcher_rel if re.search(groups['sqlite_runtime'],l,re.I)]
+            matcher_evidence={'symbol':matcher,'disassembly_sha256':H(matcher_dis.encode()),'relocation_count':len(matcher_rel),
+                'provider_references':matcher_provider[:20],
+                'taxonomy_references':[l for l in matcher_rel if re.search(r'PyExceptionHierarchy|PySqliteError|PyExceptionMatch',l)][:20]}
+            assert matcher_evidence['relocation_count']>0
+            if arm!='stock':assert not matcher_provider,(ident,arm,matcher_provider)
             reloc=symbols(good(['objdump','-rw',obj],top,limit=120))
             info={'product':good(['git','rev-parse','HEAD'],stock if repo_label=='stock' else candidate).strip().decode(),'managed_pe':pe,'manifest_scope':manifest['scope'],'plan':plan,'inventory':inventory,
-                  'runtime_sha':sha(refdll),'object_sha':sha(obj),'build_id':b_id,'object_symbols':objsymbols,'linked_symbols':linked,'relocations':reloc}
+                  'runtime_sha':sha(refdll),'object_sha':sha(obj),'build_id':b_id,'object_symbols':objsymbols,'linked_symbols':linked,'relocations':reloc,'actual_exception_matcher':matcher_evidence}
             # 先保存链接/PE/库存真实观察，不让后置失败掩盖。
             dump(ident+'-'+arm+'-link',info)
-            print('CLOSED_LINK',ident,arm,json.dumps({'pe':pe,'obj':{k:v['count'] for k,v in objsymbols.items()},'linked':{k:v['count'] for k,v in linked.items()},'reloc':{k:v['count'] for k,v in reloc.items()}},ensure_ascii=False),flush=True)
+            print('CLOSED_LINK',ident,arm,json.dumps({'pe':pe,'obj':{k:v['count'] for k,v in objsymbols.items()},'linked':{k:v['count'] for k,v in linked.items()},'reloc':{k:v['count'] for k,v in reloc.items()},'matcher':matcher_evidence},ensure_ascii=False),flush=True)
             moved=work/'搬迁 & app';shutil.copytree(dist,moved);shutil.rmtree(src);assert not src.exists()
             moved_layout=application_layout(moved,require_canonical=True);moved_layout.check_public_root(moved/stem)
             moved_files=check_artifacts(moved,manifest['artifacts'],moved_layout.relative_manifest,allow_omitted=True)
@@ -187,6 +215,9 @@ for ident,source in entries.items():
             actual=invoke([moved/stem],cwd,runenv,300);ld,=list(audit.glob('ld.*'))
             assert ld.stat().st_size and not re.search(rb'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr',ld.read_bytes(),re.I)
             assert eq(ref,actual),(ident,arm,receipt(actual))
+            if ident in default_sqlite:
+                real_library=str(moved/'internal/libe_sqlite3.so').encode()
+                assert any(b'calling init:' in line and real_library in line for line in ld.read_bytes().splitlines())
             assert not list(tmp.iterdir())
             info['moved_output']=receipt(actual);dump(ident+'-'+arm,info);arms[arm]=info
             print('CLOSED_MOVED',ident,arm,receipt(actual),flush=True)
@@ -201,18 +232,103 @@ for ident,source in entries.items():
             results[ident]=arms
             dump(ident+'-candidate-qualified',{'actual_source_sha256':sha(source),'arms':arms,'paired_stock_pending':True})
             continue
-        old=arms['stock'];selected=arms['closed']
+        old=arms['stock'];selected=arms['default'] if ident in default_sqlite else arms['closed']
         # 只允许实际生成的入口、调试符号和清单变化；所有生产sidecar逐字保留。
         def sidecars(row):
             return {k:v for k,v in row['inventory'].items() if v['role']!='native_executable' and not k.endswith('.dbg') and v['role']!='artifact_manifest_self'}
         assert sidecars(old)==sidecars(selected),(ident,'SDK assets changed')
         if 'default' in arms:assert sidecars(old)==sidecars(arms['default'])
-        for k in ('sqlite_runtime','sqlite_pcl','sqlite_resolver'):
+        if ident in default_sqlite:
+            for row in arms.values():
+                for key in ('sqlite_runtime','sqlite_pcl','sqlite_resolver','sqlite_error','exception_match'):
+                    assert row['linked_symbols'][key]['count']>0,(ident,key,'ordinary provider or exception root absent')
+            results[ident]=arms;dump(ident+'-accepted',{'actual_source_sha256':sha(source),'arms':arms});continue
+        for k in ('sqlite_runtime','sqlite_pcl','sqlite_resolver','resources'):
             for field in ('object_symbols','linked_symbols','relocations'):
                 assert old[field][k]['count']>0,(ident,field,k,'baseline root unavailable')
                 assert selected[field][k]['count']==0,(ident,field,k,'retained root not removed')
                 if 'default' in arms:assert arms['default'][field][k]['count']>0
         assert selected['linked_symbols']['closed_init']['count']>0 and old['linked_symbols']['closed_init']['count']==0
+        for row in arms.values():
+            assert row['linked_symbols']['sqlite_error']['count']>0 and row['linked_symbols']['exception_match']['count']>0
+        assert not selected['actual_exception_matcher']['provider_references'] and not arms['default']['actual_exception_matcher']['provider_references']
+        if ident=='math_control':assert selected['linked_symbols']['math']['count']>0
+        else:assert selected['linked_symbols']['math']['count']==0
+        results[ident]=arms
+        dump(ident+'-accepted',{'actual_source_sha256':sha(source),'arms':arms})
+    except Exception as error:
+        if not candidate_only:raise
+        failure={'project':ident,'error':str(error)[:4000]}
+        problems.append(failure);dump('candidate-failures',problems)
+        print('CLOSED_CANDIDATE_REFUSED',ident,json.dumps(failure,ensure_ascii=False),flush=True)
+
+dump('overall',{'stock':base,'candidate':good(['git','rev-parse','HEAD'],candidate).strip().decode(),'projects':list(results),'negative_count':len(negative),'strict_single_admitted':0,'sdk_assets_removed':False,'paired_stock_pending':candidate_only,'problems':problems})
+assert not problems,problems
+,obj_nm)
+            matcher=matcher.decode('ascii');match_start=int(match_start,16);match_size=int(match_size,16)
+            assert match_size>0
+            matcher_dis=good(['objdump','-drw','--disassemble='+matcher,obj],top,limit=120).decode('utf-8','replace')
+            assert '<'+matcher+'>:' in matcher_dis
+            # 实际matcher对象指令及其已知相关重定位；不能用未命中的名字推定整个闭包。
+            matcher_rel=[l.strip() for l in matcher_dis.splitlines() if 'R_X86_64_' in l]
+            matcher_provider=[l for l in matcher_rel if re.search(groups['sqlite_runtime'],l,re.I)]
+            matcher_evidence={'symbol':matcher,'disassembly_sha256':H(matcher_dis.encode()),'relocation_count':len(matcher_rel),
+                'provider_references':matcher_provider[:20],
+                'taxonomy_references':[l for l in matcher_rel if re.search(r'PyExceptionHierarchy|PySqliteError|PyExceptionMatch',l)][:20]}
+            assert matcher_evidence['relocation_count']>0
+            if arm!='stock':assert not matcher_provider,(ident,arm,matcher_provider)
+            reloc=symbols(good(['objdump','-rw',obj],top,limit=120))
+            info={'product':good(['git','rev-parse','HEAD'],stock if repo_label=='stock' else candidate).strip().decode(),'managed_pe':pe,'manifest_scope':manifest['scope'],'plan':plan,'inventory':inventory,
+                  'runtime_sha':sha(refdll),'object_sha':sha(obj),'build_id':b_id,'object_symbols':objsymbols,'linked_symbols':linked,'relocations':reloc,'actual_exception_matcher':matcher_evidence}
+            # 先保存链接/PE/库存真实观察，不让后置失败掩盖。
+            dump(ident+'-'+arm+'-link',info)
+            print('CLOSED_LINK',ident,arm,json.dumps({'pe':pe,'obj':{k:v['count'] for k,v in objsymbols.items()},'linked':{k:v['count'] for k,v in linked.items()},'reloc':{k:v['count'] for k,v in reloc.items()},'matcher':matcher_evidence},ensure_ascii=False),flush=True)
+            moved=work/'搬迁 & app';shutil.copytree(dist,moved);shutil.rmtree(src);assert not src.exists()
+            moved_layout=application_layout(moved,require_canonical=True);moved_layout.check_public_root(moved/stem)
+            moved_files=check_artifacts(moved,manifest['artifacts'],moved_layout.relative_manifest,allow_omitted=True)
+            assert {k:sha(v) for k,v in moved_files.items()}=={k:v['sha256'] for k,v in inventory.items()}
+            cwd=work/'run';cwd.mkdir();tmp=work/'tmp';audit=work/'loader';audit.mkdir()
+            runenv=clean(cwd/'home',tmp);runenv.update(LD_DEBUG='libs',LD_DEBUG_OUTPUT=str(audit/'ld'))
+            actual=invoke([moved/stem],cwd,runenv,300);ld,=list(audit.glob('ld.*'))
+            assert ld.stat().st_size and not re.search(rb'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr',ld.read_bytes(),re.I)
+            assert eq(ref,actual),(ident,arm,receipt(actual))
+            if ident in default_sqlite:
+                real_library=str(moved/'internal/libe_sqlite3.so').encode()
+                assert any(b'calling init:' in line and real_library in line for line in ld.read_bytes().splitlines())
+            assert not list(tmp.iterdir())
+            info['moved_output']=receipt(actual);dump(ident+'-'+arm,info);arms[arm]=info
+            print('CLOSED_MOVED',ident,arm,receipt(actual),flush=True)
+        if candidate_only:
+            selected=arms['closed']
+            for key in ('sqlite_runtime','sqlite_pcl','sqlite_resolver'):
+                for field in ('object_symbols','linked_symbols','relocations'):
+                    assert selected[field][key]['count']==0,(ident,field,key,'retained root not removed')
+            assert selected['linked_symbols']['closed_init']['count']>0
+            if ident=='math_control':assert selected['linked_symbols']['math']['count']>0
+            else:assert selected['linked_symbols']['math']['count']==0
+            results[ident]=arms
+            dump(ident+'-candidate-qualified',{'actual_source_sha256':sha(source),'arms':arms,'paired_stock_pending':True})
+            continue
+        old=arms['stock'];selected=arms['default'] if ident in default_sqlite else arms['closed']
+        # 只允许实际生成的入口、调试符号和清单变化；所有生产sidecar逐字保留。
+        def sidecars(row):
+            return {k:v for k,v in row['inventory'].items() if v['role']!='native_executable' and not k.endswith('.dbg') and v['role']!='artifact_manifest_self'}
+        assert sidecars(old)==sidecars(selected),(ident,'SDK assets changed')
+        if 'default' in arms:assert sidecars(old)==sidecars(arms['default'])
+        if ident in default_sqlite:
+            for row in arms.values():
+                for key in ('sqlite_runtime','sqlite_pcl','sqlite_resolver','sqlite_error','exception_match'):
+                    assert row['linked_symbols'][key]['count']>0,(ident,key,'ordinary provider or exception root absent')
+            results[ident]=arms;dump(ident+'-accepted',{'actual_source_sha256':sha(source),'arms':arms});continue
+        for k in ('sqlite_runtime','sqlite_pcl','sqlite_resolver','resources'):
+            for field in ('object_symbols','linked_symbols','relocations'):
+                assert old[field][k]['count']>0,(ident,field,k,'baseline root unavailable')
+                assert selected[field][k]['count']==0,(ident,field,k,'retained root not removed')
+                if 'default' in arms:assert arms['default'][field][k]['count']>0
+        assert selected['linked_symbols']['closed_init']['count']>0 and old['linked_symbols']['closed_init']['count']==0
+        for row in arms.values():
+            assert row['linked_symbols']['sqlite_error']['count']>0 and row['linked_symbols']['exception_match']['count']>0
+        assert not selected['actual_exception_matcher']['provider_references'] and not arms['default']['actual_exception_matcher']['provider_references']
         if ident=='math_control':assert selected['linked_symbols']['math']['count']>0
         else:assert selected['linked_symbols']['math']['count']==0
         results[ident]=arms

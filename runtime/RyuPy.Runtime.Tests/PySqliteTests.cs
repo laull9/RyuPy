@@ -42,6 +42,33 @@ public sealed class PySqliteTests : IDisposable
     }
 
     [Fact]
+    public void DbApiTaxonomyPreservesAllOrderedProviderIdentitiesAndExceptionMatching()
+    {
+        string[] categories = ["Warning", "Error", "InterfaceError", "DatabaseError",
+            "DataError", "OperationalError", "IntegrityError", "InternalError", "ProgrammingError", "NotSupportedError"];
+        var actual = PyExceptionHierarchy.DbApiExceptionNames.ToArray();
+        Assert.Equal(categories, actual.Select(x => x.Category));
+        Assert.Equal(categories.Select(category => "sqlite3." + category), actual.Select(x => x.Qualified));
+        var attributes = PySqlite.CreateAttributes();
+        Assert.Equal(categories, attributes.Keys.Where(categories.Contains));
+        foreach (var (category, name) in actual)
+        {
+            Assert.Same(PyType.Get(name), attributes[category]);
+            var error = Assert.IsType<PySqliteError>(PyExceptionFactories.Create(name, "marker"));
+            Assert.Equal(name, error.PyTypeName);
+            Assert.True(PyErrors.MatchDynamicException(error, attributes[category]));
+            Assert.True(PyErrors.MatchDynamicException(error, PyType.Get("Exception")));
+            Assert.Equal(category != "Warning", PyErrors.MatchDynamicException(error, attributes["Error"]));
+            Assert.Equal(category is not ("Warning" or "Error" or "InterfaceError"),
+                PyErrors.MatchDynamicException(error, attributes["DatabaseError"]));
+            Assert.True(PyExceptionHierarchy.IsSubclass(name, "Exception"));
+            Assert.Equal(category != "Warning", PyExceptionHierarchy.IsSubclass(name, "sqlite3.Error"));
+            Assert.Equal(category is not ("Warning" or "Error" or "InterfaceError"),
+                PyExceptionHierarchy.IsSubclass(name, "sqlite3.DatabaseError"));
+        }
+    }
+
+    [Fact]
     public void BaseValuesAndEmptyBlobsRoundTripWithoutProviderCoercion()
     {
         var connection = Open();

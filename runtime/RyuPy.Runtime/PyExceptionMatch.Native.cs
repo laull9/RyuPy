@@ -11,9 +11,8 @@ internal static partial class PyExceptionMatch
     // 显式静态构造器阻止beforefieldinit提前初始化；只由异常分派首次调用触发。
     static PyExceptionMatch()
     {
-        foreach (string category in PySqlite.Errors)
+        foreach (var (_, name) in PyExceptionHierarchy.DbApiExceptionNames)
         {
-            string name = "sqlite3." + category;
             NativeTargets[PyType.Get(name)] = new(name, error => error is PySqliteError
                 && PyExceptionHierarchy.IsSubclass(error.PyTypeName, name));
         }

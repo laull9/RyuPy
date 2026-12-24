@@ -10,9 +10,6 @@ namespace RyuPy.Runtime;
 /// <summary>SQLite 原生竖切：固定委托和静态类型调用，适用于裁剪及 NativeAOT。</summary>
 internal static class PySqlite
 {
-    internal static readonly string[] Errors = ["Warning", "Error", "InterfaceError", "DatabaseError",
-        "DataError", "OperationalError", "IntegrityError", "InternalError", "ProgrammingError", "NotSupportedError"];
-
     /// <summary>只初始化托管模块字典；首次连接时才加载 SQLite 原生库。</summary>
     public static Dictionary<string, object?> CreateAttributes()
     {
@@ -27,7 +24,8 @@ internal static class PySqlite
             ["Cursor"] = new PyNativeType("Cursor", "sqlite3", null, value => value is PySqliteCursor),
             ["apilevel"] = "2.0", ["paramstyle"] = "qmark", ["threadsafety"] = 1L,
         };
-        foreach (string name in Errors) attributes[name] = PyType.Get("sqlite3." + name);
+        foreach (var (category, name) in PyExceptionHierarchy.DbApiExceptionNames)
+            attributes[category] = PyType.Get(name);
         return attributes;
     }
 

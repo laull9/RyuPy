@@ -14,3 +14,7 @@
 预先固定两个现有独立算法程序 sieve.py（布尔列表）+bigint.py（大整数计算），不是复杂第三方项目；原 mandelbrot 注解元数据超限故本轮不准入。math 单源通用控制。真实原 v17/新显式新入口/普通default，双CP、真实PE根/EH、实际ILC object/最终配对ELF符号/reloc及真实目录搬迁相等，必须保原所有SDK资产/许可证。动态算名/别名/本地阴影/资源/文件/sizeof状态观察/SQLite/provider等真实负控。若实际图仍保SQLite根，明确未完成，不能通过删库伪造静态。仅该实验通过后研究一般多模块实际硬图与 native capability dependencies。无速度、RSS 或用户正式部署声称。
 
 原实物门51491247765/job159127363752 已过 fmt/构建、11独立宿主、22负控及 stock sieve；新域拒绝实际 MakeFunction 的每参数 CLR Null 占位。根据 expr_builder/build_decorators 与 validate 参数合同，后续仅认可真实同 source owner FnId、逐槽无 HasDefault、全 Null 且无 env/instance_module 的函数工厂。续轮只候选三独立实物，未通过逐项保红并后续正式同条件 stock/default 比对尚待，不重复先前已验 stock。
+
+## 实际残余与本轮结构分离
+
+23abadbf…/51492754822 三候选真新PE/实际AOT/整树搬迁输出正确（sieve 7B、bigint41B、Math12B），24负控及11宿主通过。SQLitePCL/resolver/resource匹配均0，但SQLite implementation group剩2符号/4 relocation，原全0门仍红。原artifact17728739640经51493923199只读官方GitHub Actions来源与digest复核：三个实际 object/final的两条分别为 PySqlite___cctor (0xae B) 和其 _lsda0 异常表；原4 reloc均对应这两者。源 PyExceptionMatch.cctor 无条件遍历 PySqlite.Errors, 而该provider实现唯一静态字段即10项 DBAPI错误类别数组。将同一有序纯taxonomy移到已拥有对应父关系的 PyExceptionHierarchy，matcher和真实provider共同读；不改 PySqliteError、Factories、SQL/类型/父关系/动态catch逻辑。实际同条件stock/default/new三原入口/真实普通SQLite taxonomy与原DBAPI对照，core matcher对象disassembly/reloc和旧root重新核验。原全0要求不变，原全部SDK资产/NOTICE保留。

@@ -3,13 +3,69 @@ using System;
 using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Text.Json;
 
-using var pe = new PEReader(File.OpenRead(args[0]));
+bool matcherOnly = args.Length == 2 && args[0] == "--matcher";
+using var pe = new PEReader(File.OpenRead(matcherOnly ? args[1] : args[0]));
 var md = pe.GetMetadataReader();
+if (matcherOnly)
+{
+    var type = md.TypeDefinitions.Select(h => md.GetTypeDefinition(h)).Single(t => md.GetString(t.Name) == "PyExceptionMatch");
+    var initializer = type.GetMethods().Select(md.GetMethodDefinition).Single(m => md.GetString(m.Name) == ".cctor");
+    var bytes = pe.GetMethodBody(initializer.RelativeVirtualAddress).GetILBytes()!;
+    var opcodes = typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static)
+        .Where(f => f.FieldType == typeof(OpCode)).Select(f => (OpCode)f.GetValue(null)!)
+        .GroupBy(op => unchecked((ushort)op.Value)).ToDictionary(g => g.Key, g => g.First());
+    var refs = new System.Collections.Generic.List<object>();
+    for (int i = 0; i < bytes.Length;)
+    {
+        int at = i; ushort code = bytes[i++];
+        if (code == 0xfe) code = (ushort)(0xfe00 | bytes[i++]);
+        var op = opcodes[code];
+        int size = op.OperandType switch
+        {
+            OperandType.InlineNone => 0,
+            OperandType.ShortInlineI or OperandType.ShortInlineBrTarget or OperandType.ShortInlineVar => 1,
+            OperandType.InlineVar => 2,
+            OperandType.InlineI8 or OperandType.InlineR => 8,
+            OperandType.InlineSwitch => 4 + 4 * BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(i, 4)),
+            _ => 4
+        };
+        if (op.OperandType is OperandType.InlineMethod or OperandType.InlineField or OperandType.InlineTok)
+        {
+            var token = MetadataTokens.EntityHandle(BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(i, 4)));
+            string? name = null; string? owner = null;
+            if (token.Kind == HandleKind.MethodDefinition)
+            {
+                var m = md.GetMethodDefinition((MethodDefinitionHandle)token);
+                name = md.GetString(m.Name); owner = md.GetString(md.GetTypeDefinition(m.GetDeclaringType()).Name);
+            }
+            else if (token.Kind == HandleKind.FieldDefinition)
+            {
+                var field = md.GetFieldDefinition((FieldDefinitionHandle)token);
+                name = md.GetString(field.Name); owner = md.GetString(md.GetTypeDefinition(field.GetDeclaringType()).Name);
+            }
+            else if (token.Kind == HandleKind.MemberReference)
+            {
+                var member = md.GetMemberReference((MemberReferenceHandle)token);
+                name = md.GetString(member.Name);
+                if (member.Parent.Kind == HandleKind.TypeDefinition) owner = md.GetString(md.GetTypeDefinition((TypeDefinitionHandle)member.Parent).Name);
+                if (member.Parent.Kind == HandleKind.TypeReference) owner = md.GetString(md.GetTypeReference((TypeReferenceHandle)member.Parent).Name);
+            }
+            if (owner is not null && (owner.StartsWith("PySqlite") || owner == "PyExceptionHierarchy"))
+                refs.Add(new { at, opcode = op.Name, owner, name });
+        }
+        i += size;
+        if (i > bytes.Length) throw new InvalidDataException("invalid matcher IL");
+    }
+    Console.WriteLine(JsonSerializer.Serialize(new { type="PyExceptionMatch", method=".cctor", references=refs }));
+    return;
+}
 var defs = md.MethodDefinitions.Select(h => (h, d: md.GetMethodDefinition(h))).ToArray();
 var main = defs.Single(x => md.GetString(x.d.Name) == "Main").d;
 var wrapped = defs.Where(x => md.GetString(x.d.Name) == "__init_closed_native").ToArray();
