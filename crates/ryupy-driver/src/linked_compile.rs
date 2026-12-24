@@ -573,8 +573,12 @@ pub(super) fn compile_linked_traced(
             let setters = ordinary_mi::linked_diamond::setter_receipts::validate(
                 module, &program, &exports, &family,
             )?;
-            let properties = ordinary_mi::linked_diamond::property_receipts::validate(module, &program, &family)?;
-            ordinary_mi::linked_diamond::combined_receipts::validate(module, &program, &exports, &family, setters, properties)?;
+            let properties = ordinary_mi::linked_diamond::property_receipts::validate(
+                module, &program, &family,
+            )?;
+            ordinary_mi::linked_diamond::combined_receipts::validate(
+                module, &program, &exports, &family, setters, properties,
+            )?;
         }
         #[cfg(feature = "native-abc-views")]
         if !plan.instance_globals()

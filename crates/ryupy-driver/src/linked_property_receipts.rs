@@ -1,6 +1,6 @@
 //! 逐真实源码核销普通闭图的property setter；只允许原raw读、实际定义、单次调用、同键写入。
-use crate::modules::SourceModule;
 use super::combined_receipts::VerifiedNamespaceEvent;
+use crate::modules::SourceModule;
 use ryupy_base::{Ranged, TextRange};
 use ryupy_hir::{LinkedPropertyAlias, LinkedPropertyPlan, LinkedPropertyUpdate};
 use ryupy_mir::{
@@ -251,7 +251,7 @@ pub(super) fn validate_receipts<'a>(
                         "property alias must read raw current class namespace"
                     );
                     current.insert(a.target.as_str(), a.generation);
-                    store-1
+                    store - 1
                 }
                 other => {
                     let range = other.range();
@@ -347,7 +347,15 @@ pub(super) fn validate_receipts<'a>(
                     capture
                 }
             };
-            events.push(VerifiedNamespaceEvent { class_range: plan.class_range, receiver, range: source_range, begin, store, target: key.clone(), result:*result });
+            events.push(VerifiedNamespaceEvent {
+                class_range: plan.class_range,
+                receiver,
+                range: source_range,
+                begin,
+                store,
+                target: key.clone(),
+                result: *result,
+            });
             last = store;
         }
     }

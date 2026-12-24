@@ -1,6 +1,6 @@
 //! 在实际普通模块 MIR 中核销 helper 发布、真实导出槽和构造位置。未证不发射。
-use crate::modules::SourceModule;
 use super::combined_receipts::VerifiedNamespaceEvent;
+use crate::modules::SourceModule;
 use ryupy_base::{Ranged, TextRange};
 use ryupy_hir::LinkedSetterSite;
 use ryupy_mir::{
@@ -233,8 +233,18 @@ pub(super) fn validate_receipts<'a>(
                 anyhow::ensure!(old == receiver, "inconsistent setter receiver identity");
             }
             orders.push((site.store.start(), receipt.1));
-            let result = receipt.6.ok_or_else(|| anyhow::anyhow!("setter construction has no result"))?;
-            events.push(VerifiedNamespaceEvent { class_range: site.class_range, receiver, range: site.store, begin: receipt.1, store: receipt.1 + 1, target: site.target.clone(), result });
+            let result = receipt
+                .6
+                .ok_or_else(|| anyhow::anyhow!("setter construction has no result"))?;
+            events.push(VerifiedNamespaceEvent {
+                class_range: site.class_range,
+                receiver,
+                range: site.store,
+                begin: receipt.1,
+                store: receipt.1 + 1,
+                target: site.target.clone(),
+                result,
+            });
             anyhow::ensure!(
                 entry
                     .blocks
@@ -291,8 +301,18 @@ pub(super) fn validate_receipts<'a>(
                 anyhow::bail!("setter alias must use actual raw receiver namespace");
             };
             orders.push((alias.range.start(), *read));
-            let Statement::Assign{dest,..} = &statements[*read] else { unreachable!() };
-            events.push(VerifiedNamespaceEvent { class_range: alias.class_range, receiver: *receiver, range: alias.range, begin: *read, store: *read+1, target: alias.target.clone(), result:*dest });
+            let Statement::Assign { dest, .. } = &statements[*read] else {
+                unreachable!()
+            };
+            events.push(VerifiedNamespaceEvent {
+                class_range: alias.class_range,
+                receiver: *receiver,
+                range: alias.range,
+                begin: *read,
+                store: *read + 1,
+                target: alias.target.clone(),
+                result: *dest,
+            });
         }
     }
     orders.sort_unstable();

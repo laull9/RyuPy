@@ -1,7 +1,7 @@
 //! 普通跨源码类的有限命名空间证明。仅判资格；已有 HIR 按源码顺序执行每项并发布实际方法对象。
 use rustc_hash::FxHashMap;
-use ryupy_syntax::ast;
 use ryupy_base::{Ranged, TextRange};
+use ryupy_syntax::ast;
 
 #[derive(Debug, Clone)]
 pub struct LinkedCachedSite {
@@ -24,13 +24,21 @@ pub(crate) fn combined_cache_sites(
                     && let ast::Expr::Name(n) = &d.expression
                     && is_cache(n.id.as_str())
                 {
-                    if stored.contains(n.id.as_str()) { return None; }
-                    result.push(LinkedCachedSite { key: f.name.to_string(), alias: n.id.to_string(), range: f.range() });
+                    if stored.contains(n.id.as_str()) {
+                        return None;
+                    }
+                    result.push(LinkedCachedSite {
+                        key: f.name.to_string(),
+                        alias: n.id.to_string(),
+                        range: f.range(),
+                    });
                 }
                 stored.insert(f.name.as_str());
             }
             ast::Stmt::Assign(a) => {
-                let [ast::Expr::Name(n)] = a.targets.as_slice() else { return None; };
+                let [ast::Expr::Name(n)] = a.targets.as_slice() else {
+                    return None;
+                };
                 stored.insert(n.id.as_str());
             }
             ast::Stmt::Pass(_) => {}
@@ -159,11 +167,15 @@ pub(crate) fn eligible_with_setters(
     // 纯 setter 图（或只继承缓存的未证组合）保持旧静态拒绝。
     let has_setter = locals.values().any(|value| *value == Value::Setter);
     let has_cache = locals.values().any(|value| *value == Value::Cached);
-    if has_setter && !has_cache { return false; }
+    if has_setter && !has_cache {
+        return false;
+    }
     // 同一已批准类体的组合还需后置真实事件共同核销；无缓存的旧路径不变。
-    property_updates.is_empty() || !has_cache && !has_setter || has_cache
-        && combined_cache_sites(c, |key| descriptor_name(key) == Some(true))
-            .is_some_and(|sites| !sites.is_empty())
+    property_updates.is_empty()
+        || !has_cache && !has_setter
+        || has_cache
+            && combined_cache_sites(c, |key| descriptor_name(key) == Some(true))
+                .is_some_and(|sites| !sites.is_empty())
 }
 
 #[cfg(test)]
