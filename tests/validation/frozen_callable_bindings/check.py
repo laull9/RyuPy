@@ -135,7 +135,8 @@ for arm,cli,selected,name in physical:
 def method_contracts(image):return {n:(m["Signature"],m["IL"]) for n,m in image.items()}
 assert method_contracts(entry_images["old"])==method_contracts(entry_images["default"])==method_contracts(entry_images["featureoff"])
 for name in ("inside","inside_same","inside_dynamic","stable","same_target","dynamic"):
-    base=method(entry_images["old"],"_"+name+"[");new=method(entry_images["frozen"],"_"+name+"[")
+    exact="RyuPy.Generated.Module::m1_"+name+"["
+    base=method(entry_images["old"],exact);new=method(entry_images["frozen"],exact)
     assert (base["Signature"],base["IL"])==(new["Signature"],new["IL"]),(name,base["IL"],new["IL"])
     print("ACTUAL_FROZEN_HOT_IL_UNCHANGED",name,flush=True)
 
