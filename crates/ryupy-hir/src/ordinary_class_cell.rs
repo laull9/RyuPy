@@ -131,7 +131,9 @@ pub(crate) fn scopes(
             && !bindings.contains(&name)
             && !writes.contains(&builtin_scope)
             && !attrs.contains_key(&builtin_scope)
-            && builtin_modules.iter().all(|module| !attrs.contains_key(module))
+            && builtin_modules
+                .iter()
+                .all(|module| !attrs.contains_key(module))
     };
     candidates
         .into_iter()
