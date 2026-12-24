@@ -264,3 +264,44 @@ strict registration (ordinary full registration remains unchanged). Known
 native decorators and callback/default binding require actual value-flow,
 argument and return identity and exception contracts as separate generic
 capabilities. Do not encode wcwidth or Tomli names in a product rule.
+
+### Source anchors and future exception-edge controls
+
+Exact accepted narrow runtime source (`92dbd593...`):
+`PyNativeModules.RegisterPrefix` registers functools using
+`PyFunctools.CreateAttributes`; its actual dictionary includes a
+`PyNativeFunctions.Create("lru_cache", ["maxsize","typed"], [128L,false],0,...)`
+entry. `PyModules.RegisterNative` delegates to `RegisterNativeLazy`
+with a no-op init, actual dictionary getter, and a writable setter.
+`PyModules.ImportAttr` first imports the real module and uses
+`PyModule.GetAttr`, catches AttributeError and can try a child before
+raising an import error. `PyModule.GetAttr` consults mutable DynamicAttributes
+before getter (and has special module-attribute rules). These are source
+observations, not yet a proven absence of ImportError.
+
+The next proof must distinguish a selected ordinary source export from
+a same-name child and native registrar member using actual module registration
+and publication identities. wcwidth's package exports a callable named
+`wcwidth` while an actual child module has that name; no name-only
+shortcut. Separate explicit import/data edges from implicit package-parent
+initialization and use existing warm-source evidence only for the exact
+proven parent/child pair. If selected registrar, successfully initialized
+native dictionary, actual lru_cache export and non-mutability through all
+reachable effects are established, the real ImportAttr success path may
+exclude ImportError; exceptional paths are not eliminated merely because
+the runtime pins Python language version or a particular workload succeeds.
+Do not remove missing-backports source/MIR edge or silently grant unavailable
+authority if this cannot be established.
+
+Independent proposed controls, not yet implemented:
+real known native from-import in try/except ImportError, real local
+same-name source shadow with missing attribute and actual fallback,
+real unregistered member or module, actual preceding module attribute/cache
+mutation/escaping callback, and ordinary package child-vs-public-export
+collision. For actual known decorator factories and default values,
+distinguish fresh compiled function, native decorator, decorated public
+wrapper, and original private callable identity. Test exact argument/default
+binding and invocation/error/metadata semantics independently before
+admitting lru_cache or arbitrary callbacks. Preserve ordinary default roots,
+provider/resource guards and all SDK/third-party assets. This future scope
+is independent of the still-pending flat graph full physical gate.
