@@ -1,0 +1,11 @@
+{
+  "public_rebind": {
+    "expect": "public_refuse",
+    "files": {
+      "initial.py": "class Fake:\n    pass\nvalue=[\"real\"]\n",
+      "shapes.py": "class Root:\n    def path(self): return \"root\"\nclass Peer:\n    def peer(self): return \"peer\"\n",
+      "use.py": "from initial import value as key,Fake\nfrom shapes import Root,Peer\nimport builtins\nsaved_type=type(key)\nbuiltins.list=Fake\nprint(\"shadow\",builtins.list is Fake,type(key) is saved_type)\nclass Pair(Root,Peer):\n    captured = key\n    alias = captured\n    def shared(self):\n        return self.alias\nclass Child(Pair): pass\n\nprint(\"capture\",Pair.captured is key,builtins.list is Fake)\nbuiltins.list=saved_type\n",
+      "entry.py": "import initial\nfrom use import Pair,Child\nimport builtins\nprint(\"post\",Pair.captured is initial.value,Child.alias is initial.value,builtins.list is type(initial.value))\n"
+    }
+  }
+}
