@@ -1,0 +1,52 @@
+name: Read exact own baseline linked MIR receipt only
+on:
+  push:
+    branches: [wip/main-perf-20261224-v17-multigraph-mir-receipt]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  receipt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify immutable prior workflow artifact and matching source identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/laull9/RyuPy/actions/artifacts/17735607430 | python3 -c 'import json,sys; a=json.load(sys.stdin); assert a["id"]==17735607430 and a["name"]=="actual-baseline-multigraph-observation" and not a["expired"] and a["size_in_bytes"]==216903; assert a["workflow_run"]["id"]==51506010843 and a["workflow_run"]["head_sha"]=="8c1f9db65075472ffa7fca5b8bf370582bcb20da"; assert a["digest"]=="sha256:78aaf576a5fdc3116b8b0bc20375d861a92fbf59778c85ecc5c911ba4162ced6"; print("EXACT_MIR_RECEIPT",a["id"],a["digest"])'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: laull9/RyuPy
+          run-id: '51506010843'
+          name: actual-baseline-multigraph-observation
+          path: ${{ runner.temp }}/mir-receipt
+      - name: Record actual MIR identity and bounded original operations (no compile or run)
+        env:
+          RECEIPT_ROOT: ${{ runner.temp }}/mir-receipt
+        run: |
+          python3 - <<'PY'
+          import os,json,re
+          from pathlib import Path
+          root=Path(os.environ['RECEIPT_ROOT'])
+          def load(name,cap):
+              f=root/name;assert f.is_file() and not f.is_symlink() and 0<f.stat().st_size<=cap
+              return f.read_text()
+          for case in ('module_sieve','module_bigint','colorsys_direct','colorsys_original_api','tomli','wcwidth'):
+              receipt=json.loads(load(case+'-receipt.json',10000))
+              assert receipt['actual_linked_diagnostic'] and receipt['exit']==1
+              lines=load(case+'.txt',4_000_000).splitlines()
+              assert lines[0].startswith('ACTUAL_ENTRY')
+              print('MIR_CASE',case)
+              for l in lines:
+                  if l.startswith('SITE') and ('Import' in l or case in ('colorsys_direct','module_sieve','module_bigint')):
+                      print(l[:1500])
+              if case in ('module_sieve','colorsys_direct','module_bigint'):
+                  f=load(case+'.full.txt',8_000_000)
+                  # Rust Debug is real raw linked. Preserve all module_sieve details; emit entry/body context for both others.
+                  print('FULL_RAW_START',case,len(f))
+                  for l in f.splitlines():
+                      print(l)
+                  print('FULL_RAW_END',case)
+          PY
