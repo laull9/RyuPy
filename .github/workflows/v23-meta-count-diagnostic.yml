@@ -1,0 +1,65 @@
+# 精确旧/新原始单测诊断，不修改任何断言。
+name: v23 真实ABCMeta及Hashable原始单测差分定位
+on:
+  push:
+    branches: [wip/main-v23-meta-count-diagnostic-20261224]
+permissions:
+  contents: read
+jobs:
+  focus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arm: independent-meta
+            product: '6dcd86ff63c67058309bd1ce9ee7539b1ec6ca58'
+            tree: '1695d6200c2331d36e89c80500d34de5361bef01'
+          - arm: v22
+            product: 'b101b263e3e937ee4600104ad2cfc436331a85bc'
+            tree: 'f3778308345b22ffcfe8753fefc255d57367db2a'
+          - arm: v23
+            product: '7d3492adc52ac8ee1619168837726145ed26f356'
+            tree: '46a2b4912fca20fcc3ba62621abb51e0a49e44ad'
+    env:
+      PRODUCT: ${{ matrix.product }}
+      PRODUCT_TREE: ${{ matrix.tree }}
+      ARM: ${{ matrix.arm }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.product }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: exact source and actual original test failure
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PRODUCT"
+          test "$(git rev-parse HEAD^{tree})" = "$PRODUCT_TREE"
+          test -z "$(git status --porcelain)"
+          echo "EXACT_PRODUCT $PRODUCT TREE $PRODUCT_TREE"
+          dotnet build runtime/RyuPy.Runtime.Tests -nologo
+          if [[ "$ARM" != v22 ]]; then
+            sha256sum runtime/RyuPy.Runtime.Tests/PyAbcMetaReflectionTests.cs
+            test "$(git hash-object runtime/RyuPy.Runtime.Tests/PyAbcMetaReflectionTests.cs)" = 'ae1ad449387de0fa894c4128816d6fd4dddd0fdf'
+            set +e
+            dotnet test runtime/RyuPy.Runtime.Tests --no-build -nologo --filter 'FullyQualifiedName~PyAbcMetaReflectionTests' --logger 'console;verbosity=detailed'
+            result=$?
+            set -e
+            echo "ORIGINAL_META_RESULT $ARM $result"
+            if [[ "$ARM" = v23 ]]; then test "$result" = 1; else test "$result" = 0; fi
+          fi
+          if [[ "$ARM" != independent-meta ]]; then
+            sha256sum runtime/RyuPy.Runtime.Tests/PyHashableAbcTests.cs
+            test "$(git hash-object runtime/RyuPy.Runtime.Tests/PyHashableAbcTests.cs)" = 'fe860ed4e735cee1486fe3109d6781d3b517814c'
+            dotnet test runtime/RyuPy.Runtime.Tests --no-build -nologo --filter 'FullyQualifiedName~PyHashableAbcTests' --logger 'console;verbosity=detailed'
+          fi
