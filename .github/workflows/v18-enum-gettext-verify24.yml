@@ -1,0 +1,114 @@
+name: v18 exact Enum and NullTranslations real combination
+on:
+  push:
+    branches: [wip/main-v18-enum-gettext-verify-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/c3-sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 精确产品编译、CPython 差分与无源码搬迁
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '61be499890d3bf5cc5534ebe6e46671e3ad542b9'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD:tools/null-translations-probe/chain.py)" = 'd51930c58c5913c43b75246926f36619ff2231ac'
+          test "$(git rev-parse HEAD:tools/null-translations-probe/check.py)" = '054b89f65e3c08ee859b1fe3a62a81af5a07d503'
+          test "$(git rev-parse HEAD:tools/null-translations-probe/cycle.py)" = '54f46caebdbc1159cfc564ba47437bde5bfe9f51'
+          test "$(git rev-parse HEAD:tools/null-translations-probe/derived.py)" = '0f6806b22900d90c9c5aed619bc88a004a980d33'
+          test "$(git rev-parse HEAD:tools/null-translations-probe/direct.py)" = 'bdda2c020136b7ef908b39e7611be52e68ec7ac9'
+          test "$(git rev-parse HEAD:tools/null-translations-probe/humanize.py)" = 'dcdd234ce0a56f3afa039f0018e59b77d88b2fa6'
+          test "$(git rev-parse HEAD:tools/null-translations-probe/missing_api.py)" = '7ba4483803a70b4b6435b48a881b3721c062b4d7'
+          test "$(git rev-parse HEAD:tools/null-translations-probe/missing_install.py)" = '83df7b9c11098db8f079172448bd39a0eaacdd85'
+          test "$(git rev-parse HEAD:tools/null-translations-probe/nullcat.py)" = 'f09f2952dcc1fe05ba419bbfb9ae129d3618213b'
+          test "$(git rev-parse HEAD:tools/null-translations-probe/redirect.py)" = '9ee9215423017c480547c65f92bd91a8385a9145'
+          test "$(git rev-parse HEAD:tools/enum-ordering-probe/check.py)" = '9d66117223d595e61c2a89f14f8201d3b4a9d41d'
+          test "$(git rev-parse HEAD:tools/enum-ordering-probe/constructor.py)" = '0028ad721704b13371af757ee83385fff5f99ef7'
+          test "$(git rev-parse HEAD:tools/enum-ordering-probe/decorator.py)" = '4ef6a7e6eb9171403415265c51e88c8e70631489'
+          test "$(git rev-parse HEAD:tools/enum-ordering-probe/eq.py)" = '3c7f393d458212469782856c22280f11478d8e16'
+          test "$(git rev-parse HEAD:tools/enum-ordering-probe/flag.py)" = '349dda53e7b23466257b6c5818d3c4b49ac67f97'
+          test "$(git rev-parse HEAD:tools/enum-ordering-probe/humanize.py)" = 'dcdd234ce0a56f3afa039f0018e59b77d88b2fa6'
+          test "$(git rev-parse HEAD:tools/enum-ordering-probe/keys.py)" = '00cb072564d76152b769148b2521cd8a307659c9'
+          test "$(git rev-parse HEAD:tools/enum-ordering-probe/mixed_special.py)" = '51409625d1aace4317907e702b0b4c06be22c259'
+          test "$(git rev-parse HEAD:tools/enum-ordering-probe/plain.py)" = '67dc6e7104e345cae2527f3e4533d12eae325013'
+          test "$(git rev-parse HEAD:tools/enum-ordering-probe/rank.py)" = '72f854e36d937abb9e77f17bf43aa9c74423d31d'
+          test "$(git rev-parse HEAD:tools/enum-ordering-probe/raw.py)" = '2b595ad51e8ff148630e3c0da546e7a75c0f5ee2'
+          printf '%s\n' .github/workflows/v18-enum-gettext-verify24.yml tools/enum-ordering-probe/check.py tools/enum-ordering-probe/constructor.py tools/enum-ordering-probe/decorator.py tools/enum-ordering-probe/eq.py tools/enum-ordering-probe/flag.py tools/enum-ordering-probe/humanize.py tools/enum-ordering-probe/keys.py tools/enum-ordering-probe/mixed_special.py tools/enum-ordering-probe/plain.py tools/enum-ordering-probe/rank.py tools/enum-ordering-probe/raw.py tools/null-translations-probe/chain.py tools/null-translations-probe/check.py tools/null-translations-probe/cycle.py tools/null-translations-probe/derived.py tools/null-translations-probe/direct.py tools/null-translations-probe/humanize.py tools/null-translations-probe/missing_api.py tools/null-translations-probe/missing_install.py tools/null-translations-probe/nullcat.py tools/null-translations-probe/redirect.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          gettext_gate="$GITHUB_WORKSPACE/tools/null-translations-probe/check.py"
+          enum_gate="$GITHUB_WORKSPACE/tools/enum-ordering-probe/check.py"
+          cmp "$GITHUB_WORKSPACE/tools/null-translations-probe/humanize.py" "$GITHUB_WORKSPACE/tools/enum-ordering-probe/humanize.py"
+          git worktree add --detach "$RUNNER_TEMP/product" '61be499890d3bf5cc5534ebe6e46671e3ad542b9'
+          cd "$RUNNER_TEMP/product"
+          test "$(git rev-parse HEAD^{tree})" = 'c81b1096c46da554cd3e07dc41e14dc020efef67'
+          test -z "$(git status --porcelain)"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+          out="$RUNNER_TEMP/c3-proof"
+          mkdir "$out"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$RUNNER_TEMP/$v"
+            test "$("$RUNNER_TEMP/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$RUNNER_TEMP/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$RUNNER_TEMP/3.12.13/bin/python" CARGO_TARGET_DIR="$RUNNER_TEMP/c3-target"
+          unset RYUPY_RUNTIME_DIR
+          candidate="$CARGO_TARGET_DIR"
+          cd "$RUNNER_TEMP/product"
+          export CARGO_TARGET_DIR="$candidate"
+          cargo fmt --all --check
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$out/default.jsonl"
+          cp "$CARGO_TARGET_DIR/debug/ryupy" "$RUNNER_TEMP/default-cli"
+          "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$out/default.jsonl"
+          export IO_FEED="$RUNNER_TEMP/c3-feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          runtime="$("$PYTHON" -IB -c 'import json,sys; from pathlib import Path; rows=[x for x in map(json.loads,open(sys.argv[1])) if x["reason"]=="build-script-executed" and "/crates/ryupy-driver#" in x["package_id"]]; assert len(rows)==1,rows; p=Path(rows[0]["out_dir"])/"dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"; assert p.is_file() and Path(sys.argv[2]).resolve() in p.resolve().parents; print(p)' "$out/default.jsonl" "$CARGO_TARGET_DIR")"
+          sha256sum "$runtime" | tee "$out/runtime.sha256"
+          export NULL_ARM=candidate ENUM_ARM=candidate
+          failed=0
+          for sample in rank raw keys plain mixed_special eq flag decorator constructor; do
+            "$PYTHON" -IBS "$enum_gate" "$RUNNER_TEMP/default-cli" "$RUNNER_TEMP/3.9.25/bin/python" "$(cut -d' ' -f1 "$out/runtime.sha256")" "$sample" |tee "$out/enum-$sample.log" || failed=1
+          done
+          for sample in direct chain redirect cycle derived catalog nullcat shadow missing_api missing_install wrong_owner shadow_wrong; do
+            "$PYTHON" -IBS "$gettext_gate" "$RUNNER_TEMP/default-cli" "$RUNNER_TEMP/3.9.25/bin/python" "$(cut -d' ' -f1 "$out/runtime.sha256")" "$sample" |tee "$out/gettext-$sample.log" || failed=1
+          done
+          mkdir "$RUNNER_TEMP/humanize-proof"
+          export WORKROOT="$RUNNER_TEMP/humanize-proof" CP39="$RUNNER_TEMP/3.9.25/bin/python" EXACT_CLI="$RUNNER_TEMP/default-cli"
+          "$PYTHON" -IB "$GITHUB_WORKSPACE/tools/null-translations-probe/humanize.py" |tee "$out/humanize.log" || failed=1
+          exit "$failed"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v18-enum-gettext-proof
+          path: ${{ runner.temp }}/c3-proof
+          retention-days: 5
+          if-no-files-found: warn
