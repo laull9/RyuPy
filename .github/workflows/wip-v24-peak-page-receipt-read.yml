@@ -1,0 +1,43 @@
+name: Read own exact failed page diagnostic receipt without rebuild
+on:
+  push:
+    branches: [wip/main-perf-20261224-v24-peak-page-receipt-read]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact source run and artifact metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = 72aa23da344f6bd08b9663d7e0ab9a41af8a050b
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 63eae2d82557fdced51babdcb36d82a52eae8639
+          gh api repos/laull9/RyuPy/actions/artifacts/17752824262 > "$RUNNER_TEMP/receipt-metadata.json"
+          python3 - "$RUNNER_TEMP/receipt-metadata.json" <<'PY'
+          import json,sys
+          x=json.load(open(sys.argv[1]))
+          assert x['id']==17752824262 and x['workflow_run']['id']==51551426875 and x['workflow_run']['head_sha']=='7e34895fb2b94a642365e3cb02da8a70b6dc110d'
+          assert x['digest']=='sha256:57de904d147534d27d79d88c020ba43c0163fc7b53d5c130a75a3362018c6190'
+          assert x['size_in_bytes']==504672 and not x['expired']
+          print('EXACT_OWN_ARTIFACT',x['id'],x['digest'])
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          name: gharchive-page-composition-diagnostic
+          path: ${{ runner.temp }}/class-receipt
+          run-id: 51551426875
+          repository: laull9/RyuPy
+          github-token: ${{ github.token }}
+      - name: Read specified actual raw own-child failure metadata
+        env:
+          CLASS_RECEIPT: ${{ runner.temp }}/class-receipt
+        run: python3 -B tests/validation/peak_page_receipt/read.py
