@@ -861,7 +861,8 @@ fn publication(
             }
         }
     }
-    let (block, site, producer) = pubsite.ok_or_else(|| "no actual value publication".to_owned())?;
+    let (block, site, producer) =
+        pubsite.ok_or_else(|| "no actual value publication".to_owned())?;
     // This is only about the unique value after a SUCCESSFULLY completed
     // initializer, never the unbound/active/failed state. Compiler leaves
     // many real function/class LegacyStatic export slots at CLR initial null,
