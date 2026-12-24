@@ -239,10 +239,21 @@ mod tests {
                 &[range],
             );
             assert!(errors.is_empty(), "{errors:?}");
-            let actual = hir.classes.iter().find(|(_, c)| c.range == selected).unwrap().1;
+            let actual = hir
+                .classes
+                .iter()
+                .find(|(_, c)| c.range == selected)
+                .unwrap()
+                .1;
             assert_eq!(actual.has_class_cell, !suppressed);
-            assert!(hir.classes.iter().any(|(_, c)| c.name.as_str() == "Fresh" && c.has_class_cell));
-            assert!(hir.classes.iter().any(|(_, c)| c.name.as_str() == "Root" && c.lexical.is_some() && c.has_class_cell));
+            assert!(
+                hir.classes
+                    .iter()
+                    .any(|(_, c)| c.name.as_str() == "Fresh" && c.has_class_cell)
+            );
+            assert!(hir.classes.iter().any(|(_, c)| c.name.as_str() == "Root"
+                && c.lexical.is_some()
+                && c.has_class_cell));
         }
     }
 }

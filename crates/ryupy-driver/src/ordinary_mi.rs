@@ -29,8 +29,10 @@ pub(crate) fn class_cell_route_exclusions(
             };
             let name = class.name.as_str();
             (linked.is_some_and(|plan| plan.contains_key(name))
-                || siblings.as_ref().is_some_and(|plan| plan.contains_key(name)))
-                .then_some(class.range())
+                || siblings
+                    .as_ref()
+                    .is_some_and(|plan| plan.contains_key(name)))
+            .then_some(class.range())
         })
         .collect()
 }
