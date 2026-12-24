@@ -1,0 +1,29 @@
+name: Exact original version-guard and callable source context only
+on:
+  push:
+    branches: [wip/main-perf-20261224-v17-multigraph-controlflow-source]
+permissions:
+  contents: read
+jobs:
+  context:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Parse exact original locked source and control-flow context (no source execution)
+        run: |
+          uv venv --managed-python --python 3.12.13 "${RUNNER_TEMP}/source-guard-cp"
+          "${RUNNER_TEMP}/source-guard-cp/bin/python" -B tests/validation/multigraph_context/check.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-source-controlflow-context
+          path: ${{ runner.temp }}/multigraph-context/receipts
+          if-no-files-found: ignore
+          retention-days: 7
