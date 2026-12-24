@@ -1,0 +1,66 @@
+name: Package flow supplemental two independent owners only
+on:
+  push:
+    branches: [wip/main-package-flow-two-owner-20261224-v2]
+permissions:
+  contents: read
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - role: candidate
+            commit: 62099387913dd89f993a75480bac852575a94e1e
+            tree: 5d00a173ec554c51ff0b4c5841ee268eecc9f21f
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          path: carrier
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.commit }}
+          path: product
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: product -> target
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9.25'
+      - run: echo "CP39=$(which python)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: product/tests/pinned-python.txt
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact actual products, supplementary test-only carrier
+        run: |
+          test "$(git -C carrier rev-parse HEAD^)" = 62099387913dd89f993a75480bac852575a94e1e
+          git -C carrier diff HEAD^ HEAD --exit-code -- crates runtime tests/e2e tests/projects tests/cases
+          test "$(git -C product rev-parse HEAD)" = ${{ matrix.commit }}
+          test "$(git -C product rev-parse 'HEAD^{tree}')" = ${{ matrix.tree }}
+      - run: python -B -m py_compile carrier/tests/validation/package_flow_supplement/{cache_noconflict,two_owner,hard_pe,slot_pe,package_pe}.py
+      - run: cargo build --locked -p ryupy-cli
+        working-directory: product
+      - run: dotnet build carrier/tests/validation/package_flow_supplement/pe/Inspect.csproj -c Release -o "$RUNNER_TEMP/pe"
+      - run: dotnet build product/tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$RUNNER_TEMP/reader"
+      - name: Independent owners, identical site offset, distinct actual native fields and cache identity
+        if: matrix.role == 'candidate'
+        run: python -B ../carrier/tests/validation/package_flow_supplement/two_owner.py target/debug/ryupy "$CP39" "$(which python)" "$RUNNER_TEMP/pe/Inspect.dll" "$RUNNER_TEMP/reader/PeAudit.dll"
+        working-directory: product
