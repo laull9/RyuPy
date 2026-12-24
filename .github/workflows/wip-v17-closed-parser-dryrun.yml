@@ -1,0 +1,75 @@
+name: Closed registrar parser-only dry run
+on:
+  push:
+    branches: [wip/main-perf-20261224-v17-closed-parser-dryrun]
+permissions:
+  contents: read
+jobs:
+  parser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: Actual fixture PE and GNU object syntax dry run (not RyuPy products)
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re, shutil, subprocess as sp, tempfile
+          P=pathlib.Path; src=P.cwd()/'tests/validation/closed_native_registration'
+          root=P(tempfile.mkdtemp(prefix='parser-only-',dir=os.environ['RUNNER_TEMP']))
+          def good(args,cwd):
+              p=sp.run(args,cwd=cwd,capture_output=True,timeout=90)
+              assert p.returncode==0,(args,p.stdout[-2000:],p.stderr[-2000:])
+              return p.stdout
+          good(['dotnet','new','globaljson','--sdk-version','10.0.403','--roll-forward','disable'],root)
+          assert good(['dotnet','--version'],root).strip()==b'10.0.403'
+          for f in src.glob('*.py'):compile(f.read_bytes(),str(f),'exec')
+          inspector=root/'inspect';inspector.mkdir()
+          for n in ('Inspect.csproj','Program.cs'):shutil.copyfile(src/n,inspector/n)
+          good(['dotnet','build',inspector/'Inspect.csproj','-c','Release'],inspector)
+          tool=inspector/'bin/Release/net10.0/Inspect.dll'
+          fixture_src=P.cwd()/'tests/validation/closed_parser_dryrun/Fixture.cs'
+          for label in ('old','new'):
+              where=root/label;where.mkdir()
+              (where/'Program.cs').write_bytes(fixture_src.read_bytes())
+              (where/'Fixture.csproj').write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>')
+              cmd=['dotnet','build',where/'Fixture.csproj','-c','Release']
+              if label=='old':cmd+=['-p:DefineConstants=OLD']
+              good(cmd,where)
+              binary=where/'bin/Release/net10.0/Fixture.dll'
+              actual=json.loads(good(['dotnet',tool,binary],root))
+              meta=json.loads(good(['dotnet',tool,'--matcher',binary],root))
+              print('PARSER_DRYRUN_PE',label,actual,meta,flush=True)
+              if label=='old':
+                  assert actual=={'init':'InitializeCompiledBase','directCalls':[],'protectedInit':True}
+                  assert any(x['owner']=='PySqlite' and x['name']=='Errors' and x['opcode']=='ldsfld' for x in meta['references'])
+              else:
+                  assert actual=={'init':'__init_closed_native','directCalls':['InitializeClosedNativeCore','RegisterClosedNativeMath','FinishClosedNativeRegistration'],'protectedInit':True}
+                  assert not any(x['owner']=='PySqlite' for x in meta['references'])
+                  assert any(x['owner']=='PyExceptionHierarchy' and x['name']=='get_DbApiExceptionNames' and x['opcode']=='call' for x in meta['references'])
+          c=root/'object.c';c.write_text('extern void target_provider(void); extern void other_provider(void); void RyuPy_Runtime_RyuPy_Runtime_PyExceptionMatch___cctor(void){target_provider();} void unrelated(void){other_provider();}')
+          obj=root/'object.o';good(['cc','-O0','-c',c,'-o',obj],root)
+          raw=good(['nm','--defined-only','--format=posix',obj],root)
+          (name,start,size),=re.findall(rb'(?m)^(\S*PyExceptionMatch___cctor) [Tt] ([0-9a-fA-F]+) ([0-9a-fA-F]+)$',raw)
+          name=name.decode();start=int(start,16);size=int(size,16)
+          dis=good(['objdump','-drw','--disassemble='+name,obj],root).decode()
+          assert '<'+name+'>:' in dis
+          def parse(pattern,text):
+              rows=[]
+              for line in text.splitlines():
+                  rel=re.search(pattern,line)
+                  if rel and start<=int(rel.group(1),16)<start+size:rows.append(line.strip())
+              return rows
+          anchored=parse(r'^\s*([0-9a-fA-F]+):?\s+R_X86_64_',dis)
+          bounded=parse(r'(?<![0-9a-fA-F])([0-9a-fA-F]+):?\s+R_X86_64_',dis)
+          narrow=good(['objdump','-dr','--disassemble='+name,obj],root).decode()
+          narrow_actual=parse(r'^\s*([0-9a-fA-F]+):?\s+R_X86_64_',narrow)
+          print('PARSER_DRYRUN_OBJECT',json.dumps({'symbol':name,'start':start,'size':size,'wide':dis,'anchored':anchored,'bounded':bounded,'narrow':narrow_actual}),flush=True)
+          assert len(bounded)==len(narrow_actual)==1 and 'target_provider' in bounded[0] and 'target_provider' in narrow_actual[0] and 'other_provider' not in bounded[0]
+          if len(anchored)!=1: print('PARSER_DRYRUN_ANCHORED_RED (current physical harness parser misses actual inline wide relocation)',flush=True)
+          assert len(anchored)==1 and 'target_provider' in anchored[0], 'actual current parser failed, use bounded/verified narrow output only'
+          PY
