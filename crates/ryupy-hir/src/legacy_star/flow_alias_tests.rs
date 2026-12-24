@@ -112,3 +112,112 @@ fn different_static_protocol_cannot_share_the_conflicting_slot() {
     assert!(module.flow_alias_slots.is_empty());
     assert!(errors.iter().any(|e| e.message.contains("import *")));
 }
+
+#[test]
+fn actual_module_def_writes_are_not_star_or_import_sites_even_when_untaken() {
+    let leaves = Leaves::from([("origin".into(), flow("key=11\nabsent:int"))]);
+    for source in [
+        "from initial import value as key\nflag=True\nfrom origin import *\nprint(key)\nif flag:\n def key(): return 23\nprint(key())",
+        "from initial import value as key\nflag=True\nif flag:\n def key(): return 23\nprint(key())\nfrom origin import *\nprint(key)",
+        "from initial import value as key\nfrom origin import *\nif False:\n def key(): return 23\nprint(key)",
+    ] {
+        let (module, errors) = lower(source, &leaves, true);
+        // 既有语法资格初筛会允许；必须由实际ModuleVar的定义写入核销拒绝。
+        assert!(
+            module.flow_alias_slots.contains_key("key"),
+            "{source}: {errors:?}"
+        );
+        let (slot, _) = module
+            .vars
+            .iter()
+            .find(|(_, v)| v.name.as_str() == "key")
+            .unwrap();
+        assert!(module.functions.iter().any(|(_, f)| f.body.stmts.iter().any(|(_, s)| {
+            matches!(&s.kind, crate::StmtKind::NestedDef { target: crate::AssignTarget::ModuleVar(id), .. }
+                | crate::StmtKind::DecoratedDef { target: crate::AssignTarget::ModuleVar(id), .. } if *id == slot)
+        })));
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.code == Some("E0100") && d.message.contains("额外写入")),
+            "{source}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn true_local_same_name_and_no_star_definition_remain_unaffected() {
+    let leaves = Leaves::from([("origin".into(), flow("key=11\nabsent:int"))]);
+    let source = "from initial import value as key\ndef local():\n def key(): return 23\n return key()\nprint(local(),key)\nfrom origin import *\nprint(key,local())";
+    let (module, errors) = lower(source, &leaves, true);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(module.flow_alias_slots.contains_key("key"));
+    assert!(
+        module
+            .functions
+            .iter()
+            .any(|(_, f)| f.body.stmts.iter().any(|(_, s)| {
+                matches!(
+                    &s.kind,
+                    crate::StmtKind::NestedDef {
+                        target: crate::AssignTarget::Local(_),
+                        ..
+                    }
+                )
+            }))
+    );
+    let source = "from initial import value as key\nif True:\n def key(): return 23\nprint(key())";
+    let (module, errors) = lower(source, &leaves, true);
+    assert!(
+        errors.is_empty() && module.flow_alias_slots.is_empty(),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn actual_slot_mutation_and_duplicate_root_site_cannot_reuse_syntax_proof() {
+    let leaves = Leaves::from([("origin".into(), flow("key=11\nabsent:int"))]);
+    let source = "from initial import value as key\ndef local():\n def key(): return 23\n return key()\nfrom origin import *\nprint(key,local())";
+    let mut module = lower(source, &leaves, true).0;
+    let (slot, _) = module
+        .vars
+        .iter()
+        .find(|(_, v)| v.name.as_str() == "key")
+        .unwrap();
+    let mut changed = 0;
+    for (_, f) in module.functions.iter_mut() {
+        for (_, stmt) in f.body.stmts.iter_mut() {
+            if let crate::StmtKind::NestedDef { target, .. } = &mut stmt.kind
+                && matches!(target, crate::AssignTarget::Local(_))
+            {
+                *target = crate::AssignTarget::ModuleVar(slot);
+                changed += 1;
+            }
+        }
+    }
+    assert_eq!(changed, 1);
+    let mut diagnostics = vec![];
+    validate_flow_alias_slots(&module, &mut diagnostics);
+    assert!(diagnostics.iter().any(|d| d.code == Some("E0100")));
+
+    let (mut module, errors) = lower(source, &leaves, true);
+    assert!(errors.is_empty(), "{errors:?}");
+    let body = &mut module.functions[module.main].body;
+    let import = *body
+        .root
+        .iter()
+        .find(|&&id| {
+            matches!(
+                body.stmts[id].kind,
+                crate::StmtKind::ImportFrom {
+                    star_explicit: None,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    body.root.push(import);
+    let mut diagnostics = vec![];
+    validate_flow_alias_slots(&module, &mut diagnostics);
+    assert!(diagnostics.iter().any(|d| d.code == Some("E0100")));
+}

@@ -2229,3 +2229,8 @@ schema，保留用户替换 API 后的实际对象；未启用 profile 的旧诊
   Legacy 单元仍由既有独立执行状态守卫拒绝，不计 CPython 等价。独立通用用例
   `tests/cases/flow_alias`：原样双 CPython、真实 JIT、ILC PE 与 Linux x64 源删搬迁
   OneFile 验收通过正例及保守守卫，未证 callable 输入保留 pending。完整门与固定项目待验。
+
+- 额外模块级定义并非原普通导入/星号写位；既有候选的三个条件同名 def 已真实到生成
+  产物，即使当时正好得到相同输出亦超出此合同。后继在完成的 HIR 中以真实 ModuleVar
+  身份核销全部写位（含分支未进入、定义发布、异常绑定、解包与海象等），只接受本模块根
+  精确的已验证 import/star 位置。真正函数局部同名定义不额外限制；无星号旧路径不改。

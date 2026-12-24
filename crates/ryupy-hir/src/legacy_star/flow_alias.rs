@@ -1,7 +1,10 @@
 //! 只考虑真实普通模块的运行期导入槽与星号写回冲突；静态消费者保持原认证并在完结时核销。
 //! 候选并非源值相等的证明，实际 source 导入/全键值核验/有序 setter 仍使用已有 flow ABI。
 use super::{Leaves, edges};
-use crate::{Binding, Module, ModuleInfo, Name, StmtKind, hir::FlowAliasSlot};
+use crate::{
+    AssignTarget, Binding, ExprKind, LexicalBinding, Module, ModuleInfo, ModuleVarId, Name,
+    SequenceItem, SequenceTarget, StmtKind, hir::FlowAliasSlot,
+};
 use ryupy_base::{Diagnostic, Span, TextRange};
 use ryupy_syntax::{
     ParsedModule,
@@ -164,32 +167,154 @@ pub(super) fn qualify(
     Some(result)
 }
 
-/// HIR 完结时核对实际普通import与每条真实星号语句共享目标槽，且没有消耗既有静态导入身份。
+// 从真正的HIR绑定身份核销此槽的全部写入；普通局部/自由变量、类命名空间或属性写入
+// 不因同名而被误当模块槽。模块条件def、未选分支、嵌套global等同样是潜在真实写入。
+fn sequence_writes(items: &[SequenceItem], slot: ModuleVarId) -> bool {
+    items.iter().any(|item| {
+        let target = match item {
+            SequenceItem::One(target) | SequenceItem::Rest(target) => target,
+        };
+        match target {
+            SequenceTarget::Sequence(children) => sequence_writes(children, slot),
+            SequenceTarget::Binding(bind) => *bind == Binding::ModuleVar(slot),
+            SequenceTarget::Attribute { .. } | SequenceTarget::Subscript { .. } => false,
+        }
+    })
+}
+
+fn target_writes(target: &AssignTarget, slot: ModuleVarId) -> bool {
+    match target {
+        AssignTarget::ModuleVar(var) => *var == slot,
+        AssignTarget::Sequence(items) => sequence_writes(items, slot),
+        AssignTarget::Local(_)
+        | AssignTarget::Free(_)
+        | AssignTarget::Attribute { .. }
+        | AssignTarget::Subscript { .. } => false,
+    }
+}
+
+fn writes_are_exact(module: &Module, slot: ModuleVarId, proof: &FlowAliasSlot) -> bool {
+    let name = &module.vars[slot].name;
+    // 真实静态公开定义亦不能借另一套发布路径占用此名字。词法类须核实际外层绑定，
+    // 不拒局部/类namespace内同名定义。
+    if module.top_functions.iter().any(|&f| &module.functions[f].name == name)
+        || module.classes.iter().any(|(_, c)| {
+            c.decorated_binding == Some(slot)
+                || c.lexical.as_ref().is_some_and(|definition| {
+                    matches!(&definition.target, Some(LexicalBinding::Outer(Binding::ModuleVar(v))) if *v == slot)
+                })
+        })
+        || module.top_classes.iter().any(|&c| &module.classes[c].name == name)
+    {
+        return false;
+    }
+    let expected: rustc_hash::FxHashSet<_> = proof.star_ranges.iter().copied().collect();
+    if expected.len() != proof.star_ranges.len() {
+        return false;
+    }
+    let mut imports = 0usize;
+    let mut stars = rustc_hash::FxHashSet::default();
+    for (function, f) in module.functions.iter() {
+        let body = &f.body;
+        if body.exprs.iter().any(
+            |(_, expr)| matches!(expr.kind, ExprKind::NamedModule { slot: v, .. } if v == slot),
+        ) || body
+            .handlers
+            .iter()
+            .any(|(_, handler)| handler.name == Some(Binding::ModuleVar(slot)))
+        {
+            return false;
+        }
+        // 全部实际arena位置，包括控制流中未进入的分支；被允许的导入必须处于唯一真实根。
+        for (id, stmt) in body.stmts.iter() {
+            let root = || {
+                function == module.main && body.root.iter().filter(|&&root| root == id).count() == 1
+            };
+            match &stmt.kind {
+                StmtKind::Import { bind, .. } if *bind == Binding::ModuleVar(slot) => {
+                    if !root() || stmt.range != proof.import_range {
+                        return false;
+                    }
+                    imports += 1;
+                }
+                StmtKind::ImportFrom {
+                    star_explicit,
+                    names,
+                    ..
+                } => {
+                    let mut writes = names
+                        .iter()
+                        .filter(|(_, bind)| *bind == Binding::ModuleVar(slot));
+                    if let Some((key, _)) = writes.next() {
+                        if !root() || writes.next().is_some() {
+                            return false;
+                        }
+                        match star_explicit {
+                            None if stmt.range == proof.import_range => imports += 1,
+                            Some(false)
+                                if key == name.as_str()
+                                    && expected.contains(&stmt.range)
+                                    && stars.insert(stmt.range) => {}
+                            _ => return false,
+                        }
+                    }
+                }
+                StmtKind::Assign { target, .. }
+                | StmtKind::NestedDef { target, .. }
+                | StmtKind::DecoratedDef { target, .. }
+                    if target_writes(target, slot) =>
+                {
+                    return false;
+                }
+                StmtKind::ForEach { var, .. } | StmtKind::ForRange { var, .. }
+                    if *var == Binding::ModuleVar(slot) =>
+                {
+                    return false;
+                }
+                StmtKind::Delete(targets)
+                    if targets.iter().any(
+                        |&t| matches!(body.exprs[t].kind, ExprKind::ModuleVar(v) if v == slot),
+                    ) =>
+                {
+                    return false;
+                }
+                // 定义公开槽和handler/海象已按真实身份在上方核对；其余节点不写模块绑定。
+                // 控制流的子语句在同一arena循环核对，而不是按是否会进入猜测。
+                StmtKind::Import { .. }
+                | StmtKind::Assign { .. }
+                | StmtKind::NestedDef { .. }
+                | StmtKind::DecoratedDef { .. }
+                | StmtKind::ForEach { .. }
+                | StmtKind::ForRange { .. }
+                | StmtKind::Delete(_)
+                | StmtKind::FunctionDefaults(_)
+                | StmtKind::ClassDef(_)
+                | StmtKind::Try { .. }
+                | StmtKind::Expr(_)
+                | StmtKind::Return(_)
+                | StmtKind::Yield(_)
+                | StmtKind::If { .. }
+                | StmtKind::While { .. }
+                | StmtKind::Break
+                | StmtKind::Continue
+                | StmtKind::Pass
+                | StmtKind::SetupAnnotations
+                | StmtKind::Raise { .. } => {}
+            }
+        }
+    }
+    imports == 1 && stars == expected
+}
+
+/// HIR 完结时核对实际普通import与每条真实星号语句共享目标槽，且没有额外写或静态消费。
 pub(crate) fn validate_slots(module: &Module, errors: &mut Vec<Diagnostic>) {
-    let body = &module.functions[module.main].body;
     for (name, proof) in &module.flow_alias_slots {
         let mut matching = module.vars.iter().filter(|(_, v)| v.name.as_str() == name);
         let slot = matching
             .next()
             .filter(|(_, v)| v.is_global && v.annotation.is_none());
         let valid = matching.next().is_none()
-            && slot.is_some_and(|(id, _)| {
-                let imports = body.root.iter().map(|&i| &body.stmts[i]).filter(|s| {
-                    s.range == proof.import_range && match &s.kind {
-                        StmtKind::Import { bind: Binding::ModuleVar(v), .. } => *v == id,
-                        StmtKind::ImportFrom { star_explicit: None, names, .. } => names.iter()
-                            .any(|(_, b)| matches!(b, Binding::ModuleVar(v) if *v == id)),
-                        _ => false,
-                    }
-                }).count();
-                imports == 1 && proof.star_ranges.iter().all(|range| {
-                    body.root.iter().map(|&i| &body.stmts[i]).filter(|s| {
-                        &s.range == range && matches!(&s.kind,
-                            StmtKind::ImportFrom { star_explicit: Some(false), names, .. }
-                            if names.iter().any(|(key, b)| key == name && matches!(b, Binding::ModuleVar(v) if *v == id)))
-                    }).count() == 1
-                })
-            });
+            && slot.is_some_and(|(id, _)| writes_are_exact(module, id, proof));
         if !valid || module.protected_exports.contains(name) {
             let range = proof
                 .star_ranges
@@ -199,7 +324,7 @@ pub(crate) fn validate_slots(module: &Module, errors: &mut Vec<Diagnostic>) {
             errors.push(
                 Diagnostic::error(
                     Span::new(module.file, range),
-                    format!("普通流星号不能覆盖未验证或实际静态消费的导入槽 `{name}`"),
+                    format!("普通流星号不能覆盖含额外写入、未验证或实际静态消费的导入槽 `{name}`"),
                 )
                 .with_code("E0100"),
             );
