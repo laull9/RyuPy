@@ -217,24 +217,33 @@ mod tests {
     }
     #[test]
     fn actual_file_entry_none_package_is_inert_and_not_a_qualified_effect_escape() {
-        let root=Root::new("qualified-entry-package-none");
+        let root = Root::new("qualified-entry-package-none");
         std::fs::create_dir_all(root.join("cove")).unwrap();
-        for (path,text) in [
+        for (path, text) in [
             ("cove/__init__.py", ""),
-            ("cove/leaf.py", "try:\n value=['actual']\nexcept ValueError:\n value=['fallback']\n"),
-            ("entry.py", "from cove.leaf import *\nprint(__package__ is None,value)\n"),
+            (
+                "cove/leaf.py",
+                "try:\n value=['actual']\nexcept ValueError:\n value=['fallback']\n",
+            ),
+            (
+                "entry.py",
+                "from cove.leaf import *\nprint(__package__ is None,value)\n",
+            ),
         ] {
             std::fs::write(root.join(path), text).unwrap();
         }
-        let mut s=Session::default();
-        let entry=root.join("entry.py");
-        let compiled=compile_linked_locations(&mut s,&entry,&[],true,None,false);
-        assert!(compiled.is_ok(),"{}",s.render_diagnostics(false));
+        let mut s = Session::default();
+        let entry = root.join("entry.py");
+        let compiled = compile_linked_locations(&mut s, &entry, &[], true, None, false);
+        assert!(compiled.is_ok(), "{}", s.render_diagnostics(false));
         // None is only the genuine initializer, not permission to write it again.
-        std::fs::write(&entry,"from cove.leaf import *\n__package__=None\nprint(__package__ is None,value)\n").unwrap();
-        let mut s=Session::default();
-        assert!(compile_linked_locations(&mut s,&entry,&[],true,None,false).is_err());
+        std::fs::write(
+            &entry,
+            "from cove.leaf import *\n__package__=None\nprint(__package__ is None,value)\n",
+        )
+        .unwrap();
+        let mut s = Session::default();
+        assert!(compile_linked_locations(&mut s, &entry, &[], true, None, false).is_err());
         assert!(s.render_diagnostics(false).contains("闭合值/效果"));
     }
-
 }

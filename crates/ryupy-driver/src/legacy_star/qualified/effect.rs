@@ -213,18 +213,22 @@ impl Check<'_> {
         let Some(name_global) = self.slot(owner, "__name__") else {
             return false;
         };
-        let mut sources = self.p.globals.iter().filter_map(|(_, g)| {
-            match &g.storage {
-                GlobalStorage::CodeSource { entry, legacy_entry, .. } if *entry == f => Some(legacy_entry),
-                _ => None,
-            }
+        let mut sources = self.p.globals.iter().filter_map(|(_, g)| match &g.storage {
+            GlobalStorage::CodeSource {
+                entry,
+                legacy_entry,
+                ..
+            } if *entry == f => Some(legacy_entry),
+            _ => None,
         });
         matches!(sources.next(), Some(Some(entry)) if entry.initial_name=="__main__" && entry.name_global == name_global)
             && sources.next().is_none()
     }
 
     fn entry_none(&self, f: FnId, value: &Operand) -> bool {
-        let Operand::Local(local) = value else { return false; };
+        let Operand::Local(local) = value else {
+            return false;
+        };
         let body = &self.p.functions[f].body;
         let mut writes = body.blocks.iter().flat_map(|(b, block)| {
             block.stmts.iter().filter_map(move |s| match s {
@@ -389,8 +393,8 @@ impl Check<'_> {
                 if let Some((owner, key)) = self.exports.get(g)
                     && protocol(key)
                     && !(*key == "__package__"
-                        && string(name)==Some("__package__")
-                        && self.entry_package(f,*owner,*g))
+                        && string(name) == Some("__package__")
+                        && self.entry_package(f, *owner, *g))
                 {
                     return Err("模块元数据读外逃");
                 }
@@ -597,7 +601,12 @@ impl Check<'_> {
                         } else {
                             let expected = match key {
                                 "__name__" => Value::Text(self.p.modules[m].name.clone()),
-                                "__package__" if self.entry_package(f,m,*dest) && self.entry_none(f,value) => Value::None,
+                                "__package__"
+                                    if self.entry_package(f, m, *dest)
+                                        && self.entry_none(f, value) =>
+                                {
+                                    Value::None
+                                }
                                 "__package__" => Value::Text(self.p.modules[m].package.clone()),
                                 "__file__" | "__spec__" | "__loader__" | "__cached__"
                                 | "__path__" => Value::Metadata(m, key.into()),
@@ -695,11 +704,17 @@ pub(crate) fn verify(p: &LinkedProgram) -> Result<(), String> {
     for (f, fun) in p.functions.iter() {
         for (_, block) in fun.body.blocks.iter() {
             for stmt in &block.stmts {
-                if matches!(stmt,
-                    Statement::Assign { value: Rvalue::DynCallMethod { .. }, .. }
-                    | Statement::Eval(Rvalue::DynCallMethod { .. })
+                if matches!(
+                    stmt,
+                    Statement::Assign {
+                        value: Rvalue::DynCallMethod { .. },
+                        ..
+                    } | Statement::Eval(Rvalue::DynCallMethod { .. })
                 ) {
-                    return Err(format!("{}: 未证不透明方法调用 ({stmt:?})",p.modules[check.owners[&f]].name));
+                    return Err(format!(
+                        "{}: 未证不透明方法调用 ({stmt:?})",
+                        p.modules[check.owners[&f]].name
+                    ));
                 }
             }
         }
@@ -747,11 +762,10 @@ pub(crate) fn verify(p: &LinkedProgram) -> Result<(), String> {
             if check.changed {
                 return Err("终验仍有未知值".into());
             }
-            if check
-                .exports
-                .iter()
-                .any(|(g, (_, key))| protocol(key) && (!check.metadata_writes.contains(g) || !check.metadata_resets.contains(g)))
-            {
+            if check.exports.iter().any(|(g, (_, key))| {
+                protocol(key)
+                    && (!check.metadata_writes.contains(g) || !check.metadata_resets.contains(g))
+            }) {
                 return Err("实际模块协议前言不完整".into());
             }
             return Ok(());
