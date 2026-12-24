@@ -18,7 +18,7 @@ pub(crate) fn eligible_with(
     descriptor_name: impl Fn(&str) -> Option<bool>,
     external_name: impl Fn(&str) -> bool,
 ) -> bool {
-    eligible_with_setters(c, postponed, descriptor_name, external_name, |_| false)
+    eligible_with_setters(c, postponed, descriptor_name, external_name, |_| false, &[])
 }
 
 pub(crate) fn eligible_with_setters(
@@ -27,6 +27,7 @@ pub(crate) fn eligible_with_setters(
     descriptor_name: impl Fn(&str) -> Option<bool>,
     external_name: impl Fn(&str) -> bool,
     helper_name: impl Fn(&str) -> bool,
+    property_updates: &[crate::LinkedPropertyUpdate],
 ) -> bool {
     if c.type_params.is_some() {
         return false;
@@ -37,6 +38,16 @@ pub(crate) fn eligible_with_setters(
             ast::Stmt::Pass(_) => {}
             ast::Stmt::Expr(e) if matches!(&*e.value, ast::Expr::StringLiteral(_)) => {}
             ast::Stmt::FunctionDef(f) if super::safe_method_signature(f, postponed) => {
+                // 只有独立的当前类raw property代次证明才许可同名setter更新，其他重定义规则原样。
+                if property_updates
+                    .iter()
+                    .any(|site| site.range == f.range && site.key == f.name.as_str())
+                {
+                    if locals.get(f.name.as_str()) != Some(&Value::Function) {
+                        return false;
+                    }
+                    continue;
+                }
                 let value = match f.decorator_list.as_slice() {
                     [] => Value::Function,
                     [d] if !f.name.as_str().starts_with("__") => {
@@ -107,8 +118,10 @@ pub(crate) fn eligible_with_setters(
     }
     // 新 helper 构造只限本次已证明含实际缓存装饰器候选的同一类。
     // 纯 setter 图（或只继承缓存的未证组合）保持旧静态拒绝。
-    !locals.values().any(|value| *value == Value::Setter)
-        || locals.values().any(|value| *value == Value::Cached)
+    let has_setter = locals.values().any(|value| *value == Value::Setter);
+    let has_cache = locals.values().any(|value| *value == Value::Cached);
+    // 新property updater初切不混本类自身缓存或新helper收据；原布局资格不改变。
+    (!has_setter || has_cache) && (property_updates.is_empty() || !has_setter && !has_cache)
 }
 
 #[cfg(test)]
@@ -191,6 +204,7 @@ mod tests {
                     },
                     |_| false,
                     |name| name == "Helper",
+                    &[],
                 ),
                 yes,
                 "{src}"

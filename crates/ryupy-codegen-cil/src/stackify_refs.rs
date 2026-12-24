@@ -295,6 +295,10 @@ pub(crate) fn runtime_method(callee: RuntimeFn, refs: &RuntimeRefs) -> MethodRef
             .class_cells
             .construct_setter
             .expect("exact setter construction"),
+        RuntimeFn::CaptureLinkedPropertySetter => refs
+            .class_cells
+            .property_setter
+            .expect("exact raw property setter capture"),
         RuntimeFn::CaptureLinkedDescriptor => refs
             .class_cells
             .descriptor

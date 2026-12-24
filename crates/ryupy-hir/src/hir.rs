@@ -110,6 +110,8 @@ pub struct LinkedClassSites {
     pub setter_helpers: rustc_hash::FxHashMap<ClassId, (Name, String)>,
     /// 实际已选 class Attr 构造站点；同次 helper ClassId 与实际源 token。
     pub setter_calls: rustc_hash::FxHashMap<TextRange, (ClassId, ClassId, Name, String)>,
+    /// 实际同类raw property的setter更新；不签发其它访问器或布局。
+    pub property_setters: rustc_hash::FxHashMap<FuncId, (ClassId, Name)>,
 }
 
 /// 非授予性语句收据：MIR 复核真实绝对模块、成员顺序与同一源范围，再使用目录缺失事实。

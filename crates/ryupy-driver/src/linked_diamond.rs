@@ -2,6 +2,8 @@
 use std::collections::BTreeMap;
 #[path = "linked_descriptors.rs"]
 mod linked_descriptors;
+#[path = "linked_property_receipts.rs"]
+pub(crate) mod property_receipts;
 #[path = "linked_qualified.rs"]
 pub(crate) mod qualified;
 #[path = "linked_setter_receipts.rs"]
