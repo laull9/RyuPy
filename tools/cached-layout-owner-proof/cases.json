@@ -1,0 +1,13 @@
+{
+  "homonym_owner": {
+    "expect": "boundary",
+    "files": {
+      "source_root.py": "from functools import cached_property\nclass Root:\n    @cached_property\n    def value(self): return [\"root\"]\n",
+      "source_a.py": "from source_root import Root as Base\nclass Arm(Base): pass\n",
+      "source_b.py": "from source_root import Root as Base\nclass Peer(Base): pass\n",
+      "source_join.py": "from source_a import Arm as First\nfrom source_b import Peer as Second\nimport decoy\nprint(\"captured\",First is decoy.Arm,First().value,Second().value)\nclass Join(First,Second): pass\n",
+      "decoy.py": "from functools import cached_property\nclass Arm:\n    @cached_property\n    def value(self): return [\"decoy\"]\n",
+      "entry.py": "import source_a\nimport decoy\nfrom source_root import Root\nreal=source_a.Arm\nprint(\"before\",real().value,decoy.Arm().value,real is not decoy.Arm)\nsource_a.Arm=decoy.Arm\nprint(\"rewritten\",source_a.Arm is decoy.Arm,source_a.Arm is real)\nfrom source_join import Join\nprint(\"joined\",Join().value,Join.__bases__[0] is decoy.Arm,Join.__bases__[0] is real)\n"
+    }
+  }
+}
