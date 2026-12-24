@@ -194,6 +194,46 @@ mod tests {
         assert!(prove().is_err());
     }
 
+    // 实际普通异常来源只签发动态星号顺序，不给静态类消费者或冲突别名授予新权限。
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn actual_exception_publication_keeps_static_consumers_and_alias_conflicts_closed() {
+        let root = crate::test_temp::Root::new("exception-publication-consumer-guards");
+        let entry = root.join("entry.py");
+        let prove = || {
+            let mut sess = Session::default();
+            crate::compile_linked_locations(&mut sess, &entry, &[], true, None, false)
+        };
+        fs::write(
+            root.join("origin.py"),
+            "class First: pass\nclass Second: pass\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("leaf.py"),
+            "from origin import First as _First,Second as _Second\ntry:\n Base=_First\nexcept ValueError:\n Base=_Second\n",
+        )
+        .unwrap();
+        fs::write(
+            &entry,
+            "from leaf import *\nclass Derived(Base): pass\nprint(Derived.__bases__[0] is Base)\n",
+        )
+        .unwrap();
+        assert!(prove().is_err());
+        fs::write(root.join("other.py"), "choice=1\n").unwrap();
+        fs::write(
+            root.join("leaf.py"),
+            "try:\n choice=2\nexcept ValueError:\n choice=3\n",
+        )
+        .unwrap();
+        fs::write(
+            &entry,
+            "from other import choice\nfrom leaf import *\nprint(choice)\n",
+        )
+        .unwrap();
+        assert!(prove().is_err());
+    }
+
     #[test]
     fn chains_require_every_source_and_do_not_guess_cycles() {
         let root = crate::test_temp::Root::new("star-chain");
