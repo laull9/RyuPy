@@ -1,0 +1,106 @@
+name: Independent native captureWarnings real gate
+on:
+  push:
+    branches: [wip/main-native-capture-warnings-20261224-v1-check]
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      BASE: c3fb529876b150d5f02a2084165d83c9be2b5db8
+      TREE: 892ccc8fc860148d5cdbee6a3bef22689557383c
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c3fb529876b150d5f02a2084165d83c9be2b5db8
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/warning-capture-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact source, independent CP3.9/3.12 oracles and actual native CLI
+        working-directory: stock
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git -C ../harness rev-parse HEAD^)" = "$BASE"
+          printf '%s\n' .github/workflows/capture-warnings-real24.yml tools/capture-warnings-real24/accept.py tools/capture-warnings-real24/core/capture_worker.py tools/capture-warnings-real24/core/check.py tools/capture-warnings-real24/core/entry.py tools/capture-warnings-real24/extra/capture_worker.py tools/capture-warnings-real24/extra/check.py tools/capture-warnings-real24/extra/entry.py | diff - <(git -C ../harness diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git -C ../harness rev-parse 'HEAD:tools/capture-warnings-real24/core/entry.py')" = 37bd4575093a86b52a5a5b4b4aabc53845b5ee1c
+          test "$(git -C ../harness rev-parse 'HEAD:tools/capture-warnings-real24/core/capture_worker.py')" = 13a1610f8d4a2be19a5ec5b4556d62e4af3205d4
+          test "$(git -C ../harness rev-parse 'HEAD:tools/capture-warnings-real24/extra/capture_worker.py')" = 13a1610f8d4a2be19a5ec5b4556d62e4af3205d4
+          test "$(git rev-parse 'HEAD:tests/validation/foreach_pe_audit/Program.cs')" = 648c75a1f49d07324771d95d8472fefad72ff20f
+          echo '1894def6b62e570bbb67f591c2555ae03da8ff21a5a391454177d704d94c6ca4  Cargo.lock' | sha256sum -c
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          export WORKROOT="$(mktemp -d "$RUNNER_TEMP/warning-capture-XXXXXXXX")"
+          echo "RECEIPTS=$WORKROOT" >> "$GITHUB_ENV"
+          mkdir "$WORKROOT/tmp"
+          export TMPDIR="$WORKROOT/tmp"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$WORKROOT"
+          test "$(dotnet --version)" = 10.0.404
+          uv venv --managed-python --python 3.12.13 "$WORKROOT/cp"
+          uv venv --managed-python --python 3.9.25 "$WORKROOT/cp39"
+          export CP39="$WORKROOT/cp39/bin/python"
+          export PYTHON="$WORKROOT/cp/bin/python"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          harness="$GITHUB_WORKSPACE/harness/tools/capture-warnings-real24"
+          "$PYTHON" -IBS -c 'import ast,sys; [ast.parse(open(p,encoding="utf8").read()) for p in sys.argv[1:]]' "$harness/core/check.py" "$harness/extra/check.py" "$harness/accept.py"
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release -m:1 --artifacts-path "$WORKROOT/managed" --filter 'FullyQualifiedName~PyWarningsTests|FullyQualifiedName~PyWarningFilterPatternTests|FullyQualifiedName~PyLogging' --logger 'console;verbosity=normal' 2>&1 | tee "$WORKROOT/managed.log"
+          grep -q 'PyLoggingWarningCaptureTests.RealCaptureRegistrationDoesNotGrantOldHostFactoryOrUnknownReceiver' "$WORKROOT/managed.log"
+          grep -q 'PyLoggingWarningCaptureTests.ContextRestoresCurrentHookButDoesNotRestoreSavedSlot' "$WORKROOT/managed.log"
+          grep -q 'PyLoggingWarningCaptureTests.ActualFormatPrecedesLiveGetterAndOnlyEmptyHandlersReadNull' "$WORKROOT/managed.log"
+          cargo fmt --all -- --check
+          cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$WORKROOT/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$WORKROOT/build.jsonl"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          rootrun="$WORKROOT"
+          failure=0
+          for group in core extra; do
+            export WORKROOT="$rootrun/$group"
+            mkdir "$WORKROOT"
+            if ! "$PYTHON" -B "$harness/$group/check.py" 2>&1 | tee "$WORKROOT/diagnostic.log"; then
+              failure=1
+              continue
+            fi
+            if ! "$PYTHON" -IBS "$harness/accept.py" "$WORKROOT/receipts/actual-moved-differential.json" "$group"; then failure=1; fi
+          done
+          test "$failure" = 0
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-warning-capture-actual
+          path: |
+            ${{ env.RECEIPTS }}/core/receipts
+            ${{ env.RECEIPTS }}/core/diagnostic.log
+            ${{ env.RECEIPTS }}/extra/receipts
+            ${{ env.RECEIPTS }}/extra/diagnostic.log
+            ${{ env.RECEIPTS }}/managed.log
+            ${{ env.RECEIPTS }}/build.jsonl
+          retention-days: 5
+          if-no-files-found: warn
