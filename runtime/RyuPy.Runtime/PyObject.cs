@@ -522,8 +522,12 @@ public static partial class PyObject
     private static object? GetClassAttr(PyClass cls, string name)
     {
         cls.RequireLexicalFactoryReady();
-        if (PyAbc.IsHashableRoot(cls) && (name is "register" or "__subclasshook__" or "__subclasscheck__" or "__instancecheck__" or "_abc_caches_clear" or "_abc_registry_clear"))
-            throw new PyNotImplementedError("Hashable metaclass protocols are not supported");
+        if (PyAbc.IsHashableRoot(cls))
+        {
+            if (name == "__dict__") throw new PyNotImplementedError("Hashable class dictionary reflection is not supported");
+            if (name is "register" or "__subclasshook__" or "__subclasscheck__" or "__instancecheck__" or "_abc_caches_clear" or "_abc_registry_clear")
+                throw new PyNotImplementedError("Hashable metaclass protocols are not supported");
+        }
         if (cls.TryForeignGetClassAttr(name, out object? foreignValue)) return foreignValue;
         if (PyTypingGenericMetadata.ClassAttribute(cls, name, out object? genericValue)) return genericValue;
         if (PyTypingIo.TryClassMetadata(cls, name, out object? ioValue)) return ioValue;

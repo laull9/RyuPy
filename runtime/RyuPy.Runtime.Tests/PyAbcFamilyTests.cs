@@ -33,7 +33,10 @@ public class PyAbcFamilyTests
         string? root = AppContext.BaseDirectory;
         while (root is not null && !File.Exists(Path.Combine(root, "tests/fixtures/abc/canonical_names.txt"))) root = Path.GetDirectoryName(root);
         Assert.NotNull(root);
-        Assert.Equal(File.ReadAllLines(Path.Combine(root, "tests/fixtures/abc/canonical_names.txt")).Order(), exports.Keys.Order());
+        // 原18个真实ABC authority与实际完整模块出口是独立合同；Hashable只增加后者。
+        var authorities = exports.Where(pair => pair.Value is PyClass cls && PyAbc.IsAbc(cls)).Select(pair => pair.Key);
+        Assert.Equal(File.ReadAllLines(Path.Combine(root, "tests/fixtures/abc/canonical_names.txt")).Order(), authorities.Order());
+        Assert.Equal(File.ReadAllLines(Path.Combine(root, "tests/fixtures/abc/canonical_exports.txt")).Order(), exports.Keys.Order());
     }
     [Fact]
     public void AbstractnessIsFrozenAndUserSubclassRemainsNominal()

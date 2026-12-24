@@ -15,3 +15,6 @@ slice 的槽按当前3.12合同（3.9无此槽）；其它未验证 native 类�
 deque、memoryview 等）及 foreign、用户类代理/未知元类明确拒绝。普通 dict view 直接 hash()
 的旧差异、超范围类型、特殊派生布局、ABCMeta 反射、虚拟 Hashable.register、直接修改根协议、
 私有缓存清除、typing.Hashable 与完整 numbers ABC/分数实现不属于本切。
+
+Hashable 的真实根导出与原18个冷ABC authority 分别冻结；不据模块名称取得普通 class base 准入。
+未实现本根的 live mappingproxy 类字典，`Hashable.__dict__` 明确拒绝读取；不改变普通类原有快照。

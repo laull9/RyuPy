@@ -16,4 +16,3 @@ MappingView
 KeysView
 ItemsView
 ValuesView
-Hashable

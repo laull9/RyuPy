@@ -40,11 +40,16 @@ public sealed class PyHashableAbcTests
         Assert.Throws<PyNotImplementedError>(() => PyRuntimeBases.Validate(root));
         Assert.Throws<PyNotImplementedError>(() => PyObject.TypeOf(root));
         Assert.Throws<PyNotImplementedError>(() => PyObject.GetAttr(root, "register"));
+        Assert.Equal("Hashable class dictionary reflection is not supported",
+            Assert.Throws<PyNotImplementedError>(() => PyObject.GetAttr(root, "__dict__")).PyMessage);
         Assert.Throws<PyTypeError>(() => PyOps.GetItem(root, PyType.Get("int")));
         Assert.Throws<PyNotImplementedError>(() => root.SetAttr("__subclasshook__", PyNone.Instance));
         Assert.Throws<PyNotImplementedError>(() => root.DeleteAttr("__hash__"));
         var unrelated = Ordinary("Hashable");
         Assert.False(PyAbc.IsHashableRoot(unrelated));
+        var snapshot = Assert.IsType<PyDict>(PyObject.GetAttr(unrelated, "__dict__"));
+        snapshot.Set("probe", 42L);
+        Assert.Throws<PyAttributeError>(() => PyObject.GetAttr(unrelated, "probe"));
         Assert.True(Sub(unrelated));
         Assert.Equal(false, PyOps.CallBuiltin("issubclass", [PyType.Get("int"), unrelated], [], []));
     }

@@ -36,6 +36,17 @@ fn canonical_names_match_shared_runtime_contract_fixture() {
     assert_eq!(super::NAMES, expected);
 }
 #[test]
+fn hashable_export_does_not_admit_a_cold_abc_base() {
+    assert!(!super::NAMES.contains(&"Hashable"));
+    for source in [
+        "from collections.abc import Hashable as Base\nclass Target(Base): pass\n",
+        "import collections.abc as c\nclass Target(c.Hashable): pass\n",
+        "try:\n    from collections.abc import Hashable as Base\nexcept ImportError:\n    from collections import Hashable as Base\nclass Target(Base): pass\n",
+    ] {
+        assert!(!selected(source, &["collections.abc"]), "{source}");
+    }
+}
+#[test]
 fn authenticated_abc_single_bases_and_local_descendants_use_deferred_publication() {
     let source = "import collections.abc as c\nfrom collections.abc import MutableSequence as M\nclass Target(M): pass\nclass Child(Target): pass\nclass View(c.ItemsView, c.Sequence): pass\nclass Leaf(View): pass\nclass Old: pass\nclass OldChild(Old): pass\n";
     let (module, errors) = lower(source, &["collections.abc"], false);
