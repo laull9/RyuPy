@@ -360,7 +360,11 @@ pub(crate) fn validate_indices_nested<'a>(
                     }
                     validated.explicit_owned.insert(
                         index,
-                        (source.name.clone(), source.resolved_source_path.clone(), anchor),
+                        (
+                            source.name.clone(),
+                            source.resolved_source_path.clone(),
+                            anchor,
+                        ),
                     );
                     ryupy_hir::validate_instance_aot_owned_closures(&source.parsed)
                 } else {

@@ -175,8 +175,8 @@ mod stock_thin;
 pub use instance_aot::{
     validate_instance_aot, validate_instance_aot_direct_globals,
     validate_instance_aot_inspect_profile, validate_instance_aot_nested_direct_globals,
-    validate_instance_aot_owned_closures,
-    validate_instance_factory_aot, validate_package_aot_direct_globals,
+    validate_instance_aot_owned_closures, validate_instance_factory_aot,
+    validate_package_aot_direct_globals,
 };
 pub use stock_entry::{stock_entry_capabilities, stock_entry_supported};
 mod ordinary_dynamic;

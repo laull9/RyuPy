@@ -329,7 +329,7 @@ impl Cli {
             }
             anyhow::ensure!(
                 cfg!(target_os = "linux")
-                    && !legacy
+                    && legacy
                     && counts == [1, 1, 1]
                     && self.native
                     && self.instance_modules.len() == 1

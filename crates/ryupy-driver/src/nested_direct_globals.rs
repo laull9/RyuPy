@@ -78,7 +78,8 @@ pub(super) fn select_explicit<'a>(
         && sess.instance_modules.len() == 1
         && sess.include_modules.is_empty()
         && roots.len() == 1
-        && sess.module_environment_policy == module_environments::ModuleEnvironmentPolicy::CatalogOnly
+        && sess.module_environment_policy
+            == module_environments::ModuleEnvironmentPolicy::CatalogOnly
         && !sess.instance_direct_globals
         && !sess.fixed_binding_build
         && !sess.native_aot_package
@@ -107,9 +108,10 @@ pub(super) fn select_explicit<'a>(
     let eligible_mode = eligible_mode && sess.frozen_forward_bank.is_none();
     let selected = eligible_mode
         .then(|| {
-            sources.iter().enumerate().find(|(i, source)| {
-                *i != entry && source.name == sess.instance_modules[0]
-            })
+            sources
+                .iter()
+                .enumerate()
+                .find(|(i, source)| *i != entry && source.name == sess.instance_modules[0])
         })
         .flatten();
     if let Some((index, source)) = selected {
@@ -257,9 +259,11 @@ mod tests {
         let (other, _) = modules::load_program(&mut Session::default(), &entry, &[]).unwrap();
         assert!(!proof.selects_explicit_owned_at(i, &other[i]));
         sess.instance_owned_closures = false;
-        assert!(select_explicit(&mut sess, &sources, entry_index, roots)
-            .unwrap()
-            .is_empty());
+        assert!(
+            select_explicit(&mut sess, &sources, entry_index, roots)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
