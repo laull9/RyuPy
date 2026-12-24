@@ -1,0 +1,97 @@
+name: Exact v19 owned-closure cross integration
+on:
+  push:
+    branches: [wip/main-v19-owned-cell-verify-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  actual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      BASE: 6cbdc836ad144a34d65d4747fab0b9797e450da1
+      TREE: 6eb1611892945546b44341916a94c2a554f0e5e4
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/zip-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pin exact product and original test blobs
+        run: |
+          set -euxo pipefail
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git rev-parse HEAD:tools/instance-cell-real23/check.py)" = '148b010547e75a9a76e88cab9ef75f7b4e13ab8c'
+          test "$(git rev-parse HEAD:tools/instance-cell-real23/owned_pe.py)" = 'a1596f53568675d9b0a745ecdc2780e43f0fbcff'
+          test "$(git rev-parse HEAD:tools/instance-cell-forward23/check.py)" = '92cbbc8c6bec2b6102c36600aae4d676b62fdfa3'
+          test "$(git rev-parse HEAD:tools/instance-cell-forward23/owned_pe.py)" = '85fda5925167db9425308c4d8be0c9aded13e54b'
+          test "$(git rev-parse HEAD:tools/nested-direct-owner-explicit23/check.py)" = 'f6f3b24e9071e861a1c9a597ec569adf3e35d7f1'
+          test "$(git rev-parse HEAD:tools/v16-static-globals24/check.py)" = '7f852059a0925ead4672d05fa8b5fea16b8981a5'
+          test "$(git rev-parse "$BASE:tests/fixtures/native_function_closure/class_boundary/entry.py")" = '7fa518ba1c3ceeff3a365d160dd27098de783531'
+          test "$(git rev-parse "$BASE:tests/fixtures/native_function_closure/class_boundary/subject.py")" = 'c9f4979150aa056daac74b2cfff86a1ae71c1343'
+          printf '%s\n' .github/workflows/v19-owned-cell-verify24.yml tools/instance-cell-forward23/check.py tools/instance-cell-forward23/owned_pe.py tools/instance-cell-real23/check.py tools/instance-cell-real23/owned_pe.py tools/nested-direct-owner-explicit23/check.py tools/v16-static-globals24/check.py tools/v19-owned-cell-verify24/assert_original.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/oracle39"
+          "$RUNNER_TEMP/oracle/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,12,13)'
+          "$RUNNER_TEMP/oracle39/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,9,25)'
+      - name: Real native JIT and moved source-deleted OneFile against both CPs
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"
+          out="$t/v19-owned-cell-receipts"
+          mkdir "$out"
+          git worktree add --detach "$t/product" "$BASE"
+          (
+            cd "$t/product"
+            test "$(dotnet --version)" = 10.0.403
+            test "$(git rev-parse HEAD^{tree})" = "$TREE"
+            test -z "$(git status --porcelain)"
+            export PYTHON="$t/oracle/bin/python"
+            CARGO_TARGET_DIR="$t/target-product" cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$out/build.jsonl"
+            "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$out/build.jsonl"
+            export IO_FEED="$t/feed"
+            "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          )
+          find "$t/target-product/release/build" -path '*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll' -exec sha256sum {} + | cut -d' ' -f1 | sort -u > "$out/product.sha256"
+          test "$(wc -l < "$out/product.sha256")" = 1
+          unset RYUPY_RUNTIME_DIR
+          export RestoreSources="$t/feed" NuGetAudit=false CppCompilerAndLinker=gcc
+          py="$t/oracle/bin/python"
+          cli="$t/target-product/release/ryupy"
+          cp39="$t/oracle39/bin/python"
+          sha="$(cat "$out/product.sha256")"
+          failed=0
+          for gate in instance-cell-real23 instance-cell-forward23 nested-direct-owner-explicit23 v16-static-globals24; do
+            "$py" -IBS "tools/$gate/check.py" "$cli" "$cp39" "$sha" 2>&1 | tee "$out/$gate.log" || failed=1
+          done
+          "$py" -IBS "tools/v19-owned-cell-verify24/assert_original.py" "$out/v16-static-globals24.log" | tee "$out/old-globals-assert.log" || failed=1
+          exit "$failed"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v19-owned-cell-receipts
+          path: ${{ runner.temp }}/v19-owned-cell-receipts
+          retention-days: 5
+          if-no-files-found: warn
