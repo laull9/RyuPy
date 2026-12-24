@@ -348,10 +348,18 @@ pub(crate) fn validate_indices_nested<'a>(
                 }
                 if ticket.is_explicit_owned() {
                     let anchor = format!("{}{}", crate::resources::PREFIX, source.logical_source);
-                    if !sess.instance_owned_closures
+                    let requested = if ticket.is_discovered() {
+                        sess.discover_owned_closures
+                            && !sess.instance_owned_closures
+                            && sess.instance_modules.is_empty()
+                    } else {
+                        sess.instance_owned_closures
+                            && !sess.discover_owned_closures
+                            && sess.instance_modules.len() == 1
+                            && sess.instance_modules.first() == Some(&source.name)
+                    };
+                    if !requested
                         || sess.instance_direct_globals
-                        || sess.instance_modules.len() != 1
-                        || sess.instance_modules.first() != Some(&source.name)
                         || automatic_direct_globals.contains(&index)
                         || resources.and_then(|p| p.module_location(index as u32))
                             != Some(anchor.as_str())

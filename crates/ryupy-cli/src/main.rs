@@ -80,6 +80,7 @@ fn main() -> ExitCode {
         instance_modules: cli.instance_modules,
         instance_direct_globals: cli.instance_direct_globals,
         instance_owned_closures: cli.instance_owned_closures,
+        discover_owned_closures: cli.discover_owned_closures,
         experimental_package_globals: cli.experimental_package_globals,
         experimental_instance_star_source: cli.experimental_instance_star_source,
         experimental_instance_star_overlap: cli.experimental_instance_star_overlap,

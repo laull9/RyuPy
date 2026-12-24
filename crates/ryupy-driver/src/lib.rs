@@ -45,6 +45,7 @@ mod native_module_requirements;
 mod native_module_requirements_tests;
 mod nested_direct_globals;
 mod reflection_namespaces;
+mod returned_owner;
 mod warm_source_pairs;
 use linked_compile::compile_linked_traced;
 mod distribution_metadata;
@@ -214,6 +215,18 @@ fn compile_module(
         && let Some(sites) = named_sites
     {
         hir.hard_named_sites = sites.clone();
+    }
+    if let Some(witness) = plan.discovery_witness(module)
+        && (!diags.is_empty() || !returned_owner::verify_final(&hir, witness))
+    {
+        sess.diagnostics.push(
+            ryupy_base::Diagnostic::error(
+                ryupy_base::Span::new(module.parsed.file, ryupy_base::TextRange::default()),
+                "返回函数所有者在最终真实HIR中无法重证同源分支与定义位置",
+            )
+            .with_code("E0100"),
+        );
+        stop_if_errors(sess)?;
     }
     if plan.proves_owned_closure_source(module) {
         ryupy_hir::mark_owned_closure_sites(&mut hir);

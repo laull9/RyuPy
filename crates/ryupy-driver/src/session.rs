@@ -66,6 +66,8 @@ pub struct Session {
     pub instance_direct_globals: bool,
     /// 显式单一真实普通源码的独立嵌套定义与公开cell；不授予直接 globals()。
     pub instance_owned_closures: bool,
+    /// 显式冷发现真实返回函数所有者；不指定模块，也不改变默认选择。
+    pub discover_owned_closures: bool,
     /// 只在显式原生JIT包中复用实例直接globals与急切推导式环境。
     pub experimental_package_globals: bool,
     /// 仅给显式包的首条相对星号边选定一个实例源码文件；不自动扩展到其它模块。

@@ -62,10 +62,11 @@ impl std::fmt::Debug for RegisteredFileDefinitionIssuer<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct NestedClosureSource<'a> {
     index: usize,
     source: &'a SourceModule,
+    witness: Option<crate::returned_owner::Witness>,
 }
 impl std::fmt::Debug for NestedClosureSource<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -89,7 +90,17 @@ impl ModuleEnvironmentPlan<'_> {
             && self.capabilities.owned_closure_reflection
             && self
                 .nested_closure_source
+                .as_ref()
                 .is_some_and(|proof| std::ptr::eq(proof.source, source))
+    }
+    pub(crate) fn discovery_witness(
+        &self,
+        source: &SourceModule,
+    ) -> Option<&crate::returned_owner::Witness> {
+        if !self.proves_owned_closure_source(source) {
+            return None;
+        }
+        self.nested_closure_source.as_ref()?.witness.as_ref()
     }
     pub fn instance_globals(&self) -> bool {
         self.execution == ModuleExecutionKind::InstanceGlobals
@@ -159,6 +170,10 @@ pub(crate) enum AutomaticOwner<'a> {
     DirectGlobals,
     NestedDirectGlobals(crate::nested_direct_globals::SelectedFile<'a>),
     ExplicitOwnedClosures(crate::nested_direct_globals::SelectedFile<'a>),
+    DiscoveredOwnedClosures(
+        crate::nested_direct_globals::SelectedFile<'a>,
+        &'a crate::returned_owner::Proof<'a>,
+    ),
     EscapedExecution,
     CyclicExecution,
     RecoveredExecution,
@@ -173,7 +188,10 @@ impl AutomaticOwner<'_> {
         location: Option<&crate::instance_modules::ValidatedAot<'_>>,
     ) -> Option<RegisteredFileDefinitionIssuer<'a>> {
         match self {
-            Self::None | Self::NestedDirectGlobals(_) | Self::ExplicitOwnedClosures(_) => {
+            Self::None
+            | Self::NestedDirectGlobals(_)
+            | Self::ExplicitOwnedClosures(_)
+            | Self::DiscoveredOwnedClosures(_, _) => {
                 return None;
             }
             Self::ReflectedNamespace(origin) if !origin.matches(index, source) => return None,
@@ -234,8 +252,20 @@ pub(crate) fn plan_validated<'a>(
             reason: "stock-entry-live-namespace-no-owned-callables".into(),
         };
     }
-    if let AutomaticOwner::ExplicitOwnedClosures(ticket) = automatic_owner {
-        if session.instance_owned_closures
+    let explicit = match automatic_owner {
+        AutomaticOwner::ExplicitOwnedClosures(ticket) => Some((ticket, None)),
+        AutomaticOwner::DiscoveredOwnedClosures(ticket, proof) => Some((ticket, Some(proof))),
+        _ => None,
+    };
+    if let Some((ticket, discovery)) = explicit {
+        let requested = if let Some(proof) = discovery {
+            session.discover_owned_closures && !session.instance_owned_closures
+                && proof.matches(index, source) && ticket.is_discovered()
+        } else {
+            session.instance_owned_closures && !session.discover_owned_closures
+                && !ticket.is_discovered()
+        };
+        if requested
             && ticket.is_explicit_owned()
             && ticket.matches(index, source)
             && (!aot || validated.is_some_and(|v| v.selects_explicit_owned_at(index, source)))
@@ -251,8 +281,16 @@ pub(crate) fn plan_validated<'a>(
                 execution: ModuleExecutionKind::InstanceGlobals,
                 automatic: false,
                 definition_issuer: None,
-                nested_closure_source: Some(NestedClosureSource { index, source }),
-                reason: "explicit-ordinary-owned-closures".into(),
+                nested_closure_source: Some(NestedClosureSource {
+                    index,
+                    source,
+                    witness: discovery.map(|proof| proof.witness.clone()),
+                }),
+                reason: if discovery.is_some() {
+                    "discovered-ordinary-owned-closures"
+                } else {
+                    "explicit-ordinary-owned-closures"
+                }.into(),
             };
         }
         // 错位来源不能退回普通显式实例签发；调用者必须核销请求。
@@ -303,7 +341,11 @@ pub(crate) fn plan_validated<'a>(
                 automatic_owner,
                 AutomaticOwner::NestedDirectGlobals(_)
             )
-            .then_some(NestedClosureSource { index, source }),
+            .then_some(NestedClosureSource {
+                index,
+                source,
+                witness: None,
+            }),
             reason: if matches!(automatic_owner, AutomaticOwner::NestedDirectGlobals(_)) {
                 "ordinary-nested-direct-globals"
             } else if matches!(automatic_owner, AutomaticOwner::ReflectedNamespace(_)) {

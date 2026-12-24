@@ -11,6 +11,7 @@ pub(crate) struct SelectedFile<'a> {
     index: usize,
     source: &'a SourceModule,
     explicit_owned: bool,
+    discovered: bool,
 }
 
 impl SelectedFile<'_> {
@@ -20,6 +21,10 @@ impl SelectedFile<'_> {
 
     pub(crate) fn is_explicit_owned(self) -> bool {
         self.explicit_owned
+    }
+
+    pub(crate) fn is_discovered(self) -> bool {
+        self.discovered
     }
 }
 
@@ -57,25 +62,20 @@ pub(super) fn select<'a>(
                     index,
                     source,
                     explicit_owned: false,
+                    discovered: false,
                 },
             ))
         })
         .collect()
 }
 
-/// 与默认直接globals需求无关的实验显式来源。只接受一份同根普通硬文件，
-/// JIT/AOT 共用严格AST与实际来源资格；AOT另由资源/最终UnitMeta冻结。
-pub(super) fn select_explicit<'a>(
-    sess: &mut Session,
-    sources: &'a [SourceModule],
+fn explicit_graph_allowed(
+    sess: &Session,
+    sources: &[SourceModule],
     entry: usize,
     roots: &[PathBuf],
-) -> anyhow::Result<BTreeMap<usize, SelectedFile<'a>>> {
-    if !sess.instance_owned_closures {
-        return Ok(BTreeMap::new());
-    }
-    let eligible_mode = cfg!(target_os = "linux")
-        && sess.instance_modules.len() == 1
+) -> bool {
+    let eligible = cfg!(target_os = "linux")
         && sess.include_modules.is_empty()
         && roots.len() == 1
         && sess.module_environment_policy
@@ -105,7 +105,24 @@ pub(super) fn select_explicit<'a>(
             .all(|(i, source)| i == entry || escaping_initialization::genuine(source, roots))
         && default_package_globals::protected(sources).is_empty();
     #[cfg(feature = "native-forward")]
-    let eligible_mode = eligible_mode && sess.frozen_forward_bank.is_none();
+    let eligible = eligible && sess.frozen_forward_bank.is_none();
+    eligible
+}
+
+/// 与默认直接globals需求无关的实验显式来源。只接受一份同根普通硬文件，
+/// JIT/AOT 共用严格AST与实际来源资格；AOT另由资源/最终UnitMeta冻结。
+pub(super) fn select_explicit<'a>(
+    sess: &mut Session,
+    sources: &'a [SourceModule],
+    entry: usize,
+    roots: &[PathBuf],
+) -> anyhow::Result<BTreeMap<usize, SelectedFile<'a>>> {
+    if !sess.instance_owned_closures {
+        return Ok(BTreeMap::new());
+    }
+    let eligible_mode = sess.instance_modules.len() == 1
+        && !sess.discover_owned_closures
+        && explicit_graph_allowed(sess, sources, entry, roots);
     let selected = eligible_mode
         .then(|| {
             sources
@@ -123,6 +140,7 @@ pub(super) fn select_explicit<'a>(
                     index,
                     source,
                     explicit_owned: true,
+                    discovered: false,
                 },
             )]));
         }
@@ -136,6 +154,43 @@ pub(super) fn select_explicit<'a>(
         .with_code("E0100"),
     );
     Err(crate::HasErrors.into())
+}
+
+/// 自动发现只在独立显式请求中发生；没有证明则不迁移任何来源。
+pub(super) fn select_discovered<'a>(
+    sess: &mut Session,
+    sources: &'a [SourceModule],
+    entry: usize,
+    roots: &[PathBuf],
+) -> anyhow::Result<Option<(SelectedFile<'a>, crate::returned_owner::Proof<'a>)>> {
+    if !sess.discover_owned_closures {
+        return Ok(None);
+    }
+    if sess.instance_owned_closures
+        || !sess.instance_modules.is_empty()
+        || !explicit_graph_allowed(sess, sources, entry, roots)
+    {
+        sess.diagnostics.push(
+            ryupy_base::Diagnostic::error(
+                ryupy_base::Span::new(sources[entry].parsed.file, ryupy_base::TextRange::default()),
+                "显式发现返回函数所有者只接受同根普通硬源码闭图",
+            )
+            .with_code("E0100"),
+        );
+        return Err(crate::HasErrors.into());
+    }
+    Ok(crate::returned_owner::discover(sources, entry).map(|proof| {
+        let index = proof.index();
+        (
+            SelectedFile {
+                index,
+                source: &sources[index],
+                explicit_owned: true,
+                discovered: true,
+            },
+            proof,
+        )
+    }))
 }
 
 pub(super) fn validate_unit(

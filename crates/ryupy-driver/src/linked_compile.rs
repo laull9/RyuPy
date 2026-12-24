@@ -56,7 +56,7 @@ pub(super) fn compile_linked_traced(
     let retries = escaping_initialization::recoverable(sess, &sources, &roots);
     let reflections = reflection_namespaces::select(sess, &sources, &roots);
     let nested_direct = crate::nested_direct_globals::select(sess, &sources, &roots);
-    let explicit_owned =
+    let mut explicit_owned =
         crate::nested_direct_globals::select_explicit(sess, &sources, entry_index, &roots)?;
     let direct_globals: Vec<_> = sources
         .iter()
@@ -75,6 +75,20 @@ pub(super) fn compile_linked_traced(
         || !reflections.is_empty();
     let needs_glob_locations = aot_locations && has_auto_owner;
     let prior_automatic = default_aot::needed(sess, &sources);
+    if sess.discover_owned_closures && (has_auto_owner || prior_automatic) {
+        sess.diagnostics.push(
+            ryupy_base::Diagnostic::error(
+                ryupy_base::Span::new(sources[entry_index].parsed.file, ryupy_base::TextRange::default()),
+                "返回函数所有者发现不能混用旧自动实例或候选源码计划",
+            ).with_code("E0100"),
+        );
+        stop_if_errors(sess)?;
+    }
+    let discovered =
+        crate::nested_direct_globals::select_discovered(sess, &sources, entry_index, &roots)?;
+    if let Some((ticket, proof)) = discovered.as_ref() {
+        explicit_owned.insert(proof.index(), *ticket);
+    }
     #[cfg(target_os = "linux")]
     let hard_locations = if aot_locations
         && resource_request.is_none()
@@ -279,7 +293,11 @@ pub(super) fn compile_linked_traced(
                 aot_locations,
                 index,
                 validated_aot.as_ref(),
-                if let Some(&ticket) = explicit_owned.get(&index) {
+                if let Some((ticket, proof)) = discovered.as_ref()
+                    && proof.index() == index
+                {
+                    module_environments::AutomaticOwner::DiscoveredOwnedClosures(*ticket, proof)
+                } else if let Some(&ticket) = explicit_owned.get(&index) {
                     module_environments::AutomaticOwner::ExplicitOwnedClosures(ticket)
                 } else if let Some(&ticket) = nested_direct.get(&index) {
                     module_environments::AutomaticOwner::NestedDirectGlobals(ticket)
@@ -307,6 +325,19 @@ pub(super) fn compile_linked_traced(
                 .all(|p| p.execution == ryupy_mir::ModuleExecutionKind::LegacySingleton),
         "普通包家族不能代替实例 AOT 验证"
     );
+    if discovered.is_some() && !named_plan.callers.is_empty() {
+        sess.diagnostics.push(
+            ryupy_base::Diagnostic::error(
+                ryupy_base::Span::new(
+                    sources[entry_index].parsed.file,
+                    ryupy_base::TextRange::default(),
+                ),
+                "返回函数所有者发现不能使已认证具名/相对导入站点失去证明",
+            )
+            .with_code("E0100"),
+        );
+        stop_if_errors(sess)?;
+    }
     if plans
         .iter()
         .any(|p| p.execution != ryupy_mir::ModuleExecutionKind::LegacySingleton)
