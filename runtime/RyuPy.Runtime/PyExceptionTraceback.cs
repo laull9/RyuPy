@@ -11,7 +11,10 @@ internal sealed class NativeTracebackState
     private PyNativeFrame? _firstSeen;
     private PyNativeFrame? _secondSeen;
     private List<PyNativeFrame>? _moreSeen;
-    internal bool Active;
+    private enum Phase : byte { Idle, Propagating, Received, Matched }
+    private Phase _phase;
+    internal bool Active => _phase is Phase.Propagating or Phase.Received;
+    internal bool MatchedReceiver => _phase == Phase.Matched;
     internal bool MarkSeen(PyNativeFrame frame)
     {
         if (ReferenceEquals(_firstSeen, frame) || ReferenceEquals(_secondSeen, frame)) return false;
@@ -25,16 +28,31 @@ internal sealed class NativeTracebackState
     {
         _firstSeen = _secondSeen = null;
         _moreSeen?.Clear();
-        Active = true;
+        _phase = Phase.Propagating;
     }
     internal void BeginReceive()
     {
-        if (Active) return;
-        Restart();
+        if (!Active) Restart();
+        // 每个实际接收先撤销上次尚未匹配的凭据。
+        _phase = Phase.Propagating;
+    }
+    internal void CompleteReceive(PyNativeFrame receiver)
+    {
+        if (ReferenceEquals(Head?.Frame, receiver)) _phase = Phase.Received;
+    }
+    internal void RejectReceive()
+    {
+        if (_phase == Phase.Received) _phase = Phase.Propagating;
+        else if (_phase == Phase.Matched) _phase = Phase.Idle;
     }
     internal void EnterHandler()
     {
-        Active = false;
+        // 只消费真实接收后仍是当前激活的链头；单独显式raise/宿主token不能签发。
+        if ((_phase is Phase.Received or Phase.Matched) && Head is { } head
+            && PyTraceback.IsCurrentNativeFrame(head.Frame))
+            _phase = Phase.Matched;
+        else
+            _phase = Phase.Idle;
     }
     internal void Reraise()
     {

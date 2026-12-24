@@ -65,6 +65,9 @@ public static partial class PyTraceback
         return frame;
     }
     internal static PyNativeFrame? CurrentNativeFrame() => _depth == 0 ? null : NativeFrameAt(_depth - 1);
+    // 处理者恢复后仅比较已存在的真实激活，不创建frame或搜索外层。
+    internal static bool IsCurrentNativeFrame(PyNativeFrame frame) =>
+        _depth > 0 && _nativeFrames is not null && ReferenceEquals(_nativeFrames[_depth - 1], frame);
 
     /// <summary>在真实catch弹帧前接收，链头只包含接收者至当前失败点的真实激活。</summary>
     public static void ReceiveException(object exception, long receiverDepth)
@@ -72,7 +75,8 @@ public static partial class PyTraceback
         if (exception is not PyBaseException error) return;
         // 复用既有legacy Attach边界：V1内明确拒绝，且不越域读任何owner字段。
         Attach(error);
-        if (receiverDepth < 1 || receiverDepth > _depth) return;
+        if (receiverDepth < 1 || receiverDepth > _depth)
+        { error.NativeTraceback?.RejectReceive(); return; }
         var state = error.NativeTraceback ??= new NativeTracebackState();
         state.BeginReceive();
         // 先内后外prepend，得到Python要求的外层到内层链；来源不是全栈快照。
@@ -80,6 +84,7 @@ public static partial class PyTraceback
         {
             var frame = NativeFrameAt(slot);
             if (state.MarkSeen(frame)) state.Head = new(frame, _lines[slot], state.Head);
+            if (slot == (int)receiverDepth - 1) state.CompleteReceive(frame);
         }
     }
     internal static void ReceiveGeneratorException(object frame, object exception)

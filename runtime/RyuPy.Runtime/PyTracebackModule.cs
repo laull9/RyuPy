@@ -34,7 +34,7 @@ internal static class PyTracebackModule
         long? count = limit is null or PyNone ? null : Limit(limit);
         bool includeChain = PyOps.Truthy(chain);
         if (current is null) return ["NoneType: None\n"];
-        return PyTraceback.FormatParts(current, count, includeChain);
+        return PyTraceback.FormatHandledParts(current, count, includeChain);
     }
 
     private static long Limit(object? value)

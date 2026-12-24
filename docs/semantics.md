@@ -2148,6 +2148,13 @@ CPython 事件循环、Task 和 Future 驱动 CIL 协程，覆盖定义点状态
 未启动生成器/协程 throw 使用真实定义行。公开 tb_next 可写并拒绝循环；异常头的赋值/
 删除目前明确拒绝，用户异常子类不能通过实例字典覆盖真实头。foreign 异常保原协议。
 
+公开 traceback.format_exc/print_exc 在真实 native ReceiveException 的链头激活与实际
+匹配 handler 恢复后的当前槽一致、且所有待展示链节点都持有真实登记代码来源/文件一致
+时，读取冻结的 tb_lineno 及当前可写 tb_next；正负 limit、cause/context 和 writer 沿用原
+文本协议。不会把未传播的 driver/caller 加入文本，也不忽略实际尾链修改。未证明来源、
+foreign/混合链、未匹配的传播/finally 保留旧文本路径，其他 Format/Report 未更改。
+仍不加载源码行、不提供完整 CP 文本、sys._getframe 或 f_back；TraceV1 保原拒绝。
+
 冷视图开放 tb_next/tb_lineno/tb_frame、f_lineno、f_code.co_name/co_filename；未知
 字节码、局部变量、完整 frame/code 字段明确拒绝。未知宿主来源不借共享 signature
 伪造代码身份。普通调用不创建帧对象，TraceV1 与既有异常文本保持独立合同。

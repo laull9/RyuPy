@@ -74,6 +74,100 @@ public sealed class PyNativeTracebackTests : IDisposable
     }
 
     [Fact]
+    public void HandledFormatterConsumesFrozenNodesAndActualWritableTail()
+    {
+        PyTraceback.PushFrame("driver.py", "driver");
+        long receiver = PyTraceback.PushFrameWithOrigin("trace.py", "receiver", Origin("receiver"));
+        PyTraceback.SetLine(12);
+        long leaf = PyTraceback.PushFrameWithOrigin("trace.py", "leaf", Origin("leaf"));
+        PyTraceback.SetLine(24);
+        var error = new PyValueError("failure");
+        PyErrors.PrepareExplicitRaise(error);
+        PyTraceback.ReceiveException(error, receiver);
+        PyTraceback.PopTo(leaf);
+        object? token = PyErrors.EnterHandler(error);
+        try
+        {
+            PyTraceback.SetLine(36);
+            var head = Trace(error);
+            var tail = Assert.IsType<PyNativeTraceback>(PyObject.GetAttr(head, "tb_next"));
+            string full = String.Concat(PyTraceback.FormatHandledParts(error, null, true));
+            Assert.Contains("line 12, in receiver", full);
+            Assert.Contains("line 24, in leaf", full);
+            Assert.DoesNotContain("line 36", full);
+            Assert.DoesNotContain("driver", full);
+            Assert.Contains("line 12, in receiver", String.Concat(PyTraceback.FormatHandledParts(error, 1, true)));
+            Assert.Contains("line 24, in leaf", String.Concat(PyTraceback.FormatHandledParts(error, -1, true)));
+            PyObject.SetAttr(head, "tb_next", PyNone.Instance);
+            string shortened = String.Concat(PyTraceback.FormatHandledParts(error, null, true));
+            Assert.Contains("line 12, in receiver", shortened);
+            Assert.DoesNotContain("in leaf", shortened);
+            PyObject.SetAttr(head, "tb_next", tail);
+            Assert.Equal(full, String.Concat(PyTraceback.FormatHandledParts(error, null, true)));
+            // 未捕获报告和既有直接文本接口没有改观察源。
+            Assert.Contains("driver", PyTraceback.Format(error));
+            Assert.Contains("driver", PyTraceback.FormatSingle(error));
+        }
+        finally { PyErrors.LeaveHandler(token); }
+    }
+
+    [Theory]
+    [InlineData("no-receive")]
+    [InlineData("wrong-receiver")]
+    [InlineData("guard")]
+    [InlineData("invalid-receive")]
+    [InlineData("unknown-origin")]
+    [InlineData("wrong-file")]
+    public void HandledFormatterRequiresRealMatchedReceiverAndEveryCodeSource(string shape)
+    {
+        PyTraceback.PushFrame("driver.py", "driver");
+        long receiver = PyTraceback.PushFrameWithOrigin("trace.py", "receiver", Origin("receiver"));
+        PyTraceback.SetLine(11);
+        long leaf = shape == "unknown-origin"
+            ? PyTraceback.PushFrame("trace.py", "leaf")
+            : PyTraceback.PushFrameWithOrigin(shape == "wrong-file" ? "other.py" : "trace.py", "leaf", Origin("leaf"));
+        PyTraceback.SetLine(22);
+        var error = new PyValueError("failure");
+        PyErrors.PrepareExplicitRaise(error);
+        if (shape != "no-receive") PyTraceback.ReceiveException(error, receiver);
+        if (shape == "invalid-receive") PyTraceback.ReceiveException(error, 0);
+        if (shape != "wrong-receiver") PyTraceback.PopTo(leaf);
+        object? token = shape == "guard" ? PyErrors.EnterHandlerGuard(error) : PyErrors.EnterHandler(error);
+        try
+        {
+            Assert.Equal(String.Concat(PyTraceback.FormatParts(error, null, true)),
+                String.Concat(PyTraceback.FormatHandledParts(error, null, true)));
+            Assert.Contains("driver", String.Concat(PyTraceback.FormatHandledParts(error, null, true)));
+        }
+        finally { PyErrors.LeaveHandler(token); }
+    }
+
+    [Fact]
+    public void UnknownCauseKeepsWholeLegacyChainUnlessChainDisabled()
+    {
+        PyTraceback.PushFrame("driver.py", "driver");
+        long receiver = PyTraceback.PushFrameWithOrigin("trace.py", "receiver", Origin("receiver"));
+        PyTraceback.SetLine(10);
+        var cause = new PyValueError("legacy");
+        PyTraceback.Attach(cause);
+        var error = new PyRuntimeError("failure");
+        error.WithCause(cause);
+        PyErrors.PrepareExplicitRaise(error);
+        PyTraceback.ReceiveException(error, receiver);
+        object? token = PyErrors.EnterHandler(error);
+        try
+        {
+            Assert.Equal(String.Concat(PyTraceback.FormatParts(error, null, true)),
+                String.Concat(PyTraceback.FormatHandledParts(error, null, true)));
+            string single = String.Concat(PyTraceback.FormatHandledParts(error, null, false));
+            Assert.DoesNotContain("driver", single);
+            Assert.DoesNotContain("legacy", single);
+            Assert.Contains("line 10, in receiver", single);
+        }
+        finally { PyErrors.LeaveHandler(token); }
+    }
+
+    [Fact]
     public void SameDepthLaterCallGetsNewFrameButSameCompiledCode()
     {
         var origin = Origin();

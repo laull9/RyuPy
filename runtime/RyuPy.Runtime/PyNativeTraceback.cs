@@ -68,6 +68,23 @@ internal sealed class PyNativeFrame : PyNativeObject
         // frame只需代码定义身份，不能因延迟f_code而额外保活整个函数及其闭包。
         _origin = origin is PyFunction callable ? callable.Signature : origin;
     }
+    // 仅已登记代码来源可供公开formatter使用；冻结节点行号，而非当前f_lineno。
+    internal bool TryLocationAt(int line, out PyStackFrame location)
+    {
+        CompiledCodeSource? source = _origin switch
+        {
+            PySignature signature => PyFunctionDefinition.Source(signature),
+            ModuleExecutionSource module => module.Source,
+            _ => null,
+        };
+        if (source is not null && String.Equals(source.File, _file, StringComparison.Ordinal))
+        {
+            location = new(_file, _function, line);
+            return true;
+        }
+        location = default!;
+        return false;
+    }
     /// <inheritdoc/>
     public override string TypeName => "frame";
     /// <inheritdoc/>

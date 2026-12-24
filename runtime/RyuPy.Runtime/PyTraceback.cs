@@ -210,6 +210,44 @@ public static partial class PyTraceback
         return parts.ToArray();
     }
 
+    // 仅公开traceback当前处理态接口使用真实可写传播链。其他文本ABI仍使用旧Frames。
+    internal static string[] FormatHandledParts(PyBaseException exception, long? limit, bool chain)
+    {
+        var snapshots = new Dictionary<PyBaseException, PyStackFrame[]>(ReferenceEqualityComparer.Instance);
+        if (!TrySnapshotHandledChain(exception, chain, snapshots))
+            return FormatParts(exception, limit, chain);
+        var parts = new List<string>();
+        AppendChain(new StringBuilder(), exception, 0,
+            new HashSet<PyBaseException>(ReferenceEqualityComparer.Instance), limit, chain, parts, snapshots);
+        return parts.ToArray();
+    }
+
+    // 先验证并冻结全部实际展示的链，避免用户异常str()中改写其他tb_next干扰本次快照。
+    // 任何未证明/foreign/正在传播的异常均走完整旧路径，不混用不同来源。
+    private static bool TrySnapshotHandledChain(PyBaseException exception, bool chain,
+        Dictionary<PyBaseException, PyStackFrame[]> snapshots)
+    {
+        for (int depth = 0; ; depth++)
+        {
+            if (exception.ForeignObject is not null
+                || exception.NativeTraceback is not { MatchedReceiver: true, Head: { } head })
+                return false;
+            int count = 0;
+            for (PyNativeTraceback? node = head; node is not null; node = node.Next) count++;
+            var frames = new PyStackFrame[count];
+            int index = count;
+            // native traceback从外向内；旧渲染器的帧数组从内向外。
+            for (PyNativeTraceback? node = head; node is not null; node = node.Next)
+                if (!node.Frame.TryLocationAt(node.Line, out frames[--index])) return false;
+            snapshots.Add(exception, frames);
+            if (!chain || depth > 16) return true;
+            PyBaseException? next = exception.Cause
+                ?? (exception.SuppressContextFlag ? null : exception.Context);
+            if (next is null || snapshots.ContainsKey(next)) return true;
+            exception = next;
+        }
+    }
+
     /// <summary>退出回调的不可传播异常只报告本体，不修改或展开原异常链。</summary>
     public static string FormatSingle(PyBaseException exception)
     {
@@ -218,13 +256,14 @@ public static partial class PyTraceback
         return builder.ToString();
     }
 
-    private static void AppendChain(StringBuilder builder, PyBaseException exception, int depth, HashSet<PyBaseException> seen, long? limit = null, bool chain = true, List<string>? parts = null)
+    private static void AppendChain(StringBuilder builder, PyBaseException exception, int depth, HashSet<PyBaseException> seen, long? limit = null, bool chain = true, List<string>? parts = null,
+        Dictionary<PyBaseException, PyStackFrame[]>? nativeFrames = null)
     {
         // 异常链可能成环；身份集合避免同一实例反复报告，深度上限仍保护特别长的无环链。
         seen.Add(exception);
         if (depth > 16)
         {
-            AppendSingle(builder, exception, limit, parts);
+            AppendSingle(builder, exception, limit, parts, nativeFrames);
             return;
         }
 
@@ -232,21 +271,22 @@ public static partial class PyTraceback
         {
             if (!seen.Contains(exception.Cause))
             {
-                AppendChain(builder, exception.Cause, depth + 1, seen, limit, chain, parts);
+                AppendChain(builder, exception.Cause, depth + 1, seen, limit, chain, parts, nativeFrames);
                 AppendPart(builder, parts, CauseSeparator);
             }
         }
         else if (chain && !exception.SuppressContextFlag && exception.Context is not null && !seen.Contains(exception.Context))
         {
-            AppendChain(builder, exception.Context, depth + 1, seen, limit, chain, parts);
+            AppendChain(builder, exception.Context, depth + 1, seen, limit, chain, parts, nativeFrames);
             AppendPart(builder, parts, ContextSeparator);
         }
-        AppendSingle(builder, exception, limit, parts);
+        AppendSingle(builder, exception, limit, parts, nativeFrames);
     }
 
-    private static void AppendSingle(StringBuilder builder, PyBaseException exception, long? limit = null, List<string>? parts = null)
+    private static void AppendSingle(StringBuilder builder, PyBaseException exception, long? limit = null, List<string>? parts = null,
+        Dictionary<PyBaseException, PyStackFrame[]>? nativeFrames = null)
     {
-        PyStackFrame[] frames = exception.Frames;
+        PyStackFrame[] frames = nativeFrames is null ? exception.Frames : nativeFrames[exception];
         PyStackFrame[] foreignFrames = exception.ForeignObject?.TracebackFrames() ?? [];
         int total = frames.Length + foreignFrames.Length;
         int count = limit is null ? total : (int)Math.Min(total, limit == long.MinValue ? long.MaxValue : Math.Abs(limit.Value));
