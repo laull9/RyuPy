@@ -1,0 +1,71 @@
+name: v20 reentry exact a1c and integrated runtime guard physical comparison
+on:
+  push:
+    branches: [wip/main-v20-source-reentry-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - role: original
+            commit: a1c0ce3a8c06cde2fd6f77dad254a11697563082
+            tree: fd9fc922b5d4bbe4165775397164b81ac62375ed
+          - role: integrated
+            commit: b079b67a303d5babfdf1e642eb3dfe196f2a2dad
+            tree: aec28000b08fbb259fe581d369b516b8543b49e0
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          path: carrier
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.commit }}
+          path: product
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: product -> target
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9.25'
+      - run: echo "CP39=$(which python)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: product/tests/pinned-python.txt
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact actual original/integrated source and same guard blobs
+        run: |
+          test "$(git -C carrier rev-parse HEAD^)" = b079b67a303d5babfdf1e642eb3dfe196f2a2dad
+          git -C carrier diff HEAD^ HEAD --exit-code -- crates runtime tests/e2e tests/projects tests/cases
+          test "$(git -C product rev-parse HEAD)" = ${{ matrix.commit }}
+          test "$(git -C product rev-parse 'HEAD^{tree}')" = ${{ matrix.tree }}
+          test "$(git -C product rev-parse HEAD:runtime/RyuPy.Runtime/PyLegacyImportStar.cs)" = 7e26b57bc9fd885ea022a8e2f1f72ad283aff8d6
+          test "$(git -C product rev-parse HEAD:runtime/RyuPy.Runtime/PyLegacyFlowStar.cs)" = fcbf69d765813fa13f901864664e11cd4f110241
+          test "$(git -C product rev-parse HEAD:runtime/RyuPy.Runtime/PyModules.cs)" = 2046ec9e4a59636e1b91e868e12b924ebeaa230e
+      - run: python -B -m py_compile carrier/tests/validation/v20_source_wave/{probe,fixtures,old_package_fixtures}.py
+      - run: cargo build --locked -p ryupy-cli
+        working-directory: product
+      - run: dotnet build carrier/tests/validation/v20_source_wave/pe/Inspect.csproj -c Release -o "$RUNNER_TEMP/pe"
+      - run: dotnet build product/tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$RUNNER_TEMP/alias-pe"
+      - name: Same source raw CP and runtime guarded native JIT and moved OneFile, actual PE
+        run: python -B ../carrier/tests/validation/v20_source_wave/probe.py target/debug/ryupy "$CP39" "$(which python)" "$RUNNER_TEMP/pe/Inspect.dll" "$RUNNER_TEMP/alias-pe/PeAudit.dll" reentry
+        working-directory: product
