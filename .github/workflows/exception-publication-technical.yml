@@ -1,0 +1,52 @@
+name: Exception publication prefix compiler and exact formatting technical gate
+on:
+  push:
+    branches: [wip/main-exception-publication-technical-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  compiler:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2225ea64f66f01ee476f8a851546885ca98cf427
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact source product and unchanged runtime and execution semantics
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = 2225ea64f66f01ee476f8a851546885ca98cf427
+          test "$(git rev-parse HEAD^{tree})" = c5539c253f7a7a9b44c24358cbdeead446f15f62
+          test "$(git rev-parse HEAD^)" = 04f62a96c012ce462d4e451a07181b3171cb7d55
+          git diff HEAD^ HEAD --exit-code -- runtime crates/ryupy-mir crates/ryupy-codegen-cil tests/projects
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          cargo fmt --all
+          python3 - <<'PY'
+          import base64, subprocess
+          patch=subprocess.check_output(["git","diff","--no-ext-diff","--binary","HEAD"])
+          print("FMT_SIZE",len(patch))
+          b64=base64.b64encode(patch).decode()
+          for i in range(0,len(b64),2400): print("FMT_CHUNK",i,b64[i:i+2400])
+          for f in subprocess.check_output(["git","diff","--name-only","HEAD"],text=True).splitlines():
+              print("FMT_FILE",f,subprocess.check_output(["git","hash-object",f],text=True).strip())
+          PY
+          cargo test --locked -p ryupy-hir legacy_star -- --nocapture
+          cargo test --locked -p ryupy-driver actual_exception_publication_uses_only_old_flow_and_plain_certified_owners -- --nocapture
+          cargo check --locked -p ryupy-cli
