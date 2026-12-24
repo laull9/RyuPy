@@ -1,0 +1,12 @@
+{
+  "url": "https://raw.githubusercontent.com/vega/vega-datasets/5cae8813f3a088da2345bd6426dacb3291f85324/data/flights-3m.csv",
+  "commit": "5cae8813f3a088da2345bd6426dacb3291f85324",
+  "blob": "127a45c70b757185826504f89222195ae2159c52",
+  "sha256": "f8d78857e2e74365f7d3df0582ce420b0e9fa096f416ccbd9074e0a2fcb03736",
+  "bytes": 5535530,
+  "flight_records": 231083,
+  "oracle": {
+    "sha256": "9e1a1bcce2e48418aa7a9e0c84e7c1b2892a6ebac4fecc8d63b5d43e0b1cd893",
+    "bytes": 22973
+  }
+}

@@ -1,0 +1,3 @@
+# Independent Vega near-HWM diagnostic
+
+Exact accepted v24. Unchanged original flight-route-aggregation from v13 nonio discovery, 231083 flights, fixed official input and full oracle as dataset-lock.json. Same low parent supervisor and calibration, CRRCCR six arms, source-free moved NativeAOT, dual CP semantic oracle, exact inputs, no permission escalation, no `/proc` retry after ESRCH, ≥32 MiB and ≥8x floor requirement, ≤max(2048 KiB,5%) near-peak alignment, same memory context gate. No CPU/wall speed or new formal RSS ratio; near-peak anonymous/file composition only, endpoint managed stats are not peak live. Any failed gate is HOLD, never rescore prior GH trial or change N/data.

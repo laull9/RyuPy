@@ -1,0 +1,107 @@
+name: Exact v24 Vega own-child near-HWM page composition diagnostic only
+on:
+  push:
+    branches: [wip/main-perf-20261224-v24-vega-peak-page-diagnostic]
+permissions:
+  contents: read
+jobs:
+  classifier:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+      PRODUCT: 72aa23da344f6bd08b9663d7e0ab9a41af8a050b
+    steps:
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          "CARGO_HOME=D:\c" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: actions/checkout@v4
+        with:
+          ref: 72aa23da344f6bd08b9663d7e0ab9a41af8a050b
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Prepare exact original source-free NativeAOT and dual CP flight oracle without RSS measurement
+        working-directory: stock
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if ((git rev-parse HEAD) -ne $env:PRODUCT) { throw "产品不符" }
+          if ((git -C ../harness rev-parse 'HEAD^1') -ne $env:PRODUCT) { throw 'harness parent mismatch' }
+          if ((git rev-parse 'HEAD^{tree}') -ne '63eae2d82557fdced51babdcb36d82a52eae8639') { throw 'product tree mismatch' }
+          $parent=if($IsWindows){'D:\'}else{if($IsMacOS){'/private/tmp'}else{'/tmp'}}
+          $env:WORKROOT=Join-Path $parent ("bd"+[Guid]::NewGuid().ToString('N').Substring(0,7))
+          New-Item -ItemType Directory -Path $env:WORKROOT | Out-Null
+          $env:TMPDIR=Join-Path $env:WORKROOT t
+          New-Item -ItemType Directory -Path $env:TMPDIR | Out-Null
+          if($IsWindows){
+            $linker=(Get-Command link.exe -ErrorAction Stop).Source
+            if ($linker -notmatch 'VC\\Tools\\MSVC') { throw "错误的链接器: $linker" }
+            $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker
+            $env:TEMP=$env:TMPDIR; $env:TMP=$env:TMPDIR
+          }
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o $env:GITHUB_WORKSPACE
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o $env:WORKROOT
+          if ((dotnet --version) -ne '10.0.403') { throw '未安装固定 SDK' }
+          uv venv --managed-python --python 3.12.13 (Join-Path $env:WORKROOT c3)
+          uv venv --managed-python --python 3.9.25 (Join-Path $env:WORKROOT c9)
+          $bin=if($IsWindows){'Scripts/python.exe'}else{'bin/python'}
+          $CP=Join-Path (Join-Path $env:WORKROOT c3) $bin
+          $env:CP39=Join-Path (Join-Path $env:WORKROOT c9) $bin
+          $env:PYTHON=$CP
+          $env:RYUPY_FOREACH_PYTHON=$CP
+          & $CP -c "import pathlib; p=pathlib.Path('../harness/tests/validation/vega_peak_pages/prepare.py'); compile(p.read_bytes(),str(p),'exec')"
+          if (git status --porcelain --untracked-files=no) { throw 'Tracked product changed' }
+          "RECEIPT_DIR=$env:WORKROOT/receipts" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "WORKROOT=$env:WORKROOT" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          make runtime
+          cargo build --locked --release -p ryupy-cli
+          & $CP -B ../harness/tests/validation/vega_peak_pages/prepare.py
+      - name: Actual own-child smaps_rollup near-HWM page observation only
+        working-directory: stock
+        shell: bash
+        run: bash ../harness/tests/validation/vega_peak_pages/run.sh
+      - name: Raw actual page composition diagnostic receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vega-page-composition-diagnostic
+          path: ${{ env.RECEIPT_DIR }}
+          if-no-files-found: ignore
+          retention-days: 7
