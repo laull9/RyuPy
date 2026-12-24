@@ -1,0 +1,65 @@
+name: Exact f31 own real package linked MIR receipt analysis
+on:
+  push:
+    branches: [wip/main-perf-20261224-f31-package-effects-receipt]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  receipt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: verify exact own artifact identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/laull9/RyuPy/actions/artifacts/17740332261 | python3 -c 'import json,sys; a=json.load(sys.stdin); assert a["id"]==17740332261 and a["name"]=="actual-f31-package-effects" and not a["expired"] and a["size_in_bytes"]==312932; assert a["workflow_run"]["id"]==51518083881 and a["workflow_run"]["head_sha"]=="ea5ffd7e5543c58e495710e7349a9091b2d3d199"; assert a["digest"]=="sha256:47b0b53dc47cca608914aae5b3cc6211b03424cbf0f4ede9de6818226266de00"; print("EXACT_OWN_PACKAGE_MIR",a["id"],a["digest"])'
+          gh api repos/laull9/RyuPy/actions/runs/51518083881 | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["id"]==51518083881 and r["head_sha"]=="ea5ffd7e5543c58e495710e7349a9091b2d3d199" and r["conclusion"]=="success" and r["repository"]["full_name"]=="laull9/RyuPy"; print("SOURCE_WORKFLOW_OK")'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: laull9/RyuPy
+          run-id: '51518083881'
+          name: actual-f31-package-effects
+          path: ${{ runner.temp }}/receipt
+      - name: actual raw provenance/effects, not source execution
+        env:
+          RECEIPT_ROOT: ${{ runner.temp }}/receipt
+        run: |
+          python3 - <<'PY'
+          import os,hashlib,re
+          from pathlib import Path
+          root=Path(os.environ["RECEIPT_ROOT"])
+          for name in ("wcwidth","tomli"):
+              f=root/(name+"-linked.txt")
+              assert f.is_file() and not f.is_symlink() and 1000<f.stat().st_size<20*1024*1024
+              raw=f.read_bytes();lines=raw.decode("utf-8","strict").splitlines()
+              print("EXACT_MIR_FILE",name,len(raw),hashlib.sha256(raw).hexdigest(),len(lines))
+              for x in lines:
+                  if x.startswith(("SOURCE ","LINKED ","OWNER ")):
+                      print(x[:1200])
+              imports=[x for x in lines if x.startswith("STMT ") and re.search(r'Runtime\((ImportAttr|ImportModule)\)',x)]
+              print("LITERAL_IMPORTS",name,len(imports))
+              for x in imports: print(x[:900])
+              if name=="wcwidth":
+                  init_lines=[x for x in lines if re.match(r'^(STMT|TERM) Idx::<Function>\((0|1|12)\)',x)]
+                  # The real short package/child initializers, no giant source table bodies.
+                  for x in lines:
+                      if re.match(r'^(FUNCTION|REGIONS) Idx::<Function>\((0|1|12)\)',x) or x.startswith(("EXPORT Idx::<ModuleDef>(1) ","EXPORT Idx::<ModuleDef>(6) ")):
+                          print(x[:1400])
+                  for x in init_lines:
+                      if re.search(r'^(TERM |.*(?:SetGlobal|CallValue|MakeFunction|FunctionDefaults|FunctionMetadata|ImportAttr|ImportModule|HandlerEnter|HandlerLeave|TracebackReceive|RaisePrepare|Throw))',x):
+                          print("WCWIDTH_PUBLICATION",x[:1200])
+                  assert any("backports.functools_lru_cache" in x for x in imports)
+                  assert any("Runtime(ImportAttr)" in x and '"functools"' in x for x in imports)
+              else:
+                  for x in lines:
+                      if re.match(r'^(FUNCTION|REGIONS) Idx::<Function>\((37|48|49)\)',x) or "safe_parse_float" in x and x.startswith("FUNCTION "):
+                          print(x[:1400])
+                  for x in lines:
+                      if x.startswith("STMT Idx::<Function>(37)") and re.search(r'FnId|MakeFunction|FunctionDefaults|InstanceClassCellGuard|MakeClass|FinalizeOrdinaryClass|CallValue',x):
+                          print("TOMLI_INIT_EFFECT",x[:1000])
+          print("MIR_RECEIPT_READ_COMPLETE", "no_rebuild", "no_execution", "no_admission")
+          PY
