@@ -260,6 +260,30 @@ public static partial class PyModules
 #endif
     }
 
+    // 捕获实际登记（而非同名模块或公开属性）。此冷能力只由原生注册时签发，
+    // 不会导入已换代的源码/provider 或缓存别名，也不在已有普通Import热路增加检查。
+    internal static Func<PyModule?> CaptureRegisteredNativeImport(string name)
+    {
+        if (!Registry.TryGetValue(name, out var receipt) || !receipt.NativeRegistration)
+            throw new InvalidOperationException("native import receipt requires a native registration");
+
+        bool Owns(PyModule module) => module.IsNativeRegistration && module.ForeignObject is null
+            && module.Name == name && module.State == 2
+            && module.MatchesLegacyRegistration(receipt.Init, receipt.Get, receipt.Set);
+        bool Current() => Registry.TryGetValue(name, out var registration) && ReferenceEquals(registration, receipt);
+
+        return () =>
+        {
+            // 未证provider/新登记/缓存同名假模块在真正冷Import之前拒绝。
+            if (PyProvider.Current is not null || !Current()
+                || Cache.TryGetValue(name, out var cached) && !Owns(cached))
+                return null;
+            PyModule imported = Import(name);
+            return Current() && Cache.TryGetValue(name, out var current) && ReferenceEquals(current, imported)
+                && Owns(imported) ? imported : null;
+        };
+    }
+
     // 与普通Register共用生命周期；仅内部native模块可签发来源，不扩公开ABI。
     internal static void RegisterNativeLazy(string name, string package, string file,
         PyModuleInit init, PyModuleGet get, PyModuleSet set)

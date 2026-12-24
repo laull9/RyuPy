@@ -1,4 +1,4 @@
-// 原生标准库冷注册；re的实际compile见证仅交给textwrap首次导入，不改普通调用热路。
+// 原生标准库冷注册；实际re compile见证交给textwrap与warning新过滤器，不改普通调用热路。
 using System;
 using System.Collections.Generic;
 
@@ -20,9 +20,9 @@ public static class PyNativeModules
             return;
         }
         _registered = true;
-        RegisterPrefix();
+        var regex = RegisterPrefix();
         PyNativeInspectRegistration.Ensure();
-        RegisterSuffix();
+        RegisterSuffix(regex);
         baseComplete = true;
     }
 
@@ -31,12 +31,12 @@ public static class PyNativeModules
     {
         if (_registered) return;
         _registered = true;
-        RegisterPrefix();
-        RegisterSuffix();
+        var regex = RegisterPrefix();
+        RegisterSuffix(regex);
         baseComplete = true;
     }
 
-    private static void RegisterPrefix()
+    private static (PyTextDedentCompile Compile, Func<PyModule?> Import) RegisterPrefix()
     {
 #if NATIVE_UUID_VALUES
         if (Environment.GetEnvironmentVariable("RYUPY_TEST_UUID_VALUES") == "1")
@@ -101,6 +101,7 @@ public static class PyNativeModules
             if (key == "error")
                 throw new PyNotImplementedError("rebinding re.error is not supported");
         });
+        var importRe = PyModules.CaptureRegisteredNativeImport("re");
         PyTextWrap.Register(dedentCompile);
         PyModules.RegisterNative("collections", PyCollections.CreateAttributes());
         PyModules.RegisterNative("collections.abc", PyAbc.CreateAttributes());
@@ -119,10 +120,11 @@ public static class PyNativeModules
         });
         PyModules.RegisterNative("itertools", PyItertools.CreateAttributes());
         PyModules.RegisterNative("functools", PyFunctools.CreateAttributes());
+        return (dedentCompile, importRe);
     }
 
     // 完整首次登记保持functools→inspect→operator的通知顺序；基础路径不引用inspect。
-    private static void RegisterSuffix()
+    private static void RegisterSuffix((PyTextDedentCompile Compile, Func<PyModule?> Import) regex)
     {
         PyModules.RegisterNative("operator", PyOperator.CreateAttributes());
         PyContextLib.RegisterWithTyping();
@@ -156,7 +158,7 @@ public static class PyNativeModules
                 throw new PyNotImplementedError($"rebinding enum.{key} is not supported");
         });
         PyModules.RegisterNative("atexit", PyAtexit.CreateAttributes());
-        PyModules.RegisterNative("warnings", PyWarnings.CreateAttributes(), PyWarnings.BeforeSet);
+        PyModules.RegisterNative("warnings", PyWarnings.CreateAttributes(regex.Compile, regex.Import), PyWarnings.BeforeSet);
         PyModules.RegisterNative("unittest", PyUnittest.CreateAttributes(), (key, _) =>
         {
             if (key == "TestCase")

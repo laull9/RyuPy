@@ -8,7 +8,8 @@ namespace RyuPy.Runtime;
 /// <summary>有限warnings过滤器：六种action、类别/行匹配、重复抑制；修改过滤器即清除旧版本缓存。</summary>
 internal static class PyWarningFilters
 {
-    internal sealed record Rule(string Action, object Category, BigInteger Line, string? Module = null);
+    internal sealed record Rule(string Action, object Category, BigInteger Line, string? Module = null,
+        PyRegexPattern? MessagePattern = null, PyRegexPattern? ModulePattern = null);
     private static List<Rule> _rules = Defaults();
     private static readonly HashSet<object> Registry = new(PyKeyComparer.Instance);
     // 仅新来源协议使用真实环境弱键；换过滤版本整体换表，不永久根住Instance字典。
@@ -58,16 +59,79 @@ internal static class PyWarningFilters
             throw new PyAssertionError("lineno must be an int >= 0");
         BigInteger lineNumber = PyInt.ToBigInteger(line!);
         if (lineNumber.Sign < 0) throw new PyAssertionError("lineno must be an int >= 0");
-        var rule = new Rule(text, category!, lineNumber);
-        if (PyOps.Truthy(append))
+        Add(new Rule(text, category!, lineNumber), append);
+    }
+
+    internal static void Filter(object?[] args, PyTextDedentCompile compile, Func<PyModule?> importRe)
+    {
+        // 保标准实际的验证顺序；首次只接受现有普通载体，不试跑未知类型/外来对象的协议。
+        if (args[0] is not string && (args[0] is IPyForeignObject || PyStringLayout.TryGet(args[0], out _)))
+            throw Unsupported("requires ordinary string action");
+        if (args[0] is not string action || action is not ("default" or "error" or "ignore" or "always" or "module" or "once"))
+            throw new PyAssertionError("invalid action: " + PyRepr.Repr(args[0]));
+        string message = FilterString(args[1], "message must be a string");
+        object? category = args[2];
+        if (category is IPyForeignObject || category is PyClass { ForeignClass: not null })
+            throw Unsupported("foreign category");
+        if (category is not (PyType or PyClass or PyNativeType))
+            throw new PyAssertionError("category must be a class");
+        if (!IsCategory(category)) throw new PyAssertionError("category must be a Warning subclass");
+        string module = FilterString(args[3], "module must be a string");
+        if (args[4] is not (long or int or bool or BigInteger))
+            throw new PyAssertionError("lineno must be an int >= 0");
+        BigInteger line = PyInt.ToBigInteger(args[4]!);
+        if (line.Sign < 0) throw new PyAssertionError("lineno must be an int >= 0");
+        if (line > long.MaxValue) throw Unsupported("lineno exceeds native range");
+
+        PyRegexPattern? messagePattern = null, modulePattern = null;
+        // 两个空pattern不import、不读re/I/defaults，也不扩大未证re来源。
+        if (message.Length != 0 || module.Length != 0)
         {
-            if (!_rules.Contains(rule)) _rules.Add(rule);
+            PyModule? re = importRe();
+            if (re is null || !compile.SupportsWarnings(re, message.Length != 0))
+                throw Unsupported("requires actual native re.compile bindings");
+            // 先完整编译两个实际 pattern，再更新唯一列表/registry，无部分有效的新规则。
+            if (message.Length != 0) messagePattern = compile.CompileWarningPattern(message, true);
+            if (module.Length != 0) modulePattern = compile.CompileWarningPattern(module, false);
+        }
+        Add(new Rule(action, category!, line, MessagePattern: messagePattern, ModulePattern: modulePattern), args[5]);
+    }
+
+    private static PyNotImplementedError Unsupported(string reason) =>
+        new("warnings.filterwarnings: " + reason);
+
+    private static string FilterString(object? value, string error)
+    {
+        if (value is string text) return text;
+        if (value is IPyForeignObject || PyStringLayout.TryGet(value, out _))
+            throw Unsupported("requires ordinary string arguments");
+        throw new PyAssertionError(error);
+    }
+
+    private static bool SamePattern(PyRegexPattern? left, PyRegexPattern? right) =>
+        ReferenceEquals(left, right) || left is not null && right is not null
+            && left.Pattern == right.Pattern && left.Flags == right.Flags;
+
+    private static bool SameRule(Rule left, Rule right) =>
+        left.Action == right.Action && Equals(left.Category, right.Category) && left.Line == right.Line
+            && left.Module == right.Module && SamePattern(left.MessagePattern, right.MessagePattern)
+            && SamePattern(left.ModulePattern, right.ModulePattern);
+
+    private static void Add(Rule rule, object? append)
+    {
+        // append的真实真值可执行用户回调；先求值再读取当时的规则列表。
+        bool atEnd = PyOps.Truthy(append);
+        int index = _rules.FindIndex(previous => SameRule(previous, rule));
+        if (atEnd)
+        {
+            if (index < 0) _rules.Add(rule);
         }
         else
         {
-            _rules.Remove(rule);
+            if (index >= 0) _rules.RemoveAt(index);
             _rules.Insert(0, rule);
         }
+        // 重复append也使旧warning registry失效；沿用原环境/legacy版本存储。
         Invalidate();
     }
 
@@ -87,7 +151,7 @@ internal static class PyWarningFilters
 
     internal static string Action(object? text, object category, string module, int line)
     {
-        string action = Select(category, module, line);
+        string action = Select(text, category, module, line);
         if (action is "ignore" or "error" or "always") return action;
         // 非Warning message本身就是去重键，不先str；仅抑制动作才需要Python哈希/相等。
         // 固定CPython 3.12的warn以模块registry处理once；warn_explicit的全局once不在本实现范围。
@@ -108,11 +172,27 @@ internal static class PyWarningFilters
         return keys.Add(new PyTuple([text, category])) ? "always" : "ignore";
     }
 
-    private static string Select(object category, string module, int line)
+    private static bool MatchPattern(PyRegexPattern? pattern, object? text) =>
+        pattern is null || pattern.Apply("match", PyRegex.Subject(text), 0, int.MaxValue) is not PyNone;
+
+    private static string Select(object? text, object category, string module, int line)
     {
         foreach (Rule rule in _rules)
-            if (Matches(category, rule.Category) && (rule.Line == 0 || rule.Line == line)
-                && (rule.Module is null || rule.Module == module)) return rule.Action;
+        {
+            if (rule.MessagePattern is null && rule.ModulePattern is null)
+            {
+                // 原simplefilter/default的快速分支，不构造正则对象、不改变plain module精确语义。
+                if (Matches(category, rule.Category) && (rule.Line == 0 || rule.Line == line)
+                    && (rule.Module is null || rule.Module == module)) return rule.Action;
+                continue;
+            }
+            // CP先匹配原消息、再实际模块；两个regex均求值，不由类别或首个false隐藏错误。
+            bool matchesMessage = MatchPattern(rule.MessagePattern, text);
+            bool matchesModule = MatchPattern(rule.ModulePattern, module);
+            bool matchesCategory = Matches(category, rule.Category);
+            if (matchesMessage && matchesModule && matchesCategory && (rule.Line == 0 || rule.Line == line))
+                return rule.Action;
+        }
         return "default";
     }
 }
