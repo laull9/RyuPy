@@ -98,12 +98,12 @@ fn direct_ranges(body: &[ast::Stmt], name: &str) -> Vec<TextRange> {
                     }
                 }
             }
-            ast::Stmt::ImportFrom(from) => {
+            ast::Stmt::ImportFrom(from)
                 if from.names.iter().any(|a| {
                     a.name.as_str() != "*" && a.asname.as_ref().unwrap_or(&a.name).as_str() == name
-                }) {
-                    out.push(from.range);
-                }
+                }) =>
+            {
+                out.push(from.range);
             }
             _ => {}
         }
