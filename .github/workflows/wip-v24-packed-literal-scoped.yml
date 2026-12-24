@@ -1,0 +1,63 @@
+name: Packed literal independent scoped compiler/runtime and formatting
+on:
+  push:
+    branches: [wip/main-perf-20261224-v24-packed-literal-scoped]
+permissions:
+  contents: read
+jobs:
+  scoped:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PRODUCT: 95a2fab4eb3e0286e25d0b23c9439363eb3f4a4c
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt,clippy
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact product formatting proof and scoped tests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = "$PRODUCT"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 'b00a7c74c282171682957a88935df949cf1d316d'
+          temp=$(mktemp -d /tmp/packed-scoped-XXXXXXXX)
+          echo "PACKED_SCOPE=$temp" >> "$GITHUB_ENV"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          test "$(dotnet --version)" = 10.0.403
+          uv venv --managed-python --python 3.12.13 "$temp/c3"
+          export PYTHON="$temp/c3/bin/python" RYUPY_FOREACH_PYTHON="$temp/c3/bin/python"
+          cargo fmt --all
+          git diff --stat
+          git diff > "$temp/format-only.diff"
+          cat "$temp/format-only.diff"
+          make runtime
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release --filter FullyQualifiedName~PackedLiteralTupleTests --logger "console;verbosity=normal"
+          cargo test --locked -p ryupy-driver packed_literal --lib -- --nocapture
+          cargo check --locked -p ryupy-cli
+          cargo clippy --locked -p ryupy-codegen-cil -p ryupy-driver -p ryupy-cli --all-targets -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: packed-literal-scoped-evidence
+          path: ${{ env.PACKED_SCOPE }}/format-only.diff
+          if-no-files-found: ignore
+          retention-days: 7
