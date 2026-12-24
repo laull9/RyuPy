@@ -103,6 +103,9 @@ public sealed class PyNativeType
             or "__thisclass__" or "__self__" or "__self_class__"
             when ReferenceEquals(this, PyLexicalSuper.Type)
             => throw new PyNotImplementedError($"super type reflection '{name}' is not supported"),
+        "mro" or "__dict__" or "__new__" or "__init__" or "__call__" or "register" or "__instancecheck__"
+            or "__subclasscheck__" or "__subclasshook__" when PyAbc.IsCanonicalMetaclass(this)
+                => throw PyAbc.MetaUnsupported("attribute " + name),
         "mro" when _exactAncestors is not null => BindExactMro(),
         "__dict__" when _exactAncestors is not null => throw PyNativeTextDeclaration.Refuse("native type dictionary reflection"),
         _ when _exactAncestors is not null && ReferenceEquals(this, PyNativeIoHierarchy.Wrapper)

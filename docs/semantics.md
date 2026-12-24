@@ -2304,3 +2304,13 @@ ValueError/OverflowError。这些成员不改变既有数值算术、比较、ha
 未知布局、外部接收者及向任意用户类安装这里的新根描述符不纳入合同；不凭短名、
 转换槽或CLR继承授予数值型/ABC权利。Descriptor的其它元数据及任意用户descriptor优先级仍未验。
 Decimal比值、数值塔numbers、Fraction、非本切的特殊布局与complex旧边界均不扩展。
+
+### 已签发ABC的真实元类冷反射
+`abc.ABCMeta` 为独立的canonical类型对象，物理元类为type、直接父为type、真实MRO为
+ABCMeta/type/object；不进入按短名登记的原生类型表或现有十八类ABC布局授权集合。
+仅十八个既有规范根、contextlib的同一实际ABC父/根和真实已完成物理派生类的冻结抽象状态
+授予该元类反射。`abc.ABC` 返回已有Context物理父对象，并非新造普通类/布局资格。
+同名类、公开导出改绑、结构或Mapping虚拟注册不推断元类；已注册的普通类仍为type。
+类值isinstance与真实元类的issubclass关系独立。外部类和未验证的动态__class__协议不猜测。
+显式任意元类构造、一般metaclass关键字、用户元类、动态注册/抽象标记、元类字典/方法及修改仍未验；
+现有Mapping注册与其它ABC原拒绝不扩展，不改基类声明/编译/布局授权。

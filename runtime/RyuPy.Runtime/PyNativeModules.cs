@@ -126,6 +126,8 @@ public static class PyNativeModules
     {
         PyModules.RegisterNative("operator", PyOperator.CreateAttributes());
         PyContextLib.RegisterWithTyping();
+        // 复用已经创建的context父ABC和已签发根元类；不为普通类创建/虚拟注册增权。
+        PyModules.RegisterNative("abc", PyAbc.CreateMetaAttributes());
         PyModules.RegisterNative("__future__", PyFuture.CreateAttributes());
         PyModules.RegisterNative("logging", PyLogging.CreateAttributes());
         PyModules.RegisterNative("getopt", PyGetopt.CreateAttributes(), (key, _) =>

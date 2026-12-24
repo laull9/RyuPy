@@ -104,8 +104,9 @@ public static partial class PyObject
                     $"'{exception.PyTypeName}' object has no attribute '{name}'"
                 );
             default:
-                throw PyPrimitiveNumberMembers.HasMember(obj, name)
-                    ? PyPrimitiveNumberMembers.MutationError(obj!, name) : PyBoundMethodOwner.MutationError(obj, name, deleting: true);
+                throw PyAbc.IsCanonicalMetaclass(obj) ? PyAbc.MetaUnsupported("mutation")
+                    : PyPrimitiveNumberMembers.HasMember(obj, name)
+                        ? PyPrimitiveNumberMembers.MutationError(obj!, name) : PyBoundMethodOwner.MutationError(obj, name, deleting: true);
         }
     }
 
