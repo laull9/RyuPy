@@ -3,6 +3,8 @@ import hashlib,json,os,shutil,subprocess,sys
 from pathlib import Path
 P=Path;root=P.cwd();sys.path.insert(0,str(root/'tests/aot'))
 from manifest_options import validate_options
+from application_layout import application_layout
+from manifest_verify import no_duplicate_keys
 work=P(os.environ['RUNNER_TEMP'])/'multi-prototype';work.mkdir();receipts=work/'receipts';receipts.mkdir()
 def H(b):return hashlib.sha256(b).hexdigest()
 def save(name,d):(receipts/(name+'.json')).write_text(json.dumps(d,ensure_ascii=False,indent=2)+'\n')
@@ -21,34 +23,37 @@ entries={
 }
 problems=[]
 for case,files in entries.items():
-    src=work/case;src.mkdir()
-    for name,data in files.items():(src/name).write_bytes(data)
-    refs=[run([x,'-SB','main.py'],src) for x in cp]
-    common=same(*refs) and refs[0].returncode==0 and not refs[0].stderr
-    print('MULTIGRAPH_CP',case,common,rec(refs[0]),rec(refs[1]),flush=True)
-    if not common:problems.append((case,'cp disagreement'));continue
-    out=src/'out';build=run([cli,'--native','--experimental-closed-native-registration',src/'main.py','--mode','standalone','-o',out],src)
-    print('MULTIGRAPH_PROTOTYPE_BUILD',case,rec(build),flush=True)
-    save(case+'-build',rec(build))
-    if build.returncode:problems.append((case,'build'));continue
-    dist=out/'main.dist';manifest=[p for p in dist.rglob('*.json') if 'manifest' in p.name]
-    assert dist.is_dir()
-    records=[]
-    for p in manifest:
-        try:r=json.loads(p.read_text())
-        except ValueError:continue
-        if 'compiler' in r and 'options' in r['compiler']:records.append(r)
-    assert len(records)==1,(case,manifest)
-    r=records[0];validate_options(r['compiler']['options']);plan=r['compiler']['options']['closed_native_registration']
-    assert plan['schema_version']==2 and len(plan['source_graph'])==len(files)
-    want={('main' if f=='main.py' else f[:-3]):H(b) for f,b in files.items()}
-    got={('main' if n['name']=='__main__' else n['name']):n['source_sha256'] for n in plan['source_graph']}
-    assert got==want
-    moved=work/(case+' moved');shutil.copytree(dist,moved);shutil.rmtree(src);assert not src.exists()
-    cwd=work/(case+' cwd');cwd.mkdir();actual=run([moved/'main'],cwd)
-    okay=same(actual,refs[0]);print('MULTIGRAPH_PROTOTYPE_MOVED',case,okay,rec(actual),plan,flush=True)
-    save(case+'-moved',{'actual':rec(actual),'plan':plan,'cp':rec(refs[0]),'equal':okay})
-    if not okay:problems.append((case,'moved divergence'))
+    try:
+        src=work/case;src.mkdir()
+        for name,data in files.items():(src/name).write_bytes(data)
+        refs=[run([x,'-SB','main.py'],src) for x in cp]
+        common=same(*refs) and refs[0].returncode==0 and not refs[0].stderr
+        print('MULTIGRAPH_CP',case,common,rec(refs[0]),rec(refs[1]),flush=True)
+        if not common:problems.append((case,'cp disagreement'));continue
+        out=src/'out';build=run([cli,'--native','--experimental-closed-native-registration',src/'main.py','--mode','standalone','-o',out],src)
+        print('MULTIGRAPH_PROTOTYPE_BUILD',case,rec(build),flush=True)
+        save(case+'-build',rec(build))
+        if build.returncode:problems.append((case,'build'));continue
+        dist=out/'main.dist';layout=application_layout(dist,require_canonical=True)
+        layout.check_public_root(dist/'main')
+        r=json.loads(layout.manifest.read_text(),object_pairs_hook=no_duplicate_keys)
+        validate_options(r['compiler']['options']);plan=r['compiler']['options']['closed_native_registration']
+        assert plan['schema_version']==2 and len(plan['source_graph'])==len(files)
+        want={('main' if f=='main.py' else f[:-3]):H(b) for f,b in files.items()}
+        got={('main' if n['name']=='__main__' else n['name']):n['source_sha256'] for n in plan['source_graph']}
+        assert got==want
+        moved=work/(case+' moved');shutil.copytree(dist,moved);shutil.rmtree(src);assert not src.exists()
+        cwd=work/(case+' cwd');cwd.mkdir();actual=run([moved/'main'],cwd)
+        (receipts/(case+'-cp.stdout')).write_bytes(refs[0].stdout)
+        (receipts/(case+'-native.stdout')).write_bytes(actual.stdout)
+        (receipts/(case+'-native.stderr')).write_bytes(actual.stderr)
+        okay=same(actual,refs[0]);print('MULTIGRAPH_PROTOTYPE_MOVED',case,okay,rec(actual),plan,flush=True)
+        save(case+'-moved',{'actual':rec(actual),'plan':plan,'cp':rec(refs[0]),'equal':okay})
+        if not okay:problems.append((case,'moved divergence'))
+    except Exception as error:
+        print('MULTIGRAPH_PROTOTYPE_HARNESS_ERROR',case,type(error).__name__,str(error)[:1200],flush=True)
+        save(case+'-harness-error',{'type':type(error).__name__,'error':str(error)[:2000]})
+        problems.append((case,'harness',str(error)[:500]))
 # Representative generalized refusal controls; production-wide old24 + actual full native pair qualification deferred.
 negative={
  'local_shadow':{'main.py':b'import math\nprint(math.sqrt(4))\n','math.py':b'def sqrt(x):\n    return 99\n'},

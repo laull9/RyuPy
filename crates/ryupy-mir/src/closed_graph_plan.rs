@@ -192,10 +192,10 @@ pub(crate) fn validate_linked_graph_structure(
 }
 
 use crate::{
-    Callee, ClosedNativeRegistrationPlan, Constant, FnId, Function, GlobalId, GlobalStorage,
+    Callee, ClosedNativeRegistrationPlan, Constant, FnId, Function, GlobalId, GlobalStorage, LocalId,
     Operand, RuntimeFn, Rvalue, Statement, Terminator,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Callable {
@@ -204,8 +204,14 @@ enum Callable {
     Math(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fresh {
+    Module(ClosedGraphTarget),
+    Function(FnId),
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Identity {
+    Fresh(Fresh),
     Module(ClosedGraphTarget),
     Callable(Callable),
     Flag(ClosedGraphTarget),
@@ -245,6 +251,23 @@ struct Binding {
     owner: usize,
     name: String,
     identity: Identity,
+}
+impl Binding {
+    fn fresh(&self) -> Option<Fresh> {
+        match &self.identity {
+            Identity::Module(m)=>Some(Fresh::Module(*m)),
+            Identity::Callable(Callable::Source(id))=>Some(Fresh::Function(*id)),
+            _=>None,
+        }
+    }
+}
+struct ConsumeContext<'a> {
+    plan: &'a ClosedNativeRegistrationPlan,
+    owner: usize,
+    fid: FnId,
+    locals: &'a [Flow],
+    imports: &'a mut BTreeSet<(usize,String)>,
+    definitions: &'a mut HashSet<FnId>,
 }
 struct ActualGraph<'a> {
     nodes: &'a [ClosedGraphNode],
@@ -309,15 +332,9 @@ impl<'a> ActualGraph<'a> {
                     name.clone(),
                     Identity::Callable(Callable::Source(fid)),
                 )?;
-                if let Some(alias) = func.dynamic_origin.as_ref().and_then(|d| d.source_global) {
-                    if alias != slot {
-                        graph.insert(
-                            alias,
-                            owner,
-                            name.clone(),
-                            Identity::Callable(Callable::Source(fid)),
-                        )?;
-                    }
+                if let Some(alias) = func.dynamic_origin.as_ref().and_then(|d| d.source_global)
+                    && alias != slot {
+                    graph.insert(alias,owner,name.clone(),Identity::Callable(Callable::Source(fid)))?;
                 }
             }
         }
@@ -424,7 +441,7 @@ impl<'a> ActualGraph<'a> {
             ImportModule => string(0)
                 .and_then(|name| self.import(owner, name))
                 .map_or(Flow::Conflict, |target| {
-                    Flow::Exact(Identity::Module(target))
+                    Flow::Exact(Identity::Fresh(Fresh::Module(target)))
                 }),
             LoadName | LoadChecked => value(0),
             IsModule => match value(0) {
@@ -477,22 +494,31 @@ impl<'a> ActualGraph<'a> {
             Rvalue::CallWithArgs { callee, prefix, .. } => {
                 self.flow_runtime(owner, locals, *callee, prefix)
             }
-            Rvalue::MakeFunction { func, .. } => {
-                Flow::Exact(Identity::Callable(Callable::Source(*func)))
-            }
+            Rvalue::MakeFunction { func, .. } => Flow::Exact(Identity::Fresh(Fresh::Function(*func))),
             _ => Flow::Plain,
         }
     }
+
+    /// 发布证据只在同一实际基本块、真实语句顺序内传播；稳定全局槽绝不签发新对象。
+    fn fresh_assignment(
+        &self, owner: usize, value: &Rvalue, live: &HashMap<LocalId, Fresh>,
+    ) -> Option<Fresh> {
+        match value {
+            Rvalue::Call {callee:Callee::Runtime(RuntimeFn::ImportModule),args} =>
+                match args.as_slice() {[Operand::Const(Constant::Str(name))]=>self.import(owner,name).map(Fresh::Module),_=>None},
+            Rvalue::MakeFunction {func,..}=>Some(Fresh::Function(*func)),
+            Rvalue::Use(Operand::Local(id))=>live.get(id).copied(),
+            _=>None,
+        }
+    }
+
     fn local_flow(&self, owner: usize, fid: FnId, f: &Function) -> Vec<Flow> {
         let mut locals = vec![Flow::Unseen; f.body.locals.len()];
         for p in &f.params {
             locals[p.into_raw().into_u32() as usize] = Flow::Plain;
         }
-        if self.declared.contains_key(&fid) {
-            if let Some(origin) = &f.dynamic_origin {
-                locals[origin.owner.into_raw().into_u32() as usize] =
-                    Flow::Exact(Identity::Callable(Callable::Source(fid)));
-            }
+        if self.declared.contains_key(&fid) && let Some(origin) = &f.dynamic_origin {
+            locals[origin.owner.into_raw().into_u32() as usize] = Flow::Exact(Identity::Callable(Callable::Source(fid)));
         }
         // 仅追踪可能持有模块/可调用目标的身份。每个槽至多从未见到精确或普通，再到冲突。
         // 不选择控制流分支或删除未调用函数；冲突在消费点拒绝。
@@ -513,16 +539,13 @@ impl<'a> ActualGraph<'a> {
     }
     fn consume_runtime(
         &self,
-        plan: &ClosedNativeRegistrationPlan,
-        owner: usize,
-        fid: FnId,
-        locals: &[Flow],
+        context: &mut ConsumeContext<'_>,
         op: RuntimeFn,
         args: &[Operand],
         tail: &[Operand],
-        seen: &mut BTreeSet<(usize, String)>,
     ) -> Result<(), String> {
         use RuntimeFn::*;
+        let (plan, owner, fid, locals)=(context.plan,context.owner,context.fid,context.locals);
         let value = |n: usize| {
             args.get(n)
                 .map_or(Flow::Conflict, |a| self.value(locals, a))
@@ -536,12 +559,7 @@ impl<'a> ActualGraph<'a> {
             _ => None,
         };
         let callable = |n: usize| matches!(value(n), Flow::Exact(Identity::Callable(_)));
-        let source_callable = |n: usize| {
-            matches!(
-                value(n),
-                Flow::Exact(Identity::Callable(Callable::Source(_)))
-            )
-        };
+        let fresh_function = |n: usize| matches!(value(n),Flow::Exact(Identity::Fresh(Fresh::Function(id))) if self.declared.get(&id)==Some(&owner));
         let plain_after = |n: usize| self.plain(locals, args.get(n..).unwrap_or_default());
         let allowed = match op {
             ImportModule => {
@@ -549,7 +567,7 @@ impl<'a> ActualGraph<'a> {
                 args.len() == 1
                     && self.is_init(owner, fid)
                     && name.is_some_and(|n| {
-                        self.import(owner, n).is_some() && seen.insert((owner, n.to_owned()))
+                        self.import(owner, n).is_some() && context.imports.insert((owner, n.to_owned()))
                     })
             }
             DynBuiltin | LoadDefaultBuiltin | BuiltinFunction | TypeObject => {
@@ -586,7 +604,7 @@ impl<'a> ActualGraph<'a> {
             // 通用伴生体具有独立冷调用协议，首切未知；不把任意runtime方法当普通函数。
             CallValueGeneric => false,
             FunctionModule | FunctionDefaults | FunctionMetadata => {
-                source_callable(0) && plain_after(1)
+                self.is_init(owner,fid) && fresh_function(0) && plain_after(1)
             }
             FunctionDefaultsUnobserved => {
                 matches!((value(0),value(1)),(Flow::Exact(Identity::Callable(Callable::Source(a))),Flow::Exact(Identity::Callable(Callable::Source(b)))) if a==b)
@@ -610,26 +628,23 @@ impl<'a> ActualGraph<'a> {
     }
     fn consume_value(
         &self,
-        plan: &ClosedNativeRegistrationPlan,
-        owner: usize,
-        fid: FnId,
-        locals: &[Flow],
+        context: &mut ConsumeContext<'_>,
         r: &Rvalue,
-        seen: &mut BTreeSet<(usize, String)>,
     ) -> Result<(), String> {
+        let (owner, fid, locals)=(context.owner,context.fid,context.locals);
         let value = |x: &Operand| self.value(locals, x);
         let plain = |x: &Operand| value(x).is_plain();
         let allowed = match r {
             Rvalue::Call {
                 callee: Callee::Runtime(op),
                 args,
-            } => return self.consume_runtime(plan, owner, fid, locals, *op, args, &[], seen),
+            } => return self.consume_runtime(context,*op,args,&[]),
             Rvalue::CallWithArgs {
                 callee,
                 prefix,
                 args,
             } => {
-                return self.consume_runtime(plan, owner, fid, locals, *callee, prefix, args, seen);
+                return self.consume_runtime(context,*callee,prefix,args);
             }
             Rvalue::Call {
                 callee: Callee::Fn(target),
@@ -681,6 +696,7 @@ impl<'a> ActualGraph<'a> {
             } => {
                 self.is_init(owner, fid)
                     && self.declared.get(func) == Some(&owner)
+                    && context.definitions.insert(*func)
                     && env.is_empty()
                     && self
                         .program
@@ -722,29 +738,67 @@ impl<'a> ActualGraph<'a> {
     }
 }
 
-
 /// 真实Legacy模块初始化的唯一连续CLR Null前言；不是用户删除或通用未绑定值。
-fn module_reset_prefix(graph: &ActualGraph<'_>, owner: usize, fid: FnId, stmts: &[Statement]) -> usize {
-    if !graph.is_init(owner, fid) { return 0; }
-    let Some((_,module))=graph.program.modules.iter().nth(owner) else { return 0; };
-    let count=stmts.iter().take_while(|stmt| matches!(stmt,Statement::SetGlobal{value:Operand::Const(Constant::Null),..})).count();
-    if count==0 { return 0; }
-    let mut slots=BTreeSet::new();
-    for stmt in &stmts[..count] {
-        let Statement::SetGlobal{dest,..}=stmt else { return 0; };
-        if !module.exports.iter().any(|export|export.value==*dest)
-            || !slots.insert(dest.into_raw().into_u32())
-        { return 0; }
+fn module_reset_prefix(
+    graph: &ActualGraph<'_>,
+    owner: usize,
+    fid: FnId,
+    stmts: &[Statement],
+) -> usize {
+    if !graph.is_init(owner, fid) {
+        return 0;
     }
-    let source=crate::source_provenance::for_function(&graph.program.globals,module.init);
-    let Some(Statement::Assign{dest:source_local,value:Rvalue::Call{callee:Callee::Runtime(RuntimeFn::ModuleExecutionSourceWithCode),args}})=stmts.get(count) else {return 0;};
-    if !matches!(args.as_slice(),[Operand::Global(g),Operand::Const(Constant::Null)] if Some(*g)==source) {
+    let Some((_, module)) = graph.program.modules.iter().nth(owner) else {
+        return 0;
+    };
+    let count = stmts
+        .iter()
+        .take_while(|stmt| {
+            matches!(
+                stmt,
+                Statement::SetGlobal {
+                    value: Operand::Const(Constant::Null),
+                    ..
+                }
+            )
+        })
+        .count();
+    if count == 0 {
+        return 0;
+    }
+    let mut slots = BTreeSet::new();
+    for stmt in &stmts[..count] {
+        let Statement::SetGlobal { dest, .. } = stmt else {
+            return 0;
+        };
+        if !module.exports.iter().any(|export| export.value == *dest)
+            || !slots.insert(dest.into_raw().into_u32())
+        {
+            return 0;
+        }
+    }
+    let source = crate::source_provenance::for_function(&graph.program.globals, module.init);
+    let Some(Statement::Assign {
+        dest: source_local,
+        value:
+            Rvalue::Call {
+                callee: Callee::Runtime(RuntimeFn::ModuleExecutionSourceWithCode),
+                args,
+            },
+    }) = stmts.get(count)
+    else {
+        return 0;
+    };
+    if !matches!(args.as_slice(),[Operand::Global(g),Operand::Const(Constant::Null)] if Some(*g)==source)
+    {
         return 0;
     }
     if !matches!(stmts.get(count+1),Some(Statement::Assign{value:Rvalue::Call{callee:Callee::Runtime(RuntimeFn::TracePushWithOrigin),args},..})
         if matches!(args.as_slice(),[Operand::Const(Constant::Str(file)),Operand::Const(Constant::Str(name)),Operand::Local(origin)]
             if file==&module.file && name=="<module>" && origin==source_local))
-    { return 0; }
+    {
+        return 0;
+    }
     count
 }
 
@@ -755,31 +809,46 @@ pub(crate) fn validate_linked_graph_values(
 ) -> Result<(), String> {
     let graph = ActualGraph::new(nodes, program)?;
     let mut imports = BTreeSet::new();
+    let mut definitions=HashSet::new();
     let mut writes = HashMap::<GlobalId, usize>::new();
-    let mut initial_resets=HashMap::<GlobalId,usize>::new();
+    let mut initial_resets = HashMap::<GlobalId, usize>::new();
     for (fid, f) in program.functions.iter() {
         let owner = graph.owner(fid).ok_or_else(|| fail("多硬源函数缺分区"))?;
         if f.env.is_some() || f.module_state.is_some() {
             return Err(fail("多硬源函数捕获或外部模块状态未证"));
         }
         let locals = graph.local_flow(owner, fid, f);
+        let mut context=ConsumeContext{plan,owner,fid,locals:&locals,imports:&mut imports,definitions:&mut definitions};
         for (block_id, block) in f.body.blocks.iter() {
-            let prefix=if block_id==f.body.entry { module_reset_prefix(&graph,owner,fid,&block.stmts) } else {0};
-            for (index,stmt) in block.stmts.iter().enumerate() {
+            let prefix = if block_id == f.body.entry {
+                module_reset_prefix(&graph, owner, fid, &block.stmts)
+            } else {
+                0
+            };
+            let mut fresh=HashMap::<LocalId,Fresh>::new();
+            for (index, stmt) in block.stmts.iter().enumerate() {
                 match stmt {
-                    Statement::Assign { value, .. } | Statement::Eval(value) => {
-                        graph.consume_value(plan, owner, fid, &locals, value, &mut imports)?
+                    Statement::Assign { dest, value } => {
+                        graph.consume_value(&mut context,value)?;
+                        if let Some(origin)=graph.fresh_assignment(owner,value,&fresh) { fresh.insert(*dest,origin); }
+                        else { fresh.remove(dest); }
                     }
+                    Statement::Eval(value)=>graph.consume_value(&mut context,value)?,
                     Statement::SetGlobal { dest, value } => {
                         let flow = graph.value(&locals, value);
                         if let Some(binding) = graph.bindings.get(dest) {
-                            if index<prefix && binding.owner==owner && matches!(binding.identity,Identity::Module(_)) && matches!(value,Operand::Const(Constant::Null)) {
-                                *initial_resets.entry(*dest).or_default()+=1;
+                            if index < prefix
+                                && binding.owner == owner
+                                && matches!(binding.identity, Identity::Module(_))
+                                && matches!(value, Operand::Const(Constant::Null))
+                            {
+                                *initial_resets.entry(*dest).or_default() += 1;
                                 continue;
                             }
                             if binding.owner != owner
                                 || !graph.is_init(owner, fid)
-                                || flow != Flow::Exact(binding.identity.clone())
+                                || binding.fresh().is_none_or(|want| flow!=Flow::Exact(Identity::Fresh(want))
+                                    || !matches!(value,Operand::Local(id) if fresh.get(id)==Some(&want)))
                             {
                                 return Err(fail(&format!(
                                     "多硬源绑定发布/owner不符: {}",
@@ -815,12 +884,12 @@ pub(crate) fn validate_linked_graph_values(
         .enumerate()
         .flat_map(|(i, node)| node.imports.iter().map(move |e| (i, e.binding.clone())))
         .collect::<BTreeSet<_>>();
-    if imports != expected
-        || graph
-            .bindings
-            .iter()
-            .any(|(slot,binding)| writes.get(slot) != Some(&1) ||
-               (matches!(binding.identity,Identity::Module(_)) && initial_resets.get(slot)!=Some(&1)))
+    if imports != expected || definitions.len()!=graph.declared.len() || !graph.declared.keys().all(|id|definitions.contains(id))
+        || graph.bindings.iter().any(|(slot, binding)| {
+            writes.get(slot) != Some(&1)
+                || (matches!(binding.identity, Identity::Module(_))
+                    && initial_resets.get(slot) != Some(&1))
+        })
     {
         return Err(fail("多硬源实际导入边或真实绑定发布不完整"));
     }

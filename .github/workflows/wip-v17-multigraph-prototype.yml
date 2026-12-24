@@ -48,7 +48,11 @@ jobs:
       - name: Actual linked graph mutation tests
         id: mutations
         continue-on-error: true
-        run: cargo test --locked --release -p ryupy-driver closed_graph_tests
+        run: cargo test --locked --release -p ryupy-driver --lib closed_graph_tests
+      - name: Clippy of actual workspace and test targets
+        id: lint
+        continue-on-error: true
+        run: cargo clippy --release --workspace --all-targets -- -D warnings
       - name: Real closed-directory CLI prototype, old original sources and unknown negative controls
         id: smoke
         continue-on-error: true
@@ -56,7 +60,7 @@ jobs:
           "$RUNNER_TEMP/multigraph-cp/bin/python" -B tests/validation/multigraph_prototype/check.py
       - name: Require actual mutation and smoke outcomes
         if: always()
-        run: test '${{ steps.mutations.outcome }}' = success && test '${{ steps.smoke.outcome }}' = success
+        run: test '${{ steps.mutations.outcome }}' = success && test '${{ steps.smoke.outcome }}' = success && test '${{ steps.lint.outcome }}' = success
       - uses: actions/upload-artifact@v4
         if: always()
         with:

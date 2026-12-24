@@ -513,5 +513,5 @@ impl<'a> Visitor<'a> for Scan<'_> {
 }
 
 #[cfg(test)]
-#[path="closed_graph_tests.rs"]
+#[path = "closed_graph_tests.rs"]
 mod closed_graph_tests;
