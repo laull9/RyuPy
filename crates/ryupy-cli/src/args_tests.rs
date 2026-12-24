@@ -688,12 +688,31 @@ fn direct_resources_reuse_only_explicit_ordinary_standalone_build() {
         assert!(matches!(
             cli.take_checked_command(args.into_iter().skip(1).map(std::ffi::OsString::from))
                 .unwrap(),
-            Command::Build { resources: None, .. }
+            Command::Build {
+                resources: None,
+                ..
+            }
         ));
     }
     for args in [
-        vec!["ryupy", "--native", "build", "app.py", "--aot", "--resources", "resources.json"],
-        vec!["ryupy", "--native", "build", "app.py", "--onefile", "--resources", "resources.json"],
+        vec![
+            "ryupy",
+            "--native",
+            "build",
+            "app.py",
+            "--aot",
+            "--resources",
+            "resources.json",
+        ],
+        vec![
+            "ryupy",
+            "--native",
+            "build",
+            "app.py",
+            "--onefile",
+            "--resources",
+            "resources.json",
+        ],
     ] {
         let mut cli = Cli::try_parse_from(args.clone()).unwrap();
         assert!(cli.application.resources.is_none());
@@ -714,12 +733,50 @@ fn direct_resources_reject_ambiguous_or_unverified_modes() {
         })
     };
     for args in [
-        vec!["ryupy", "app.py", "--mode", "standalone", "--resources", "r.json"],
+        vec![
+            "ryupy",
+            "app.py",
+            "--mode",
+            "standalone",
+            "--resources",
+            "r.json",
+        ],
         vec!["ryupy", "app.py", "--native", "--resources", "r.json"],
-        vec!["ryupy", "app.py", "--native", "--onefile", "--resources", "r.json"],
-        vec!["ryupy", "app.py", "--native", "--mode", "jit", "--resources", "r.json"],
-        vec!["ryupy", "app.py", "--native", "--mode", "app", "--resources", "r.json"],
-        vec!["ryupy", "--native", "--resources", "r.json", "build", "app.py", "--aot"],
+        vec![
+            "ryupy",
+            "app.py",
+            "--native",
+            "--onefile",
+            "--resources",
+            "r.json",
+        ],
+        vec![
+            "ryupy",
+            "app.py",
+            "--native",
+            "--mode",
+            "jit",
+            "--resources",
+            "r.json",
+        ],
+        vec![
+            "ryupy",
+            "app.py",
+            "--native",
+            "--mode",
+            "app",
+            "--resources",
+            "r.json",
+        ],
+        vec![
+            "ryupy",
+            "--native",
+            "--resources",
+            "r.json",
+            "build",
+            "app.py",
+            "--aot",
+        ],
         vec![
             "ryupy",
             "app.py",
