@@ -127,7 +127,7 @@ fn capture(
 ) -> bool {
     let (Some(public), Some(private)) = (
         source.function_global,
-        source.dynamic_origin.and_then(|o| o.source_global),
+        source.dynamic_origin.and_then(|o| o.source_proof_global),
     ) else {
         return false;
     };

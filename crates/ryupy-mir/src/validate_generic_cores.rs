@@ -7,6 +7,8 @@ pub(crate) fn validate(
     globals: &Arena<GlobalDecl>,
     errors: &mut Vec<String>,
 ) {
+    #[cfg(feature = "native-source-generator-proof")]
+    crate::source_proof_receipt::validate(functions, globals, errors);
     #[cfg(feature = "native-source-companion")]
     crate::source_companion_validate::validate(functions, globals, errors);
     for (id, function) in functions.iter() {

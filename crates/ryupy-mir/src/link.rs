@@ -123,6 +123,8 @@ pub(crate) fn link_with_origins(
                     crate::mir::DynamicFunctionOrigin {
                         owner: origin.owner,
                         source_global: origin.source_global.map(|g| global_map[&g]),
+                        #[cfg(feature = "native-source-generator-proof")]
+                        source_proof_global: origin.source_proof_global.map(|g| global_map[&g]),
                     }
                 }),
             });

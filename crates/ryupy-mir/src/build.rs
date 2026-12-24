@@ -521,6 +521,8 @@ pub(crate) fn build_program_cores(
                 .dynamic_owner
                 .map(|owner| crate::mir::DynamicFunctionOrigin {
                     owner,
+                    #[cfg(feature = "native-source-generator-proof")]
+                    source_proof_global: None,
                     source_global: (!is_private_companion)
                         .then(|| fn_sources.get(&hir_fn_id).copied())
                         .flatten(),
@@ -556,6 +558,8 @@ pub(crate) fn build_program_cores(
         source_name: hir.source_name.clone(),
     };
 
+    #[cfg(feature = "native-source-generator-proof")]
+    crate::source_proof_receipt::seal_with_diagnostics(&mut program, hir, &mut diagnostics);
     crate::module_bindings::instrument(&mut program, &module_bound_flags);
     let generator_layouts = crate::generator_product::finish_build(
         &mut program,

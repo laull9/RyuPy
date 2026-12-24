@@ -103,6 +103,10 @@ mod source_companion_validate;
 mod source_generator_call;
 #[cfg(feature = "native-source-generator-proof")]
 mod source_generator_proof;
+#[cfg(feature = "native-source-generator-proof")]
+mod source_proof_receipt;
+#[cfg(all(test, feature = "native-source-generator-proof"))]
+mod source_proof_receipt_tests;
 mod type_keywords;
 
 mod async_iteration;

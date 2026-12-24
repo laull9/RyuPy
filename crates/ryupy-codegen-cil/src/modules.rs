@@ -41,6 +41,13 @@ pub(crate) fn emit_module_accessors(
     let py_module_type = refs.py_module_type.clone();
     let mut getters = Vec::new();
     let mut setters = Vec::new();
+    // 仅真实源码证明字段；不清普通静态直调owner，且只在成功公开写后撤销。
+    #[cfg(feature = "native-source-generator-proof")]
+    let source_receipts: FxHashMap<_, _> = program
+        .functions
+        .iter()
+        .filter_map(|(_, f)| Some((f.function_global?, f.dynamic_origin?.source_proof_global?)))
+        .collect();
 
     for (index, (_, module)) in program.modules.iter().enumerate() {
         if module.execution.has_instance_storage() {
@@ -165,6 +172,14 @@ pub(crate) fn emit_module_accessors(
                 volatile: false,
                 param0: FieldSource::Definition(refs.global_fields[gid]),
             });
+            #[cfg(feature = "native-source-generator-proof")]
+            if let Some(receipt) = source_receipts.get(gid) {
+                ins.push(Instruction::LoadNull);
+                ins.push(Instruction::StoreStaticField {
+                    volatile: false,
+                    param0: FieldSource::Definition(refs.global_fields[receipt]),
+                });
+            }
             if let ExportGuard::BoundFlag(bound) = &export.guard {
                 // 值转换和存储均成功后才发布绑定；失败不能改变旧值/旧状态。
                 ins.push(Instruction::LoadConstantInt32(1));
