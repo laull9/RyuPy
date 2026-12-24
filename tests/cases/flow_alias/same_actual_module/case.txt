@@ -1,2 +1,2 @@
 entry = entry.py
-pending = true
+pending = false

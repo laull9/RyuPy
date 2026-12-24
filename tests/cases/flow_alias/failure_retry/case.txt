@@ -1,2 +1,3 @@
 entry = entry.py
 pending = true
+# 已验真实普通导入/星号同槽；含未证 callable 的原失败代际仍由既有守卫拒绝。
