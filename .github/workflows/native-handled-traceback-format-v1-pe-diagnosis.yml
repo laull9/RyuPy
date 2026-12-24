@@ -1,0 +1,62 @@
+name: native formatter V1真实PE红因对照诊断
+on:
+  push:
+    branches: [wip/main-native-handled-traceback-format-v1-pe-diagnosis-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/native-format-v1-diagnosis-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: 同SDK实际双树未改测试与真实PE违规
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = 804950c3726d3498f4a674aeb91c91dec072b136
+          test "$(git rev-parse 'HEAD^^{tree}')" = b01466e350e9e45f0ea5744d518f69c5d38a2dd8
+          test "$(git rev-parse HEAD^^)" = c1e8d85892e79cfb02b8fee825aa9915e8143b66
+          test "$(git rev-parse 'HEAD^^^{tree}')" = 337e41fbf7a6980f1ab90246415d0babe7171528
+          test "$(dotnet --version)" = 10.0.403
+          git worktree add --detach "$t/base" HEAD^^
+          git worktree add --detach "$t/candidate" HEAD^
+          mkdir -p "$t/receipts"/{base,candidate}
+          for arm in base candidate; do
+            d="$t/receipts/$arm"
+            cd "$t/$arm"
+            git rev-parse HEAD 'HEAD^{tree}'
+            export RYUPY_TRACE_EVIDENCE_DIR="$d"
+            set +e
+            dotnet test runtime/RyuPy.Runtime.Tests --filter 'FullyQualifiedName~PyTraceStateArtifactTests|FullyQualifiedName~PyNativeTracebackTests|FullyQualifiedName~PyTracebackModuleTests' --logger 'console;verbosity=detailed' >"$d/test.log" 2>&1
+            result=$?
+            set -e
+            echo "V1_PE_DIAGNOSIS $arm EXIT $result"
+            echo "$result" >"$d/exit"
+            cat "$d/test.log"
+            if [ -f "$d/candidate-pe.json" ]; then
+              python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("V1_PE_REAL_VIOLATIONS",d["Violations"])' "$d/candidate-pe.json"
+            fi
+            grep -R -n 'AppendSingle\|AppendChain\|PyTraceback::' runtime/RyuPy.Runtime.Tests --include='*.cs' >"$d/source-grep.txt" || true
+            cat "$d/source-grep.txt"
+          done
+          test -s "$t/receipts/base/candidate-pe.json"
+          test -s "$t/receipts/candidate/candidate-pe.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-format-v1-diagnosis
+          path: ${{ runner.temp }}/receipts
+          retention-days: 5
