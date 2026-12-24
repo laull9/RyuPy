@@ -57,11 +57,33 @@ SOURCES={
  'functools_rebound_export':{'main.py':b'import functools\nfrom backup import lru_cache as replacement\nfunctools.lru_cache=replacement\nfrom functools import lru_cache\nprint(lru_cache is replacement)\ndef raw(x=3):\n    return x*2\nmemo=lru_cache(maxsize=2)(raw)\nprint(memo is raw,memo())\n','backup.py':FUN_BACKUP},
  'math_cache_alias':{'main.py':b'import sys\nimport math\nimport types\ndef fake(x):\n    return 88\nshadow=types.ModuleType("math")\nshadow.sqrt=fake\nsys.modules["math"]=shadow\nfrom math import sqrt\nprint(sqrt is fake,sqrt(4))\n'},
 }
+SOURCES={'functools_value_error':{
+ 'main.py':b'try:\n    try:\n        from functools import lru_cache\n        print("selected")\n    except ImportError:\n        from backup import lru_cache\n        print("fallback")\nexcept ValueError:\n    print("value-error propagated")\n',
+ 'backup.py':FUN_BACKUP,
+ 'functools.py':b'print("local functools init")\nraise ValueError("init")\n',
+}}
+def cp_identity_probe():
+    """Actual pinned distributions; use same -BS and local script directory as prior controls."""
+    env={k:v for k,v in os.environ.items() if not k.startswith(('PYTHONPATH','PYTHONHOME','PYTHONWARNINGS','LD_DEBUG','LD_LIBRARY_PATH','RYUPY_'))}
+    env.update(PYTHONHASHSEED='0',PYTHON_COLORS='0',PYTHONDONTWRITEBYTECODE='1')
+    for mod in ('math','functools'):
+        local=work/('cp-identity-'+mod);local.mkdir()
+        (local/(mod+'.py')).write_text("marker='LOCAL_SOURCE'\n")
+        (local/'main.py').write_text(
+            'import sys\nprint("before", "'+mod+'" in sys.modules, "'+mod+'" in sys.builtin_module_names, sys.flags.safe_path if hasattr(sys.flags,"safe_path") else None, sys.path[0])\n'
+            'import '+mod+'\nprint("after",'+mod+'.__spec__.origin,getattr('+mod+',"__file__",None),getattr('+mod+',"marker",None))\n')
+        for tag in ('39',''):
+            cp=P(os.environ['RUNNER_TEMP'])/f'import-effect-cp{tag}'/'bin/python'
+            result=run([cp,'-BS',local/'main.py'],local,env)
+            assert result.returncode==0 and not result.stderr
+            print('CP_ACTUAL_MODULE_ORIGIN',mod,tag or '312',result.stdout.decode('utf-8','strict'),flush=True)
+            store_result('cp-origin-'+mod+(tag or '312'),result)
 if len(sys.argv)>1:
     assert sys.argv[1:]==['--prepare']
     cases.mkdir(parents=True);receipts.mkdir()
     for key,files in SOURCES.items():put(cases/key,files)
     save("source-lock",{key:{p:H(b) for p,b in files.items()} for key,files in SOURCES.items()})
+    cp_identity_probe()
     raise SystemExit(0)
 assert json.loads((receipts/'source-lock.json').read_text())=={key:{p:H(b) for p,b in files.items()} for key,files in SOURCES.items()}
 env={k:v for k,v in os.environ.items() if not k.startswith(('PYTHONPATH','PYTHONHOME','PYTHONWARNINGS','LD_DEBUG','LD_LIBRARY_PATH','RYUPY_'))}
