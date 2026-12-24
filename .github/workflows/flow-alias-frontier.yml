@@ -1,0 +1,45 @@
+name: Old flow ordinary alias overlap and static consumers frontier
+on:
+  push:
+    branches: [wip/main-flow-alias-old-frontier-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9.25'
+      - run: echo "CP39=$(which python)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: tests/pinned-python.txt
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact current annotation product, test-only carrier
+        run: |
+          test "$(git rev-parse HEAD^)" = a1c0ce3a8c06cde2fd6f77dad254a11697563082
+          test "$(git rev-parse 'HEAD^1^{tree}')" = fd9fc922b5d4bbe4165775397164b81ac62375ed
+          git diff HEAD^ HEAD --exit-code -- crates runtime tests/e2e tests/projects
+      - run: cargo build --locked -p ryupy-cli
+      - run: dotnet build tests/validation/flow_alias_frontier/pe/Inspect.csproj -c Release -o "$RUNNER_TEMP/pe"
+      - name: Actual old ordinary alias overlap diagnostic and sibling static control
+        run: python -B tests/validation/flow_alias_frontier/probe.py target/debug/ryupy "$CP39" "$(which python)" "$RUNNER_TEMP/pe/Inspect.dll"
