@@ -1,0 +1,37 @@
+{
+  "members": {
+    "exit": 0,
+    "stdout": "b'layout True True False True -1180591620717411303420 True\\nreal AttributeError\\nimag AttributeError\\nnumerator AttributeError\\ndenominator AttributeError\\nconjugate AttributeError\\nbit_length AttributeError\\nratio AttributeError\\n'",
+    "stderr": "b''"
+  },
+  "descriptor": {
+    "exit": 0,
+    "stdout": "b'layout True True False True -1180591620717411303420 True\\nroot-real (True, True)\\nclass-real NotImplementedError\\nroot-get NotImplementedError\\nroot-null True\\nroot-ratio NotImplementedError\\nclass-method NotImplementedError\\nbound-ratio AttributeError\\nroot-bound NotImplementedError\\nwrong-receiver TypeError\\nwrong-arity NotImplementedError\\nkeyword NotImplementedError\\nfloat-root TypeError\\n'",
+    "stderr": "b''"
+  },
+  "priority": {
+    "exit": 0,
+    "stdout": "b'layout True True False True -1180591620717411303420 True\\nfields 31 32 33 34 True\\nactual-real 31\\nactual-numerator 32\\nactual-imag 33\\nactual-denominator 34\\nassign accepted 41\\ndelete accepted False\\ndescriptor-set NotImplementedError\\ndescriptor-delete NotImplementedError\\nraw-values (41, None)\\n'",
+    "stderr": "b''"
+  },
+  "non_data": {
+    "exit": 0,
+    "stdout": "b'custom True 91 True 77\\nplain-bound AttributeError\\ncustom-bound AttributeError\\nroot-bypass NotImplementedError\\nshadow field field field field\\nrestored-custom 91\\nrestored-inherited AttributeError\\n'",
+    "stderr": "b''"
+  },
+  "primitive": {
+    "exit": 0,
+    "stdout": "b'root True -1180591620717411303421 -1180591620717411303421 1 0 -1180591620717411303421 (-1180591620717411303421, 1)\\nbool True 1 1 1 0 1 (1, 1)\\nfloat -0.25 0.0 -0.25 (-1, 4)\\ndescriptor True True -1180591620717411303421 True\\n'",
+    "stderr": "b''"
+  },
+  "false_name": {
+    "exit": 0,
+    "stdout": "b'fake True False 55\\nwrong receiver TypeError\\n'",
+    "stderr": "b''"
+  },
+  "version": {
+    "exit": 0,
+    "stdout": "b\"layout True True False True -1180591620717411303420 True\\ninstance-arity AttributeError 'Scalar' object has no attribute 'as_integer_ratio'\\nroot-arity NotImplementedError numeric primitive descriptor on int subclass layout is not supported\\nbool-arity TypeError int.as_integer_ratio() takes no arguments (1 given)\\nreal-get NotImplementedError numeric primitive descriptor on int subclass layout is not supported\\n\"",
+    "stderr": "b''"
+  }
+}
