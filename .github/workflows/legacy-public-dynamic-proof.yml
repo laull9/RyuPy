@@ -1,0 +1,43 @@
+name: Actual guarded Legacy dynamic public binding proof
+on:
+  push:
+    branches: [wip/main-legacy-public-dynamic-20261224-check-v2]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {fetch-depth: 2, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Exact dynamic correction native CLI/PE and moved artifact
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = cdb1d50f5e95a4a2d4334cc595555b33e9dd875c
+          test "$(git rev-parse HEAD^^{tree})" = 2e3a3544f5cec0ad9b894975016b1424b3ff6745
+          git diff --exit-code HEAD^ HEAD -- crates runtime Cargo.lock
+          for r in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$r";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          cargo fmt --all --check
+          cargo clippy --locked -p ryupy-mir --all-targets -- -D warnings
+          cargo test --locked -p ryupy-mir public_dynamic::tests -- --nocapture
+          cargo test --locked -p ryupy-mir function_defaults_tests -- --nocapture
+          cargo build --locked -p ryupy-cli
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$RUNNER_TEMP/audit"
+          "$(uv python find --managed-python 3.12.13)" -EBS tests/validation/legacy_direct_rebind_probe/probe.py "$PWD" "$RUNNER_TEMP/legacy-direct" "$PWD/target/debug/ryupy" "$RUNNER_TEMP/audit/PeAudit.dll" "$(uv python find --managed-python 3.9.25)" "$(uv python find --managed-python 3.12.13)"

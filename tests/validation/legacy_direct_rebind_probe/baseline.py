@@ -1,0 +1,11 @@
+# 原普通无公开重绑的typed/dynamic真实热链对照；不计性能分。
+def scalar(value:int)->int:
+    return value+1
+def typed_call(value:int)->int:
+    return scalar(value)
+def dynamic(value):
+    return value+1
+def dynamic_call(value):
+    return dynamic(value)
+print("ordinary typed",typed_call(5),typed_call(100))
+print("ordinary dynamic",dynamic_call(5),dynamic_call(100))
