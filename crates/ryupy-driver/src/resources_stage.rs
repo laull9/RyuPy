@@ -69,7 +69,9 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
     #[cfg(target_os = "linux")]
     super::sdist::recheck(&plan.evidence)?;
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-    if let Some(wheel) = &plan.wheel { wheel.recheck()?; }
+    if let Some(wheel) = &plan.wheel {
+        wheel.recheck()?;
+    }
     let stage = root.join("resource-staging");
     std::fs::create_dir(&stage).context("资源 staging 必须为本次独占新目录")?;
     // 编译源码全部持活句柄，禁止资源经 hardlink/其它后缀部署源码。Windows 相等仅保守拒绝。
@@ -117,7 +119,11 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
         );
         #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
         if let Some(wheel) = &plan.wheel {
-            wheel.verify_source(module_id, &compiled[id].as_file().metadata()?, &source_bytes[id])?;
+            wheel.verify_source(
+                module_id,
+                &compiled[id].as_file().metadata()?,
+                &source_bytes[id],
+            )?;
         }
         source_ids.push(id);
     }
@@ -248,7 +254,19 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
         let snapshot = &snapshots[chosen.context("资源声明缺少来源")?];
         total = checked_total(total, snapshot.size)?;
         #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-        let digest = plan.wheel.as_ref().map(|wheel| wheel.resource_digest(target, &snapshot.identity.as_file().metadata()?, &snapshot.path, &consumers)).transpose()?.unwrap_or_default();
+        let digest = plan
+            .wheel
+            .as_ref()
+            .map(|wheel| {
+                wheel.resource_digest(
+                    target,
+                    &snapshot.identity.as_file().metadata()?,
+                    &snapshot.path,
+                    &consumers,
+                )
+            })
+            .transpose()?
+            .unwrap_or_default();
         #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
         let digest = String::new();
         records.push(ResourceRecord {
@@ -262,11 +280,15 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
     #[cfg(target_os = "linux")]
     super::sdist::recheck(&plan.evidence)?;
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-    let wheel = plan.wheel.as_ref().map(|wheel| {
-        let staged = wheel.stage_aux(&stage, &records, &plan.locations)?;
-        wheel.recheck()?;
-        Ok::<_, anyhow::Error>(staged)
-    }).transpose()?;
+    let wheel = plan
+        .wheel
+        .as_ref()
+        .map(|wheel| {
+            let staged = wheel.stage_aux(&stage, &records, &plan.locations)?;
+            wheel.recheck()?;
+            Ok::<_, anyhow::Error>(staged)
+        })
+        .transpose()?;
     Ok(StagedResources {
         #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
         wheel,
@@ -338,7 +360,9 @@ impl StagedResources {
             targets.insert(&record.relative_path, Kind::Resource)?;
         }
         #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-        if let Some(wheel) = &self.wheel { wheel.insert_targets(&mut targets)?; }
+        if let Some(wheel) = &self.wheel {
+            wheel.insert_targets(&mut targets)?;
+        }
         targets.include_publish(root)?;
         for (index, (record, source)) in self.records.iter().zip(&self.files).enumerate() {
             unchanged(&self.metadata[index], &plain_metadata(source)?)?;
@@ -372,7 +396,9 @@ impl StagedResources {
             );
         }
         #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-        if let Some(wheel) = &self.wheel { wheel.publish(root)?; }
+        if let Some(wheel) = &self.wheel {
+            wheel.publish(root)?;
+        }
         Ok(())
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -389,7 +415,9 @@ impl StagedResources {
             artifact.role = "declared_resource".to_owned();
         }
         #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-        if let Some(wheel) = &self.wheel { wheel.mark_artifacts(artifacts)?; }
+        if let Some(wheel) = &self.wheel {
+            wheel.mark_artifacts(artifacts)?;
+        }
         Ok(())
     }
 }

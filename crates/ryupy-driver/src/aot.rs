@@ -301,8 +301,14 @@ fn publish_internal(
     );
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     let result = result.and_then(|mut publication| {
-        if let Some(owned) = owned { owned.register_wheel_seal(publication.wheel.take())?; }
-        else { anyhow::ensure!(publication.wheel.is_none(), "wheel 资源必须由同次owned attempt发布"); }
+        if let Some(owned) = owned {
+            owned.register_wheel_seal(publication.wheel.take())?;
+        } else {
+            anyhow::ensure!(
+                publication.wheel.is_none(),
+                "wheel 资源必须由同次owned attempt发布"
+            );
+        }
         Ok(publication)
     });
     if owned.is_some() {
@@ -534,9 +540,13 @@ fn publish_owned(
             None
         };
         #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-        let wheel = staged.as_ref().and_then(crate::resources::StagedResources::wheel_seal);
+        let wheel = staged
+            .as_ref()
+            .and_then(crate::resources::StagedResources::wheel_seal);
         #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-        if let Some(wheel) = &wheel { wheel.verify(&publish)?; }
+        if let Some(wheel) = &wheel {
+            wheel.verify(&publish)?;
+        }
         Ok(Publication {
             #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
             wheel,

@@ -32,8 +32,11 @@ impl Published {
     fn check(&self, path: &Path) -> Result<()> {
         let (_, evidence) = read_plain(path, self.size)?;
         ensure!(
-            evidence.size == self.size && evidence.digest == self.sha256 && evidence.mode & 0o7111 == 0,
-            "wheel 冻结/发布文件摘要、大小或权限不符：{}", self.relative_path
+            evidence.size == self.size
+                && evidence.digest == self.sha256
+                && evidence.mode & 0o7111 == 0,
+            "wheel 冻结/发布文件摘要、大小或权限不符：{}",
+            self.relative_path
         );
         Ok(())
     }
@@ -68,7 +71,10 @@ fn freeze_aux(stage: &Path, index: usize, item: Published, bytes: &[u8]) -> Resu
         "wheel sidecar 来源字节不符"
     );
     let frozen = stage.join(format!("wheel-{index}"));
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&frozen)?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&frozen)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
@@ -83,14 +89,21 @@ impl WheelProof {
         records: &[ResourceRecord],
         locations: &[ModuleLocationRecord],
     ) -> Result<WheelStaged> {
-        ensure!(records.len() == self.data.len() && locations.len() == self.sources.len(), "wheel 已冻结资源/来源集合不符");
+        ensure!(
+            records.len() == self.data.len() && locations.len() == self.sources.len(),
+            "wheel 已冻结资源/来源集合不符"
+        );
         let mut sources = Vec::new();
         for source in self.sources.values() {
-            let location = locations.iter().find(|loc| loc.module_id == source.module_id).context("wheel 缺实际源锚点")?;
+            let location = locations
+                .iter()
+                .find(|loc| loc.module_id == source.module_id)
+                .context("wheel 缺实际源锚点")?;
             ensure!(
                 location.module_name == source.module_name
                     && location.kind == "executable_relative"
-                    && location.relative_file == format!("{}{}", super::super::PREFIX, source.logical_source),
+                    && location.relative_file
+                        == format!("{}{}", super::super::PREFIX, source.logical_source),
                 "wheel 实际锚点身份不符"
             );
             sources.push(SourceReceipt {
@@ -103,9 +116,13 @@ impl WheelProof {
         }
         let mut products = Vec::new();
         for record in records {
-            let actual = self.data.get(&record.relative_path).context("wheel 未证明资源记录")?;
+            let actual = self
+                .data
+                .get(&record.relative_path)
+                .context("wheel 未证明资源记录")?;
             ensure!(
-                record.size == actual.evidence.size && record.sha256 == actual.evidence.digest
+                record.size == actual.evidence.size
+                    && record.sha256 == actual.evidence.digest
                     && record.consumer_module_ids == [actual.module_id],
                 "wheel 已冻结资源实际摘要/owner不符"
             );
@@ -153,7 +170,7 @@ impl WheelProof {
         bytes.push(b'\n');
         ensure!(bytes.len() as u64 <= META_LIMIT, "wheel receipt 超限");
         let item = Published {
-            relative_path: format!("{INVENTORY_PREFIX}{}/receipt.json",self.dist_info),
+            relative_path: format!("{INVENTORY_PREFIX}{}/receipt.json", self.dist_info),
             record_path: String::new(),
             size: bytes.len() as u64,
             sha256: sha(&bytes),
@@ -162,7 +179,10 @@ impl WheelProof {
         };
         auxiliary.push(freeze_aux(stage, auxiliary.len(), item.clone(), &bytes)?);
         products.push(item);
-        Ok(WheelStaged { seal: WheelSeal { products, sources }, auxiliary })
+        Ok(WheelStaged {
+            seal: WheelSeal { products, sources },
+            auxiliary,
+        })
     }
 }
 
@@ -174,7 +194,12 @@ impl WheelStaged {
         Ok(())
     }
     pub(in crate::resources) fn publish(&self, root: &Path) -> Result<()> {
-        for item in self.seal.products.iter().filter(|row| row.role == "byte_data") {
+        for item in self
+            .seal
+            .products
+            .iter()
+            .filter(|row| row.role == "byte_data")
+        {
             item.check(&root.join(&item.relative_path))?;
         }
         for aux in &self.auxiliary {
@@ -186,12 +211,18 @@ impl WheelStaged {
             for part in parent.strip_prefix(root)?.components() {
                 current.push(part);
                 if current.try_exists()? {
-                    ensure!(crate::manifest_files::plain_metadata(&current)?.is_dir(), "wheel sidecar 祖先不是普通目录");
+                    ensure!(
+                        crate::manifest_files::plain_metadata(&current)?.is_dir(),
+                        "wheel sidecar 祖先不是普通目录"
+                    );
                 } else {
                     std::fs::create_dir(&current)?;
                 }
             }
-            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&destination)?;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&destination)?;
             file.write_all(&bytes)?;
             file.sync_all()?;
             drop(file);
@@ -201,8 +232,14 @@ impl WheelStaged {
     }
     pub(in crate::resources) fn mark_artifacts(&self, artifacts: &mut [FileDigest]) -> Result<()> {
         for item in &self.seal.products {
-            let actual = artifacts.iter_mut().find(|a| a.relative_path == item.relative_path).context("wheel 主清单缺已冻结发布项")?;
-            ensure!(actual.size == item.size && actual.role == item.artifact_role(), "wheel 主清单发布角色/大小不一致");
+            let actual = artifacts
+                .iter_mut()
+                .find(|a| a.relative_path == item.relative_path)
+                .context("wheel 主清单缺已冻结发布项")?;
+            ensure!(
+                actual.size == item.size && actual.role == item.artifact_role(),
+                "wheel 主清单发布角色/大小不一致"
+            );
             actual.sha256 = item.sha256.clone();
         }
         Ok(())
@@ -214,57 +251,111 @@ impl WheelStaged {
 
 impl WheelSeal {
     pub(crate) fn verify(&self, root: &Path) -> Result<()> {
-        let manifest_path = root.join("internal").join(crate::manifest_files::MANIFEST_NAME);
+        let manifest_path = root
+            .join("internal")
+            .join(crate::manifest_files::MANIFEST_NAME);
         let (bytes, _) = read_plain(&manifest_path, MANIFEST_LIMIT)?;
         let manifest: Value = serde_json::from_slice(&bytes)?;
         ensure!(
-            manifest["schema_version"] == 2 && manifest["kind"] == "ryupy-native-aot-artifact"
+            manifest["schema_version"] == 2
+                && manifest["kind"] == "ryupy-native-aot-artifact"
                 && manifest["scope"]["declared_resources_complete"] == true
                 && manifest["scope"]["dynamic_dependency_closure_complete"] == false
                 && manifest["scope"]["native_retention_proven"] == false,
             "wheel 主清单不符旧schema2隔离合同"
         );
-        let artifacts = manifest["artifacts"].as_array().context("wheel 主清单缺artifacts")?;
-        let resources = manifest["resources"].as_array().context("wheel 主清单缺resources")?;
-        let sources = manifest["sources"].as_array().context("wheel 主清单缺sources")?;
-        let modules = manifest["modules"].as_array().context("wheel 主清单缺modules")?;
-        let locations = manifest["module_locations"].as_array().context("wheel 主清单缺module_locations")?;
+        let artifacts = manifest["artifacts"]
+            .as_array()
+            .context("wheel 主清单缺artifacts")?;
+        let resources = manifest["resources"]
+            .as_array()
+            .context("wheel 主清单缺resources")?;
+        let sources = manifest["sources"]
+            .as_array()
+            .context("wheel 主清单缺sources")?;
+        let modules = manifest["modules"]
+            .as_array()
+            .context("wheel 主清单缺modules")?;
+        let locations = manifest["module_locations"]
+            .as_array()
+            .context("wheel 主清单缺module_locations")?;
         ensure!(
-            resources.len() == self.products.iter().filter(|item| item.role == "byte_data").count()
+            resources.len()
+                == self
+                    .products
+                    .iter()
+                    .filter(|item| item.role == "byte_data")
+                    .count()
                 && locations.len() == self.sources.len(),
             "wheel 主清单数据或源锚点集合不符"
         );
-        let expected_sidecars = self.products.iter().filter(|p| p.role != "byte_data").map(Published::physical).collect::<BTreeSet<_>>();
-        let observed_sidecars = artifacts.iter().filter_map(|row| row["relative_path"].as_str()).filter(|path| path.starts_with("internal/wheel-inventory/")).map(str::to_owned).collect::<BTreeSet<_>>();
-        ensure!(expected_sidecars == observed_sidecars, "wheel sidecar 清单集合不符");
+        let expected_sidecars = self
+            .products
+            .iter()
+            .filter(|p| p.role != "byte_data")
+            .map(Published::physical)
+            .collect::<BTreeSet<_>>();
+        let observed_sidecars = artifacts
+            .iter()
+            .filter_map(|row| row["relative_path"].as_str())
+            .filter(|path| path.starts_with("internal/wheel-inventory/"))
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
+        ensure!(
+            expected_sidecars == observed_sidecars,
+            "wheel sidecar 清单集合不符"
+        );
         for item in &self.products {
             let physical = item.physical();
-            let mut rows = artifacts.iter().filter(|row| row["relative_path"] == physical);
+            let mut rows = artifacts
+                .iter()
+                .filter(|row| row["relative_path"] == physical);
             let row = rows.next().context("wheel 主清单实际发布项缺失")?;
             ensure!(
-                rows.next().is_none() && row["size"] == item.size && row["sha256"] == item.sha256 && row["role"] == item.artifact_role(),
+                rows.next().is_none()
+                    && row["size"] == item.size
+                    && row["sha256"] == item.sha256
+                    && row["role"] == item.artifact_role(),
                 "wheel 主清单实际发布项不符"
             );
             item.check(&root.join(&physical))?;
             if item.role == "byte_data" {
-                let mut rows = resources.iter().filter(|row| row["relative_path"] == physical);
+                let mut rows = resources
+                    .iter()
+                    .filter(|row| row["relative_path"] == physical);
                 let row = rows.next().context("wheel 主清单缺数据项")?;
                 ensure!(
-                    rows.next().is_none() && row["size"] == item.size && row["sha256"] == item.sha256
+                    rows.next().is_none()
+                        && row["size"] == item.size
+                        && row["sha256"] == item.sha256
                         && row["consumer_module_ids"] == json!(item.consumer_module_ids),
                     "wheel 资源清单数据/owner不符"
                 );
             }
         }
         for source in &self.sources {
-            let actual = sources.iter().find(|row| row["module_id"] == source.module_id).context("wheel 实际已发射源ID缺失")?;
-            let module = modules.iter().find(|row| row["id"] == source.module_id).context("wheel 实际已发射模块ID缺失")?;
-            let location = locations.iter().find(|row| row["module_id"] == source.module_id).context("wheel 实际源锚点ID缺失")?;
+            let actual = sources
+                .iter()
+                .find(|row| row["module_id"] == source.module_id)
+                .context("wheel 实际已发射源ID缺失")?;
+            let module = modules
+                .iter()
+                .find(|row| row["id"] == source.module_id)
+                .context("wheel 实际已发射模块ID缺失")?;
+            let location = locations
+                .iter()
+                .find(|row| row["module_id"] == source.module_id)
+                .context("wheel 实际源锚点ID缺失")?;
             ensure!(
-                actual["module_name"] == source.module_name && actual["logical_source"] == source.logical_source
-                    && module["name"] == source.module_name && !module["getter"].is_null() && !module["setter"].is_null()
-                    && location["kind"] == "executable_relative" && location["module_name"] == source.module_name
-                    && location["relative_file"] == format!("internal/resources/v1/{}", source.logical_source),
+                actual["module_name"] == source.module_name
+                    && actual["logical_source"] == source.logical_source
+                    && module["name"] == source.module_name
+                    && !module["getter"].is_null()
+                    && !module["setter"].is_null()
+                    && location["kind"] == "executable_relative"
+                    && location["module_name"] == source.module_name
+                    && location["relative_file"]
+                        == format!("internal/resources/v1/{}", source.logical_source),
                 "wheel 实际已发射普通源/模块/锚点不符"
             );
         }

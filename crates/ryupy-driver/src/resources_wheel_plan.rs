@@ -1,12 +1,18 @@
 //! 仅依据实际硬源码、完整原档与同根安装库存签发旧 ResourcePlan。
 use super::*;
 
-pub(super) fn verify_resolution(roots: &[PathBuf], root_index: usize, module: &str, expected: &Path) -> Result<()> {
+pub(super) fn verify_resolution(
+    roots: &[PathBuf],
+    root_index: usize,
+    module: &str,
+    expected: &Path,
+) -> Result<()> {
     let selected = roots.get(root_index).context("wheel -I 索引越界")?;
     for (index, root) in roots.iter().enumerate() {
         if index == root_index {
             ensure!(
-                resolve_in(std::slice::from_ref(root), module).is_some_and(|(path, kind)| path == expected && kind == SourceKind::Package),
+                resolve_in(std::slice::from_ref(root), module)
+                    .is_some_and(|(path, kind)| path == expected && kind == SourceKind::Package),
                 "wheel 选定根不再解析真实普通包"
             );
         } else {
@@ -17,32 +23,62 @@ pub(super) fn verify_resolution(roots: &[PathBuf], root_index: usize, module: &s
         }
     }
     ensure!(
-        resolve_in(roots, module).is_some_and(|(path, kind)| path.starts_with(selected) && path == expected && kind == SourceKind::Package),
+        resolve_in(roots, module).is_some_and(|(path, kind)| path.starts_with(selected)
+            && path == expected
+            && kind == SourceKind::Package),
         "wheel 真实源码解析身份不符"
     );
     Ok(())
 }
 
-fn installer_extra(path: &str, bytes: &[u8], mode: u32, dist: &str, archive: &archive::Archive) -> Result<()> {
+fn installer_extra(
+    path: &str,
+    bytes: &[u8],
+    mode: u32,
+    dist: &str,
+    archive: &archive::Archive,
+) -> Result<()> {
     if let Some(tail) = path.strip_prefix(&format!("{dist}/")) {
-        ensure!(mode & 0o7111 == 0 && bytes.len() as u64 <= META_LIMIT, "wheel 安装器元数据权限或长度无效");
+        ensure!(
+            mode & 0o7111 == 0 && bytes.len() as u64 <= META_LIMIT,
+            "wheel 安装器元数据权限或长度无效"
+        );
         match tail {
-            "INSTALLER" => ensure!(matches!(bytes, b"uv" | b"uv\n" | b"pip" | b"pip\n"), "wheel 安装器身份未证明"),
+            "INSTALLER" => ensure!(
+                matches!(bytes, b"uv" | b"uv\n" | b"pip" | b"pip\n"),
+                "wheel 安装器身份未证明"
+            ),
             "REQUESTED" => ensure!(bytes.is_empty(), "wheel 安装器 REQUESTED 不是空标记"),
-            "direct_url.json" | "uv_cache.json" => ensure!(serde_json::from_slice::<serde_json::Value>(bytes)?.is_object(), "wheel 安装器JSON无效"),
+            "direct_url.json" | "uv_cache.json" => ensure!(
+                serde_json::from_slice::<serde_json::Value>(bytes)?.is_object(),
+                "wheel 安装器JSON无效"
+            ),
             _ => anyhow::bail!("wheel 安装器额外元数据未证明：{path}"),
         }
     } else if let Some(script) = path.strip_prefix("bin/") {
-        ensure!(!script.contains('/') && bytes.len() as u64 <= META_LIMIT && bytes.starts_with(b"#!") && mode & 0o111 != 0, "wheel 安装器额外脚本未证明");
-        let table = archive.members.get(&format!("{dist}/entry_points.txt")).context("wheel 安装器脚本未在原档声明")?;
+        ensure!(
+            !script.contains('/')
+                && bytes.len() as u64 <= META_LIMIT
+                && bytes.starts_with(b"#!")
+                && mode & 0o111 != 0,
+            "wheel 安装器额外脚本未证明"
+        );
+        let table = archive
+            .members
+            .get(&format!("{dist}/entry_points.txt"))
+            .context("wheel 安装器脚本未在原档声明")?;
         let text = std::str::from_utf8(&table.bytes)?;
         let mut console = false;
         let mut matches = 0;
         for line in text.lines().map(str::trim) {
             if line.starts_with('[') {
                 console = line == "[console_scripts]" || line == "[gui_scripts]";
-            } else if console && let Some((name, body)) = line.split_once('=') {
-                if name.trim() == script && !body.trim().is_empty() { matches += 1; }
+            } else if console
+                && let Some((name, body)) = line.split_once('=')
+                && name.trim() == script
+                && !body.trim().is_empty()
+            {
+                matches += 1;
             }
         }
         ensure!(matches == 1, "wheel 安装器脚本无唯一原档声明");
@@ -60,22 +96,49 @@ pub(crate) fn read(
 ) -> Result<ResourcePlan> {
     let request = std::path::absolute(request)?;
     let (raw, request_evidence) = read_plain(&request, META_LIMIT)?;
-    let input: WheelRequest = serde_json::from_slice(&raw).context("wheel 资源请求不是schema2 JSON")?;
-    ensure!(input.schema_version == 2 && !input.anchors.is_empty() && input.anchors.len() <= 256, "wheel 资源版本或显式anchor数量无效");
-    let roots = roots.iter().map(|root| lexical_root(root)).collect::<Result<Vec<_>>>()?;
-    ensure!(roots.len() <= 256 && roots.iter().collect::<BTreeSet<_>>().len() == roots.len(), "wheel -I 根重复或超限");
-    let root_index = input.wheel.search_root_index.checked_add(1).context("wheel -I 索引溢出")?;
+    let input: WheelRequest =
+        serde_json::from_slice(&raw).context("wheel 资源请求不是schema2 JSON")?;
+    ensure!(
+        input.schema_version == 2 && !input.anchors.is_empty() && input.anchors.len() <= 256,
+        "wheel 资源版本或显式anchor数量无效"
+    );
+    let roots = roots
+        .iter()
+        .map(|root| lexical_root(root))
+        .collect::<Result<Vec<_>>>()?;
+    ensure!(
+        roots.len() <= 256 && roots.iter().collect::<BTreeSet<_>>().len() == roots.len(),
+        "wheel -I 根重复或超限"
+    );
+    let root_index = input
+        .wheel
+        .search_root_index
+        .checked_add(1)
+        .context("wheel -I 索引溢出")?;
     let root = roots.get(root_index).context("wheel -I 索引越界")?.clone();
     paths::portable(&input.wheel.archive)?;
     paths::portable(&input.wheel.dist_info)?;
-    let archive_path = request.parent().context("wheel 请求缺父目录")?.join(&input.wheel.archive);
-    let archive_name = archive_path.file_name().and_then(|v| v.to_str()).context("wheel 档案名不是UTF8")?.to_owned();
+    let archive_path = request
+        .parent()
+        .context("wheel 请求缺父目录")?
+        .join(&input.wheel.archive);
+    let archive_name = archive_path
+        .file_name()
+        .and_then(|v| v.to_str())
+        .context("wheel 档案名不是UTF8")?
+        .to_owned();
     let (archive_bytes, archive_evidence) = read_plain(&archive_path, FILE_LIMIT)?;
-    ensure!(archive_evidence.digest == input.wheel.archive_sha256, "wheel 原档实际SHA256不符");
+    ensure!(
+        archive_evidence.digest == input.wheel.archive_sha256,
+        "wheel 原档实际SHA256不符"
+    );
     let dist_info = input.wheel.dist_info;
     let archive = archive::read(&archive_bytes, &archive_name, &dist_info)?;
     let dist_infos = inventory(&root)?;
-    ensure!(dist_infos.contains(&dist_info), "wheel 同根安装dist-info缺失");
+    ensure!(
+        dist_infos.contains(&dist_info),
+        "wheel 同根安装dist-info缺失"
+    );
     let mut evidence = BTreeMap::new();
     remember(&mut evidence, request_evidence)?;
     remember(&mut evidence, archive_evidence)?;
@@ -101,7 +164,9 @@ pub(crate) fn read(
     let mut installed_proofs = BTreeMap::new();
     for (path, record) in &installed {
         let (bytes, proof) = read_plain(&root.join(path), FILE_LIMIT)?;
-        total = total.checked_add(proof.size).context("wheel 安装总量溢出")?;
+        total = total
+            .checked_add(proof.size)
+            .context("wheel 安装总量溢出")?;
         ensure!(total <= TOTAL_LIMIT, "wheel 安装字节总量超限");
         if path != &archive.record_path {
             record.verify(path, &bytes)?;
@@ -118,7 +183,10 @@ pub(crate) fn read(
         installed_proofs.insert(path.clone(), proof);
     }
     ensure!(
-        archive.records.keys().all(|path| installed.contains_key(path)),
+        archive
+            .records
+            .keys()
+            .all(|path| installed.contains_key(path)),
         "wheel 安装库存漏原档成员"
     );
     let mut proof = WheelProof {
@@ -149,72 +217,141 @@ pub(crate) fn read(
             include.iter().any(|name| name == &anchor.module) && !anchor.byte_data_files.is_empty(),
             "wheel anchor 必须是真实显式include的非空精确数据列表"
         );
-        ensure!(anchor_names.insert(anchor.module.clone()), "wheel anchor 重复");
+        ensure!(
+            anchor_names.insert(anchor.module.clone()),
+            "wheel anchor 重复"
+        );
     }
     for anchor in input.anchors {
         let prefix = anchor.module.replace('.', "/");
         paths::portable(&prefix)?;
         let prefix_slash = format!("{prefix}/");
         ensure!(
-            !anchor_names.iter().any(|name| name.strip_prefix(&anchor.module).is_some_and(|tail| tail.starts_with('.'))),
+            !anchor_names.iter().any(|name| name
+                .strip_prefix(&anchor.module)
+                .is_some_and(|tail| tail.starts_with('.'))),
             "wheel anchor 不允许重叠"
         );
-        let original: BTreeSet<_> = archive.records.keys().filter(|path| path.starts_with(&prefix_slash)).cloned().collect();
-        ensure!(!original.is_empty() && prefix_files(&root, &prefix)? == original, "wheel anchor实际包目录与原档完整成员不符");
+        let original: BTreeSet<_> = archive
+            .records
+            .keys()
+            .filter(|path| path.starts_with(&prefix_slash))
+            .cloned()
+            .collect();
+        ensure!(
+            !original.is_empty() && prefix_files(&root, &prefix)? == original,
+            "wheel anchor实际包目录与原档完整成员不符"
+        );
         proof.prefixes.insert(prefix.clone(), original);
         let parents = crate::modules::package_prefixes(&anchor.module);
         let mut anchor_id = None;
         for name in parents.iter().chain(std::iter::once(&anchor.module)) {
-            let (index, source) = sources.iter().enumerate().find(|(_, source)| &source.name == name).context("wheel anchor/父包不是实际编译源码")?;
+            let (index, source) = sources
+                .iter()
+                .enumerate()
+                .find(|(_, source)| &source.name == name)
+                .context("wheel anchor/父包不是实际编译源码")?;
             ensure!(
-                source.hard && !source.candidate && source.catalog.is_none()
-                    && source.resource_discovery.is_none() && source.kind == SourceKind::Package,
+                source.hard
+                    && !source.candidate
+                    && source.catalog.is_none()
+                    && source.resource_discovery.is_none()
+                    && source.kind == SourceKind::Package,
                 "wheel anchor/父包不是实际普通硬源码"
             );
             let record_path = format!("{}/__init__.py", name.replace('.', "/"));
             let path = root.join(&record_path);
-            ensure!(source.resolved_source_path == path, "wheel 实际编译源码不来自选定安装根");
+            ensure!(
+                source.resolved_source_path == path,
+                "wheel 实际编译源码不来自选定安装根"
+            );
             verify_resolution(&proof.roots, proof.root_index, name, &path)?;
-            let member = archive.members.get(&record_path).context("wheel 原档无实际编译源码")?;
-            let source_evidence = installed_proofs.get(&record_path).context("wheel 编译源码未登记安装").cloned()?;
-            ensure!(member.bytes == source.text.as_bytes(), "wheel 实际编译文本不等于原档安装字节");
+            let member = archive
+                .members
+                .get(&record_path)
+                .context("wheel 原档无实际编译源码")?;
+            let source_evidence = installed_proofs
+                .get(&record_path)
+                .context("wheel 编译源码未登记安装")
+                .cloned()?;
+            ensure!(
+                member.bytes == source.text.as_bytes(),
+                "wheel 实际编译文本不等于原档安装字节"
+            );
             let module_id = u32::try_from(index)?;
-            proof.sources.insert(module_id, SourceProof {
+            proof.sources.insert(
                 module_id,
-                module_name: name.clone(),
-                logical_source: source.logical_source.clone(),
-                record_path,
-                evidence: source_evidence,
-            });
+                SourceProof {
+                    module_id,
+                    module_name: name.clone(),
+                    logical_source: source.logical_source.clone(),
+                    record_path,
+                    evidence: source_evidence,
+                },
+            );
             requested.entry(name.clone()).or_default();
             if name == &anchor.module {
                 anchor_id = Some((module_id, source.logical_source.clone()));
             }
         }
         let (module_id, logical_source) = anchor_id.context("wheel anchor实际ID缺失")?;
-        let logical_parent = logical_source.rsplit_once('/').context("wheel anchor逻辑路径无父级")?.0;
+        let logical_parent = logical_source
+            .rsplit_once('/')
+            .context("wheel anchor逻辑路径无父级")?
+            .0;
         for file in anchor.byte_data_files {
             paths::portable(&file)?;
             let record_path = format!("{prefix}/{file}");
-            let member = archive.members.get(&record_path).context("wheel 精确数据路径未登记原档")?;
-            let actual = installed_proofs.get(&record_path).context("wheel 精确数据路径未登记安装")?;
+            let member = archive
+                .members
+                .get(&record_path)
+                .context("wheel 精确数据路径未登记原档")?;
+            let actual = installed_proofs
+                .get(&record_path)
+                .context("wheel 精确数据路径未登记安装")?;
             byte_data(&record_path, &member.bytes, member.mode, actual.mode)?;
             let target = format!("{}{logical_parent}/{file}", super::super::PREFIX);
-            ensure!(proof.data.insert(target, DataProof {
-                module_id,
-                record_path,
-                evidence: actual.clone(),
-            }).is_none(), "wheel 精确数据目标重复");
-            requested.get_mut(&anchor.module).context("wheel 未登记anchor")?.push(file);
+            ensure!(
+                proof
+                    .data
+                    .insert(
+                        target,
+                        DataProof {
+                            module_id,
+                            record_path,
+                            evidence: actual.clone(),
+                        }
+                    )
+                    .is_none(),
+                "wheel 精确数据目标重复"
+            );
+            requested
+                .get_mut(&anchor.module)
+                .context("wheel 未登记anchor")?
+                .push(file);
             ensure!(proof.data.len() <= 1024, "wheel 精确数据项过多");
         }
     }
-    let meta = [format!("{dist_info}/METADATA"), format!("{dist_info}/WHEEL")];
-    for (path, role) in meta.iter().map(|p| (p, "wheel_metadata")).chain(archive.licenses.iter().map(|p| (p, "wheel_license"))) {
-        let member = archive.members.get(path).context("wheel 许可/元数据缺原档成员")?;
-        let actual = installed_proofs.get(path).context("wheel 许可/元数据缺安装成员")?;
+    let meta = [
+        format!("{dist_info}/METADATA"),
+        format!("{dist_info}/WHEEL"),
+    ];
+    for (path, role) in meta
+        .iter()
+        .map(|p| (p, "wheel_metadata"))
+        .chain(archive.licenses.iter().map(|p| (p, "wheel_license")))
+    {
+        let member = archive
+            .members
+            .get(path)
+            .context("wheel 许可/元数据缺原档成员")?;
+        let actual = installed_proofs
+            .get(path)
+            .context("wheel 许可/元数据缺安装成员")?;
         byte_data(path, &member.bytes, member.mode, actual.mode)?;
-        let tail = path.strip_prefix(&format!("{dist_info}/")).context("wheel 许可/元数据未属原发行")?;
+        let tail = path
+            .strip_prefix(&format!("{dist_info}/"))
+            .context("wheel 许可/元数据未属原发行")?;
         let target = format!("wheel-inventory/v1/{dist_info}/files/{tail}");
         paths::portable(&target)?;
         proof.notices.push(NoticeProof {
@@ -225,10 +362,16 @@ pub(crate) fn read(
         });
     }
     proof.recheck()?;
-    let mut plan = ResourcePlan::from_request(Request {
-        schema_version: 1,
-        modules: requested.into_iter().map(|(module, files)| ModuleRequest { module, files }).collect(),
-    }, sources)?;
+    let mut plan = ResourcePlan::from_request(
+        Request {
+            schema_version: 1,
+            modules: requested
+                .into_iter()
+                .map(|(module, files)| ModuleRequest { module, files })
+                .collect(),
+        },
+        sources,
+    )?;
     plan.wheel = Some(proof);
     Ok(plan)
 }

@@ -229,8 +229,28 @@ impl Cli {
     ) -> Result<Command> {
         let legacy = self.command.is_some();
         if self.application.wheel_resources.is_some() {
-            anyhow::ensure!(cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")), "--wheel-resources 仅支持 Linux glibc x64");
-            anyhow::ensure!(self.cpython_provider.is_none() && self.cpython_native_components.is_none() && self.bundle_data.is_none() && !self.cpython_entry && self.cpython_modules.is_empty() && self.cpython_dynamic_modules.is_empty() && !self.require_cil_import_plan && !self.omit_compiled_sources && self.experimental_instance_star_source.is_none() && !self.experimental_instance_star_overlap && self.experimental_instance_star_plan.is_none(), "--wheel-resources 不接受provider/额外数据或实验性来源权限");
+            anyhow::ensure!(
+                cfg!(all(
+                    target_os = "linux",
+                    target_arch = "x86_64",
+                    target_env = "gnu"
+                )),
+                "--wheel-resources 仅支持 Linux glibc x64"
+            );
+            anyhow::ensure!(
+                self.cpython_provider.is_none()
+                    && self.cpython_native_components.is_none()
+                    && self.bundle_data.is_none()
+                    && !self.cpython_entry
+                    && self.cpython_modules.is_empty()
+                    && self.cpython_dynamic_modules.is_empty()
+                    && !self.require_cil_import_plan
+                    && !self.omit_compiled_sources
+                    && self.experimental_instance_star_source.is_none()
+                    && !self.experimental_instance_star_overlap
+                    && self.experimental_instance_star_plan.is_none(),
+                "--wheel-resources 不接受provider/额外数据或实验性来源权限"
+            );
         }
         if self.application.resources.is_some() || self.application.wheel_resources.is_some() {
             anyhow::ensure!(

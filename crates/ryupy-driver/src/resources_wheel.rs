@@ -60,7 +60,10 @@ struct Evidence {
 }
 impl Evidence {
     fn from_bytes(path: &Path, meta: &Metadata, bytes: &[u8]) -> Result<Self> {
-        ensure!(meta.is_file() && meta.nlink() == 1, "wheel 拒绝非独占普通文件");
+        ensure!(
+            meta.is_file() && meta.nlink() == 1,
+            "wheel 拒绝非独占普通文件"
+        );
         ensure!(meta.len() == bytes.len() as u64, "wheel 文件长度变化");
         Ok(Self {
             path: path.to_owned(),
@@ -101,8 +104,7 @@ impl Evidence {
 
 fn plain_ancestors(path: &Path) -> Result<()> {
     ensure!(
-        path.is_absolute()
-            && !path.components().any(|p| matches!(p, Component::ParentDir)),
+        path.is_absolute() && !path.components().any(|p| matches!(p, Component::ParentDir)),
         "wheel 根/文件必须是无父级的绝对路径"
     );
     for ancestor in path.ancestors().skip(1) {
@@ -133,7 +135,8 @@ fn read_plain(path: &Path, limit: u64) -> Result<(Vec<u8>, Evidence)> {
         "wheel 文件打开时身份改变"
     );
     let mut bytes = Vec::new();
-    (&file).take(limit.checked_add(1).context("wheel 读取预算溢出")?)
+    (&file)
+        .take(limit.checked_add(1).context("wheel 读取预算溢出")?)
         .read_to_end(&mut bytes)?;
     let evidence = Evidence::from_bytes(path, &before, &bytes)?;
     evidence.same_identity(&file.metadata()?)?;
@@ -162,12 +165,17 @@ fn parse_records(bytes: &[u8], own: &str) -> Result<Records> {
     ensure!(bytes.len() as u64 <= META_LIMIT, "wheel RECORD 超限");
     let text = std::str::from_utf8(bytes)?;
     ensure!(text.lines().all(|l| !l.is_empty()), "wheel RECORD 含空行");
-    let mut reader = csv::ReaderBuilder::new().has_headers(false).from_reader(bytes);
+    let mut reader = csv::ReaderBuilder::new()
+        .has_headers(false)
+        .from_reader(bytes);
     let mut rows = BTreeMap::new();
     let mut folded = BTreeSet::new();
     for item in reader.records() {
         let item = item?;
-        ensure!(item.len() == 3 && rows.len() < ROW_LIMIT, "wheel RECORD 字段/数量无效");
+        ensure!(
+            item.len() == 3 && rows.len() < ROW_LIMIT,
+            "wheel RECORD 字段/数量无效"
+        );
         let name = &item[0];
         paths::portable(name)?;
         ensure!(
@@ -175,16 +183,38 @@ fn parse_records(bytes: &[u8], own: &str) -> Result<Records> {
             "wheel RECORD 重复目标: {name}"
         );
         let row = if name == own {
-            ensure!(item[1].is_empty() && item[2].is_empty(), "wheel RECORD 自行摘要无效");
-            RecordRow { digest: None, size: None }
+            ensure!(
+                item[1].is_empty() && item[2].is_empty(),
+                "wheel RECORD 自行摘要无效"
+            );
+            RecordRow {
+                digest: None,
+                size: None,
+            }
         } else {
-            let text = item[1].strip_prefix("sha256=").context("wheel RECORD 缺 SHA256")?;
-            let decoded = URL_SAFE_NO_PAD.decode(text).map_err(|e| anyhow::anyhow!("{e}"))?;
-            ensure!(decoded.len() == 32 && URL_SAFE_NO_PAD.encode(&decoded) == text, "wheel RECORD 非规范SHA256");
-            let digest = decoded.iter().map(|b| format!("{b:02x}")).collect::<String>();
+            let text = item[1]
+                .strip_prefix("sha256=")
+                .context("wheel RECORD 缺 SHA256")?;
+            let decoded = URL_SAFE_NO_PAD
+                .decode(text)
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            ensure!(
+                decoded.len() == 32 && URL_SAFE_NO_PAD.encode(&decoded) == text,
+                "wheel RECORD 非规范SHA256"
+            );
+            let digest = decoded
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
             let size = item[2].parse::<u64>().context("wheel RECORD 缺大小")?;
-            ensure!(size.to_string() == item[2] && size <= FILE_LIMIT, "wheel RECORD 大小无效/超限");
-            RecordRow { digest: Some(digest), size: Some(size) }
+            ensure!(
+                size.to_string() == item[2] && size <= FILE_LIMIT,
+                "wheel RECORD 大小无效/超限"
+            );
+            RecordRow {
+                digest: Some(digest),
+                size: Some(size),
+            }
         };
         rows.insert(name.to_owned(), row);
     }
@@ -246,9 +276,16 @@ fn remember(evidence: &mut BTreeMap<PathBuf, Evidence>, value: Evidence) -> Resu
     Ok(())
 }
 fn lexical_root(path: &Path) -> Result<PathBuf> {
-    let absolute = std::path::absolute(if path.as_os_str().is_empty() { Path::new(".") } else { path })?;
+    let absolute = std::path::absolute(if path.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        path
+    })?;
     plain_ancestors(&absolute)?;
-    ensure!(crate::manifest_files::plain_metadata(&absolute)?.is_dir(), "wheel -I 根不是普通目录");
+    ensure!(
+        crate::manifest_files::plain_metadata(&absolute)?.is_dir(),
+        "wheel -I 根不是普通目录"
+    );
     Ok(absolute)
 }
 fn inventory(root: &Path) -> Result<BTreeSet<String>> {
@@ -258,24 +295,41 @@ fn inventory(root: &Path) -> Result<BTreeSet<String>> {
         count += 1;
         ensure!(count <= ROW_LIMIT, "wheel 显式根条目超限");
         let child = child?;
-        let name = child.file_name().into_string().map_err(|_| anyhow::anyhow!("wheel 根名非UTF8"))?;
+        let name = child
+            .file_name()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("wheel 根名非UTF8"))?;
         ensure!(
-            ![".egg-info", ".egg", ".pth", ".zip"].iter().any(|ext| name.ends_with(ext)),
+            ![".egg-info", ".egg", ".pth", ".zip"]
+                .iter()
+                .any(|ext| name.ends_with(ext)),
             "wheel 显式根含无法证明归属的安装元数据"
         );
         if name.ends_with(".dist-info") {
             paths::portable(&name)?;
             ensure!(names.len() < 256, "wheel 显式根发行数超限");
-            ensure!(crate::manifest_files::plain_metadata(&child.path())?.is_dir(), "wheel dist-info 不是普通目录");
+            ensure!(
+                crate::manifest_files::plain_metadata(&child.path())?.is_dir(),
+                "wheel dist-info 不是普通目录"
+            );
             ensure!(names.insert(name), "wheel dist-info 重复");
         }
     }
     Ok(names)
 }
 fn prefix_files(root: &Path, prefix: &str) -> Result<BTreeSet<String>> {
-    fn walk(root: &Path, directory: &Path, depth: usize, count: &mut usize, files: &mut BTreeSet<String>) -> Result<()> {
+    fn walk(
+        root: &Path,
+        directory: &Path,
+        depth: usize,
+        count: &mut usize,
+        files: &mut BTreeSet<String>,
+    ) -> Result<()> {
         ensure!(depth <= 64, "wheel 数据目录过深");
-        ensure!(crate::manifest_files::plain_metadata(directory)?.is_dir(), "wheel 数据目录不是普通目录");
+        ensure!(
+            crate::manifest_files::plain_metadata(directory)?.is_dir(),
+            "wheel 数据目录不是普通目录"
+        );
         for child in std::fs::read_dir(directory)? {
             *count += 1;
             ensure!(*count <= ROW_LIMIT, "wheel 数据目录条目超限");
@@ -285,7 +339,10 @@ fn prefix_files(root: &Path, prefix: &str) -> Result<BTreeSet<String>> {
                 walk(root, &path, depth + 1, count, files)?;
             } else {
                 ensure!(meta.nlink() == 1, "wheel 数据目录含硬链接");
-                let relative = path.strip_prefix(root)?.to_str().context("wheel 数据路径非UTF8")?;
+                let relative = path
+                    .strip_prefix(root)?
+                    .to_str()
+                    .context("wheel 数据路径非UTF8")?;
                 paths::portable(relative)?;
                 ensure!(files.insert(relative.to_owned()), "wheel 数据目录重复");
             }
@@ -300,22 +357,75 @@ fn prefix_files(root: &Path, prefix: &str) -> Result<BTreeSet<String>> {
 
 // 精确用户选择的是字节数据，不从文件后缀推断格式或可执行语义。
 // 拒绝可执行权限/已知代码、原生镜像和未授权的嵌套归档；不把未知 opaque 前缀自动视为资源。
-fn byte_data(path: &str, bytes: &[u8], archive_mode: Option<u32>, installed_mode: u32) -> Result<()> {
+fn byte_data(
+    path: &str,
+    bytes: &[u8],
+    archive_mode: Option<u32>,
+    installed_mode: u32,
+) -> Result<()> {
     let mode = archive_mode.context("wheel 数据缺少原始文件权限")?;
-    ensure!(mode & 0o7111 == 0 && installed_mode & 0o7111 == 0, "wheel 数据具有可执行/特殊权限");
-    let ext = Path::new(path).extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
     ensure!(
-        !matches!(ext.as_str(),
-            "py" | "pyw" | "pyc" | "pyo" | "so" | "dylib" | "dll" | "exe" | "com" | "a" | "lib" |
-            "o" | "obj" | "sh" | "bash" | "zsh" | "fish" | "bat" | "cmd" | "ps1" | "js" | "mjs" |
-            "cjs" | "pl" | "rb" | "lua" | "jar" | "class" | "wasm" | "pth" | "pyd"
+        mode & 0o7111 == 0 && installed_mode & 0o7111 == 0,
+        "wheel 数据具有可执行/特殊权限"
+    );
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    ensure!(
+        !matches!(
+            ext.as_str(),
+            "py" | "pyw"
+                | "pyc"
+                | "pyo"
+                | "so"
+                | "dylib"
+                | "dll"
+                | "exe"
+                | "com"
+                | "a"
+                | "lib"
+                | "o"
+                | "obj"
+                | "sh"
+                | "bash"
+                | "zsh"
+                | "fish"
+                | "bat"
+                | "cmd"
+                | "ps1"
+                | "js"
+                | "mjs"
+                | "cjs"
+                | "pl"
+                | "rb"
+                | "lua"
+                | "jar"
+                | "class"
+                | "wasm"
+                | "pth"
+                | "pyd"
         ),
         "wheel 数据不能部署代码或原生文件"
     );
     let blocked: &[&[u8]] = &[
-        b"\x7fELF", b"MZ", b"\x00asm", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf",
-        b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xce",
-        b"!<arch>\n", b"#!", b"PK\x03\x04", b"PK\x05\x06", b"\x1f\x8b", b"\xfd7zXZ\x00", b"7z\xbc\xaf\x27\x1c",
+        b"\x7fELF",
+        b"MZ",
+        b"\x00asm",
+        b"\xca\xfe\xba\xbe",
+        b"\xca\xfe\xba\xbf",
+        b"\xcf\xfa\xed\xfe",
+        b"\xfe\xed\xfa\xcf",
+        b"\xce\xfa\xed\xfe",
+        b"\xfe\xed\xfa\xce",
+        b"!<arch>\n",
+        b"#!",
+        b"PK\x03\x04",
+        b"PK\x05\x06",
+        b"\x1f\x8b",
+        b"\xfd7zXZ\x00",
+        b"7z\xbc\xaf\x27\x1c",
     ];
     ensure!(
         !blocked.iter().any(|m| bytes.starts_with(m))
@@ -328,28 +438,56 @@ fn byte_data(path: &str, bytes: &[u8], archive_mode: Option<u32>, installed_mode
 
 impl WheelProof {
     pub(super) fn recheck(&self) -> Result<()> {
-        ensure!(inventory(&self.root)? == self.dist_infos, "wheel 同根发行库存变化");
+        ensure!(
+            inventory(&self.root)? == self.dist_infos,
+            "wheel 同根发行库存变化"
+        );
         for source in self.sources.values() {
-            plan::verify_resolution(&self.roots, self.root_index, &source.module_name, &source.evidence.path)?;
+            plan::verify_resolution(
+                &self.roots,
+                self.root_index,
+                &source.module_name,
+                &source.evidence.path,
+            )?;
         }
         for value in self.evidence.values() {
             value.recheck()?;
         }
         for (prefix, expected) in &self.prefixes {
-            ensure!(prefix_files(&self.root, prefix)? == *expected, "wheel 资源包目录变化");
+            ensure!(
+                prefix_files(&self.root, prefix)? == *expected,
+                "wheel 资源包目录变化"
+            );
         }
         Ok(())
     }
-    pub(super) fn verify_source(&self, module_id: usize, meta: &Metadata, bytes: &[u8]) -> Result<()> {
+    pub(super) fn verify_source(
+        &self,
+        module_id: usize,
+        meta: &Metadata,
+        bytes: &[u8],
+    ) -> Result<()> {
         if let Some(source) = self.sources.get(&u32::try_from(module_id)?) {
             source.evidence.same_identity(meta)?;
             source.evidence.check_bytes(bytes)?;
         }
         Ok(())
     }
-    pub(super) fn resource_digest(&self, target: &str, meta: &Metadata, frozen: &Path, consumers: &BTreeSet<u32>) -> Result<String> {
-        let expected = self.data.get(target).context("wheel 资源没有真实来源证明")?;
-        ensure!(consumers == &BTreeSet::from([expected.module_id]), "wheel consumer 身份不符");
+    pub(super) fn resource_digest(
+        &self,
+        target: &str,
+        meta: &Metadata,
+        frozen: &Path,
+        consumers: &BTreeSet<u32>,
+    ) -> Result<String> {
+        let expected = self
+            .data
+            .get(target)
+            .context("wheel 资源没有真实来源证明")?;
+        ensure!(
+            consumers == &BTreeSet::from([expected.module_id]),
+            "wheel consumer 身份不符"
+        );
         expected.evidence.same_identity(meta)?;
         let (bytes, _) = read_plain(frozen, expected.evidence.size)?;
         expected.evidence.check_bytes(&bytes)?;
@@ -393,11 +531,76 @@ mod tests {
         let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(b"actual bytes"));
         let text = format!("resource,sha256={digest},12\nexample.dist-info/RECORD,,\n");
         let records = parse_records(text.as_bytes(), "example.dist-info/RECORD").unwrap();
-        records["resource"].verify("resource", b"actual bytes").unwrap();
-        assert!(parse_records(format!("{text}{text}").as_bytes(),"example.dist-info/RECORD").is_err());
+        records["resource"]
+            .verify("resource", b"actual bytes")
+            .unwrap();
+        assert!(
+            parse_records(
+                format!("{text}{text}").as_bytes(),
+                "example.dist-info/RECORD"
+            )
+            .is_err()
+        );
         std::fs::write(&path, b"other bytes!").unwrap();
         assert!(evidence.recheck().is_err());
         std::fs::hard_link(&path, root.join("alias")).unwrap();
-        assert!(read_plain(&path,64).is_err());
+        assert!(read_plain(&path, 64).is_err());
+    }
+    #[test]
+    fn explicit_wheel_session_rejects_unproved_profiles_before_output() {
+        use crate::{BuildOptions, ModuleEnvironmentPolicy, Session};
+        let root = crate::test_temp::Root::new("wheel-session");
+        let entry = root.join("main.py");
+        let request = root.join("wheel.json");
+        std::fs::write(&entry, "print(1)\n").unwrap();
+        std::fs::write(&request, "{}").unwrap();
+        let opts = BuildOptions {
+            input: entry,
+            out_dir: root.join("dist"),
+            aot: true,
+            search_paths: vec![],
+        };
+        let profiles: [fn(&mut Session); 12] = [
+            |s| s.legacy_onefile_layout = true,
+            |s| s.fixed_binding_build = true,
+            |s| s.native_aot_package = true,
+            |s| s.experimental_foreach_accumulator = true,
+            |s| s.experimental_direct_accumulator = true,
+            |s| s.module_environment_policy = ModuleEnvironmentPolicy::OrdinaryDynamicPilot,
+            |s| s.trace_product_v1 = true,
+            |s| s.cpython_provider = Some("foreign.json".into()),
+            |s| s.native_locales = Some("locales.json".into()),
+            |s| s.distribution_metadata = Some("metadata.json".into()),
+            |s| s.bundle_data = Some("data.json".into()),
+            |s| s.instance_modules.push("ordinary".into()),
+        ];
+        for profile in profiles {
+            let mut session = Session {
+                wheel_resources: true,
+                ..Session::default()
+            };
+            profile(&mut session);
+            let result = crate::build_with_resources(&mut session, &opts, Some(&request));
+            let error = result.unwrap_err();
+            assert!(error.to_string().contains("wheel"), "{error:#}");
+            assert!(!opts.out_dir.exists());
+        }
+        let mut session = Session {
+            wheel_resources: true,
+            ..Session::default()
+        };
+        assert!(
+            crate::build_configured(&mut session, &opts, Some(&request), Some(&request))
+                .unwrap_err()
+                .to_string()
+                .contains("wheel")
+        );
+        assert!(
+            crate::build_onefile(&mut session, &opts, Some(&request), None)
+                .unwrap_err()
+                .to_string()
+                .contains("wheel")
+        );
+        assert!(!opts.out_dir.exists());
     }
 }

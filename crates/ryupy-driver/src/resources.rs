@@ -11,11 +11,11 @@ mod paths;
 #[cfg(target_os = "linux")]
 #[path = "resources_sdist.rs"]
 pub(crate) mod sdist;
+#[path = "resources_stage.rs"]
+mod stage;
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[path = "resources_wheel.rs"]
 pub(crate) mod wheel;
-#[path = "resources_stage.rs"]
-mod stage;
 use paths::{Kind, Targets};
 pub(crate) use stage::StagedResources;
 pub(super) const PREFIX: &str = "_internal/resources/v1/";

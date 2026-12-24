@@ -40,9 +40,15 @@ pub(crate) struct OwnedAttempt {
 }
 impl OwnedAttempt {
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-    pub(crate) fn register_wheel_seal(&self, seal: Option<crate::resources::wheel::WheelSeal>) -> Result<()> {
+    pub(crate) fn register_wheel_seal(
+        &self,
+        seal: Option<crate::resources::wheel::WheelSeal>,
+    ) -> Result<()> {
         let mut slot = self.wheel.borrow_mut();
-        ensure!(self.wheel_expected == seal.is_some() && slot.is_none(), "wheel 同attempt证明缺失或重复");
+        ensure!(
+            self.wheel_expected == seal.is_some() && slot.is_none(),
+            "wheel 同attempt证明缺失或重复"
+        );
         *slot = seal;
         Ok(())
     }
@@ -93,10 +99,17 @@ pub(crate) fn build(
     build_inner(opts, false, compile)
 }
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-pub(crate) fn build_wheel(opts: &BuildOptions, compile: impl FnOnce(&BuildOptions, &OwnedAttempt) -> Result<Artifacts>) -> Result<Artifacts> {
+pub(crate) fn build_wheel(
+    opts: &BuildOptions,
+    compile: impl FnOnce(&BuildOptions, &OwnedAttempt) -> Result<Artifacts>,
+) -> Result<Artifacts> {
     build_inner(opts, true, compile)
 }
-fn build_inner(opts: &BuildOptions, _wheel_expected: bool, compile: impl FnOnce(&BuildOptions, &OwnedAttempt) -> Result<Artifacts>) -> Result<Artifacts> {
+fn build_inner(
+    opts: &BuildOptions,
+    _wheel_expected: bool,
+    compile: impl FnOnce(&BuildOptions, &OwnedAttempt) -> Result<Artifacts>,
+) -> Result<Artifacts> {
     ensure!(opts.aot, "布局事务只用于AOT");
     crate::aot::validate_before_build(&opts.input, true)?;
     let stem = crate::assembly_name(&opts.input);
@@ -293,11 +306,25 @@ fn install(
     old: &Option<Vec<files::Node>>,
     artifacts: Artifacts,
 ) -> Result<Artifacts> {
-    install_inner(attempt, dist, stem, old, artifacts, #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))] None)
+    install_inner(
+        attempt,
+        dist,
+        stem,
+        old,
+        artifacts,
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        None,
+    )
 }
 fn install_inner(
-    attempt: &Path, dist: &Path, stem: &str, old: &Option<Vec<files::Node>>, mut artifacts: Artifacts,
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))] wheel: Option<&crate::resources::wheel::WheelSeal>,
+    attempt: &Path,
+    dist: &Path,
+    stem: &str,
+    old: &Option<Vec<files::Node>>,
+    mut artifacts: Artifacts,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))] wheel: Option<
+        &crate::resources::wheel::WheelSeal,
+    >,
 ) -> Result<Artifacts> {
     let native = artifacts
         .native_exe
@@ -337,11 +364,15 @@ fn install_inner(
     let candidate = attempt.join("dist-candidate");
     files::verify_manifest(source)?;
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-    if let Some(wheel) = wheel { wheel.verify(source)?; }
+    if let Some(wheel) = wheel {
+        wheel.verify(source)?;
+    }
     files::copy_tree(source, &candidate)?;
     files::relocate(&candidate, native_name, &name)?;
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-    if let Some(wheel) = wheel { wheel.verify(&candidate)?; }
+    if let Some(wheel) = wheel {
+        wheel.verify(&candidate)?;
+    }
     let ready = files::snapshot(&candidate, false)?;
     verify_dist(dist, old)?;
     let backup = attempt.join("previous-dist");
@@ -353,7 +384,9 @@ fn install_inner(
         );
         files::verify_manifest(dist)?;
         #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-        if let Some(wheel) = wheel { wheel.verify(dist)?; }
+        if let Some(wheel) = wheel {
+            wheel.verify(dist)?;
+        }
         Ok(())
     })();
     if let Err(error) = verified {
