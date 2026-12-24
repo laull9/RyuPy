@@ -1,0 +1,45 @@
+name: Exact grouped compiled runtime effect reachability witnesses
+on:
+  push:
+    branches: [wip/main-perf-20261224-f397-native-effect-reach]
+permissions:
+  contents: read
+env:
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: actual exact source runtime compile and read-only own assembly metadata census
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = e1eba9f3eb7d1d6500cb207ab89448459764e390
+          test "$(git rev-parse HEAD~1^{tree})" = 1b17308821ccb7600199f4f630d34d2c829f4f64
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          test "$(dotnet --version)" = 10.0.403
+          make runtime
+          runtime="$(realpath runtime/RyuPy.Runtime/bin/Release/net10.0)"
+          test -f "$runtime/RyuPy.Runtime.dll"
+          mkdir -p "$RUNNER_TEMP/inspect-host" "$RUNNER_TEMP/il-receipts"
+          cp tests/validation/native_group_effect_reach/* "$RUNNER_TEMP/inspect-host/"
+          dotnet build "$RUNNER_TEMP/inspect-host/Registry.csproj" -c Release -p:RuntimeDir="$runtime"
+          cmp "$runtime/RyuPy.Runtime.dll" "$RUNNER_TEMP/inspect-host/bin/Release/net10.0/RyuPy.Runtime.dll"
+          sha256sum "$runtime/RyuPy.Runtime.dll"
+          dotnet "$RUNNER_TEMP/inspect-host/bin/Release/net10.0/Registry.dll" "$RUNNER_TEMP/il-receipts"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-f397-native-effect-reach
+          path: ${{ runner.temp }}/il-receipts
+          if-no-files-found: ignore
+          retention-days: 7
