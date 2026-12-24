@@ -93,6 +93,13 @@ public static partial class PyObject
         PyStaticMethod => PyType.Get("staticmethod"),
         PyClassMethod => PyType.Get("classmethod"),
         PyProperty => PyType.Get("property"),
+        // 精确游标载体与类级ABC关系共享真实驻留对象；不改变旧公开类型名称。
+        PyIter iterator => iterator.CanonicalType,
+        PySetIterator => PyBuiltinCursorTypes.Set,
+        PyRangeIter => PyBuiltinCursorTypes.Range,
+        PyDictLayoutIterator => PyBuiltinCursorTypes.DictLayout,
+        PyEnumerateIter => PyBuiltinCursorTypes.Enumerate,
+        PyZipIter => PyBuiltinCursorTypes.Zip,
         _ => PyType.Get(PyRepr.TypeName(value)),
     };
 

@@ -57,6 +57,10 @@ public static partial class PyAbc
             return Known(parent.Name, "dict") || Structural(parent.Name, member => HasClassMember(dictClass, member));
         if (child is PyClass cls) return Structural(parent.Name, member => HasClassMember(cls, member));
         if (child is PyNativeType { HasIteratorSlots: true } && Inherits("Iterator", parent.Name)) return true;
+        // 仅真实内建游标驻留对象与已确认canonical父根；名字只能廉价排除无关协议。
+        if (child is PyType cursorType && (parent.Name is "Iterable" or "Iterator")
+            && PyBuiltinCursorTypes.Contains(cursorType)
+            && (ReferenceEquals(parent, RootType("Iterable")) || ReferenceEquals(parent, RootType("Iterator")))) return true;
         string? name = child switch { PyType builtin => builtin.Name, PyNativeType type => type.Name, _ => null };
         if (name is null) throw new PyTypeError("issubclass() arg 1 must be a class");
         return Known(parent.Name, name);
