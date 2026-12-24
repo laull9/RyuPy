@@ -65,6 +65,7 @@ jobs:
           $parent=if($IsWindows){'D:\'}else{if($IsMacOS){'/private/tmp'}else{'/tmp'}}
           $env:WORKROOT=Join-Path $parent ("bd"+[Guid]::NewGuid().ToString('N').Substring(0,7))
           New-Item -ItemType Directory -Path $env:WORKROOT | Out-Null
+          "WORKROOT=$env:WORKROOT" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           $env:TMPDIR=Join-Path $env:WORKROOT t
           New-Item -ItemType Directory -Path $env:TMPDIR | Out-Null
           if($IsWindows){
@@ -88,6 +89,15 @@ jobs:
           cargo build --locked --release -p ryupy-cli
           "RECEIPT_DIR=$env:WORKROOT/receipts" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           & $CP -B ../harness/tests/validation/strict_admission_audit/check.py
+      - name: Independent official SDK NuGet content and archive identity
+        if: always() && env.WORKROOT != ''
+        working-directory: stock
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          $CP=Join-Path (Join-Path $env:WORKROOT c3) bin/python
+          & $CP -B ../harness/tests/validation/strict_admission_audit/nuget_identity.py
       - name: Actual public standalone manifest and relocated native receipts
         if: always()
         uses: actions/upload-artifact@v4

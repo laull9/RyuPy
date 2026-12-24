@@ -15,3 +15,7 @@ PySystem.InitializeState 无条件引用 InstallSqliteResolver；RegisterBase/Re
 ## 静态 SQLite 后续
 
 当前 pin Microsoft.Data.Sqlite10.0.15 和 SQLitePCLRaw.bundle_e_sqlite3 2.1.13，runtime 统一 props。需要首先从实际官方 upstream commit 与 NuGet 资产验证归档来源和构建选项。只有同 RID 严格可核的静态 .a/.lib、符号和 NativeAOT 调用接口（已存在通用 binding 真实 NativeLibrary+精确 DirectPInvoke；SQLite 官方 provider 的初始化是另一个合同）、SQLitePCL provider 初始化完整生命周期、无动态 fallback、功能/异常/事务/锁/数据库跨CP读写以及许可证原文可访问交付的真门同时通过，才可能缩小该已知 blocker。Linux x64 静态结果不能外推 macOS arm64/Windows x64，ABI差别和 CRT/system ABI 分开。协议若不能证，留原布局。不修改生产默认 manifest scope，完整许可证不能默默丢。已有 standalone 和 OneFile 继续分别验收。
+
+## 续轮范围
+
+前两次真构建的测试工具错误保留：51485413122 timeout位置参数误用；51486142556 错比NuGet content与整个ZIP hash。官方 NuGet.Client `PackageArchiveReader` blob 1fb7fba0… 与 `PackageExtractor` c7c173ba… 明确区分 signed content与 whole archive。续轮仅复证一项Sorted真实链接根，先独立保存 actual link receipts；SDK真实 PackageArchiveReader.GetContentHash 与 project.assets / .nupkg.metadata.contentHash 比，whole ZIP 与 .nupkg.sha512 比，另记录 .signature.p7s存在，不冒充签名认证。原Tomli/动态文件反射/Pyfiglet/SQLite进一步链接根控制未执行，不宣称已通过；此前目录立项实物验收不重复。

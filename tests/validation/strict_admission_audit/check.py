@@ -57,7 +57,7 @@ runtime_sha=sha(runtime)
 
 
 # 候选与负控不是通用准入白名单：所有观测到的未知运行时边仍阻挡严格单体。
-selected=('sortedcontainers','tomli','dynamic-file-reflection','pyfiglet','sqlite-portable')
+selected=('sortedcontainers',)  # 独立最小 root 诊断，不重复完整业务组
 groups={'native_registration':r'PyNativeModules.*Register','system_init':r'PySystem.*Initialize',
         'sqlite_runtime':r'PySqlite(?:Connection|Cursor|Statement)?[_.$]','sqlite_pcl':r'SQLitePCL',
         'sqlite_resolver':r'PyApplicationLayout.*(?:ResolveSqlite|InstallSqliteResolver)',
@@ -83,36 +83,6 @@ def verify_debuglink(exe,debug):
     end=payload.index(0);assert bytes(payload[:end]).decode()==debug.name
     crc=(end+1+3)&~3;assert len(payload)==crc+4
     assert int.from_bytes(payload[crc:crc+4],'little')==binascii.crc32(debug.read_bytes())
-def packages(assetfile):
-    a=json.loads(assetfile.read_text(encoding='utf-8-sig'));folders=list(map(P,a['packageFolders']))
-    accepted={}
-    for name,lib in a['libraries'].items():
-        if not (name.lower().startswith('sqlitepclraw.') or name.lower().startswith('microsoft.data.sqlite')):continue
-        assert lib['type']=='package'
-        path,=[root/lib['path'] for root in folders if (root/lib['path']).is_dir()]
-        package,=path.glob('*.nupkg')
-        # SDK本次 restore 中对应的锁定公共包，非任意第三方下载或系统库。
-        actual=base64.b64encode(hashlib.sha512(package.read_bytes()).digest()).decode()
-        assert actual==lib['sha512'],(name,'SDK locked package SHA512 mismatch')
-        with zipfile.ZipFile(package) as z:
-            members=z.namelist();nuspec,=[i for i in members if i.endswith('.nuspec') and '/' not in i]
-            xml=ET.fromstring(z.read(nuspec))
-            metadata=next(e for e in xml if e.tag.rsplit('}',1)[-1]=='metadata')
-            fields={e.tag.rsplit('}',1)[-1]:dict(e.attrib) if e.attrib else e.text for e in metadata
-                    if e.tag.rsplit('}',1)[-1] in ('id','version','repository','license','licenseUrl','projectUrl')}
-            entries=[i for i in members if re.search(r'(?:[.]a|[.]lib|[.]so(?:[.]\d+)*|[.]dylib|[.]dll)$',i,re.I)]
-        target_native={}
-        for target,items in a['targets'].items():
-            if name not in items:continue
-            info=items[name]
-            picked=[p for p in info.get('native',{})]
-            rid={p:v for p,v in info.get('runtimeTargets',{}).items() if v.get('assetType')=='native'}
-            if picked or rid:target_native[target]={'native':picked,'runtimeTargets':rid}
-        accepted[name]={'sha512':actual,'nuspec_metadata':fields,'binary_members':entries,'target_native_inputs':target_native,
-                        'archive_members':[i for i in entries if i.lower().endswith(('.a','.lib'))]}
-    assert 'Microsoft.Data.Sqlite/10.0.15' in accepted
-    assert 'SQLitePCLRaw.bundle_e_sqlite3/2.1.13' in accepted
-    return accepted
 def run_native(exe,args,cwd,tmp,audit):
     cwd.mkdir();audit.mkdir();e=clean(cwd/'home',tmp)
     e.update(PYTHONHOME='/absent',PYTHONPATH='/absent',DOTNET_ROOT='/absent',LD_DEBUG='libs',LD_DEBUG_OUTPUT=str(audit/'ld'))
@@ -174,16 +144,18 @@ for ident in selected:
     # 链接对象和最终 ELF 配对符号分别核，不用 .NET 引用数作可达性或动态闭包证明。
     debug_candidates=[f for p,f in files.items() if f.suffix=='.dbg']
     debug,=debug_candidates;assert buildid(exe)==buildid(debug);verify_debuglink(exe,debug)
+    # 后置包身份检查独立，先保存真实 SDK 锁输入到本轮私有 scratch，不上传绝对路径。
+    package_asset,=list((out/(stem+'.build')).rglob('project.assets.json'))
+    shutil.copy2(package_asset,top/'sdk-package-input.json')
     objsha=sha(actual_obj)
     objsyms=symbol_groups(good(['nm','--defined-only','--format=posix',actual_obj],top,limit=120))
     finalsyms=symbol_groups(good(['nm','--defined-only','--format=posix',debug],top,limit=120))
     relocs=symbol_groups(good(['objdump','-rw',actual_obj],top,limit=120))
-    package_asset,=list((out/(stem+'.build')).rglob('project.assets.json'))
-    pkg=packages(package_asset)
     print('ADMIT_ACTUAL_LINK',ident,json.dumps({'obj_sha':sha(actual_obj),'obj_B':actual_obj.stat().st_size,
         'build_id':buildid(exe),'ilc_ref_count':len(input_refs),'ilc_sqlite_refs':[x for x in input_refs if 'sqlite' in x.lower()],
         'object_counts':{k:v['count'] for k,v in objsyms.items()},'linked_counts':{k:v['count'] for k,v in finalsyms.items()},'reloc_counts':{k:v['count'] for k,v in relocs.items()},
-        'native_needed':elf_needed(exe),'sqlite_packages':{k:{'archive_members':v['archive_members'],'repo':v['nuspec_metadata'].get('repository'),'target_native_inputs':v['target_native_inputs']} for k,v in pkg.items()}},ensure_ascii=False),flush=True)
+        'native_needed':elf_needed(exe)},ensure_ascii=False),flush=True)
+    dump('actual-link-observation',{'obj_sha':objsha,'object_symbol_groups':objsyms,'linked_debug_symbol_groups':finalsyms,'object_relocation_groups':relocs,'binary_build_id':buildid(exe),'manifest_scope':manifest['scope'],'runtime_native_sha256':inventory['internal/libe_sqlite3.so']['sha256'],'license_sha256':inventory[license]['sha256']})
     module_names=[m['module_name'] for m in manifest['sources']]
     blocking=['external runtime_native_dependency (actual SDK SQLite dynamic lib)','runtime_dynamic_closure_complete=false','native_retention_proven=false','no audited embedded license delivery']
     if ident=='pyfiglet':
@@ -197,7 +169,7 @@ for ident in selected:
     elif ident=='sqlite-portable':blocking.append('actual SQLite DB use and native initialization')
     else:
         assert not manifest['scope']['resources_included'] and not any('sqlite' in m.lower() for m in module_names)
-    # 真正观察到 runtime SQLite 代码被物化在两个独立不导入 SQLite 的应用最终配对符号中。
+    # 本轮只观察一个不导入 SQLite 的实际应用最终配对符号；其他候选尚待根审计。
     # 若 SDK 不再保命名符号，独立当轮证据不足，停止而非将缺符号解释为可删。
     for k in ('sqlite_runtime','sqlite_pcl','sqlite_resolver'):
         assert objsyms[k]['count']>0 and finalsyms[k]['count']>0,(ident,k,'retained symbol evidence absent')
@@ -213,7 +185,7 @@ for ident in selected:
         assert any(b'calling init:' in line and str(moved/'internal/libe_sqlite3.so').encode() in line for line in loader.splitlines())
     result={'source_modules':module_names,'source_archive_sha':archive_sha,'actual_ilc_rsp_sha':H(raw.encode()),'actual_ilc_runtime_sha':runtime_sha,'object_sha':objsha,
             'object_symbol_groups':objsyms,'linked_debug_symbol_groups':finalsyms,'object_relocation_groups':relocs,'binary_build_id':buildid(moved/stem),
-            'real_elf_needed':elf_needed(moved/stem),'actual_sdk_packages':pkg,'manifest_scope':manifest['scope'],'inventory':inventory,
+            'real_elf_needed':elf_needed(moved/stem),'manifest_scope':manifest['scope'],'inventory':inventory,
             'ref_output':receipt(ref),'moved_output':receipt(actual),'no_cpython_coreclr_loader':True,'no_product_assets_deleted':True,
             'strict_single_admission':'refused','blockers':blocking}
     dump(ident,result);results[ident]=result
