@@ -68,18 +68,6 @@ pub struct ExprBuilder<'a> {
 }
 
 impl<'a> ExprBuilder<'a> {
-    pub fn push_stmt(&mut self, stmt: Statement) {
-        self.blocks[*self.current_bb].stmts.push(stmt);
-    }
-
-    pub fn alloc_temp(&mut self, ty: MirType) -> MirLocalId {
-        self.locals.alloc(LocalDecl {
-            ty,
-            name: None,
-            is_cell: false,
-        })
-    }
-
     /// 当前函数的闭包环境操作数；没有 env（非闭包函数）时报内部错误。
     pub(crate) fn env_operand(&mut self) -> Operand {
         match self.env {
