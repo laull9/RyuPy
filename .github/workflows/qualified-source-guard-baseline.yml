@@ -1,0 +1,51 @@
+name: Exact qualified source identity guard diagnostic baseline
+on:
+  push:
+    branches: [wip/main-qualified-source-guard-baseline-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9.25'
+      - run: echo "CP39=$(which python)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: tests/pinned-python.txt
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact product plus test-only diagnostic carrier
+        run: |
+          set -euxo pipefail
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          test "$(git rev-parse HEAD^)" = 42436c740b2547f7eeafe2942b77e0c648a10b57
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 8a8203a42c933e51773897a0b0c6e41e84d7761d
+          git diff HEAD^ HEAD --exit-code -- crates runtime tests/cases tests/projects
+          test "$(dotnet --version)" = '10.0.403'
+          test "$("$CP39" -V)" = 'Python 3.9.25'
+          test "$(python -V)" = 'Python 3.12.13'
+      - run: cargo fmt --all -- --check
+      - run: cargo build --locked -p ryupy-cli
+      - run: dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$RUNNER_TEMP/reader"
+      - run: python -B tests/validation/qualified_source_guard_baseline/check.py target/debug/ryupy "$CP39" "$(which python)" "$RUNNER_TEMP/reader/PeAudit.dll"
