@@ -13,7 +13,7 @@ pub(crate) struct Audit {
     pub manifest: Value,
 }
 pub(crate) fn eligible(sess: &Session, aot: bool, _resources: bool) -> bool {
-    aot && sess.cpython_provider.is_none()
+    aot && !sess.experimental_closed_native_package_registration && sess.cpython_provider.is_none()
         && (!sess.fixed_binding_build || sess.default_source_state.binding_catalog)
         && sess.module_environment_policy != ModuleEnvironmentPolicy::ExplicitOnly
         && sess.instance_modules.is_empty()

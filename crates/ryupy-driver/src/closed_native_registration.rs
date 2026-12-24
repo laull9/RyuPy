@@ -111,8 +111,8 @@ pub(crate) fn freeze(
         "静态原生注册根：仅支持无provider/绑定/资源/并行实验的单硬源直接目录AOT"
     );
     if sess.experimental_closed_native_package_registration {
-        ensure!(!sess.experimental_closed_native_registration && sess.module_environment_policy==crate::ModuleEnvironmentPolicy::ExplicitOnly,
-            "显式包静态注册根：不接受旧profile或自动module authority");
+        ensure!(!sess.experimental_closed_native_registration && sess.module_environment_policy==crate::ModuleEnvironmentPolicy::CatalogOnly,
+            "显式包静态注册根：保持已证普通父子硬源域，不接受旧profile或其它module authority");
         return PackageSourceProof::freeze(sources,entry,roots).map(|p|Some(Proof::Package(p)));
     }
     if sources.len() > 1 {

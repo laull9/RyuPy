@@ -102,9 +102,6 @@ fn main() -> ExitCode {
         sess.native_aot_package = true;
         sess.module_environment_policy = ryupy_driver::ModuleEnvironmentPolicy::ExplicitOnly;
     }
-    if cli.experimental_closed_native_package_registration {
-        sess.module_environment_policy = ryupy_driver::ModuleEnvironmentPolicy::ExplicitOnly;
-    }
     let result = run(command, &mut sess);
 
     if !sess.diagnostics.is_empty() {
