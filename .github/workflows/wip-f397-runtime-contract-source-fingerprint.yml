@@ -1,0 +1,40 @@
+name: Exact runtime source contract content fingerprint
+on:
+  push:
+    branches: [wip/main-perf-20261224-f397-runtime-contract-source-fingerprint]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: exact product source byte identity for conservative native contract
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 2d68386e78e25b8a642b51dbee0984d3debce9a1
+          test "$(git rev-parse HEAD~1^{tree})" = 8cc84ae62a1f36dbd16f08128e445cea770866c0
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          extensions={'.cs','.csproj','.props','.targets','.txt'}
+          tracked=set(subprocess.check_output(['git','ls-files','-z','runtime/RyuPy.Runtime','runtime/RyuPy.CPython','runtime/Directory.Build.props','runtime/Directory.Build.targets','Directory.Build.props','Directory.Build.targets']).decode().split('\0'))
+          fs=set()
+          for root in (Path('runtime/RyuPy.Runtime'),Path('runtime/RyuPy.CPython')):
+              for p in root.rglob('*'):
+                  assert not p.is_symlink()
+                  if p.is_file() and p.suffix in extensions and not any(x in ('bin','obj') for x in p.parts):fs.add(p.as_posix())
+          for n in ('runtime/Directory.Build.props','runtime/Directory.Build.targets','Directory.Build.props','Directory.Build.targets'):
+              p=Path(n)
+              if p.is_file():fs.add(n)
+          assert fs=={x for x in tracked if Path(x).suffix in extensions and not any(y in ('bin','obj') for y in Path(x).parts)}
+          h=hashlib.sha256()
+          for n in sorted(fs):
+              p=Path(n);b=p.read_bytes();name=n.encode()
+              h.update(len(name).to_bytes(4,'little'));h.update(name);h.update(len(b).to_bytes(8,'little'));h.update(b)
+          print('ACTUAL_AUDITED_RUNTIME_SOURCE_BYTES',len(fs),sum(Path(n).stat().st_size for n in fs),h.hexdigest())
+          PY
