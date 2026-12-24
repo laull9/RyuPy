@@ -1,0 +1,48 @@
+name: Native own-child RSS measurement method qualification only
+on:
+  push:
+    branches: [wip/main-perf-20261224-v24-native-rss-method-qual]
+permissions:
+  contents: read
+jobs:
+  calibration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Actual known-memory controls and parent floor
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = 72aa23da344f6bd08b9663d7e0ab9a41af8a050b
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 63eae2d82557fdced51babdcb36d82a52eae8639
+          root="$(mktemp -d /tmp/native-rss-qual-XXXXXXXX)"
+          echo "RSS_RECEIPT=$root" >> "$GITHUB_ENV"
+          uname -sr > "$root/kernel.txt"
+          cat /proc/self/cgroup > "$root/cgroup.txt"
+          printf '%s\n' "$(readlink /proc/self/ns/cgroup)" > "$root/cgroup-namespace.txt"
+          cat /sys/fs/cgroup/memory.max > "$root/root-memory-max.txt" || true
+          cat /sys/fs/cgroup/memory.events > "$root/root-memory-events-before.txt" || true
+          cc -O2 -Wall -Wextra -Werror tests/validation/native_rss_method/supervisor.c -o "$root/supervisor"
+          for round in 1 2 3; do
+            for dose in 0 16 64 128; do
+              "$root/supervisor" parent 0 "$dose" >> "$root/raw.jsonl"
+            done
+            for dose in 0 16; do
+              "$root/supervisor" parent 96 "$dose" >> "$root/raw.jsonl"
+            done
+          done
+          cat /sys/fs/cgroup/memory.events > "$root/root-memory-events-after.txt" || true
+          python3 -B tests/validation/native_rss_method/check.py "$root/raw.jsonl" "$root/result.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-own-process-rss-method-raw
+          path: |
+            ${{ env.RSS_RECEIPT }}/*.jsonl
+            ${{ env.RSS_RECEIPT }}/*.json
+            ${{ env.RSS_RECEIPT }}/*.txt
+          if-no-files-found: ignore
+          retention-days: 7
