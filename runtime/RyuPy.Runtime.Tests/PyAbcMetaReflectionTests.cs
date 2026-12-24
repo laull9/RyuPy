@@ -27,10 +27,24 @@ public class PyAbcMetaReflectionTests
         Assert.Equal(false, Check("issubclass", PyType.Get("type"), Meta));
         Assert.Equal(false, Check("isinstance", Meta, Meta));
         Assert.Equal(true, Check("isinstance", Meta, PyType.Get("type")));
-        Assert.Equal(18, PyAbc.CreateAttributes().Count);
         string[] names = ["Iterable", "Iterator", "Generator", "Sized", "Container", "Collection", "Sequence",
             "MutableSequence", "Mapping", "MutableMapping", "Set", "MutableSet", "Callable", "Reversible",
             "MappingView", "KeysView", "ItemsView", "ValuesView"];
+        // Hashable是真实独立出口；既有十八个规范根的签发集合不随出口增加扩张。
+        var roots = PyAbc.CreateAttributes();
+        Assert.Equal(names.Order(), roots.Where(pair => pair.Value is PyClass root && PyAbc.IsAbc(root)).Select(pair => pair.Key).Order());
+        Assert.Equal(names.Append("Hashable").Order(), roots.Keys.Order());
+        var hashable = Assert.IsType<PyClass>(roots["Hashable"]);
+        Assert.Same(hashable, PyAbc.CreateAttributes()["Hashable"]);
+        Assert.True(PyAbc.IsHashableRoot(hashable));
+        Assert.False(PyAbc.IsAbc(hashable));
+        Assert.False(PyAbc.HasCanonicalMetaclass(hashable));
+        Assert.Throws<PyNotImplementedError>(() => PyObject.TypeOf(hashable));
+        Assert.Throws<PyNotImplementedError>(() => Check("isinstance", hashable, Meta));
+        Assert.Equal(false, Check("issubclass", hashable, Meta));
+        Assert.Throws<PyNotImplementedError>(() => Check("isinstance", Meta, hashable));
+        Assert.Throws<PyNotImplementedError>(() => Check("isinstance", PyAbc.RootType("Sequence"), hashable));
+        Assert.Throws<PyNotImplementedError>(() => PyObject.GetAttr(hashable, "__dict__"));
         foreach (var cls in names.Select(PyAbc.RootType)
             .Concat(new[] { PyAbc.ContextRoot, PyAbc.ContextRoot.BaseClass! }))
         {
