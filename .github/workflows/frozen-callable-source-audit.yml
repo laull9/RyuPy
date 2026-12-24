@@ -1,0 +1,20 @@
+name: Frozen callable source shape audit
+on:
+  push:
+    branches: [wip/main-frozen-callable-source-audit-20261224]
+permissions: {contents: read}
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {fetch-depth: 2, persist-credentials: false}
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = a2d8d1582d8b7b70895221c136cab08f2a0d49ec
+          test "$(git rev-parse HEAD^^{tree})" = df47e4c178cf658847b89c4adac596459f5cbf41
+          git diff --exit-code HEAD^ HEAD -- crates runtime
+          git grep -n -E 'ModuleExport \{|ExprBuilder \{|FunctionBuilder \{|build_program_cores\(|compile_module\(' -- crates
+          git grep -n -E 'module_register_source_located|impl RuntimeRefs|fn emit_module_accessors|module_register:' -- crates/ryupy-codegen-cil/src
+          git grep -n -E 'new PyModule\(|new Registration\(|RegisterResourceSource\(' -- runtime/RyuPy.Runtime
+          git grep -n 'native-text-abi' -- crates/ryupy-cli/Cargo.toml crates/ryupy-driver/Cargo.toml crates/ryupy-cli/src
