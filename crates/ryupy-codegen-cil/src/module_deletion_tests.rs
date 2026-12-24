@@ -43,6 +43,7 @@ fn plain_program() -> LinkedProgram {
         external_provider: None,
         source_fn_ranges: Vec::new(),
         hard_named_sources: Default::default(),
+        package_flow_sites: Vec::new(),
         candidate_modules: Vec::new(),
         metadata_unavailable: None,
         native_locales: None,

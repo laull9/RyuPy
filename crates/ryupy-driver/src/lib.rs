@@ -58,6 +58,7 @@ mod module_hints;
 mod ordinary_annotations;
 mod ordinary_mi;
 mod ordinary_source;
+mod package_flow_receivers;
 pub use module_environments::{ModuleEnvironmentDecision, ModuleEnvironmentPolicy};
 #[cfg(feature = "native-forward")]
 pub mod frozen_forward;
@@ -160,6 +161,7 @@ type CompileModuleInputs<'a> = (
     Option<&'a ordinary_mi::linked_diamond::functions::FunctionSites>,
     Option<&'a ordinary_mi::linked_diamond::transits::Sites>,
     Option<&'a hard_named_sites::Sites>,
+    &'a [ryupy_hir::legacy_star::PackageFlowEdge],
 );
 
 /// 同一真实文件角色供最终降级和无授权的来源发现预览复用。
@@ -193,7 +195,17 @@ fn compile_module(
     sess: &mut Session,
     module: &modules::SourceModule,
     native_exceptions: &[&str],
-    (plan, leaves, package_key_guards, direct, linked, functions, package_captures, named_sites): CompileModuleInputs<'_>,
+    (
+        plan,
+        leaves,
+        package_key_guards,
+        direct,
+        linked,
+        functions,
+        package_captures,
+        named_sites,
+        package_flow_sites,
+    ): CompileModuleInputs<'_>,
     trace: &stage_trace::StageTrace,
     trace_request: trace_product::Request,
     (generic_defaults, fromlist): (bool, &ryupy_hir::NativeFromListTargets),
@@ -219,7 +231,7 @@ fn compile_module(
         .flatten();
     let (native_script, annotation_role, flow_alias_role) =
         ordinary_file_roles(sess, module, leaves);
-    let (mut hir, diags) = ryupy_hir::lower::lower_with_file_role(
+    let (mut hir, diags) = ryupy_hir::lower::lower_with_package_flow_role(
         direct,
         #[cfg(feature = "native-forward")]
         sites,
@@ -232,6 +244,7 @@ fn compile_module(
         native_script,
         annotation_role,
         flow_alias_role,
+        package_flow_sites,
     );
     hir.native_fromlist_targets = fromlist.clone();
     if !hir.legacy_facade

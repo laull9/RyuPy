@@ -94,6 +94,9 @@ pub(super) fn compile_linked_traced(
         explicit_owned.insert(proof.index(), *ticket);
     }
     #[cfg(target_os = "linux")]
+    let package_flow_graph =
+        resource_request.is_none() && !prior_automatic && !has_auto_owner && inventory.is_empty();
+    #[cfg(target_os = "linux")]
     let hard_locations = if aot_locations
         && resource_request.is_none()
         && !prior_automatic
@@ -356,6 +359,29 @@ pub(super) fn compile_linked_traced(
         .collect();
     let stars =
         instance_star.unwrap_or_else(|| legacy_star::plans(sess, &sources, &plans, &packages));
+    #[cfg(target_os = "linux")]
+    let package_flow = if package_flow_graph
+        && plans
+            .iter()
+            .all(|p| p.execution == ryupy_mir::ModuleExecutionKind::LegacySingleton)
+        && crate::package_flow_receivers::requested(&sources, &stars)
+    {
+        let live = if aot_locations {
+            None
+        } else {
+            hard_package_locations::candidates(sess, &sources, &roots, entry_index)
+        };
+        let chosen = if hard_active {
+            resource_plan.as_ref().map(|plan| &plan.selected)
+        } else {
+            live.as_ref()
+        };
+        crate::package_flow_receivers::plan(sess, &sources, &stars, chosen)
+    } else {
+        Default::default()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let package_flow = crate::package_flow_receivers::Plan::default();
     let mut package_captures = ordinary_mi::linked_diamond::transits::Captures::new();
     let mut linked_classes = if (aot_locations
         || cfg!(any(
@@ -460,6 +486,7 @@ pub(super) fn compile_linked_traced(
                     None,
                     None,
                     None,
+                    &[],
                 ),
                 trace,
                 trace_request,
@@ -480,6 +507,7 @@ pub(super) fn compile_linked_traced(
                         linked_functions.get(&module.name),
                         package_captures.get(&module.name),
                         named_plan.callers.get(&module.name),
+                        package_flow.for_module(index),
                     ),
                     trace,
                     trace_request,
@@ -717,6 +745,7 @@ pub(super) fn compile_linked_traced(
     linked.candidate_modules = candidate_names;
     linked.warm_source_pairs = warm_source_pairs::plan(sess, &sources, &linked);
     linked.hard_named_sources = named_plan.participants;
+    package_flow.link(&sources, &mapping, &mut linked)?;
     linked.optional_sources = if automatic {
         let plan = resource_plan.as_mut().context("自动位置计划丢失")?;
         let (payload, audit) =

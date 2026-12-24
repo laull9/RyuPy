@@ -35,15 +35,7 @@ public static partial class PyModules
             throw UnsupportedStar("expected a fully initialized plain source module");
         if (flow)
         {
-            if (explicitNames || PyProvider.Current is not null || target.State != 1
-                || source.Publications is not { Flow: true } receipt || receipt.HiddenFlow != hiddenFlow
-                || receipt.AnnotationFlow != annotationFlow
-                || source.ReturnedDuringInitialization || !MatchesFlowSource(source, module)
-                || !MatchesFlowSource(target, owner) || !Cache.TryGetValue(owner, out var liveTarget)
-                || !ReferenceEquals(target, liveTarget) || ReadStar(source, "__path__", out _)
-                || ReadStar(source, "__all__", out _))
-                throw UnsupportedStar("unverified flow source or owner");
-            receipt.PublishFlow(source, target, names);
+            PublishLegacyFlow(source, target, module, owner, explicitNames, names, hiddenFlow, annotationFlow);
             return;
         }
         if (source.Publications is { } log)
@@ -89,6 +81,21 @@ public static partial class PyModules
         }
         // 显式 __all__ 逐项活读后写真实槽。缺失属性原样抛出，先前的绑定不回滚。
         foreach (string name in names) target.SetAttr(name, source.GetAttr(name));
+    }
+
+    // 两条真实入口只在实际导入完成后共享原有发布检查；旧ABI的条件与写入顺序不变。
+    private static void PublishLegacyFlow(PyModule source, PyModule target, string module, string owner,
+        bool explicitNames, object[] names, bool hiddenFlow, bool annotationFlow)
+    {
+        if (explicitNames || PyProvider.Current is not null || target.State != 1
+            || source.Publications is not { Flow: true } receipt || receipt.HiddenFlow != hiddenFlow
+            || receipt.AnnotationFlow != annotationFlow
+            || source.ReturnedDuringInitialization || !MatchesFlowSource(source, module)
+            || !MatchesFlowSource(target, owner) || !Cache.TryGetValue(owner, out var liveTarget)
+            || !ReferenceEquals(target, liveTarget) || ReadStar(source, "__path__", out _)
+            || ReadStar(source, "__all__", out _))
+            throw UnsupportedStar("unverified flow source or owner");
+        receipt.PublishFlow(source, target, names);
     }
 
     /// <summary>只返回实际初始化中的包对象，不二次 import，不保存值副本。</summary>

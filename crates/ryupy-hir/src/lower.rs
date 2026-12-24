@@ -83,6 +83,39 @@ pub fn lower_with_file_role(
     ordinary_module_annotations: bool,
     ordinary_flow_alias_role: bool,
 ) -> (Module, Vec<Diagnostic>) {
+    lower_with_package_flow_role(
+        direct,
+        #[cfg(feature = "native-forward")]
+        forward_sites,
+        parsed,
+        info,
+        source,
+        native_exceptions,
+        leaves,
+        package_key_guards,
+        native_script,
+        ordinary_module_annotations,
+        ordinary_flow_alias_role,
+        &[],
+    )
+}
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn lower_with_package_flow_role(
+    direct: Option<crate::instance_factory::Site<'_>>,
+    #[cfg(feature = "native-forward")] forward_sites: Option<ForwardSites>,
+    parsed: &ParsedModule,
+    info: &ModuleInfo,
+    source: &str,
+    native_exceptions: &[&str],
+    leaves: &crate::legacy_star::Leaves,
+    package_key_guards: bool,
+    native_script: bool,
+    ordinary_module_annotations: bool,
+    ordinary_flow_alias_role: bool,
+    package_flow_edges: &[crate::legacy_star::PackageFlowEdge],
+) -> (Module, Vec<Diagnostic>) {
     let script_package = native_script
         && !info.instance_globals
         && !info.foreign_class_construction
@@ -136,6 +169,22 @@ pub fn lower_with_file_role(
             && info.instance_capabilities == Default::default()
             && (info.package.is_empty() || info.name != info.package)
             && !crate::future_imports::annotations(&parsed.module.body),
+        package_flow_alias_sites: if package_key_guards
+            && info.resolve_file_at_runtime
+            && !info.instance_globals
+            && !info.foreign_class_construction
+            && !info.stock_thin_functions
+            && !info.introspection_profile
+            && info.instance_capabilities == Default::default()
+            && !info.package.is_empty()
+            && info.name == info.package
+            && !leaves.contains_key(&info.name)
+            && !crate::future_imports::annotations(&parsed.module.body)
+        {
+            package_flow_edges.iter().map(|site| site.range).collect()
+        } else {
+            Default::default()
+        },
         ordinary_module_annotations: ordinary_module_annotations
             && info.resolve_file_at_runtime
             && !info.instance_globals
@@ -628,6 +677,7 @@ pub fn lower_with_file_role(
         legacy_hidden_flow: leaves.get(&info.name).is_some_and(|p| p.hidden_flow),
         legacy_annotation_flow: leaves.get(&info.name).is_some_and(|p| p.annotation_flow),
         flow_alias_slots: global_scope.flow_alias_slots.clone(),
+        package_flow_alias_sites: global_scope.package_flow_alias_sites.clone(),
         star_annotation_flow_sources: leaves
             .iter()
             .filter(|(_, p)| p.annotation_flow)
@@ -711,6 +761,21 @@ pub fn lower_with_file_role(
     crate::unresolved_globals::resolve(&mut module);
     crate::instance_dictionary_demand::select(&mut module);
     crate::legacy_star::validate_flow_alias_slots(&module, &mut diagnostics);
+    for range in &module.package_flow_alias_sites {
+        if !module
+            .flow_alias_slots
+            .values()
+            .any(|proof| proof.star_ranges.contains(range))
+        {
+            diagnostics.push(
+                Diagnostic::error(
+                    Span::new(module.file, *range),
+                    "普通包流接收站点未对应实际已验证的覆盖槽",
+                )
+                .with_code("E0100"),
+            );
+        }
+    }
     crate::legacy_star::validate_slots(&module, leaves, &mut diagnostics);
     (module, diagnostics)
 }

@@ -29,6 +29,71 @@ pub fn has_flow_alias_conflicts(parsed: &ParsedModule, package: &str, leaves: &L
         .any(|i| plans.iter().any(|p| p.names.contains(&i.bind)))
 }
 
+/// 只枚举原有 flow 真实冲突的直属相对叶子。物理 owner/leaf 及运行位置由 driver 另行验证。
+#[derive(Debug, Clone)]
+pub struct PackageFlowEdge {
+    pub range: TextRange,
+    pub raw: String,
+    pub source: String,
+    /// 1=flow，2=hidden，3=annotation；运行时必须消费相同的旧发布收据。
+    pub mode: i64,
+    pub keys: Vec<String>,
+    pub aliases: Vec<String>,
+}
+
+pub fn package_flow_edges(
+    parsed: &ParsedModule,
+    package: &str,
+    leaves: &Leaves,
+) -> Vec<PackageFlowEdge> {
+    let imports = crate::imports::collect_imports(&parsed.module.body, package);
+    parsed
+        .module
+        .body
+        .iter()
+        .filter_map(|stmt| {
+            let ast::Stmt::ImportFrom(from) = stmt else {
+                return None;
+            };
+            if from.level != 1 || !matches!(&from.names[..], [a] if a.name.as_str()=="*") {
+                return None;
+            }
+            let raw = from.module.as_ref()?.as_str();
+            if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                return None;
+            }
+            let source = format!("{package}.{raw}");
+            let plan = leaves.get(&source)?;
+            if !plan.flow || plan.facade || plan.explicit || plan.instance.is_some() {
+                return None;
+            }
+            let aliases: Vec<_> = plan
+                .names
+                .iter()
+                .filter(|n| imports.iter().any(|i| i.bind.as_str() == n.as_str()))
+                .cloned()
+                .collect();
+            if aliases.is_empty() {
+                return None;
+            }
+            Some(PackageFlowEdge {
+                range: from.range,
+                raw: raw.to_owned(),
+                source,
+                mode: if plan.annotation_flow {
+                    3
+                } else if plan.hidden_flow {
+                    2
+                } else {
+                    1
+                },
+                keys: plan.names.clone(),
+                aliases,
+            })
+        })
+        .collect()
+}
+
 #[derive(Default)]
 struct Names(BTreeSet<String>);
 impl<'a> Visitor<'a> for Names {

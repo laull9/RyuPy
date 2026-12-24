@@ -34,6 +34,7 @@ pub struct GlobalScope {
     /// 真实普通源码模块的急切变量注解；不授予其它命名空间权限。
     pub(crate) ordinary_module_annotations: bool,
     pub(crate) ordinary_flow_alias_role: bool,
+    pub(crate) package_flow_alias_sites: FxHashSet<TextRange>,
     pub(crate) flow_alias_slots: std::collections::BTreeMap<String, crate::hir::FlowAliasSlot>,
     /// 仅模块语句及其直接急切推导；整个模块降级共用，按赋值节点而非名字分派。
     pub(crate) named_module: FxHashMap<TextRange, crate::ModuleVarId>,

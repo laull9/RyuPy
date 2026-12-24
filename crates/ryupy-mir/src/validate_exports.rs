@@ -5,12 +5,17 @@ use crate::{ExportGuard, LinkedProgram, MirType};
 mod hard_named;
 #[path = "validate_ordered_star.rs"]
 mod ordered_star;
+#[path = "validate_package_flow.rs"]
+mod package_flow;
 
 /// 验证导出槽与绑定守卫。错误由 driver 在阶段边界报告，不留给后端索引 panic。
 pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
     if !hard_named::owners(program) {
         errors.push("绝对具名导入缺少真实普通源签发方".into());
+    }
+    if !package_flow::plan(program) {
+        errors.push("普通包流站点缺少真实来源、接收方或动态覆盖槽".into());
     }
     let ordered_calls = validate_stable_star(program, &mut errors);
     // 校验真实链接 ID（包含未发射、候选及替代来源负例），不是后端按点分名猜路径。
@@ -183,6 +188,7 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
         .filter(|(_, m)| m.instance_capabilities.stable_star == Role::Leaf);
     let pair = (owners.next(), leaves.next());
     let mut calls = 0;
+    let mut package_seen = rustc_hash::FxHashSet::default();
     for (id, f) in program.functions.iter() {
         for (_, b) in f.body.blocks.iter() {
             let mut named = None;
@@ -190,6 +196,9 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
                 let (Statement::Eval(v) | Statement::Assign { value: v, .. }) = s else {
                     continue;
                 };
+                if !package_flow::step(program, id, s, v, &mut package_seen) {
+                    errors.push("普通包流实际调用与已证站点不符".into());
+                }
                 if !hard_named::step(program, id, s, v, &mut named) {
                     errors.push("具名导入准备或读取协议不符".into());
                 }
@@ -268,6 +277,9 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
             || program.external_provider.is_some())
     {
         errors.push("实例安全覆盖只允许一个原生有向边".into());
+    }
+    if package_seen.len() != program.package_flow_sites.len() {
+        errors.push("普通包流站点缺少唯一实际初始化调用".into());
     }
     ordered
 }

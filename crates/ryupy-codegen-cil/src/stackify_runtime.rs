@@ -450,6 +450,11 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         RuntimeFn::ImportAnnotationFlowStar => ins.push(Instruction::call(
             ctx.runtime_refs.bindings.import_annotation_flow_star,
         )),
+        RuntimeFn::ImportPackageFlowStar => ins.push(Instruction::call(
+            ctx.runtime_refs
+                .package_flow_import
+                .expect("validated package flow"),
+        )),
         RuntimeFn::RecordFlowStar => ins.push(Instruction::call(
             ctx.runtime_refs.bindings.record_flow_star,
         )),

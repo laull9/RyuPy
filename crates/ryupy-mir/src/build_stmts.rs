@@ -138,6 +138,32 @@ impl FunctionBuilder<'_> {
                         }));
                         return;
                     }
+                    if self.hir.package_flow_alias_sites.contains(&stmt.range) {
+                        let Some((1, raw)) = relative else {
+                            unreachable!("verified direct relative package flow")
+                        };
+                        self.push_stmt(Statement::Eval(Rvalue::Call {
+                            callee: Callee::Runtime(RuntimeFn::ImportPackageFlowStar),
+                            args: vec![
+                                Operand::Const(Constant::Str(self.hir.info.name.clone())),
+                                Operand::Const(Constant::I64(
+                                    i64::try_from(stmt.range.start().to_usize())
+                                        .expect("source range"),
+                                )),
+                                Operand::Const(Constant::Str(raw.clone())),
+                                Operand::Const(Constant::I64(1)),
+                                Operand::Array(
+                                    names
+                                        .iter()
+                                        .map(|(name, _)| {
+                                            Operand::Const(Constant::Str(name.clone()))
+                                        })
+                                        .collect(),
+                                ),
+                            ],
+                        }));
+                        return;
+                    }
                     let package = if relative.is_some() {
                         self.hir.info.package.clone()
                     } else {

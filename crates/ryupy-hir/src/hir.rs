@@ -145,6 +145,8 @@ pub struct Module {
     pub legacy_hidden_flow: bool,
     pub legacy_annotation_flow: bool,
     pub flow_alias_slots: std::collections::BTreeMap<String, FlowAliasSlot>,
+    /// 真实 ordinary Package 接收方的已证冲突站点；不成为 flow 来源。
+    pub package_flow_alias_sites: rustc_hash::FxHashSet<ryupy_base::TextRange>,
     pub star_annotation_flow_sources: std::collections::BTreeSet<String>,
     pub star_hidden_flow_sources: std::collections::BTreeSet<String>,
     pub star_flow_sources: std::collections::BTreeSet<String>,
