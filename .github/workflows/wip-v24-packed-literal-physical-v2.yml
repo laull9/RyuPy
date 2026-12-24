@@ -1,0 +1,108 @@
+name: Restored exact-stock-first packed literal original physical A-B and generic controls
+on:
+  push:
+    branches: [wip/main-perf-20261224-v24-packed-literal-physical-v2]
+permissions:
+  contents: read
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      PRODUCT: 72aa23da344f6bd08b9663d7e0ab9a41af8a050b
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 72aa23da344f6bd08b9663d7e0ab9a41af8a050b
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact previously restored stock build before any candidate checkout
+        working-directory: stock
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if ((git rev-parse HEAD) -ne $env:PRODUCT) { throw 'stock mismatch' }
+          if ((git -C ../harness rev-parse 'HEAD^1') -ne $env:PRODUCT) { throw 'carrier parent mismatch' }
+          if ((git rev-parse 'HEAD^{tree}') -ne '63eae2d82557fdced51babdcb36d82a52eae8639') { throw 'tree mismatch' }
+          if (Test-Path ../candidate) { throw 'unexpected third checkout' }
+          $env:STOCK_ROOT=(Get-Location).Path
+          $env:WORKROOT=Join-Path '/tmp' ("bd"+[Guid]::NewGuid().ToString('N').Substring(0,7))
+          New-Item -ItemType Directory -Path $env:WORKROOT | Out-Null
+          $env:TMPDIR=Join-Path $env:WORKROOT t
+          New-Item -ItemType Directory -Path $env:TMPDIR | Out-Null
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o $env:GITHUB_WORKSPACE
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o $env:WORKROOT
+          if ((dotnet --version) -ne '10.0.403') { throw 'SDK mismatch' }
+          uv venv --managed-python --python 3.12.13 (Join-Path $env:WORKROOT c3)
+          uv venv --managed-python --python 3.9.25 (Join-Path $env:WORKROOT c9)
+          $CP=Join-Path (Join-Path $env:WORKROOT c3) 'bin/python'
+          $env:CP39=Join-Path (Join-Path $env:WORKROOT c9) 'bin/python'
+          $env:PYTHON=$CP
+          $env:RYUPY_FOREACH_PYTHON=$CP
+          $receipts=Join-Path $env:WORKROOT receipts
+          New-Item -ItemType Directory -Path $receipts | Out-Null
+          foreach($name in @('STOCK_ROOT','WORKROOT','TMPDIR','CP39','PYTHON','RYUPY_FOREACH_PYTHON')) {
+            "$name=$([Environment]::GetEnvironmentVariable($name))" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          "RECEIPTS=$receipts" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          make runtime
+          cargo build --locked --release -p ryupy-cli
+          & $CP -B ../harness/tests/validation/packed_literal_physical/stock_preflight.py
+      - uses: actions/checkout@v4
+        with:
+          ref: f831537276c913d2a46e1fdbf5227cc99768c3dd
+          path: candidate
+          persist-credentials: false
+      - name: Exact candidate source and same build environment; original physical A-B
+        working-directory: candidate
+        shell: pwsh
+        env:
+          CANDIDATE_COMMIT: f831537276c913d2a46e1fdbf5227cc99768c3dd
+          CANDIDATE_TREE: 133b969518a6a3d4113307c85152863bd71c013f
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if ($env:PRODUCT -ne '72aa23da344f6bd08b9663d7e0ab9a41af8a050b') { throw 'build environment mismatch' }
+          if ((git rev-parse HEAD) -ne $env:CANDIDATE_COMMIT) { throw 'candidate mismatch' }
+          if ((git rev-parse 'HEAD^{tree}') -ne $env:CANDIDATE_TREE) { throw 'candidate tree mismatch' }
+          if ((dotnet --version) -ne '10.0.403') { throw 'SDK mismatch' }
+          $env:CANDIDATE_ROOT=(Get-Location).Path
+          $sourceIdentity=Get-Content (Join-Path $env:RECEIPTS 'stock-identity-summary.json') -Raw | ConvertFrom-Json
+          if ((Get-FileHash $sourceIdentity.stock.actual_include_path -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd2f9ad9938c6860e2b6fbf7b5f1cd068bf52e850d2b243bb682d92ffa003f6c7') { throw 'stock include changed after candidate checkout' }
+          & $env:PYTHON -B -c "import pathlib; p=pathlib.Path('../harness/tests/validation/packed_literal_physical/check.py'); compile(p.read_bytes(),str(p),'exec')"
+          make runtime
+          cargo build --locked --release -p ryupy-cli
+          & $env:PYTHON -B ../harness/tests/validation/packed_literal_physical/check.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v24-packed-literal-physical-v2
+          path: ${{ env.RECEIPTS }}
+          if-no-files-found: ignore
+          retention-days: 7
