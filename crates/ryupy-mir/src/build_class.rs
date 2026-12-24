@@ -221,6 +221,27 @@ impl FunctionBuilder<'_> {
                 ],
             )
         };
+        // 新普通模块词法来源仅从真实 HIR ClassId 的静态槽签发。仍使用原构造和普通终结，
+        // 但内部槽在 cell 填充后才公开，类装饰前保留真实原类，公开绑定仍由原路径写入。
+        let ordinary_cell = class_global
+            .filter(|_| {
+                cls.has_class_cell
+                    && !self.hir.info.instance_globals
+                    && !self.hir.info.foreign_class_construction
+                    && self.module_state.is_none()
+                    && constructor == RuntimeFn::MakeClass
+                    && base.is_none()
+                    && !deferred_publication
+                    && !materialize_dictionary
+                    && !is_exception
+                    && enum_members.is_none()
+                    && !cls.is_dataclass
+                    && !cls.runtime_dataclass
+            })
+            .map(|internal| crate::OrdinaryModuleClassCell {
+                internal,
+                public: decorated_binding.map_or(internal, |var| self.module_vars[&var]),
+            });
         self.push_stmt(Statement::Assign {
             dest,
             value: Rvalue::Call {
@@ -228,7 +249,7 @@ impl FunctionBuilder<'_> {
                 args,
             },
         });
-        if let Some(global) = class_global.filter(|_| !publish_after_finalize) {
+        if let Some(global) = class_global.filter(|_| !publish_after_finalize && ordinary_cell.is_none()) {
             self.push_stmt(Statement::SetGlobal {
                 dest: global,
                 value: Operand::Local(dest),
@@ -307,7 +328,7 @@ impl FunctionBuilder<'_> {
                 args: vec![class_object.clone()],
             }));
         }
-        if publish_after_finalize && let Some(global) = class_global {
+        if publish_after_finalize && ordinary_cell.is_none() && let Some(global) = class_global {
             self.push_stmt(Statement::SetGlobal {
                 dest: global,
                 value: class_object.clone(),
@@ -322,6 +343,12 @@ impl FunctionBuilder<'_> {
                 }),
                 args: vec![Operand::Local(cell), class_object.clone()],
             }));
+        }
+        if let Some(plan) = ordinary_cell {
+            self.push_stmt(Statement::SetGlobal {
+                dest: plan.internal,
+                value: class_object.clone(),
+            });
         }
         if !conditional
             && !matches!(base, Some(ClassBase::TypedDict { .. }))
@@ -373,6 +400,7 @@ impl FunctionBuilder<'_> {
         {
             plan.completion = self.current_bb;
             plan.published_class = *published;
+            plan.ordinary = ordinary_cell;
         }
         if let Some(binding) = decorated_binding {
             self.store_binding(

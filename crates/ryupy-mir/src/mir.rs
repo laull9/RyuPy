@@ -136,7 +136,7 @@ pub struct ModuleExport {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClassDef {
-    /// 仅实例类隐式词法 cell 的来源计划；代码后端不据名字重建此身份。
+    /// 定义类隐式词法 cell 的来源计划；代码后端不据名字重建此身份。
     pub class_cell: Option<crate::ClassCellDefinition>,
     /// Python 可见的类名。
     pub name: String,

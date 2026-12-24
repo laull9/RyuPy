@@ -10,12 +10,16 @@ use ryupy_syntax::ast::visitor::{Visitor, walk_expr, walk_stmt};
 struct Demand {
     read: bool,
     nested_class: bool,
+    unsupported: bool,
 }
 impl<'a> Visitor<'a> for Demand {
     fn visit_stmt(&mut self, stmt: &'a ast::Stmt) {
         if matches!(stmt, ast::Stmt::ClassDef(_)) {
             self.nested_class = true;
             return;
+        }
+        if matches!(stmt, ast::Stmt::FunctionDef(f) if f.is_async) {
+            self.unsupported = true;
         }
         walk_stmt(self, stmt);
     }
@@ -24,6 +28,9 @@ impl<'a> Visitor<'a> for Demand {
             if n.id.as_str() == "__class__" && n.ctx == ast::ExprContext::Load)
         {
             self.read = true;
+        }
+        if matches!(expr, ast::Expr::Yield(_) | ast::Expr::YieldFrom(_) | ast::Expr::Await(_) | ast::Expr::Generator(_)) {
+            self.unsupported = true;
         }
         walk_expr(self, expr);
     }
@@ -72,6 +79,19 @@ fn simple_method(f: &ast::StmtFunctionDef, stable: &impl Fn(&str) -> bool) -> bo
         }
 }
 
+// 不让新cell使既有反射字典布局失去选择资格。对潜在反射入口先保留旧策略。
+struct Reflection(bool);
+impl<'a> Visitor<'a> for Reflection {
+    fn visit_expr(&mut self, expr: &'a ast::Expr) {
+        if matches!(expr, ast::Expr::Name(n) if matches!(n.id.as_str(), "vars" | "getattr" | "setattr" | "delattr"))
+            || matches!(expr, ast::Expr::Attribute(a) if matches!(a.attr.as_str(), "__dict__" | "vars" | "getattr" | "setattr" | "delattr"))
+        {
+            self.0 = true;
+        }
+        walk_expr(self, expr);
+    }
+}
+
 /// 候选来自真实顶层 ClassDef 的 ClassId；最终 free/cell 所属仍由原完整闭包分析确定。
 pub(crate) fn scopes(
     body: &[ast::Stmt],
@@ -80,6 +100,11 @@ pub(crate) fn scopes(
 ) -> FxHashMap<TextRange, ClassId> {
     if globals.instance_globals || globals.foreign_class_construction || globals.provider_namespace
     {
+        return FxHashMap::default();
+    }
+    let mut reflection = Reflection(false);
+    reflection.visit_body(body);
+    if reflection.0 {
         return FxHashMap::default();
     }
     let candidates: Vec<_> = body
@@ -105,7 +130,7 @@ pub(crate) fn scopes(
                     demand.visit_body(&method.body);
                 }
             }
-            (demand.read && !demand.nested_class).then_some((index, class, id))
+            (demand.read && !demand.nested_class && !demand.unsupported).then_some((index, class, id))
         })
         .collect();
     if candidates.is_empty() || crate::linked_diamond::has_open_bindings(body) {

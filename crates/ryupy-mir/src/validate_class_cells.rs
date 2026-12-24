@@ -13,6 +13,7 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
     let mut captures = FxHashMap::default();
     let mut locals = FxHashSet::default();
     let mut originals = FxHashSet::default();
+    let mut ordinary_slots = FxHashSet::default();
     for (class_id, class) in program.classes.iter() {
         let Some(cell) = &class.class_cell else {
             continue;
@@ -21,9 +22,15 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
             errors.push("类 cell 的定义 owner 不存在".into());
             continue;
         };
-        if (cell.lexical.is_none()
-            && (cell.owner != program.entry
-                || owner.module_state_source != Some(InstanceStateSource::ModuleEntryParameter)))
+        let valid_origin = match (cell.lexical.is_some(), cell.ordinary.as_ref()) {
+            (false, None) => cell.owner == program.entry
+                && owner.module_state_source == Some(InstanceStateSource::ModuleEntryParameter),
+            (true, None) => true,
+            (false, Some(plan)) => ordinary_slots.insert(plan.internal)
+                && crate::ordinary_class_cells::valid_origin(&program.globals, program.entry, class, owner, cell),
+            (true, Some(_)) => false,
+        };
+        if !valid_origin
             || class.is_exception
             || class.is_dataclass
             || !locals.insert((cell.owner, cell.cell))
@@ -222,11 +229,14 @@ fn validate_definition(
         return;
     }
     let valid_new = matches!(created.as_slice(), [((block, _), Rvalue::Call { callee: Callee::Runtime(RuntimeFn::CellNew), args })] if *block == cell.block && args.is_empty());
-    let valid_class = cell.lexical.as_ref().map_or_else(|| matches!((original.as_slice(), created.as_slice()),
+    let valid_class = if cell.ordinary.is_some() {
+        crate::ordinary_class_cells::valid_source(function, cell, name)
+    } else { cell.lexical.as_ref().map_or_else(|| matches!((original.as_slice(), created.as_slice()),
         ([((class_block, class_index), Rvalue::Call { callee: Callee::Runtime(RuntimeFn::InstanceMakeClass), .. })], [((cell_block, cell_index), _)])
-        if class_block == cell_block && class_index + 1 == *cell_index), |_| crate::lexical_class_cells::valid_source(function, cell));
+        if class_block == cell_block && class_index + 1 == *cell_index), |_| crate::lexical_class_cells::valid_source(function, cell)) };
     // 由原类构造的真实基数组反查能力；不能把裸 CellSet 和回调终结相互替换。
     let subclass_cell = cell.lexical.is_none()
+        && cell.ordinary.is_none()
         && crate::build_class::permits_subclass_cell(function.instance_capabilities)
         && matches!(original.as_slice(), [(_, Rvalue::Call {
             callee: Callee::Runtime(RuntimeFn::InstanceMakeClass), args
@@ -324,7 +334,8 @@ fn validate_definition_flow(
             .map(|region| region.handler)
             .collect();
         for statement in &block.stmts {
-            if (is_publication(statement, cell, name) || is_class_decorator(statement, cell))
+            if (is_publication(statement, cell, name) || is_class_decorator(statement, cell)
+                || crate::ordinary_class_cells::is_internal_store(statement, cell))
                 && state != 2
             {
                 errors.push("类 cell 在class decorator或正常发布之前必须完成填充".into());
@@ -432,10 +443,12 @@ fn validate_environment(
     };
     let valid = match capture.source {
         ClassCellEnvSource::Parameter => target.env.is_some_and(|env| {
-            (target.module_state_source == Some(InstanceStateSource::FunctionParameter)
+            (if cell.ordinary.is_some() {
+                crate::ordinary_class_cells::valid_environment(&program.globals, cell, target, capture.function)
+            } else { target.module_state_source == Some(InstanceStateSource::FunctionParameter)
                 || (cell.lexical.is_some()
                     && target.module_state_source.is_none()
-                    && target.module_state.is_none()))
+                    && target.module_state.is_none()) })
                 && Some(env) != target.module_state
                 && target.params.iter().filter(|param| **param == env).count() == 1
                 && assignments(target, env).is_empty()
@@ -489,6 +502,9 @@ fn validate_environment(
 
 /// 发布必须是实际class绑定，不以返回或普通属性写入代替成功创建接点。
 fn is_publication(statement: &Statement, cell: &ClassCellDefinition, name: &str) -> bool {
+    if cell.ordinary.is_some() {
+        return crate::ordinary_class_cells::is_publication(statement, cell);
+    }
     if cell.lexical.is_some() {
         return crate::lexical_class_cells::is_publication(statement, cell);
     }

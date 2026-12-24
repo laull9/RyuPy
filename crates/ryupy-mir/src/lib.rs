@@ -20,7 +20,10 @@ mod core_types;
 mod generic_core_tests;
 mod generic_cores;
 mod validate_generic_cores;
-pub use class_cells::{ClassCellCapture, ClassCellDefinition, ClassCellEnvSource};
+mod ordinary_class_cells;
+#[cfg(test)]
+mod ordinary_class_cell_tests;
+pub use class_cells::{ClassCellCapture, ClassCellDefinition, ClassCellEnvSource, OrdinaryModuleClassCell};
 mod lexical_super;
 #[cfg(test)]
 mod lexical_super_tests;

@@ -5,6 +5,7 @@ use crate::{BlockId, Callee, FnId, LocalId, MirType, RuntimeFn, Rvalue, Statemen
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClassCellDefinition {
+    pub ordinary: Option<OrdinaryModuleClassCell>,
     pub lexical: Option<crate::LexicalClassCell>,
     /// 当前支持模块级 class；owner 明确指向实际模块执行函数，而非注册名称。
     pub owner: FnId,
@@ -16,6 +17,13 @@ pub struct ClassCellDefinition {
     pub published_class: LocalId,
     /// 真实捕获或转发该 cell 的函数及环境槽，不包含同名普通局部 cell。
     pub captures: Vec<ClassCellCapture>,
+}
+
+/// 普通直属根类的真实内部类槽和实际公开绑定槽；不借用实例/局部类能力。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OrdinaryModuleClassCell {
+    pub internal: crate::GlobalId,
+    pub public: crate::GlobalId,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,6 +89,7 @@ impl FunctionBuilder<'_> {
         self.class_cells.push((
             self.class_map[&class],
             ClassCellDefinition {
+                ordinary: None,
                 lexical: None,
                 owner: self.fn_map[&self.current_hir_fn],
                 block: self.current_bb,

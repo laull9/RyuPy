@@ -472,6 +472,10 @@ fn remap_class_cell(
 ) -> crate::ClassCellDefinition {
     let mut mapped = cell.clone();
     mapped.owner = functions[&cell.owner];
+    if let Some(plan) = &mut mapped.ordinary {
+        plan.internal = globals[&plan.internal];
+        plan.public = globals[&plan.public];
+    }
     if let Some(plan) = &mut mapped.lexical
         && let crate::LexicalClassPublication::Global(global) = &mut plan.publication
     {
