@@ -8,6 +8,8 @@ namespace RyuPy.Runtime;
 public static class PyWarnings
 {
     internal static PyList? Records;
+    // 仅真实native路由可选此hook；null保持原默认/记录路径，不发布可写Python钩子。
+    internal static Action<PyWarningMessage>? CaptureHook { get; set; }
 
     /// <summary>原宿主入口；实际正则权限只由原生模块注册另行提供。</summary>
     public static Dictionary<string, object?> CreateAttributes() => new()
@@ -134,18 +136,25 @@ public static class PyWarnings
         if (action == "ignore") return;
         if (action == "error") throw (PyBaseException)PyErrors.PrepareRaise(warning);
         var record = new PyWarningMessage(warning, category!, frame.File, frame.Line, source);
+        if (CaptureHook is { } redirect) { redirect(record); return; }
         if (Records is { } records) { records.Append(record); return; }
         Write(record);
+    }
+
+    // 新日志hook共享真实消息的显示，但不把仅用于诊断的basename当作可读原源码的授权。
+    internal static string FormatHeader(PyWarningMessage record)
+    {
+        // 输出才格式化新构造的警告；若原message已是Warning，过滤阶段也曾调用str。
+        string text = PyRepr.Str(record.Message);
+        string category = record.Category is PyClass cls ? cls.Name : ((PyType)record.Category).Name;
+        return $"{record.Filename}:{record.LineNumber}: {category}: {text}\n";
     }
 
     private static void Write(PyWarningMessage record)
     {
         object? target = PySystem.Stderr;
         if (target is null or PyNone) return;
-        // 输出才格式化新构造的警告；若原message已是Warning，过滤阶段也曾调用str。
-        string text = PyRepr.Str(record.Message);
-        string category = record.Category is PyClass cls ? cls.Name : ((PyType)record.Category).Name;
-        string output = $"{record.Filename}:{record.LineNumber}: {category}: {text}\n";
+        string output = FormatHeader(record);
         // 和Python linecache一样，源码不可读时仍显示首行；不让显示源码的失败掩盖警告。
         try
         {
