@@ -1,0 +1,98 @@
+name: v23 已签发元类、数值、绑定及源/provider实际交叉门
+on:
+  push:
+    branches: [wip/main-v23-meta-cross-20261224]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [physical, provider]
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/c3-sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 精确产品编译、CPython 差分与无源码搬迁
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '7d3492adc52ac8ee1619168837726145ed26f356'
+          gate="$GITHUB_WORKSPACE/tools/v23-meta-cross/check.py"
+          authority="$GITHUB_WORKSPACE/tools/v23-meta-authority/check.py"
+          arm='${{ matrix.arm }}'
+          git worktree add --detach "$RUNNER_TEMP/product" '7d3492adc52ac8ee1619168837726145ed26f356'
+          cd "$RUNNER_TEMP/product"
+          test "$(git rev-parse HEAD^{tree})" = '46a2b4912fca20fcc3ba62621abb51e0a49e44ad'
+          test -z "$(git status --porcelain)"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+          out="$RUNNER_TEMP/c3-proof"
+          mkdir "$out"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$RUNNER_TEMP/$v"
+            test "$("$RUNNER_TEMP/$v/bin/python" -V)" = "Python $v"
+          done
+          if [[ "$arm" = provider ]]; then
+            "$RUNNER_TEMP/3.12.13/bin/python" -IBS -X utf8 tests/cpython/ci_prepare_portable.py --version 3.12.13 --build 20260807
+          fi
+          export PYTHON="$RUNNER_TEMP/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$RUNNER_TEMP/3.12.13/bin/python" CARGO_TARGET_DIR="$RUNNER_TEMP/c3-target"
+          unset RYUPY_RUNTIME_DIR
+          candidate="$CARGO_TARGET_DIR"
+          cd "$RUNNER_TEMP/product"
+          export CARGO_TARGET_DIR="$candidate"
+          cargo fmt --all --check
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$out/default.jsonl"
+          cp "$CARGO_TARGET_DIR/debug/ryupy" "$RUNNER_TEMP/default-cli"
+          "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$out/default.jsonl"
+          export IO_FEED="$RUNNER_TEMP/c3-feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          runtime="$("$PYTHON" -IB -c 'import json,sys; from pathlib import Path; rows=[x for x in map(json.loads,open(sys.argv[1])) if x["reason"]=="build-script-executed" and "/crates/ryupy-driver#" in x["package_id"]]; assert len(rows)==1,rows; p=Path(rows[0]["out_dir"])/"dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"; assert p.is_file() and Path(sys.argv[2]).resolve() in p.resolve().parents; print(p)' "$out/default.jsonl" "$CARGO_TARGET_DIR")"
+          sha256sum "$runtime" | tee "$out/runtime.sha256"
+          failed=0
+          if [[ "$arm" = physical ]]; then
+            for sample in meta_numeric_binding meta_hash_boundary canonical existing context_derived sequence_derived mapping_register rebind parent_from parent_qualified parent_multiple parent_import_multiple meta_boundary undeclared_virtual undeclared_meta construct_meta; do
+              "$PYTHON" -IBS "$gate" "$RUNNER_TEMP/default-cli" "$RUNNER_TEMP/3.9.25/bin/python" "$(cut -d' ' -f1 "$out/runtime.sha256")" "$sample" |tee "$out/$sample.log" || failed=1
+            done
+            "$PYTHON" -IBS "$authority" "$RUNNER_TEMP/default-cli" "$RUNNER_TEMP/3.9.25/bin/python" "$(cut -d' ' -f1 "$out/runtime.sha256")" hard_native |tee "$out/hard_native.log" || failed=1
+          else
+            for sample in provider_owned provider_hard strict_hard; do
+              "$PYTHON" -IBS "$authority" "$RUNNER_TEMP/default-cli" "$RUNNER_TEMP/3.9.25/bin/python" "$(cut -d' ' -f1 "$out/runtime.sha256")" "$sample" |tee "$out/$sample.log" || failed=1
+            done
+          fi
+          exit "$failed"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v23-meta-cross-${{ matrix.arm }}
+          path: ${{ runner.temp }}/c3-proof
+          retention-days: 5
+          if-no-files-found: warn
