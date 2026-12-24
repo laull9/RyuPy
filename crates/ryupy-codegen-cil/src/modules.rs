@@ -49,10 +49,10 @@ pub(crate) fn emit_module_accessors(
         .then(|| {
             let mut method = res[refs.module_set_dynamic].clone();
             method.name = Cow::Borrowed("RequireFrozenCallableValue");
-            method.signature.parameters = vec![
-                Parameter::value(object_type.clone()),
-                Parameter::value(object_type.clone()),
-            ];
+            // MethodDef的object参数使用primitive OBJECT，而非System.Object的CLASS编码。
+            // 与实际原SetDynamic值参数同ABI，避免真实CLR MemberRef找不到新冷helper。
+            let value = method.signature.parameters[2].clone();
+            method.signature.parameters = vec![value.clone(), value];
             res.push_method_reference(method)
         });
 
