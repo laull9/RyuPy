@@ -42,18 +42,33 @@ def match_arm(m,name,op):
     arm=[x for x in il[i+3:] if x["Offset"]<il[i+2]["Arg"]]
     fld,=[x["Arg"] for x in arm if x["Op"]==op]
     return fld,arm
-def audit_receipt(image,keys,module_name):
+def old_guard_kind(image):
+    il=method(image,"::__init_functions[")["IL"]
+    kinds={"RegisterSourceLocated":0,"RegisterRetryAwareSourceLocated":1,"RegisterCallableRetrySourceLocated":2}
+    actual=[kind for i,x in enumerate(il) for symbol,kind in kinds.items()
+        if i>=8 and x["Op"]=="call" and ("::"+symbol+"[") in str(x["Arg"])
+        and il[i-2]["Op"]=="ldftn" and "::__mod_set_1[" in str(il[i-2]["Arg"])]
+    kind,=actual
+    print("ACTUAL_ORIGINAL_MODULE_RETRY_GUARD",kind,flush=True)
+    return kind
+def audit_receipt(image,keys,module_name,expected_guard=None):
     init=method(image,"::__init_functions[")
     spots=[i for i,x in enumerate(init["IL"]) if x["Op"]=="call" and "::RegisterFrozenCallableSourceLocated" in str(x["Arg"])]
     assert len(spots)==bool(keys)
     if not keys:return
     i,=spots;il=init["IL"]
     assert il[i-2]["Op"]=="ldstr" and set(il[i-2]["Arg"].split("\0"))==set(keys)
-    assert il[i-1]["Op"]=="ldc.i8" and il[i-1]["Arg"] in (0,1,2)
+    # PeAudit的InlineI8真实返回十进制字符串；另核原始真实CIL opcode和完整小端8字节。
+    guard=il[i-1]; raw=bytes.fromhex(guard["Raw"])
+    print("ACTUAL_FROZEN_REGISTRATION_GUARD_RAW",guard,flush=True)
+    assert guard["Op"]=="ldc.i8" and guard["Arg"] in ("0","1","2")
+    assert len(raw)==9 and raw[0]==0x21 and int.from_bytes(raw[1:],"little",signed=True)==int(guard["Arg"])
+    assert int(guard["Arg"])==expected_guard
     context=il[max(0,i-22):i]
+    print("ACTUAL_FROZEN_REGISTRATION_CONTEXT",context,flush=True)
     assert any(x["Op"]=="ldstr" and x["Arg"]==module_name for x in context)
-    for callee in ("::__mod_get_1[","::__mod_set_1[","::m1___module_main["):
-        assert any(x["Op"]=="ldftn" and callee in str(x["Arg"]) for x in context),(callee,context)
+    for at,callee in ((i-7,"::__mod_get_1["),(i-4,"::__mod_set_1["),(i-10,"::m1___module_main[")):
+        assert il[at]["Op"]=="ldftn" and callee in str(il[at]["Arg"]),(callee,context)
     get=method(image,"::__mod_get_1[");setter=method(image,"::__mod_set_1[")
     for name in keys:
         got,_=match_arm(get,name,"ldsfld");wrote,arm=match_arm(setter,name,"stsfld")
@@ -65,7 +80,7 @@ def audit_receipt(image,keys,module_name):
     for name in controls:
         _,arm=match_arm(setter,name,"stsfld")
         assert not any("RequireFrozenCallableValue" in str(x["Arg"]) for x in arm)
-    print("ACTUAL_FROZEN_REGISTRATION",module_name,keys,il[i-1]["Arg"],flush=True)
+    print("ACTUAL_FROZEN_REGISTRATION",module_name,keys,int(guard["Arg"]),flush=True)
 products=[];entry_images={};host_assets=None
 arms=(
     ("old",old,False,("entry","controls_native","guard","boundary","controls")),
@@ -87,9 +102,12 @@ for arm,cli,selected,names in arms:
         else:
             r=run([cli,*flags,"run",script],source);assert r.stdout==wanted(name,selected) and not r.stderr
 assert negative["old"]==negative["frozen"]
-for arm,cli,selected,names in arms:
-    flags=["--native"]+(["--native-frozen-callables"] if selected else [])
-    for name in names:
+old_guard_kinds={}
+# 先完成旧+新同一真实entry及各字段审计，避免临时产物再因末端验证器错误全部丢失。
+physical=[(arm,cli,selected,name) for name in ("entry","controls_native","guard","boundary","controls")
+          for arm,cli,selected,names in (arms[0],arms[3],arms[1],arms[2]) if name in names]
+for arm,cli,selected,name in physical:
+        flags=["--native"]+(["--native-frozen-callables"] if selected else [])
         script=source/(name+".py");correct=b"" if name=="controls" else wanted(name,selected)
         out=work/(arm+"-"+name);run([cli,*flags,"build",script,"--onefile","-o",out],source)
         rsp,=list((out/(name+".build")).rglob("*.ilc.rsp"))
@@ -97,7 +115,8 @@ for arm,cli,selected,names in arms:
         pe,=[pathlib.Path(x) for x in refs if x.endswith("/"+name+".dll")]
         image=methods(pe)
         keys=("stable","same_target","dynamic") if selected and name in ("entry","guard") else ("quote",) if selected and name.startswith("controls") else ()
-        audit_receipt(image,keys,"behavior" if name.startswith("controls") else "subject")
+        if arm=="old" and name!="boundary":old_guard_kinds[name]=old_guard_kind(image)
+        audit_receipt(image,keys,"behavior" if name.startswith("controls") else "subject",old_guard_kinds.get(name))
         if name=="entry":entry_images[arm]=image
         if arm=="frozen" and name=="entry":
             host_assets=work/"host-assets";host_assets.mkdir()
