@@ -1,0 +1,36 @@
+name: 原锁NetworkX真实父类源码关系（只读）
+on:
+  push:
+    branches: [wip/main-locked-networkx-parent-audit-20261224]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.13'
+      - name: Read original source archive and actual class declarations only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'cf75ad50fbd187e4ee0bf47ab06658dea5974fd1'
+          w="$RUNNER_TEMP/locked-nx-parent"
+          mkdir "$w"
+          git worktree add --detach "$w/product" 'cf75ad50fbd187e4ee0bf47ab06658dea5974fd1'
+          python -IBS "$GITHUB_WORKSPACE/tools/locked-networkx-parent-audit/check.py" "$w/product" "$w/receipt"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: locked-networkx-parent-source
+          path: ${{ runner.temp }}/locked-nx-parent/receipt/parents.json
+          retention-days: 5
+          if-no-files-found: warn
