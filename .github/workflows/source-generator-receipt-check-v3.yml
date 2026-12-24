@@ -1,0 +1,113 @@
+name: Exact old direct source proof receipt repair physical and full gates
+on:
+  push:
+    branches: [wip/main-source-generator-20261224-receipt-check-v3]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  previous_physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {fetch-depth: 2, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Actual original direct generator business and negative boundaries
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 1beef07947851c2659312046aa2ac997c2899e36
+          test "$(git rev-parse HEAD^^{tree})" = 0607cb6058a66ddea3e1f8d0aab877b5bb42467d
+          git diff --exit-code HEAD^ HEAD -- crates runtime Cargo.lock
+          for r in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$r";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          cargo build --locked -p ryupy-cli --features native-source-generator-proof
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$RUNNER_TEMP/audit"
+          "$(uv python find --managed-python 3.12.13)" -EBS tests/validation/native_source_generator_export/original_verify.py "$PWD" "$RUNNER_TEMP/original-physical" "$PWD/target/debug/ryupy" "$RUNNER_TEMP/audit/PeAudit.dll" "$(uv python find --managed-python 3.9.25)" "$(uv python find --managed-python 3.12.13)"
+  receipt_physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {fetch-depth: 2, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Actual direct export write, same ref, frozen callbacks and legacy deletion
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 1beef07947851c2659312046aa2ac997c2899e36
+          test "$(git rev-parse HEAD^^{tree})" = 0607cb6058a66ddea3e1f8d0aab877b5bb42467d
+          git diff --exit-code HEAD^ HEAD -- crates runtime Cargo.lock
+          for r in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$r";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          cargo test --locked -p ryupy-mir --features native-source-generator-proof source_proof_receipt
+          cargo build --locked -p ryupy-cli --features native-source-generator-proof
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$RUNNER_TEMP/audit"
+          "$(uv python find --managed-python 3.12.13)" -EBS tests/validation/native_source_generator_export/verify.py "$PWD" "$RUNNER_TEMP/receipt-physical" "$PWD/target/debug/ryupy" "$RUNNER_TEMP/audit/PeAudit.dll" "$(uv python find --managed-python 3.9.25)" "$(uv python find --managed-python 3.12.13)"
+  default_full:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '1beef07947851c2659312046aa2ac997c2899e36', fetch-depth: 3, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Actual full default_full product gate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 1beef07947851c2659312046aa2ac997c2899e36
+          test "$(git rev-parse HEAD^{tree})" = 0607cb6058a66ddea3e1f8d0aab877b5bb42467d
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.12.13
+          export PYTHON="$(uv python find --managed-python 3.12.13)"
+          make check
+  optin_full:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '1beef07947851c2659312046aa2ac997c2899e36', fetch-depth: 3, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt, clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Actual full optin_full product gate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 1beef07947851c2659312046aa2ac997c2899e36
+          test "$(git rev-parse HEAD^{tree})" = 0607cb6058a66ddea3e1f8d0aab877b5bb42467d
+          for root in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$root";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.12.13
+          export PYTHON="$(uv python find --managed-python 3.12.13)"
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release -p:NativeExecUnits=true -p:NativeCompileUnits=true -p:NativeSourceGeneratorProof=true -p:NativeSourceCompanion=true
+          make lint test CARGO_FEATURES=native-source-generator-proof
+          make cases-selftest e2e CARGO_FEATURES=ryupy-driver/native-source-generator-proof
