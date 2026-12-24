@@ -1,0 +1,79 @@
+name: 仅比较既有v16/v17混合类实物PE证据（不重新构建）
+on:
+  push:
+    branches: [wip/main-v17-mixed-control-existing-pe-diff-20261224-v1]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: v17-mixed-control-old-boundary
+          run-id: 51481865668
+          repository: laull9/RyuPy
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prior-evidence
+      - name: 固定原诊断真实两PE文件并比较原norm每方法及Signal区间
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = a2d8d1582d8b7b70895221c136cab08f2a0d49ec
+          test "$(git rev-parse 'HEAD^^{tree}')" = df47e4c178cf658847b89c4adac596459f5cbf41
+          python3 - "$RUNNER_TEMP/prior-evidence" "$RUNNER_TEMP/resolved-diff.txt" <<'PY'
+          import difflib,hashlib,json,sys
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          paths=list(root.rglob("physical-pe.json"))
+          print("MIXED_ARTIFACT_PE_PATHS",paths,flush=True)
+          data={}
+          for arm in ("v16","v17"):
+              found=[p for p in paths if arm in p.parts]
+              assert len(found)==1,(arm,found)
+              raw=found[0].read_bytes()
+              print("MIXED_ARTIFACT_PE_FILE",arm,found[0],len(raw),hashlib.sha256(raw).hexdigest(),flush=True)
+              data[arm]=json.loads(raw)
+          def norm(d):
+              return {r["Name"]:[r["Signature"],r["MaxStack"],r["InitLocals"],r["Locals"],r["EH"],[(i["Offset"],i["Op"],i["Arg"]) for i in r["IL"]]] for r in d["Methods"]}
+          old,new=norm(data["v16"]),norm(data["v17"])
+          missing=sorted(old.keys()-new.keys());added=sorted(new.keys()-old.keys());changed=sorted(k for k in old.keys()&new.keys() if old[k]!=new[k])
+          print("MIXED_RESOLVED_DIFF_SUMMARY",len(old),len(new),"missing",missing,"added",added,"changed",changed,flush=True)
+          assert missing or added or changed,"original whole PE red must be retained"
+          full=[]
+          def dump(value):
+              return json.dumps(value,ensure_ascii=False,indent=2,sort_keys=True).splitlines()
+          for name in missing+added+changed:
+              lines=list(difflib.unified_diff(dump(old.get(name)),dump(new.get(name)),fromfile="v16 "+name,tofile="v17 "+name,lineterm=""))
+              full.extend(lines)
+              print("MIXED_RESOLVED_METHOD_DIFF",name,"lines",len(lines),flush=True)
+              print("\n".join(lines[:300]),flush=True)
+          Path(sys.argv[2]).write_text("\n".join(full),encoding="utf-8")
+          def relevant(d):
+              m=[m for m in d["Methods"] if "__module_main" in m["Name"]]
+              assert len(m)==1,m
+              il=m[0]["IL"]
+              make=[j for j,i in enumerate(il) if i["Op"]=="call" and "PyOps::MakeClass[" in str(i["Arg"]) and any(x["Op"]=="ldstr" and x["Arg"]=="Signal" for x in il[max(0,j-7):j])]
+              assert len(make)==1,make
+              start=make[0]
+              end=next(j for j in range(start+1,len(il)) if il[j]["Op"]=="call" and "PyOps::FinalizeOrdinaryClass[" in str(il[j]["Arg"]))
+              block=[(i["Offset"],i["Op"],i["Arg"]) for i in il[max(0,start-7):end+1]]
+              uses=[(m["Name"],i["Offset"],i["Op"],i["Arg"]) for m in d["Methods"] for i in m["IL"] if any(x in str(i["Arg"]) for x in ("__mv12_Signal:","__class_2:"))]
+              owner_methods={k:v for k,v in norm(d).items() if any(x in k for x in ("__module_main","observe_signal","capture","Reflect"))}
+              return block,uses,owner_methods
+          a,b=relevant(data["v16"]),relevant(data["v17"])
+          print("MIXED_SIGNAL_MAKE_FINISH_RESOLVED",a[0]==b[0],a[0],b[0],flush=True)
+          print("MIXED_SIGNAL_FIELD_USES_RESOLVED",a[1]==b[1],a[1],b[1],flush=True)
+          print("MIXED_RELATED_METHODS_RESOLVED",a[2]==b[2],sorted(a[2]),sorted(b[2]),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-mixed-resolved-pe-diff
+          path: ${{ runner.temp }}/resolved-diff.txt
+          retention-days: 5
