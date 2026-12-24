@@ -1,0 +1,6 @@
+# 独立单进程峰值RSS资格（不是CPU/wall/累计分配）
+固定 v24 72aa23da344f6bd08b9663d7e0ab9a41af8a050b/tree 63eae2d82557fdced51babdcb36d82a52eae8639，同完整真实2024-06-12-12 GH Archive 280408 events/120976 repos，numeric projection SHA84e8d23c96521d1bb9b7e6790376eb1167e139251ac49f1b139edd6420d91256，原SortedContainers2.4.0锁与原排行入口SHA f5f8545645f9776827922957f63cf2504a89a35b2f76ec5a885e0ddf04c537e3。先重新验证CP3.9.25/3.12.13完整原业务、独立Counter与实际迁移source/build删除NativeAOT/loader/ILC；oracle全1,449,263B SHA687fc9c6a666ecb3d29e239d215109fc96f4eb00b54000db31e0aafcdda7fa23。此前旧formal51547817479的语义全过但changed steal无正式时间结果，不再使用或重跑。
+ 
+新fresh同一runner，以独立Bash低shell直接启动native C supervisor，绝不使用Python父进程启动被测程序。原纯资格51548309812证明低父1828KiB空child及真实16/64/128MiB触页、96MiB大父污染wait4；本次原字节calibration评分函数前后分别完整重复同3组，每个actual supervisor父进程自身ru_maxrss/VmHWM前后≤8MiB，actual child必须>=max(32MiB,8×fresh空child floor)，否则fail-closed。原来大父HWM不可重算。C supervisor仅直接own posix_spawn/wait4，固定单核，子进程组必须退出无残留；180秒安全timeout任何失败unscored，不切数据或重试。actual stdout每次完整cmp原oracle，stderr空/exit0。
+ 
+12个原51e3 Latin order counterbalanced原入口单剂量C/R/c/r，新runner旧screen.py真实初始及每块/结束完整cgroup namespace/父链、affinity/quota/throttle/steal筛查，外加read-only memory.events/limits一致；旧gate(...hwm_kib, ..., steady=False)原字节A/A与半段/顺序漂移、ratio drift，一切原门过才报告实际单进程峰值RSS（wait4 KiB），不作N峰值线性、CPU/wall/速度、GC累计分配或所有应用推断。无权限提升、无cgroup/sysctl改变、不读用户数据、不删任何raw。预先冻结后仅此新尝试，任何失败unscored不换数据、不重跑。
