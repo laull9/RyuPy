@@ -2304,3 +2304,15 @@ ValueError/OverflowError。这些成员不改变既有数值算术、比较、ha
 未知布局、外部接收者及向任意用户类安装这里的新根描述符不纳入合同；不凭短名、
 转换槽或CLR继承授予数值型/ABC权利。Descriptor的其它元数据及任意用户descriptor优先级仍未验。
 Decimal比值、数值塔numbers、Fraction、非本切的特殊布局与complex旧边界均不扩展。
+
+### 普通真实源码入口的同源闭合类图
+
+默认 Linux NativeAOT 在真实硬脚本入口、Legacy 当前执行、无 provider 或显式实例域的条件下，
+只为旧兄弟/独立根入口未覆盖的普通同源类图额外签发既有 `@linked:@live` 计划。真实先前类
+定义、冻结父对象、执行来源与注册/缓存归属均由原冷入口核对；仍由既有 C3、终结与发布路径
+处理。旧完整兄弟/独立根图保留原入口及成本，JIT 不变。
+同源有限图支持普通 MI 后的单基派生、沿已证 MI 祖先再与普通分支合流、真实类体
+method/property/classmethod/staticmethod 与已支持的零参数 super 调用。任意新类的普通布局、实际
+父顺序和类体证明仍必须成立；不新增运行时或 ABI，不授予外部/动态类体值、别名父、固定槽、
+装饰类、自定义构造/元类、直接词法 `__class__` 值读、重复/冗余直接祖先或两已 MI 分支合流权限。
+原硬导入模块的普通 DAG 不变。四份实际普通入口回归见 `tests/e2e/phase3/m3_11_ordinary_mi_entry_*.py`。
