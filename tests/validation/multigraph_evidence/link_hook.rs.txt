@@ -1,0 +1,50 @@
+    // test-only diagnostic, injected into the ephemeral authorized CI checkout after actual link/export validation.
+    if let Some(path) = std::env::var_os("RYUPY_MULTIGRAPH_DIAGNOSTIC_PATH") {
+        use std::fmt::Write as _;
+        use sha2::{Digest, Sha256};
+        use ryupy_mir::{Callee, Rvalue, Statement, RuntimeFn};
+        let mut audit = String::new();
+        writeln!(&mut audit, "ACTUAL_ENTRY {:?} SOURCES {} LINKED {} RANGES {:?} HARD {:?} WARM {:?}", linked.entry, sources.len(), linked.modules.len(), linked.source_fn_ranges, linked.hard_named_sources, linked.warm_source_pairs)?;
+        for (i, source) in sources.iter().enumerate() {
+            writeln!(&mut audit, "SOURCE {i} {:?} {:?} hard={} candidate={} catalog={} bytes={} sha={:x} path={:?}", source.name, source.kind, source.hard, source.candidate, source.catalog.is_some(), source.text.len(), Sha256::digest(source.text.as_bytes()), source.resolved_source_path)?;
+        }
+        for (id, m) in linked.modules.iter() {
+            writeln!(&mut audit, "MODULE {:?} {:?} {:?} {:?} {:?} INIT {:?} PROVENANCE {:?} EXPORTS {:?}", id, m.name, m.package, m.execution, m.location, m.init, ryupy_mir::source_provenance::for_function(&linked.globals, m.init), m.exports.iter().map(|e| &e.name).collect::<Vec<_>>())?;
+        }
+        let mut effects = std::collections::BTreeMap::<String, usize>::new();
+        for (id, f) in linked.functions.iter() {
+            let ix = id.into_raw().into_u32() as usize;
+            let source = linked.source_fn_ranges.iter().position(|r| r.contains(&ix));
+            let origin = ryupy_mir::source_provenance::for_function(&linked.globals, id);
+            writeln!(&mut audit, "FN {:?} {:?} SOURCE {:?} PROVENANCE {:?} ENV {:?} STATE {:?}", id, f.name, source, origin, f.env, f.module_state)?;
+            for (block_id, block) in f.body.blocks.iter() {
+                for (site, stmt) in block.stmts.iter().enumerate() {
+                    let value = match stmt {
+                        Statement::Assign { value, .. } | Statement::Eval(value) => value,
+                        _ => continue,
+                    };
+                    let op = match value {
+                        Rvalue::Call { callee: Callee::Runtime(op), .. } | Rvalue::CallWithArgs { callee: op, .. } => Some(*op),
+                        _ => None,
+                    };
+                    if let Some(op) = op {
+                        *effects.entry(format!("{op:?}")).or_default() += 1;
+                        if matches!(op, RuntimeFn::ImportModule | RuntimeFn::DynGetAttr | RuntimeFn::PrepareMethod | RuntimeFn::CaptureModuleTarget | RuntimeFn::CallMethod | RuntimeFn::LoadDefaultBuiltin) || format!("{op:?}").contains("Import") {
+                            writeln!(&mut audit, "SITE {:?} {:?} {site}: {:?}", id, block_id, stmt)?;
+                        }
+                    } else if matches!(value, Rvalue::DynCallValue {..} | Rvalue::DynCallMethod {..} | Rvalue::Call {callee: Callee::Fn(_),..}) {
+                        *effects.entry("dynamic_or_direct_call".to_owned()).or_default() += 1;
+                        writeln!(&mut audit, "SITE {:?} {:?} {site}: {:?}", id, block_id, stmt)?;
+                    }
+                }
+            }
+        }
+        writeln!(&mut audit, "EFFECT_COUNTS {:?}", effects)?;
+        std::fs::write(&path, audit)?;
+        if sources.iter().map(|s|s.text.len()).sum::<usize>() < 100_000 {
+            let mut raw = std::path::PathBuf::from(path);
+            raw.set_extension("full.txt");
+            std::fs::write(raw, format!("{linked:#?}"))?;
+        }
+        anyhow::bail!("MULTIGRAPH_LINKED_DIAGNOSTIC_ONLY");
+    }
