@@ -1,0 +1,106 @@
+name: Exact v35 integrated warnings original fifteen
+on:
+  push:
+    branches: [wip/main-integrated-20261224-v35-warning-actual]
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      BASE: a658bb18dcea0218d64f55499666d84887f31d66
+      TREE: 55316b70a05508211ab7cfec27c0ade02e2e4cd1
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: a658bb18dcea0218d64f55499666d84887f31d66
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/warning-filter-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact source, independent CP3.9/3.12 oracles and actual native CLI
+        working-directory: stock
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git -C ../harness rev-parse HEAD^)" = "$BASE"
+          test "$(git -C ../harness rev-parse 'HEAD:tools/warnings-filter-baseline24/check.py')" = cf59796208c5b4b720f818b819e9e988d675712d
+          test "$(git -C ../harness rev-parse 'HEAD:tools/warnings-filter-baseline24/entry.py')" = de308a86c9e61ec915db8fb55a3eea81227f2535
+          test "$(git -C ../harness rev-parse 'HEAD:tools/warnings-filter-baseline24/issuer_a.py')" = e45f046e68db3fa2e8c78bb834d0d584c44565d2
+          test "$(git -C ../harness rev-parse 'HEAD:tools/warnings-filter-baseline24/IssuerUpper.py')" = e45f046e68db3fa2e8c78bb834d0d584c44565d2
+          test "$(git rev-parse 'HEAD:tests/validation/foreach_pe_audit/Program.cs')" = 648c75a1f49d07324771d95d8472fefad72ff20f
+          echo '1894def6b62e570bbb67f591c2555ae03da8ff21a5a391454177d704d94c6ca4  Cargo.lock' | sha256sum -c
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          export WORKROOT="$(mktemp -d "$RUNNER_TEMP/warning-filter-XXXXXXXX")"
+          echo "RECEIPTS=$WORKROOT" >> "$GITHUB_ENV"
+          mkdir "$WORKROOT/tmp"
+          export TMPDIR="$WORKROOT/tmp"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$WORKROOT"
+          test "$(dotnet --version)" = 10.0.404
+          uv venv --managed-python --python 3.12.13 "$WORKROOT/cp"
+          uv venv --managed-python --python 3.9.25 "$WORKROOT/cp39"
+          export CP39="$WORKROOT/cp39/bin/python"
+          export PYTHON="$WORKROOT/cp/bin/python"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          checker="$GITHUB_WORKSPACE/harness/tools/warnings-filter-baseline24/check.py"
+          "$PYTHON" -IBS -c 'import ast,sys; ast.parse(open(sys.argv[1],encoding="utf8").read())' "$checker"
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release -m:1 --artifacts-path "$WORKROOT/managed" --filter 'FullyQualifiedName~PyWarning|FullyQualifiedName~PyTextDedent|FullyQualifiedName~PyRegex|FullyQualifiedName~PyLogging' --logger 'console;verbosity=normal' 2>&1 | tee "$WORKROOT/managed.log"
+          grep -q 'PyWarningFilterPatternTests.DuplicateAfterPurgeUsesActualPatternKeyAndInvalidatesActualRegistry' "$WORKROOT/managed.log"
+          grep -q 'PyWarningFilterPatternTests.InvalidSecondPatternDoesNotCommitRuleOrInvalidateRegistry' "$WORKROOT/managed.log"
+          grep -q 'PyWarningFilterPatternTests.ReboundCompileAndIStayUncertifiedButEmptyAndModuleOnlyDoNotReadUnneededBindings' "$WORKROOT/managed.log"
+          grep -q 'PyWarningFilterPatternTests.NativeRegistrationReceiptNeverFollowsReplacedRegistration' "$WORKROOT/managed.log"
+          grep -q 'PyWarningFilterPatternTests.ActualForeignCarrierPredicateNeverCallsLocalProtocolTrapAndKeepsValidationOrder' "$WORKROOT/managed.log"
+          grep -q 'PyLoggingNullHandlerTests.NativeHierarchyUsesActualSingletonTypesAndCarriers' "$WORKROOT/managed.log"
+          grep -q 'PyLoggingNullHandlerTests.NullCarrierOwnsLiveMetadataWithoutInvokingFiltersFormatOrLock' "$WORKROOT/managed.log"
+          cargo fmt --all -- --check
+          cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$WORKROOT/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$WORKROOT/build.jsonl"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          test "$(git rev-parse HEAD:tests/fixtures/native_warning_filter/entry.py)" = de308a86c9e61ec915db8fb55a3eea81227f2535
+          test "$(git rev-parse HEAD:tests/fixtures/native_warning_filter/issuer_a.py)" = e45f046e68db3fa2e8c78bb834d0d584c44565d2
+          test "$(git rev-parse HEAD:tests/fixtures/native_warning_filter/IssuerUpper.py)" = e45f046e68db3fa2e8c78bb834d0d584c44565d2
+          # 同一产品现在保存了永久源输入；只在隔离runner编译后移除其副本，原checker移除剩余实际源。
+          rm tests/fixtures/native_warning_filter/{entry,issuer_a,IssuerUpper}.py
+          test ! -e tests/fixtures/native_warning_filter/entry.py
+          test ! -e tests/fixtures/native_warning_filter/issuer_a.py
+          test ! -e tests/fixtures/native_warning_filter/IssuerUpper.py
+          "$PYTHON" -B "$checker" 2>&1 | tee "$WORKROOT/diagnostic.log"
+          "$PYTHON" -IBS "$GITHUB_WORKSPACE/harness/tools/warnings-filter-baseline24/accept.py" "$WORKROOT/receipts/actual-moved-differential.json"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v35-integrated-warning-filter
+          path: |
+            ${{ env.RECEIPTS }}/receipts
+            ${{ env.RECEIPTS }}/diagnostic.log
+            ${{ env.RECEIPTS }}/build.jsonl
+            ${{ env.RECEIPTS }}/managed.log
+          retention-days: 5
+          if-no-files-found: warn
