@@ -1,0 +1,93 @@
+name: Wheel opaque automatic license actual existing product diagnosis
+on:
+  push:
+    branches: [wip/main-wheel-byte-data-opaque-license-20261224-v1]
+permissions:
+  contents: read
+env:
+  BASE: 712b55c4aeebadc92e5e8a11368bf44f21d09865
+  TREE: 8a7fb91aa4c120ac782286ad0a55d0d2c6f48583
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  DOTNET_NOLOGO: '1'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+jobs:
+  actual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/standalone-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pin actual accepted source and original project locks
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git rev-parse "$BASE^")" = '4d5145ee2054a2b69e5f24d48262f9d467f835de'
+          test "$(git rev-parse "$BASE^^")" = '6fa02123f3c260a50248013aad44f46182c60177'
+          test "$(git rev-parse "$BASE:runtime")" = "$(git rev-parse "$BASE^^:runtime")"
+          test "$(git rev-parse "$BASE:crates/ryupy-codegen-cil")" = "$(git rev-parse "$BASE^^:crates/ryupy-codegen-cil")"
+          printf '%s\n' .github/workflows/wheel-byte-data-opaque-license24.yml tools/wheel-byte-data-opaque-license24/check.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse "$BASE:tests/projects/lock.tsv")" = 'ab7ab6b78f952ca41fb2036e971ec9281bff04d4'
+          test "$(git rev-parse "$BASE:tests/projects/entries/pyfiglet_sample.py")" = '823e526e3e9d93a446c036097b074740a28e7ebd'
+          test "$(git rev-parse "$BASE:tests/aot/sqlite3/portable.py")" = 'b3ef51abfc00452e35e4d51a87baeaf7d87be6fa'
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/oracle39"
+          "$RUNNER_TEMP/oracle/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,12,13)'
+          "$RUNNER_TEMP/oracle39/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,9,25)'
+      - name: Exact CLI, original installed wheels, product guards and moved deployment
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          t="$RUNNER_TEMP"
+          mkdir "$t/work"
+          git worktree add --detach "$t/product" "$BASE"
+          export WORKROOT="$t/work"
+          export CP39="$t/oracle39/bin/python"
+          export PYTHON="$t/oracle/bin/python"
+          checker="$PWD/tools/wheel-byte-data-opaque-license24/check.py"
+          "$PYTHON" -IBS -c 'import ast,sys;ast.parse(open(sys.argv[1],encoding="utf-8").read())' "$checker"
+          cd "$t/product"
+          test "$(dotnet --version)" = 10.0.404
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          test -z "$(git status --porcelain)"
+          cargo fmt --all --check
+          echo '1894def6b62e570bbb67f591c2555ae03da8ff21a5a391454177d704d94c6ca4  Cargo.lock' | sha256sum -c
+          cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$WORKROOT/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$WORKROOT/build.jsonl"
+          export IO_FEED="$t/feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          export RestoreSources="$t/feed" NuGetAudit=false CppCompilerAndLinker=gcc
+          unset RYUPY_RUNTIME_DIR
+          "$PYTHON" -IBS "$checker" 2>&1 | tee "$WORKROOT/wheel-byte-data-physical.log"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wheel-byte-data-opaque-license
+          path: |
+            ${{ runner.temp }}/work/wheel-byte-data-receipts
+            ${{ runner.temp }}/work/wheel-byte-data-*.log
+            ${{ runner.temp }}/work/build.jsonl
+          retention-days: 5
+          if-no-files-found: warn
