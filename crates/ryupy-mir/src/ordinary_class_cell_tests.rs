@@ -163,10 +163,12 @@ fn ordinary_module_cell_rejects_wrong_slot_owner_constructor_and_env() {
             }
             7 => {
                 let f = &mut program.functions[cell.captures[0].function];
-                f.body.blocks[f.body.entry].stmts.push(Statement::SetGlobal {
-                    dest: cell.ordinary.unwrap().internal,
-                    value: Operand::Const(Constant::Null),
-                });
+                f.body.blocks[f.body.entry]
+                    .stmts
+                    .push(Statement::SetGlobal {
+                        dest: cell.ordinary.unwrap().internal,
+                        value: Operand::Const(Constant::Null),
+                    });
             }
             _ => {
                 let block = &mut owner.body.blocks[cell.completion];
@@ -190,10 +192,18 @@ fn ordinary_module_cell_rejects_wrong_slot_owner_constructor_and_env() {
         }
         let errors = validate::validate(&program).expect_err("真实来源损坏必须拒绝");
         if mutation == 6 {
-            assert!(errors.iter().any(|error| error.contains("填充前不得写真实公开绑定")));
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.contains("填充前不得写真实公开绑定"))
+            );
         }
         if mutation == 7 {
-            assert!(errors.iter().any(|error| error.contains("定义 cell/原类/实例入口来源非法")));
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.contains("定义 cell/原类/实例入口来源非法"))
+            );
         }
     }
 }

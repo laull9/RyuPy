@@ -36,10 +36,7 @@ pub(crate) fn is_publication(statement: &Statement, cell: &ClassCellDefinition) 
     })
 }
 
-pub(crate) fn exclusive_internal(
-    functions: &Arena<Function>,
-    cell: &ClassCellDefinition,
-) -> bool {
+pub(crate) fn exclusive_internal(functions: &Arena<Function>, cell: &ClassCellDefinition) -> bool {
     functions.iter().all(|(id, f)| {
         id == cell.owner
             || f.body
