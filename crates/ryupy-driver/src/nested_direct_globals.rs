@@ -191,8 +191,9 @@ mod tests {
                     if has_site && nested {
                         assert!(result.is_err());
                         assert!(
-                            sess.render_diagnostics(false)
-                                .contains("普通嵌套 globals 与已认证具名/相对导入的同图执行尚未证明"),
+                            sess.render_diagnostics(false).contains(
+                                "普通嵌套 globals 与已认证具名/相对导入的同图执行尚未证明"
+                            ),
                             "{:?}",
                             sess.diagnostics
                         );
