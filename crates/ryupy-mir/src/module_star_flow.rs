@@ -33,8 +33,12 @@ pub(crate) fn instrument(
     let mut flags = FxHashMap::default();
     for e in exports.iter().filter(|e| !e.name.starts_with('_')) {
         match e.guard {
-            ExportGuard::BoundFlag(flag) => { flags.insert(flag, e.name.as_str()); }
-            ExportGuard::ValueSentinel | ExportGuard::None => { values.insert(e.value, e.name.as_str()); }
+            ExportGuard::BoundFlag(flag) => {
+                flags.insert(flag, e.name.as_str());
+            }
+            ExportGuard::ValueSentinel | ExportGuard::None => {
+                values.insert(e.value, e.name.as_str());
+            }
         }
     }
     let mut deleted_actual = BTreeSet::new();
@@ -47,25 +51,48 @@ pub(crate) fn instrument(
             let mut removals = FxHashMap::default();
             if deletion {
                 for (i, statement) in stmts.iter().enumerate() {
-                    let Statement::SetGlobal { dest, value } = statement else { continue; };
+                    let Statement::SetGlobal { dest, value } = statement else {
+                        continue;
+                    };
                     let removed = if let Some(key) = flags.get(dest) {
-                        if *value != Operand::Const(Constant::Bool(false)) { continue; }
-                        if i > 0 && checked(&stmts[i-1], RuntimeFn::CheckModuleDelete, *dest, key) {
-                            Some(*key)
-                        } else if id == entry && bid == entry_block && i < open_at { None }
-                        else { return None; }
-                    } else if let (Some(key), Operand::Local(temp)) = (values.get(dest),value) {
-                        // 不把 MakeUnbound 产生的真实哨兵 SetGlobal 当成公开重插。
-                        if i == 0 || !matches!(&stmts[i-1], Statement::Assign {dest, value:Rvalue::Call{callee:Callee::Runtime(RuntimeFn::MakeUnbound),args}} if dest==temp && args.is_empty()) {
+                        if *value != Operand::Const(Constant::Bool(false)) {
                             continue;
                         }
-                        if i < 2 || !checked(&stmts[i-2], RuntimeFn::CheckModuleDeleteValue, *dest, key) { return None; }
+                        if i > 0 && checked(&stmts[i - 1], RuntimeFn::CheckModuleDelete, *dest, key)
+                        {
+                            Some(*key)
+                        } else if id == entry && bid == entry_block && i < open_at {
+                            None
+                        } else {
+                            return None;
+                        }
+                    } else if let (Some(key), Operand::Local(temp)) = (values.get(dest), value) {
+                        // 不把 MakeUnbound 产生的真实哨兵 SetGlobal 当成公开重插。
+                        if i == 0
+                            || !matches!(&stmts[i-1], Statement::Assign {dest, value:Rvalue::Call{callee:Callee::Runtime(RuntimeFn::MakeUnbound),args}} if dest==temp && args.is_empty())
+                        {
+                            continue;
+                        }
+                        if i < 2
+                            || !checked(
+                                &stmts[i - 2],
+                                RuntimeFn::CheckModuleDeleteValue,
+                                *dest,
+                                key,
+                            )
+                        {
+                            return None;
+                        }
                         Some(*key)
-                    } else { None };
-                    if let Some(key)=removed {
-                        if id != entry || !deleted.contains(key) { return None; }
+                    } else {
+                        None
+                    };
+                    if let Some(key) = removed {
+                        if id != entry || !deleted.contains(key) {
+                            return None;
+                        }
                         deleted_actual.insert(key.to_owned());
-                        removals.insert(i,key);
+                        removals.insert(i, key);
                     }
                 }
             }
@@ -73,7 +100,7 @@ pub(crate) fn instrument(
             for (i, statement) in stmts.into_iter().enumerate() {
                 if let Some(key) = removals.get(&i) {
                     new.push(statement);
-                    new.push(call(RuntimeFn::RecordDeletionFlowStar, &[owner,key]));
+                    new.push(call(RuntimeFn::RecordDeletionFlowStar, &[owner, key]));
                     continue;
                 }
                 let key = match &statement {
@@ -82,26 +109,36 @@ pub(crate) fn instrument(
                         value: Operand::Const(Constant::Bool(true)),
                     } if flags.contains_key(dest) => flags.get(dest),
                     Statement::SetGlobal {
-                        value: Operand::Const(Constant::Null), ..
+                        value: Operand::Const(Constant::Null),
+                        ..
                     } => None,
                     Statement::SetGlobal { dest, .. } => values.get(dest),
                     _ => None,
                 };
                 new.push(statement);
-                if let Some(key) = key { new.push(call(RuntimeFn::RecordFlowStar, &[owner,key])); }
+                if let Some(key) = key {
+                    new.push(call(RuntimeFn::RecordFlowStar, &[owner, key]));
+                }
             }
             block.stmts = new;
         }
     }
-    if deletion && &deleted_actual != deleted { return None; }
+    if deletion && &deleted_actual != deleted {
+        return None;
+    }
     let body = &mut program.functions[program.entry].body;
     body.blocks[body.entry].stmts.insert(
         open_at,
         call(
-            if deletion { RuntimeFn::OpenDeletionFlowStar }
-            else if annotation { RuntimeFn::OpenAnnotationFlowStar }
-            else if hidden { RuntimeFn::OpenHiddenFlowStar }
-            else { RuntimeFn::OpenFlowStar },
+            if deletion {
+                RuntimeFn::OpenDeletionFlowStar
+            } else if annotation {
+                RuntimeFn::OpenAnnotationFlowStar
+            } else if hidden {
+                RuntimeFn::OpenHiddenFlowStar
+            } else {
+                RuntimeFn::OpenFlowStar
+            },
             &[owner],
         ),
     );

@@ -9,8 +9,8 @@ pub(crate) use flow_alias::validate_slots as validate_flow_alias_slots;
 pub use flow_alias::{PackageFlowEdge, has_flow_alias_conflicts, package_flow_edges};
 mod instance;
 mod leaf;
-pub use leaf::{plan, plan_annotated, plan_composed};
 pub use flow::plan_deletion;
+pub use leaf::{plan, plan_annotated, plan_composed};
 mod ordered;
 pub use instance::{instance_edge, stable_instance_edge};
 pub use ordered::{ordered_instance_edges, ordered_with_publication, prove_ordered_sites};
@@ -57,7 +57,9 @@ impl StarExports {
     pub fn requires_annotation_flow(&self) -> bool {
         self.annotation_flow
     }
-    pub fn requires_deletion_flow(&self) -> bool { self.deletion_flow }
+    pub fn requires_deletion_flow(&self) -> bool {
+        self.deletion_flow
+    }
 }
 
 /// 只考虑模块体直属语句，绝不把非法局部导入变成合法导入。
@@ -224,8 +226,8 @@ pub fn facade(
             hidden_flow: false,
             annotation_flow: false,
             own_eager_annotations: false,
-                deletion_flow: false,
-                deleted_public: Default::default(),
+            deletion_flow: false,
+            deleted_public: Default::default(),
             unpublished_annotations: Default::default(),
             explicit: false,
             names: names.into_iter().collect(),
@@ -276,7 +278,11 @@ pub(crate) fn register(
             continue;
         }
         // 新删除流只准直接普通接收方；不进入源中转、包或静态消费。
-        if plan.deletion_flow && (!package.is_empty() || leaves.contains_key(&info.name) || flow_alias::has_static_use(parsed, &plan.names)) {
+        if plan.deletion_flow
+            && (!package.is_empty()
+                || leaves.contains_key(&info.name)
+                || flow_alias::has_static_use(parsed, &plan.names))
+        {
             continue;
         }
         // 不可覆盖已经静态解析的函数、类、特例导入身份。其余写回与后续读取使用同一动态槽。
@@ -309,7 +315,9 @@ pub(crate) fn register(
             .map(String::as_str)
             .collect();
         if !conflicts.is_empty() {
-            if plan.deletion_flow { continue; }
+            if plan.deletion_flow {
+                continue;
+            }
             if plan.flow {
                 if (!globals.ordinary_flow_alias_role
                     && !globals.package_flow_alias_sites.contains(&range))
@@ -379,8 +387,21 @@ pub(crate) fn validate_slots(
     if let Some(plan) = leaves.get(&module.info.name)
         && !plan.explicit
     {
-        if plan.deletion_flow && plan.deleted_public.iter().any(|key| !module.vars.iter().any(|(_,slot)| slot.name.as_str()==key && slot.may_delete)) {
-            errors.push(ryupy_base::Diagnostic::error(ryupy_base::Span::new(module.file,module.functions[module.main].range),"星号删除来源缺少真实可删除槽").with_code("E0100"));
+        if plan.deletion_flow
+            && plan.deleted_public.iter().any(|key| {
+                !module
+                    .vars
+                    .iter()
+                    .any(|(_, slot)| slot.name.as_str() == key && slot.may_delete)
+            })
+        {
+            errors.push(
+                ryupy_base::Diagnostic::error(
+                    ryupy_base::Span::new(module.file, module.functions[module.main].range),
+                    "星号删除来源缺少真实可删除槽",
+                )
+                .with_code("E0100"),
+            );
         }
         for (_, slot) in module.vars.iter() {
             let name = slot.name.as_str();

@@ -135,7 +135,9 @@ impl Flow {
             match stmt {
                 ast::Stmt::Pass(_) | ast::Stmt::Expr(_) => {}
                 ast::Stmt::FunctionDef(f) => {
-                    if mode.deletion { self.nonvalue_bindings.insert(f.name.to_string()); }
+                    if mode.deletion {
+                        self.nonvalue_bindings.insert(f.name.to_string());
+                    }
                     self.add(f.name.as_str())?;
                 }
                 ast::Stmt::ClassDef(c) if !mode.deletion => self.add(c.name.as_str())?,
@@ -144,7 +146,9 @@ impl Flow {
                         self.target(t)?;
                     }
                 }
-                ast::Stmt::AnnAssign(a) if !mode.deletion && a.value.is_some() => self.target(&a.target)?,
+                ast::Stmt::AnnAssign(a) if !mode.deletion && a.value.is_some() => {
+                    self.target(&a.target)?
+                }
                 ast::Stmt::AnnAssign(a) if mode.own_eager => {
                     self.annotation_only(&a.target)?;
                     self.saw_annotation_only = true;
@@ -161,20 +165,29 @@ impl Flow {
                 }
                 ast::Stmt::Delete(d) if mode.deletion => {
                     for target in &d.targets {
-                        let ast::Expr::Name(name) = target else { return None; };
+                        let ast::Expr::Name(name) = target else {
+                            return None;
+                        };
                         let key = name.id.as_str();
-                        if private(key) { self.hidden |= added_hidden(key); continue; }
-                        if !allowed(key) || !self.seen.remove(key) { return None; }
+                        if private(key) {
+                            self.hidden |= added_hidden(key);
+                            continue;
+                        }
+                        if !allowed(key) || !self.seen.remove(key) {
+                            return None;
+                        }
                         self.keys.retain(|n| n != key);
                         self.deleted_public.insert(key.to_owned());
                     }
                 }
                 ast::Stmt::Import(i) => {
                     for a in &i.names {
-                        let key=a.asname.as_ref().map(|n| n.as_str()).unwrap_or_else(|| {
+                        let key = a.asname.as_ref().map(|n| n.as_str()).unwrap_or_else(|| {
                             a.name.as_str().split('.').next().unwrap_or_default()
                         });
-                        if mode.deletion { self.nonvalue_bindings.insert(key.to_owned()); }
+                        if mode.deletion {
+                            self.nonvalue_bindings.insert(key.to_owned());
+                        }
                         self.add(key)?;
                     }
                 }
@@ -183,8 +196,10 @@ impl Flow {
                 {
                     for a in &i.names {
                         if a.name.as_str() != "*" {
-                            let key=a.asname.as_ref().unwrap_or(&a.name).as_str();
-                            if mode.deletion { self.nonvalue_bindings.insert(key.to_owned()); }
+                            let key = a.asname.as_ref().unwrap_or(&a.name).as_str();
+                            if mode.deletion {
+                                self.nonvalue_bindings.insert(key.to_owned());
+                            }
                             self.add(key)?;
                             continue;
                         }
@@ -282,8 +297,19 @@ pub(super) fn plan_annotated(
 /// 新删除流只证明直接普通非包叶子的有序成功出口，不继承组合或注解权限。
 pub fn plan_deletion(parsed: &ParsedModule) -> Option<StarExports> {
     if crate::annotation_stmts::has_module_annotations(&parsed.module.body)
-        || crate::future_imports::annotations(&parsed.module.body) { return None; }
-    plan_mode(parsed, None, Mode { annotated: false, own_eager: false, deletion: true })
+        || crate::future_imports::annotations(&parsed.module.body)
+    {
+        return None;
+    }
+    plan_mode(
+        parsed,
+        None,
+        Mode {
+            annotated: false,
+            own_eager: false,
+            deletion: true,
+        },
+    )
 }
 
 fn plan_mode(
@@ -302,16 +328,27 @@ fn plan_mode(
     };
     state.walk(&parsed.module.body, graph, 0, mode)?;
     if mode.deletion {
-        if state.deleted_public.is_empty() || state.hidden { return None; }
-        if !state.deleted_public.is_disjoint(&state.nonvalue_bindings) { return None; }
+        if state.deleted_public.is_empty() || state.hidden {
+            return None;
+        }
+        if !state.deleted_public.is_disjoint(&state.nonvalue_bindings) {
+            return None;
+        }
         for stmt in crate::module_definitions::definitions(&parsed.module.body) {
             match stmt {
-                ast::Stmt::FunctionDef(f) if state.deleted_public.contains(f.name.as_str()) => return None,
+                ast::Stmt::FunctionDef(f) if state.deleted_public.contains(f.name.as_str()) => {
+                    return None;
+                }
                 ast::Stmt::ClassDef(_) => return None,
                 _ => {}
             }
         }
-        if super::flow_alias::has_static_use(parsed, &state.deleted_public.iter().cloned().collect::<Vec<_>>()) { return None; }
+        if super::flow_alias::has_static_use(
+            parsed,
+            &state.deleted_public.iter().cloned().collect::<Vec<_>>(),
+        ) {
+            return None;
+        }
     }
     if mode.annotated && !state.saw_annotation_only && !state.annotation_dependency {
         return None;
@@ -350,16 +387,24 @@ mod tests {
         let prove_deleted = |text: &str| {
             let mut db = ryupy_base::SourceDb::default();
             let file = db.add("deleted.py", text);
-            let (parsed,d) = ryupy_syntax::parse(file,text);
+            let (parsed, d) = ryupy_syntax::parse(file, text);
             assert!(d.is_empty());
-            assert!(plan(&parsed,None).is_none());
+            assert!(plan(&parsed, None).is_none());
             plan_deletion(&parsed)
         };
-        let result=prove_deleted("a=1\nb=2\ndel a\na=3\nlast=4\ndel last").unwrap();
+        let result = prove_deleted("a=1\nb=2\ndel a\na=3\nlast=4\ndel last").unwrap();
         assert!(result.deletion_flow);
-        assert_eq!(result.names,["b","a"]);
-        assert_eq!(result.deleted_public,BTreeSet::from(["a".to_owned(),"last".to_owned()]));
-        assert_eq!(prove_deleted("a=1\nb=2\nif flag:\n del a\n a=3\nelse:\n del a\n a=4").unwrap().names,["b","a"]);
+        assert_eq!(result.names, ["b", "a"]);
+        assert_eq!(
+            result.deleted_public,
+            BTreeSet::from(["a".to_owned(), "last".to_owned()])
+        );
+        assert_eq!(
+            prove_deleted("a=1\nb=2\nif flag:\n del a\n a=3\nelse:\n del a\n a=4")
+                .unwrap()
+                .names,
+            ["b", "a"]
+        );
         for text in [
             "a=1\nb=2\nif flag:\n del a\n a=3\nelse:\n del b\n b=4",
             "a=1\ndel absent",
@@ -367,7 +412,9 @@ mod tests {
             "a=1\ndel a\nfrom source import *",
             "a=1\ndel a\nb:int=2",
             "class C: pass\na=1\ndel a",
-        ] { assert!(prove_deleted(text).is_none(),"{text}"); }
+        ] {
+            assert!(prove_deleted(text).is_none(), "{text}");
+        }
     }
     #[test]
     fn joins_public_order_not_only_set_and_retains_private_mutation() {

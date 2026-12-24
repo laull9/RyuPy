@@ -121,7 +121,11 @@ fn scan(parsed: &ParsedModule, graph: Option<(&str, &Leaves)>) -> Option<StarExp
                             package,
                         )?;
                         let parent = leaves.get(&source)?;
-                        if parent.facade || parent.instance.is_some() || parent.annotation_flow || parent.deletion_flow {
+                        if parent.facade
+                            || parent.instance.is_some()
+                            || parent.annotation_flow
+                            || parent.deletion_flow
+                        {
                             return None;
                         }
                         // 这里只建有序键集合：覆盖不改变首次插入位置，真实值仍在语句处逐项读取。

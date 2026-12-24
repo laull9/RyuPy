@@ -1,9 +1,24 @@
 //! 中性固定ABI的统一入口；分域签名留在专属模块，避免验证器继续堆叠并复制匹配表。
 use crate::{Constant, MirType, Operand, RuntimeFn};
 pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirType)> {
-    if runtime == RuntimeFn::OpenDeletionFlowStar { return Some((&[MirType::Str],MirType::Unit)); }
-    if runtime == RuntimeFn::RecordDeletionFlowStar { return Some((&[MirType::Str,MirType::Str],MirType::Unit)); }
-    if runtime == RuntimeFn::ImportDeletionFlowStar { return Some((&[MirType::Str,MirType::Str,MirType::Str,MirType::Bool,MirType::Dynamic],MirType::Unit)); }
+    if runtime == RuntimeFn::OpenDeletionFlowStar {
+        return Some((&[MirType::Str], MirType::Unit));
+    }
+    if runtime == RuntimeFn::RecordDeletionFlowStar {
+        return Some((&[MirType::Str, MirType::Str], MirType::Unit));
+    }
+    if runtime == RuntimeFn::ImportDeletionFlowStar {
+        return Some((
+            &[
+                MirType::Str,
+                MirType::Str,
+                MirType::Str,
+                MirType::Bool,
+                MirType::Dynamic,
+            ],
+            MirType::Unit,
+        ));
+    }
     if runtime == RuntimeFn::ReadLinkedPackageMember {
         return Some((&[MirType::Str, MirType::Str], MirType::Dynamic));
     }
@@ -76,11 +91,20 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
 }
 
 pub(crate) fn valid_values(runtime: RuntimeFn, args: &[Operand]) -> bool {
-    let owner = |s: &str| !s.is_empty() && !s.contains(['.','\0']);
-    let public = |s: &str| s.starts_with(|c:char|c.is_ascii_alphabetic()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b==b'_');
-    if runtime == RuntimeFn::OpenDeletionFlowStar { return matches!(args,[Operand::Const(Constant::Str(o))] if owner(o)); }
-    if runtime == RuntimeFn::RecordDeletionFlowStar { return matches!(args,[Operand::Const(Constant::Str(o)),Operand::Const(Constant::Str(n))] if owner(o) && public(n)); }
-    if runtime == RuntimeFn::ImportDeletionFlowStar { return matches!(args,[Operand::Const(Constant::Str(o)),Operand::Const(Constant::Str(source)),Operand::Const(Constant::Str(pkg)),Operand::Const(Constant::Bool(false)),Operand::Array(names)] if owner(o) && owner(source) && o!=source && pkg.is_empty() && names.iter().all(|n| matches!(n,Operand::Const(Constant::Str(key)) if public(key)))); }
+    let owner = |s: &str| !s.is_empty() && !s.contains(['.', '\0']);
+    let public = |s: &str| {
+        s.starts_with(|c: char| c.is_ascii_alphabetic())
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    };
+    if runtime == RuntimeFn::OpenDeletionFlowStar {
+        return matches!(args,[Operand::Const(Constant::Str(o))] if owner(o));
+    }
+    if runtime == RuntimeFn::RecordDeletionFlowStar {
+        return matches!(args,[Operand::Const(Constant::Str(o)),Operand::Const(Constant::Str(n))] if owner(o) && public(n));
+    }
+    if runtime == RuntimeFn::ImportDeletionFlowStar {
+        return matches!(args,[Operand::Const(Constant::Str(o)),Operand::Const(Constant::Str(source)),Operand::Const(Constant::Str(pkg)),Operand::Const(Constant::Bool(false)),Operand::Array(names)] if owner(o) && owner(source) && o!=source && pkg.is_empty() && names.iter().all(|n| matches!(n,Operand::Const(Constant::Str(key)) if public(key))));
+    }
     if runtime == RuntimeFn::ReadLinkedPackageMember {
         return matches!(args,[Operand::Const(Constant::Str(package)),Operand::Const(Constant::Str(member))] if package.split('.').all(|part| !part.is_empty() && !part.contains('\0')) && !member.is_empty() && !member.starts_with("__") && !member.contains(['.','\0']));
     }

@@ -64,7 +64,12 @@ pub fn package_flow_edges(
             }
             let source = format!("{package}.{raw}");
             let plan = leaves.get(&source)?;
-            if !plan.flow || plan.facade || plan.explicit || plan.deletion_flow || plan.instance.is_some() {
+            if !plan.flow
+                || plan.facade
+                || plan.explicit
+                || plan.deletion_flow
+                || plan.instance.is_some()
+            {
                 return None;
             }
             let aliases: Vec<_> = plan
