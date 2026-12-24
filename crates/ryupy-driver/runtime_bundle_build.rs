@@ -181,5 +181,5 @@ pub(crate) fn build() {
     ));
     std::fs::write(output.join("runtime_payload.rs"), declarations)
         .expect("写入内嵌运行时索引失败");
-    crate::closed_registry_certificate_build::build(&workspace,&output,&source,&dotnet);
+    crate::closed_registry_certificate_build::build(&workspace, &output, &source, &dotnet);
 }

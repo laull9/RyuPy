@@ -393,7 +393,9 @@ pub fn build_configured(
         "--resources 仅可与 --aot 同用"
     );
     anyhow::ensure!(
-        !(sess.experimental_closed_native_registration || sess.experimental_closed_native_package_registration) || binding.is_none(),
+        !(sess.experimental_closed_native_registration
+            || sess.experimental_closed_native_package_registration)
+            || binding.is_none(),
         "静态原生注册根不接受原生绑定"
     );
     if let Some(path) = binding {
@@ -420,7 +422,8 @@ pub fn build_with_resources(
         "--resources 仅可与 --aot 同用"
     );
     anyhow::ensure!(
-        !(sess.experimental_closed_native_registration || sess.experimental_closed_native_package_registration)
+        !(sess.experimental_closed_native_registration
+            || sess.experimental_closed_native_package_registration)
             || (opts.aot && !sess.legacy_onefile_layout && resource_request.is_none()),
         "静态原生注册根仅支持无额外资源声明的直接目录AOT"
     );
@@ -443,7 +446,9 @@ fn build_with_resources_inner(
     let trace = stage_trace::StageTrace::new(sess.diagnostic_stages);
     aot::validate_before_build(&opts.input, opts.aot)?;
     if sess.experimental_closed_native_package_registration {
-        owned.context("显式包静态注册根缺少独占AOT attempt")?.make_private(&opts.out_dir)?;
+        owned
+            .context("显式包静态注册根缺少独占AOT attempt")?
+            .make_private(&opts.out_dir)?;
     }
     cpython_provider::prepare(sess, opts)?;
     // 每次请求显式重置，不从前次成功/失败会话继承默认AOT权限。
@@ -511,13 +516,13 @@ fn build_with_resources_inner(
             sess,
         )?;
         if let Some(plan) = &linked.native_modules.closed_registration {
-            if let Some(package)=plan.package(){
+            if let Some(package) = plan.package() {
                 let rows=package.owners().iter().enumerate().map(|(i,owner)| {
                     let range=&linked.source_fn_ranges[i];
                     serde_json::json!({"module_id":i,"name":owner.name,"logical_source":owner.logical_source,"source_sha256":owner.source_sha256,
                         "function_range":[range.start,range.end]})
                 }).collect::<Vec<_>>();
-                context.options["closed_native_package_registration"]=serde_json::json!({
+                context.options["closed_native_package_registration"] = serde_json::json!({
                     "schema_version":1,"source_domain":"hard-package-plain-authority-v1","runtime_sha256":package.runtime_sha256(),
                     "managed_sha256":crate::closed_registry_certificate::hash_bytes(&emitted.bytes),
                     "audit_source_sha256":ryupy_mir::CLOSED_PACKAGE_RUNTIME_SOURCE_SHA256,
@@ -525,8 +530,8 @@ fn build_with_resources_inner(
                     "source_graph":rows,"runtime_dependency_closure_proven":false
                 });
             } else {
-            context.options["closed_native_registration"] = if let Some(graph) = plan.graph() {
-                let rows=graph.iter().enumerate().map(|(i,node)| {
+                context.options["closed_native_registration"] = if let Some(graph) = plan.graph() {
+                    let rows=graph.iter().enumerate().map(|(i,node)| {
                     let imports=node.imports.iter().map(|edge| match edge.target {
                         ryupy_mir::ClosedGraphTarget::Source(id)=>serde_json::json!({"binding":edge.binding,"kind":"source","module_id":id}),
                         ryupy_mir::ClosedGraphTarget::Math=>serde_json::json!({"binding":edge.binding,"kind":"native","registrar":"math"}),
@@ -535,16 +540,16 @@ fn build_with_resources_inner(
                     serde_json::json!({"module_id":i,"name":node.name,"logical_source":node.logical,"source_sha256":node.source_sha256,
                         "function_range":[range.start,range.end],"imports":imports})
                 }).collect::<Vec<_>>();
-                serde_json::json!({"schema_version":2,"entry_module":linked.entry.into_raw().into_u32(),
+                    serde_json::json!({"schema_version":2,"entry_module":linked.entry.into_raw().into_u32(),
                     "source_domain":"flat-hard-numeric-v2","registrars":plan.roots().names(),
                     "runtime_dependency_closure_proven":false,"source_graph":rows})
-            } else {
-                serde_json::json!({
-                    "schema_version": 1, "entry_module": linked.entry.into_raw().into_u32(),
-                    "source_domain": "single-hard-numeric-v1", "registrars": plan.roots().names(),
-                    "runtime_dependency_closure_proven": false
-                })
-            };
+                } else {
+                    serde_json::json!({
+                        "schema_version": 1, "entry_module": linked.entry.into_raw().into_u32(),
+                        "source_domain": "single-hard-numeric-v1", "registrars": plan.roots().names(),
+                        "runtime_dependency_closure_proven": false
+                    })
+                };
             }
         }
         (emitted.bytes, Some(context))
@@ -571,8 +576,11 @@ fn build_with_resources_inner(
     }
     distribution_metadata::write_report(sess, &opts.out_dir)?;
     optional_sources::write_report(sess, &opts.out_dir)?;
-    if sess.experimental_closed_native_package_registration { crate::embedded_runtime::copy_certified(&opts.out_dir)?; }
-    else { cpython_provider::copy_runtime_to(sess, &opts.out_dir)?; }
+    if sess.experimental_closed_native_package_registration {
+        crate::embedded_runtime::copy_certified(&opts.out_dir)?;
+    } else {
+        cpython_provider::copy_runtime_to(sess, &opts.out_dir)?;
+    }
     cpython_provider::stage(sess, &opts.out_dir)?;
     trace.mark("end", "output-write", "-");
 

@@ -106,7 +106,6 @@ mod closed_graph_plan;
 mod closed_native_registrars;
 mod closed_native_registration;
 mod closed_package_authority;
-pub use closed_package_authority::{ClosedNativePackagePlan, ClosedPackageOwner, CLOSED_PACKAGE_RUNTIME_SOURCE_SHA256, CLOSED_PACKAGE_SDK, CLOSED_PACKAGE_NATIVE_NAMES, CLOSED_PACKAGE_BUILTIN_NAMES};
 pub use closed_graph_plan::{
     ClosedGraphEdge, ClosedGraphNode, ClosedGraphTarget, closed_graph_builtin,
     validate_closed_graph_structure,
@@ -115,6 +114,11 @@ pub use closed_native_registrars::{ClosedRegistrarId, ClosedRegistrarSet};
 pub use closed_native_registration::{
     ClosedNativeRegistrationPlan, ClosedNativeRoots, closed_math_constant, closed_math_function,
     closed_numeric_builtin,
+};
+pub use closed_package_authority::{
+    CLOSED_PACKAGE_BUILTIN_NAMES, CLOSED_PACKAGE_NATIVE_NAMES,
+    CLOSED_PACKAGE_RUNTIME_SOURCE_SHA256, CLOSED_PACKAGE_SDK, ClosedNativePackagePlan,
+    ClosedPackageOwner,
 };
 mod module_execution;
 mod module_location;

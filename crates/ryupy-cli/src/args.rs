@@ -222,7 +222,9 @@ impl Cli {
         argv: impl IntoIterator<Item = std::ffi::OsString>,
     ) -> Result<Command> {
         let legacy = self.command.is_some();
-        if self.experimental_closed_native_registration || self.experimental_closed_native_package_registration {
+        if self.experimental_closed_native_registration
+            || self.experimental_closed_native_package_registration
+        {
             anyhow::ensure!(
                 !legacy
                     && self.native

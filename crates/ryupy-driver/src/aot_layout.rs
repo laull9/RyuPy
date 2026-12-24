@@ -35,13 +35,19 @@ pub(crate) struct OwnedAttempt {
     root: PathBuf,
 }
 impl OwnedAttempt {
-    pub(crate) fn make_private(&self,root:&Path)->Result<()>{
-        ensure!(root==self.root&&manifest_files::plain_metadata(root)?.is_dir(),"显式包静态注册根：实际独占attempt身份不符");
+    pub(crate) fn make_private(&self, root: &Path) -> Result<()> {
+        ensure!(
+            root == self.root && manifest_files::plain_metadata(root)?.is_dir(),
+            "显式包静态注册根：实际独占attempt身份不符"
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(root,std::fs::Permissions::from_mode(0o700))?;
-            ensure!(manifest_files::plain_metadata(root)?.permissions().mode()&0o777==0o700,"显式包静态注册根：私有attempt权限无效");
+            std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
+            ensure!(
+                manifest_files::plain_metadata(root)?.permissions().mode() & 0o777 == 0o700,
+                "显式包静态注册根：私有attempt权限无效"
+            );
         }
         Ok(())
     }

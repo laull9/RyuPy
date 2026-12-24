@@ -84,12 +84,22 @@ impl ClosedNativeRegistrationPlan {
         plan.validate(program)?;
         Ok(plan)
     }
-    pub fn check_linked_package(package: crate::ClosedNativePackagePlan, program: &LinkedProgram) -> Result<Self,String> {
-        let plan=Self{entry:program.entry.into_raw().into_u32(),roots:ClosedNativeRoots::Core,graph:None,package:Some(package)};
+    pub fn check_linked_package(
+        package: crate::ClosedNativePackagePlan,
+        program: &LinkedProgram,
+    ) -> Result<Self, String> {
+        let plan = Self {
+            entry: program.entry.into_raw().into_u32(),
+            roots: ClosedNativeRoots::Core,
+            graph: None,
+            package: Some(package),
+        };
         plan.validate(program)?;
         Ok(plan)
     }
-    pub fn package(&self)->Option<&crate::ClosedNativePackagePlan>{self.package.as_ref()}
+    pub fn package(&self) -> Option<&crate::ClosedNativePackagePlan> {
+        self.package.as_ref()
+    }
     pub fn graph(&self) -> Option<&[ClosedGraphNode]> {
         self.graph.as_deref()
     }
@@ -99,7 +109,9 @@ impl ClosedNativeRegistrationPlan {
 
     // 当前已证源码域仍只有旧Core/CoreMath；候选集合不能自行签发计划。
     pub fn registrar_set(&self) -> crate::ClosedRegistrarSet {
-        if let Some(package)=&self.package { return package.registrars(); }
+        if let Some(package) = &self.package {
+            return package.registrars();
+        }
         match self.roots {
             ClosedNativeRoots::Core => crate::ClosedRegistrarSet::from_required([]),
             ClosedNativeRoots::CoreMath => {
@@ -109,7 +121,9 @@ impl ClosedNativeRegistrationPlan {
     }
 
     pub fn validate(&self, program: &LinkedProgram) -> Result<(), String> {
-        if let Some(package)=&self.package { return package.validate(program); }
+        if let Some(package) = &self.package {
+            return package.validate(program);
+        }
         if let Some(graph) = &self.graph {
             crate::closed_graph_plan::validate_linked_graph_structure(self.roots, graph, program)?;
             return crate::closed_graph_plan::validate_linked_graph_values(self, graph, program);
