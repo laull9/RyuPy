@@ -1,0 +1,40 @@
+name: read exact own wcwidth MIR actual finally dispatch
+on:
+  push:
+    branches: [wip/main-perf-20261224-f31-package-eh-receipt]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  receipt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: exact own receipt provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/laull9/RyuPy/actions/artifacts/17740332261 | python3 -c 'import json,sys;a=json.load(sys.stdin);assert a["id"]==17740332261 and a["name"]=="actual-f31-package-effects" and a["size_in_bytes"]==312932 and not a["expired"];assert a["workflow_run"]["id"]==51518083881 and a["workflow_run"]["head_sha"]=="ea5ffd7e5543c58e495710e7349a9091b2d3d199" and a["digest"]=="sha256:47b0b53dc47cca608914aae5b3cc6211b03424cbf0f4ede9de6818226266de00"'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: laull9/RyuPy
+          run-id: '51518083881'
+          name: actual-f31-package-effects
+          path: ${{ runner.temp }}/receipt
+      - name: original actual MIR finally control, no code execution
+        env:
+          ROOT: ${{ runner.temp }}/receipt
+        run: |
+          python3 - <<'PY'
+          import os,hashlib,re
+          from pathlib import Path
+          p=Path(os.environ["ROOT"])/"wcwidth-linked.txt"
+          assert p.is_file() and not p.is_symlink()
+          b=p.read_bytes();assert len(b)==3508681 and hashlib.sha256(b).hexdigest()=="65551e69254b1a55f27d0d6355ab99b65bcc74c4948154defc8540fb202447ee"
+          for l in b.decode().splitlines():
+              if re.match(r'^(STMT|TERM) Idx::<Function>\(12\) Idx::<BasicBlock>\((?:[1-9]|1[0123])\)',l):
+                  print(l)
+          print("EXACT_EH_RECEIPT_COMPLETE")
+          PY
