@@ -28,12 +28,23 @@ impl<'a> Visitor<'a> for Indirect {
 
 /// driver 保证来源为同次编译的非包 Legacy 文件。__all__ 在运行时再按实际序列复核。
 pub fn plan(parsed: &ParsedModule) -> Option<StarExports> {
-    scan(parsed, None)
+    scan(parsed, None).or_else(|| super::flow::plan(parsed, None))
 }
 
 /// 已认证同图普通源码的星号边可组合为另一普通文件的隐式导出；包的动态发布日志不参与。
 pub fn plan_composed(parsed: &ParsedModule, package: &str, leaves: &Leaves) -> Option<StarExports> {
     scan(parsed, Some((package, leaves)))
+        .or_else(|| super::flow::plan(parsed, Some((package, leaves))))
+}
+
+/// 仅在 driver 认证真实普通源后调用；旧已证明的路径优先，未按形状放宽原授权。
+pub fn plan_annotated(
+    parsed: &ParsedModule,
+    package: &str,
+    leaves: &Leaves,
+    own_eager: bool,
+) -> Option<StarExports> {
+    super::flow::plan_annotated(parsed, Some((package, leaves)), own_eager)
 }
 
 fn scan(parsed: &ParsedModule, graph: Option<(&str, &Leaves)>) -> Option<StarExports> {
@@ -50,6 +61,8 @@ fn scan(parsed: &ParsedModule, graph: Option<(&str, &Leaves)>) -> Option<StarExp
     }
     let explicit = exports.is_some();
     let mut reexported = false;
+    let mut flow = false;
+    let mut hidden_flow = false;
     let names = if let Some(names) = exports {
         names
     } else {
@@ -108,7 +121,7 @@ fn scan(parsed: &ParsedModule, graph: Option<(&str, &Leaves)>) -> Option<StarExp
                             package,
                         )?;
                         let parent = leaves.get(&source)?;
-                        if parent.facade || parent.instance.is_some() {
+                        if parent.facade || parent.instance.is_some() || parent.annotation_flow {
                             return None;
                         }
                         // 这里只建有序键集合：覆盖不改变首次插入位置，真实值仍在语句处逐项读取。
@@ -116,6 +129,8 @@ fn scan(parsed: &ParsedModule, graph: Option<(&str, &Leaves)>) -> Option<StarExp
                             add(key);
                         }
                         reexported = true;
+                        flow |= parent.flow;
+                        hidden_flow |= parent.hidden_flow;
                     }
                 }
                 _ => return None,
@@ -132,6 +147,11 @@ fn scan(parsed: &ParsedModule, graph: Option<(&str, &Leaves)>) -> Option<StarExp
             overlap::direct(&parsed.module.body, None)
         },
         facade: false,
+        flow,
+        hidden_flow,
+        annotation_flow: false,
+        own_eager_annotations: false,
+        unpublished_annotations: Default::default(),
         explicit,
         names,
     })

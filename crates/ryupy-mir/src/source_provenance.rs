@@ -6,6 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 #[path = "source_provenance_entry.rs"]
 mod entry;
+pub(crate) use entry::legacy_name_publication;
 use entry::{entry_name, name_export};
 #[cfg(feature = "native-type-factory")]
 #[path = "owned_type_proof.rs"]

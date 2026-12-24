@@ -53,6 +53,7 @@ mod module_environments;
 #[cfg(feature = "native-instance-factory")]
 mod module_factory;
 mod module_hints;
+mod ordinary_annotations;
 mod ordinary_mi;
 pub use module_environments::{ModuleEnvironmentDecision, ModuleEnvironmentPolicy};
 #[cfg(feature = "native-forward")]
@@ -207,6 +208,7 @@ fn compile_module(
         leaves,
         package_key_guards,
         native_script,
+        ordinary_annotations::source_role(sess, module),
     );
     hir.native_fromlist_targets = fromlist.clone();
     if !hir.legacy_facade

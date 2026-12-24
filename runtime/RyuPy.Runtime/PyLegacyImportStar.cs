@@ -7,6 +7,21 @@ public static partial class PyModules
 {
     /// <summary>只接编译期认证的普通模块；绝不把星号导入降成可尝试子模块的 ImportAttr。</summary>
     public static void ImportStar(string owner, string module, string package, bool explicitNames, object[] names)
+        => ImportStarCore(owner, module, package, explicitNames, names, false);
+
+    /// <summary>已证明各分支键顺序的来源；实际发布收据是额外必要条件，不能退回旧静态 ABI。</summary>
+    public static void ImportFlowStar(string owner, string module, string package, bool explicitNames, object[] names)
+        => ImportStarCore(owner, module, package, explicitNames, names, true);
+
+    /// <summary>仅消费隐藏键扩展发行的同一实际来源收据，不能退回旧 flow。</summary>
+    public static void ImportHiddenFlowStar(string owner, string module, string package, bool explicitNames, object[] names)
+        => ImportStarCore(owner, module, package, explicitNames, names, true, true);
+
+    /// <summary>实际急切注解来源只能由匹配的新模式收据消费。</summary>
+    public static void ImportAnnotationFlowStar(string owner, string module, string package, bool explicitNames, object[] names)
+        => ImportStarCore(owner, module, package, explicitNames, names, true, false, true);
+
+    private static void ImportStarCore(string owner, string module, string package, bool explicitNames, object[] names, bool flow, bool hiddenFlow = false, bool annotationFlow = false)
     {
         if (!Cache.TryGetValue(owner, out PyModule? target) || target.State != 1
             || !LegacySource(target, owner) || PyProvider.Current is not null)
@@ -18,8 +33,22 @@ public static partial class PyModules
         if (!LegacySource(source, module) || source.State != 2 || ReferenceEquals(source, target)
             || ReadStar(source, "__getattr__", out _))
             throw UnsupportedStar("expected a fully initialized plain source module");
+        if (flow)
+        {
+            if (explicitNames || PyProvider.Current is not null || target.State != 1
+                || source.Publications is not { Flow: true } receipt || receipt.HiddenFlow != hiddenFlow
+                || receipt.AnnotationFlow != annotationFlow
+                || source.ReturnedDuringInitialization || !MatchesFlowSource(source, module)
+                || !MatchesFlowSource(target, owner) || !Cache.TryGetValue(owner, out var liveTarget)
+                || !ReferenceEquals(target, liveTarget) || ReadStar(source, "__path__", out _)
+                || ReadStar(source, "__all__", out _))
+                throw UnsupportedStar("unverified flow source or owner");
+            receipt.PublishFlow(source, target, names);
+            return;
+        }
         if (source.Publications is { } log)
         {
+            if (log.Flow) throw UnsupportedStar("flow source requires its dedicated receipt");
             if (!ReadStar(source, "__path__", out var path) || source.Metadata?.SearchPathUnchanged(path) != true
                 || ReadStar(source, "__all__", out var sequence) != explicitNames)
                 throw UnsupportedStar("package export protocol changed");
@@ -74,8 +103,28 @@ public static partial class PyModules
         return target;
     }
 
-    internal sealed class FacadeLog
+    internal sealed class FacadeLog(bool flow = false, bool hiddenFlow = false, bool annotationFlow = false)
     {
+        internal bool Flow { get; } = flow;
+        internal bool HiddenFlow { get; } = hiddenFlow;
+        internal bool AnnotationFlow { get; } = annotationFlow;
+        private bool protocolChanged;
+
+        // 实际存储按首次公开写入记账。形状不符时在目标发布前拒绝，不猜测顺序。
+        internal void PublishFlow(PyModule source, PyModule target, object[] names)
+        {
+            if (protocolChanged) throw UnsupportedStar(AnnotationFlow ? "annotation flow module protocol changed" : "hidden flow module protocol changed");
+            if (order.Count != names.Length) throw UnsupportedStar("flow publication count changed");
+            var values = new object?[names.Length];
+            for (int i = 0; i < names.Length; i++)
+            {
+                if (names[i] is not string key || key != order[i] || !ReadStar(source, key, out values[i]))
+                    throw UnsupportedStar("flow publication order or binding changed");
+            }
+            foreach (var key in source.DynamicAttributes.Keys)
+                if (!key.StartsWith('_')) throw UnsupportedStar("flow dynamic public attribute");
+            for (int i = 0; i < names.Length; i++) target.SetAttr((string)names[i], values[i]);
+        }
         private readonly HashSet<string> seen = new(StringComparer.Ordinal);
         private readonly List<string> order = [];
         // 子包执行星号导出时尚未挂接的候选键，不是绑定；之后子包的改动不追溯到父包。
@@ -83,6 +132,8 @@ public static partial class PyModules
 
         internal void Record(string key)
         {
+            // 实际 setter 已成功。元数据前言直接槽写不经过此路径；失败重试新对象新收据。
+            if ((HiddenFlow || AnnotationFlow) && HiddenFlowProtocolName(key)) protocolChanged = true;
             if (!key.StartsWith('_') && seen.Add(key)) order.Add(key);
         }
 

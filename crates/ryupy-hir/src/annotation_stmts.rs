@@ -41,6 +41,12 @@ pub(crate) fn has_module_annotations(body: &[ast::Stmt]) -> bool {
     }
     scan.0
 }
+/// 是否实际存在本模块的急切注解；类、函数及 future 域不是此合同。
+pub fn has_eager_module_annotations(parsed: &ryupy_syntax::ParsedModule) -> bool {
+    !crate::future_imports::annotations(&parsed.module.body)
+        && has_module_annotations(&parsed.module.body)
+}
+
 impl crate::lower::StmtLowerCtx<'_> {
     pub(crate) fn setup_annotations(&mut self, range: TextRange) {
         if self.global_scope.provider_namespace {
@@ -75,7 +81,7 @@ impl crate::lower::StmtLowerCtx<'_> {
         if !self.module_scope {
             return self.lower_local_annotated_target(annotation);
         }
-        self.lower_annotation_assignment(annotation)
+        self.lower_annotation_assignment(annotation, false)
     }
 
     pub(crate) fn lower_postponed_assignment(
@@ -92,7 +98,7 @@ impl crate::lower::StmtLowerCtx<'_> {
             );
             return None;
         }
-        self.lower_annotation_assignment(annotation)
+        self.lower_annotation_assignment(annotation, false)
     }
 
     /// 函数内属性/下标注解不求值，也不存储类型元数据；仅目标与可选右值执行。
@@ -111,11 +117,23 @@ impl crate::lower::StmtLowerCtx<'_> {
             );
             return None;
         }
-        self.lower_annotation_assignment(annotation)
+        self.lower_annotation_assignment(annotation, false)
     }
 
-    /// 两种调用场景共用赋值时序；只有 future 模块简单名称会走末尾注解字典写入。
-    fn lower_annotation_assignment(&mut self, annotation: &ast::StmtAnnAssign) -> Option<StmtId> {
+    /// 普通模块的注解是执行表达式，不是静态布局承诺。
+    pub(crate) fn lower_ordinary_module_annotation(
+        &mut self,
+        annotation: &ast::StmtAnnAssign,
+    ) -> Option<StmtId> {
+        self.lower_annotation_assignment(annotation, true)
+    }
+
+    /// 按当前作用域共用赋值时序；模块简单名称走末尾注解字典写入。
+    fn lower_annotation_assignment(
+        &mut self,
+        annotation: &ast::StmtAnnAssign,
+        infer_rhs: bool,
+    ) -> Option<StmtId> {
         let range = annotation.range;
         let mut statements = Vec::new();
         // 右值先求值，再计算/写入目标；无初值的属性/下标仍求值目标组成部分，但不读取目标值。
@@ -132,7 +150,9 @@ impl crate::lower::StmtLowerCtx<'_> {
                         AssignTarget::Local(id)
                     }
                     Binding::ModuleVar(id) => {
-                        self.vars[id].annotation = Some(crate::hir::TypeRef::Runtime);
+                        if !infer_rhs {
+                            self.vars[id].annotation = Some(crate::hir::TypeRef::Runtime);
+                        }
                         AssignTarget::ModuleVar(id)
                     }
                     Binding::Free(id) => AssignTarget::Free(id),

@@ -58,6 +58,7 @@ mod tests {
             &Default::default(),
             false,
             file_role,
+            false,
         );
         assert!(errors.is_empty(), "{errors:?}");
         let body = &hir.functions[hir.main].body;

@@ -256,6 +256,9 @@ impl StmtLowerCtx<'_> {
                 if self.global_scope.postponed_annotations {
                     return self.lower_postponed_assignment(ann_stmt);
                 }
+                if self.module_scope && self.global_scope.ordinary_module_annotations {
+                    return self.lower_ordinary_module_annotation(ann_stmt);
+                }
                 // 实例局部注解不参与静态类型推导，不执行或写字典；无 RHS 仍由词法预扫描占位。
                 if !self.module_scope && self.global_scope.instance_globals && ann_stmt.simple {
                     return self.lower_local_annotated_target(ann_stmt);

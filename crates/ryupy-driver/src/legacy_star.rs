@@ -132,9 +132,12 @@ pub(crate) fn plans(
         .filter(|s| users.contains(&s.name))
         .flat_map(|s| edges(&s.parsed, &s.package).map(|(_, name)| name))
         .collect();
-    let mut leaves = composed::leaves(sources.iter().filter(|s| {
-        wanted.contains(&s.name) && users.contains(&s.name) && s.kind == SourceKind::ModuleFile
-    }));
+    let mut leaves = composed::leaves(
+        sess,
+        sources.iter().filter(|s| {
+            wanted.contains(&s.name) && users.contains(&s.name) && s.kind == SourceKind::ModuleFile
+        }),
+    );
     // 包之间仅准入指向直系子包的星号边。子包名以父包名为真前缀，因此逆字典序就是
     // 自底向上的证明顺序；既不递归重扫，也不改变语句或模块的实际执行顺序。
     let mut facades: Vec<_> = sources

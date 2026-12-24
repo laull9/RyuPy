@@ -144,7 +144,17 @@ impl FunctionBuilder<'_> {
                         String::new()
                     };
                     self.push_stmt(Statement::Eval(Rvalue::Call {
-                        callee: Callee::Runtime(RuntimeFn::ImportStar),
+                        callee: Callee::Runtime(
+                            if self.hir.star_annotation_flow_sources.contains(module) {
+                                RuntimeFn::ImportAnnotationFlowStar
+                            } else if self.hir.star_hidden_flow_sources.contains(module) {
+                                RuntimeFn::ImportHiddenFlowStar
+                            } else if self.hir.star_flow_sources.contains(module) {
+                                RuntimeFn::ImportFlowStar
+                            } else {
+                                RuntimeFn::ImportStar
+                            },
+                        ),
                         args: vec![
                             Operand::Const(Constant::Str(self.hir.info.name.clone())),
                             Operand::Const(Constant::Str(module.clone())),

@@ -63,6 +63,7 @@ pub fn lower_with_factory(
         leaves,
         package_key_guards,
         false,
+        false,
     )
 }
 
@@ -78,6 +79,7 @@ pub fn lower_with_file_role(
     leaves: &crate::legacy_star::Leaves,
     package_key_guards: bool,
     native_script: bool,
+    ordinary_module_annotations: bool,
 ) -> (Module, Vec<Diagnostic>) {
     let script_package = native_script
         && !info.instance_globals
@@ -108,6 +110,9 @@ pub fn lower_with_file_role(
     let line_starts = crate::source_lines::line_starts(source);
     let mut functions = Arena::default();
     let mut classes = Arena::default();
+    let requested_annotated_flow = leaves
+        .get(&info.name)
+        .is_some_and(|p| p.own_eager_annotations);
     let mut global_scope = GlobalScope {
         #[cfg(feature = "native-forward")]
         forward_sites,
@@ -120,6 +125,18 @@ pub fn lower_with_file_role(
             && !info.instance_capabilities.provider_namespace
             && !info.package.is_empty()
             && info.name == info.package,
+        ordinary_module_annotations: ordinary_module_annotations
+            && info.resolve_file_at_runtime
+            && !info.instance_globals
+            && !info.foreign_class_construction
+            && !info.stock_thin_functions
+            && !info.instance_capabilities.provider_namespace
+            && crate::annotation_stmts::has_eager_module_annotations(parsed)
+            && (requested_annotated_flow
+                || (!leaves.contains_key(&info.name)
+                    && crate::legacy_star::edges(parsed, &info.package)
+                        .next()
+                        .is_none())),
         instance_globals: info.instance_globals,
         provider_namespace: info.instance_capabilities.provider_namespace,
         foreign_class_construction: info.foreign_class_construction,
@@ -141,6 +158,16 @@ pub fn lower_with_file_role(
         ..GlobalScope::default()
     };
 
+    if requested_annotated_flow && !global_scope.ordinary_module_annotations {
+        diagnostics.push(
+            Diagnostic::error(
+                Span::new(parsed.file, parsed.module.range),
+                "星号急切注解来源缺少真实普通模块权限",
+            )
+            .with_code("E0100"),
+        );
+    }
+
     crate::decorators::validate_mutable_markers(
         &parsed.module.body,
         &global_scope.dataclass_markers,
@@ -149,8 +176,12 @@ pub fn lower_with_file_role(
     );
 
     // 模块级变量与导入绑定（M2.7）：见 module_vars.rs。
-    let (mut vars, mut module_var_ids) =
-        crate::module_vars::collect_module_vars(parsed, info, &global_scope.deleted_names);
+    let (mut vars, mut module_var_ids) = crate::module_vars::collect_module_vars(
+        parsed,
+        info,
+        &global_scope.deleted_names,
+        global_scope.ordinary_module_annotations,
+    );
     if script_package {
         let var = module_var_ids[&Name::from("__package__")];
         // 外部属性赋值也可替换该键，不能把空值/字符串固化成静态类型。
@@ -510,7 +541,9 @@ pub fn lower_with_file_role(
     };
     // `__name__` / `__package__` / `__file__` 在模块代码执行前写入。
     main_lower_ctx.emit_special_module_vars(info, parsed.module.range, script_package);
-    if (global_scope.postponed_annotations || global_scope.provider_namespace)
+    if (global_scope.postponed_annotations
+        || global_scope.provider_namespace
+        || global_scope.ordinary_module_annotations)
         && crate::annotation_stmts::has_module_annotations(&parsed.module.body)
     {
         main_lower_ctx.setup_annotations(parsed.module.range);
@@ -580,6 +613,24 @@ pub fn lower_with_file_role(
         linked_class_sites: Default::default(),
         hard_named_sites: Default::default(),
         legacy_facade: leaves.get(&info.name).is_some_and(|p| p.facade),
+        legacy_star_flow: leaves.get(&info.name).is_some_and(|p| p.flow),
+        legacy_hidden_flow: leaves.get(&info.name).is_some_and(|p| p.hidden_flow),
+        legacy_annotation_flow: leaves.get(&info.name).is_some_and(|p| p.annotation_flow),
+        star_annotation_flow_sources: leaves
+            .iter()
+            .filter(|(_, p)| p.annotation_flow)
+            .map(|(n, _)| n.clone())
+            .collect(),
+        star_hidden_flow_sources: leaves
+            .iter()
+            .filter(|(_, p)| p.hidden_flow)
+            .map(|(n, _)| n.clone())
+            .collect(),
+        star_flow_sources: leaves
+            .iter()
+            .filter(|(_, p)| p.flow)
+            .map(|(n, _)| n.clone())
+            .collect(),
         protected_exports: crate::exception_imports::protected_names(
             &global_scope.exception_imports,
         ),

@@ -541,6 +541,33 @@ pub(crate) fn build_program_cores(
     };
 
     crate::module_bindings::instrument(&mut program, &module_bound_flags);
+    if hir.legacy_star_flow {
+        let flow_exports = crate::module_bindings::exports(
+            hir,
+            &program,
+            &module_var_ids,
+            &module_bound_flags,
+            &fn_map,
+            &hir_class_globals,
+        );
+        if crate::module_star_flow::instrument(
+            &mut program,
+            &hir.info.name,
+            &flow_exports,
+            hir.legacy_hidden_flow,
+            hir.legacy_annotation_flow,
+        )
+        .is_none()
+        {
+            diagnostics.push(
+                Diagnostic::error(
+                    ryupy_base::Span::new(hir.file, hir.functions[hir.main].range),
+                    "星号控制流发布收据缺少真实 Legacy 初始化前言",
+                )
+                .with_code("E0305"),
+            );
+        }
+    }
     let generator_layouts = crate::generator_product::finish_build(
         &mut program,
         hir,

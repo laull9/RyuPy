@@ -26,6 +26,7 @@ pub(crate) fn collect_module_vars(
     parsed: &ParsedModule,
     info: &ModuleInfo,
     deleted_names: &rustc_hash::FxHashSet<Name>,
+    ordinary_module_annotations: bool,
 ) -> (Arena<ModuleVar>, FxHashMap<Name, ModuleVarId>) {
     // ── 模块级变量（M2.7）────────────────────────────────────────────
     //
@@ -60,10 +61,15 @@ pub(crate) fn collect_module_vars(
         }
     }
     if (crate::future_imports::annotations(&parsed.module.body)
-        || info.instance_capabilities.provider_namespace)
+        || info.instance_capabilities.provider_namespace
+        || ordinary_module_annotations)
         && crate::annotation_stmts::has_module_annotations(&parsed.module.body)
     {
-        ensure_var(&Name::from("__annotations__"), parsed.module.range, None);
+        ensure_var(
+            &Name::from("__annotations__"),
+            parsed.module.range,
+            ordinary_module_annotations.then_some(TypeRef::Runtime),
+        );
     }
     // 只有源码首字符串会在每次执行时写 __doc__；没有 docstring 时不重置旧值。
     if info.instance_globals

@@ -1,15 +1,56 @@
 //! 仅在实际选入的普通源码文件之间组合星号计划；环、缺失来源或不确定形状不授予导出资格。
 use crate::modules::SourceModule;
-use ryupy_hir::legacy_star::{Leaves, edges, plan, plan_composed};
+use ryupy_hir::legacy_star::{Leaves, edges, plan, plan_annotated, plan_composed};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn leaves<'a>(sources: impl Iterator<Item = &'a SourceModule>) -> Leaves {
+// 新控制流来源必须是实际硬源码解析出的唯一物理普通文件；不借候选或别名签发。
+fn flow_source(src: &SourceModule) -> bool {
+    use std::path::Path;
+    let tail = format!("{}.py", src.name.replace('.', "/"));
+    if !cfg!(target_os = "linux")
+        || !src.hard
+        || src.candidate
+        || src.catalog.is_some()
+        || src.resource_discovery.is_some()
+        || !src.parse_diagnostics.is_empty()
+        || src.logical_source != format!("modules/{tail}")
+        || !src.resolved_source_path.ends_with(Path::new(&tail))
+        || src.resolved_source_path.canonicalize().ok().as_ref() != Some(&src.resolved_source_path)
+    {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(&src.resolved_source_path)
+            .is_ok_and(|m| m.is_file() && m.nlink() == 1)
+    }
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+pub(super) fn leaves<'a>(
+    sess: &crate::Session,
+    sources: impl Iterator<Item = &'a SourceModule>,
+) -> Leaves {
     let mut leaves = Leaves::new();
     let mut ready = Vec::new();
     let mut waiting = BTreeMap::new();
     let mut users: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for src in sources {
-        if let Some(proof) = plan(&src.parsed) {
+        if let Some(proof) = plan(&src.parsed).or_else(|| {
+            // 有依赖的源仍须等待依赖实际证明；独立源不借名字列表制造权限。
+            if edges(&src.parsed, &src.package).next().is_some() {
+                return None;
+            }
+            let own = crate::ordinary_annotations::source_role(sess, src);
+            if own {
+                plan_annotated(&src.parsed, &src.package, &leaves, own)
+            } else {
+                None
+            }
+        }) && (!proof.requires_flow() || flow_source(src))
+        {
             leaves.insert(src.name.clone(), proof);
             ready.push(src.name.as_str());
             continue;
@@ -30,7 +71,24 @@ pub(super) fn leaves<'a>(sources: impl Iterator<Item = &'a SourceModule>) -> Lea
             };
             *remaining -= 1;
             if *remaining == 0
-                && let Some(proof) = plan_composed(&src.parsed, &src.package, &leaves)
+                && let Some(proof) =
+                    plan_composed(&src.parsed, &src.package, &leaves).or_else(|| {
+                        if !crate::module_environments::default_direct_allowed(sess) {
+                            return None;
+                        }
+                        let own = crate::ordinary_annotations::source_role(sess, src);
+                        if !own
+                            && !edges(&src.parsed, &src.package).any(|(_, dependency)| {
+                                leaves
+                                    .get(&dependency)
+                                    .is_some_and(|p| p.requires_annotation_flow())
+                            })
+                        {
+                            return None;
+                        }
+                        plan_annotated(&src.parsed, &src.package, &leaves, own)
+                    })
+                && (!proof.requires_flow() || flow_source(src))
             {
                 leaves.insert(user.to_owned(), proof);
                 ready.push(user);
@@ -83,5 +141,46 @@ mod tests {
             fs::write(root.join("box/leaf.py"), body).unwrap();
             assert!(!proves(), "{body}");
         }
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn annotation_sources_require_actual_ordinary_role_and_new_dependency_proof() {
+        let root = crate::test_temp::Root::new("annotation-star-mode");
+        std::fs::write(root.join("main.py"), "from relay import *\n").unwrap();
+        std::fs::write(
+            root.join("relay.py"),
+            "from origin import *\nspare:int\nlast=2\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("origin.py"), "item:int=1\nabsent:int\n").unwrap();
+        let plans_for = |policy| {
+            let mut sess = Session {
+                module_environment_policy: policy,
+                ..Default::default()
+            };
+            let (sources, _) =
+                crate::modules::load_program(&mut sess, &root.join("main.py"), &[]).unwrap();
+            let selected: Vec<_> = sources
+                .iter()
+                .map(|src| module_environments::plan(&sess, src, false))
+                .collect();
+            super::super::plans(&sess, &sources, &selected, &Default::default())
+                .for_module("__main__")
+                .clone()
+        };
+        let plans = plans_for(ModuleEnvironmentPolicy::CatalogOnly);
+        assert!(
+            plans["origin"].requires_annotation_flow() && plans["relay"].requires_annotation_flow()
+        );
+        assert!(!plans_for(ModuleEnvironmentPolicy::ExplicitOnly).contains_key("origin"));
+        std::fs::rename(root.join("origin.py"), root.join("real.py")).unwrap();
+        std::os::unix::fs::symlink(root.join("real.py"), root.join("origin.py")).unwrap();
+        let plans = plans_for(ModuleEnvironmentPolicy::CatalogOnly);
+        assert!(!plans.contains_key("origin") && !plans.contains_key("relay"));
+        std::fs::remove_file(root.join("origin.py")).unwrap();
+        std::fs::write(root.join("origin.py"), "item:int=1\n").unwrap();
+        let plans = plans_for(ModuleEnvironmentPolicy::CatalogOnly);
+        assert!(!plans["origin"].requires_flow());
+        assert!(plans["relay"].requires_annotation_flow());
     }
 }
