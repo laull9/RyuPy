@@ -1,0 +1,11 @@
+# 模块内不观察反射/不自己写公开值，保真正静态typed内部直调。
+def stable(value:int)->int:
+    return value+1
+def direct(value:int)->int:
+    return stable(value)
+def solo(value:int)->int:
+    return value+10
+def untouched(value:int)->int:
+    return value*2
+def direct_untouched(value:int)->int:
+    return untouched(value)

@@ -1,0 +1,39 @@
+name: Actual v15 typed public rebinding frontier diagnosis
+on:
+  push:
+    branches: [wip/main-legacy-typed-rebind-20261224-diagnostic]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {fetch-depth: 2, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Actual cross typed, zero typed and generic setter boundary
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = c1e8d85892e79cfb02b8fee825aa9915e8143b66
+          test "$(git rev-parse HEAD^^{tree})" = 337e41fbf7a6980f1ab90246415d0babe7171528
+          git diff --exit-code HEAD^ HEAD -- crates runtime Cargo.lock
+          for r in "$GITHUB_WORKSPACE" "$RUNNER_TEMP";do (cd "$r";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          cargo build --locked -p ryupy-cli
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$RUNNER_TEMP/audit"
+          "$(uv python find --managed-python 3.12.13)" -EBS tests/validation/legacy_typed_rebind_probe/probe.py "$PWD" "$RUNNER_TEMP/legacy-typed" "$PWD/target/debug/ryupy" "$RUNNER_TEMP/audit/PeAudit.dll" "$(uv python find --managed-python 3.9.25)" "$(uv python find --managed-python 3.12.13)"
