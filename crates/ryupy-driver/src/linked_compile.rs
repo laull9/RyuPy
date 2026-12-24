@@ -55,12 +55,15 @@ pub(super) fn compile_linked_traced(
     let cycles = escaping_initialization::select_cycles(sess, &sources, &roots);
     let retries = escaping_initialization::recoverable(sess, &sources, &roots);
     let reflections = reflection_namespaces::select(sess, &sources, &roots);
+    let nested_direct = crate::nested_direct_globals::select(sess, &sources, &roots);
     let direct_globals: Vec<_> = sources
         .iter()
         .enumerate()
         .filter_map(|(i, source)| {
-            (packages.contains(&i) || module_environments::direct_globals_candidate(sess, source))
-                .then_some(i)
+            (packages.contains(&i)
+                || module_environments::direct_globals_candidate(sess, source)
+                || nested_direct.contains_key(&i))
+            .then_some(i)
         })
         .collect();
     let has_auto_owner = !direct_globals.is_empty()
@@ -175,13 +178,14 @@ pub(super) fn compile_linked_traced(
         );
         None
     } else if prior_automatic || needs_glob_locations {
-        instance_modules::validate_indices(
+        instance_modules::validate_indices_nested(
             sess,
             &sources,
             entry_index,
             resource_plan.as_ref(),
             &selected,
             &direct_globals,
+            &nested_direct,
         )?
     } else {
         instance_modules::validate_aot(
@@ -212,7 +216,9 @@ pub(super) fn compile_linked_traced(
                 aot_locations,
                 index,
                 validated_aot.as_ref(),
-                if direct_globals.contains(&index) {
+                if let Some(&ticket) = nested_direct.get(&index) {
+                    module_environments::AutomaticOwner::NestedDirectGlobals(ticket)
+                } else if direct_globals.contains(&index) {
                     module_environments::AutomaticOwner::DirectGlobals
                 } else if escaped.contains(&index) {
                     module_environments::AutomaticOwner::EscapedExecution
@@ -399,6 +405,9 @@ pub(super) fn compile_linked_traced(
         else {
             continue;
         };
+        if nested_direct.contains_key(&index) {
+            crate::nested_direct_globals::validate_unit(sess, module, &program)?;
+        }
         if aot_locations && plan.instance_globals() && instance_modules::inspect_profile(sess) {
             if let Err(errors) = ryupy_mir::inspect_instance_contract::validate(&program) {
                 sess.diagnostics.push(

@@ -73,7 +73,17 @@ pub(crate) fn emit(
             .owned_functions
             .as_ref()
             .expect("已验证实例函数ABI");
-        let create = if nested.uses_deferred_callback_arguments() {
+        let create = if nested
+            .definition
+            .as_ref()
+            .is_some_and(|d| d.owned_closure_names.is_some())
+        {
+            owned
+                .closure
+                .as_ref()
+                .expect("已验证实例公开cell ABI")
+                .create
+        } else if nested.uses_deferred_callback_arguments() {
             owned.deferred.as_ref().expect("已登记回调参数 ABI").create
         } else {
             owned.create

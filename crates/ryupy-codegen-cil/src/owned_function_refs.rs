@@ -6,9 +6,15 @@ use ryupy_mir::{FnId, InstanceStateSource, LinkedProgram};
 pub(crate) struct OwnedFunctionRefs {
     pub create: MethodRefIndex,
     pub deferred: Option<DeferredCallbackRefs>,
+    pub closure: Option<OwnedClosureRefs>,
     pub delegate_ctor: MethodRefIndex,
     delegate_type: MemberType,
     pub delegates: FxHashMap<FnId, FieldIndex>,
+}
+
+pub(crate) struct OwnedClosureRefs {
+    pub create: MethodRefIndex,
+    pub layout: MethodRefIndex,
 }
 
 pub(crate) struct DeferredCallbackRefs {
@@ -54,9 +60,20 @@ impl OwnedFunctionRefs {
                     read: res.push_method_reference(method_ref! { static object @argument::Read(object) }),
                 }
             });
+        let closure = program.functions.iter().any(|(_, f)|
+            f.definition.as_ref().is_some_and(|d| d.owned_closure_names.is_some()))
+            .then(|| {
+                let ops = res.push_type_reference(type_ref! { RyuPy.Runtime.PyOps in #runtime });
+                let ops: MethodType = BaseType::class(ops).into();
+                OwnedClosureRefs {
+                    create: res.push_method_reference(method_ref! { static @function @instances::CreateOwnedFunctionWithClosureReceipt(object, string, @signature, @delegate, object[], bool, object[]) }),
+                    layout: res.push_method_reference(method_ref! { static void @ops::FunctionOwnedClosureLayout(object, object, string[]) }),
+                }
+            });
         Some(Self {
             create: res.push_method_reference(method_ref! { static @function @instances::CreateOwnedFunction(object, string, @signature, @delegate, object[], bool, object[]) }),
             deferred,
+            closure,
             delegate_ctor: res.push_method_reference(method_ref! { void @delegate::.ctor(object, nint) }),
             delegate_type,
             delegates: FxHashMap::default(),

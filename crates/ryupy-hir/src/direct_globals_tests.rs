@@ -145,3 +145,60 @@ fn automatic_direct_globals_requires_an_unshadowed_call_and_common_aot_abi() {
         );
     }
 }
+
+#[test]
+fn nested_direct_globals_only_proves_a_new_ordinary_synchronous_source() {
+    for (source, wanted) in [
+        (
+            "ns = globals()\ndef f(x):\n    def g(y): return x+y\n    return g\n",
+            true,
+        ),
+        (
+            "def f(x):\n    def g(): return globals()['x']+x\n    return g\n",
+            true,
+        ),
+        ("def f(x):\n    def g(y): return x+y\n    return g\n", false),
+        (
+            "def f(globals):\n    def g(): return globals()\n    return g\n",
+            false,
+        ),
+        (
+            "ns=globals()\ndef f(x):\n    def g(y: int) -> int: return x+y\n    return g\n",
+            false,
+        ),
+        (
+            "ns=globals()\ndef f(x):\n    async def g(): return x\n    return g\n",
+            false,
+        ),
+        (
+            "ns=globals()\ndef f(x):\n    def g(): yield x\n    return g\n",
+            false,
+        ),
+        (
+            "ns=globals()\ndef f(x):\n    def g(): return lambda: x\n    return g\n",
+            false,
+        ),
+        (
+            "ns=globals()\nclass C:\n    def f(self):\n        def g(): return __class__\n        return g\n",
+            false,
+        ),
+    ] {
+        let mut db = ryupy_base::SourceDb::default();
+        let file = db.add("ordinary.py", source);
+        let (parsed, errs) = ryupy_syntax::parse(file, source);
+        assert!(errs.is_empty(), "{errs:?}");
+        assert_eq!(
+            crate::ordinary_nested_direct_globals_required(&parsed),
+            wanted,
+            "{source}"
+        );
+        assert!(
+            !crate::ordinary_direct_globals_required(&parsed),
+            "{source}"
+        );
+        if wanted {
+            assert!(!lower_mode(source, false, false).is_empty(), "{source}");
+            assert!(lower_mode(source, true, true).is_empty(), "{source}");
+        }
+    }
+}

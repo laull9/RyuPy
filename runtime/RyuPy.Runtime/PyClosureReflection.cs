@@ -2,20 +2,38 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Threading;
 
 namespace RyuPy.Runtime;
 
 internal static class PyClosureReflection
 {
     private sealed record Layout(int[] Order);
+    private sealed record OwnedLayout(CompiledCodeSource Source, Layout Layout);
     private static readonly ConditionalWeakTable<PySignature, Layout> Layouts = new();
+    private static ConditionalWeakTable<PySignature, OwnedLayout>? OwnedLayouts;
+    // 只对新域实际创建并验证的函数登记已存在的owner对象，无普通函数布局或热调用开销。
+    private static ConditionalWeakTable<PyFunction, PyFunctionOwner>? OwnedFunctions;
     private static readonly ConditionalWeakTable<object?[], PyCell> Cells = new();
     private static readonly ConditionalWeakTable<PyFunction, PyTuple> Tuples = new();
 
-    internal static void Register(PySignature signature,string[] names)
+    // 普通Legacy/旧Instance只读cell不会初始化新域的表；实际签发才分配。
+    private static ConditionalWeakTable<PySignature,OwnedLayout> OwnedLayoutTable()
     {
-        if (!PyFunctionDefinition.IsOrdinarySourceDefinition(signature) || names.Length==0)
-            throw new PyRuntimeError("closure layout requires a real ordinary captured definition");
+        if(Volatile.Read(ref OwnedLayouts) is { } existing)return existing;
+        var created=new ConditionalWeakTable<PySignature,OwnedLayout>();
+        return Interlocked.CompareExchange(ref OwnedLayouts,created,null) ?? created;
+    }
+
+    private static ConditionalWeakTable<PyFunction,PyFunctionOwner> OwnedFunctionTable()
+    {
+        if(Volatile.Read(ref OwnedFunctions) is { } existing)return existing;
+        var created=new ConditionalWeakTable<PyFunction,PyFunctionOwner>();
+        return Interlocked.CompareExchange(ref OwnedFunctions,created,null) ?? created;
+    }
+
+    private static Layout CreateLayout(string[] names)
+    {
         var unique=new HashSet<string>(StringComparer.Ordinal);
         var indices=new int[names.Length];
         for(int index=0;index<names.Length;index++)
@@ -26,15 +44,65 @@ internal static class PyClosureReflection
         }
         // CP的co_freevars按Unicode码点顺序；编译器内部Env仍维持原先发现顺序。
         Array.Sort(indices,(a,b)=>PyUnicodePoints.Compare(names[a],names[b]));
-        try {Layouts.Add(signature,new Layout(indices));}
+        return new Layout(indices);
+    }
+
+    internal static void Register(PySignature signature,string[] names)
+    {
+        if (!PyFunctionDefinition.IsOrdinarySourceDefinition(signature) || names.Length==0)
+            throw new PyRuntimeError("closure layout requires a real ordinary captured definition");
+        var layout=CreateLayout(names);
+        try {Layouts.Add(signature,layout);}
         catch(ArgumentException) {throw new PyRuntimeError("closure layout is already registered");}
+    }
+
+    internal static void RegisterOwned(PySignature signature,CompiledCodeSource source,string[] names)
+    {
+        if (!PyFunctionDefinition.IsInstanceSourceDefinition(signature,source) || names is null)
+            throw new PyRuntimeError("owned closure layout requires a real instance definition");
+        try {OwnedLayoutTable().Add(signature,new OwnedLayout(source,CreateLayout(names)));}
+        catch(ArgumentException) {throw new PyRuntimeError("owned closure layout is already registered");}
+    }
+
+    internal static void TryPublishOwned(PyFunction f)
+    {
+        if(f.Body.Target is not PyFunctionOwner owner
+            || Volatile.Read(ref OwnedLayouts) is not { } layouts
+            || !layouts.TryGetValue(f.Signature,out var layout))return;
+        var state=owner.Context.State;
+        if(PyProvider.Current is not null || state.NativeGlobals is null
+            || state.ForeignGlobals is not null || state.ForeignModule is not null
+            || state.Code is not {StockEntry:false,StockModule:false,IsPackage:false} code
+            || code.Name=="__main__" || code.Name.Contains('.'))return;
+        PyCallerSource caller;
+        // 不可核的外来/旧宿主照常得到函数对象，只不授予公开cell。
+        try {caller=PyTraceback.CallerSource(1);}
+        catch(PyRuntimeError){return;}
+        if(!ReferenceEquals(caller.Code,layout.Source) || !ReferenceEquals(caller.Globals,state.Globals))return;
+        PyModuleInstanceState? actual=caller.Origin switch
+        {
+            ModuleExecutionSource module when module.InstanceContext is { } context
+                && ReferenceEquals(module.Module,context.State) => context.State,
+            PyFunction parent when parent.Body.Target is PyFunctionOwner enclosing => enclosing.Context.State,
+            _=>null
+        };
+        // 定义点真实State，而非当前sys.modules、模块名或是否已提交；失败旧代仍有自己的cell。
+        // builtins重绑可能使捕获context变化，但绝不允许换成另一State。
+        if(!ReferenceEquals(actual,state))return;
+        OwnedFunctionTable().Add(f,owner);
     }
 
     internal static object Read(PyFunction f)
     {
-        // 原显式实例/owner的域与错误合同不变；不能从真实Legacy资格推断该域已经开启。
-        if (f.Body.Target is PyFunctionOwner)
-            throw new PyNotImplementedError("instance function closure reflection is not supported");
+        if(f.Body.Target is PyFunctionOwner owner)
+        {
+            if(Volatile.Read(ref OwnedFunctions) is not { } functions
+                || !functions.TryGetValue(f,out var actual) || !ReferenceEquals(actual,owner)
+                || Volatile.Read(ref OwnedLayouts) is not { } layouts
+                || !layouts.TryGetValue(f.Signature,out var owned))
+                throw new PyNotImplementedError("instance function closure reflection is not supported");
+            return ReadLayout(f,owned.Layout);
+        }
         if (!PyFunctionDefinition.IsOrdinarySourceDefinition(f.Signature))
             throw new PyNotImplementedError("function closure reflection requires a verified ordinary definition");
         if (!Layouts.TryGetValue(f.Signature,out var layout))
@@ -42,6 +110,16 @@ internal static class PyClosureReflection
             if (f.Env is null) return PyNone.Instance;
             // 隐式类cell或未认证的其它Env：不得读取普通属性字典中的假__closure__。
             throw new PyNotImplementedError("function closure capture layout is not available");
+        }
+        return ReadLayout(f,layout);
+    }
+
+    private static object ReadLayout(PyFunction f,Layout layout)
+    {
+        if(layout.Order.Length==0)
+        {
+            if(f.Env is null)return PyNone.Instance;
+            throw new PyRuntimeError("function closure does not match its capture layout");
         }
         if (f.Env is not { } env || env.Length!=layout.Order.Length)
             throw new PyRuntimeError("function closure does not match its capture layout");
@@ -117,5 +195,12 @@ public static partial class PyOps
     {
         if(signature is not PySignature target)throw new PyRuntimeError("invalid function closure signature");
         PyClosureReflection.Register(target,names);
+    }
+
+    /// <summary>独立实例源码签名的真实闭包顺序，空表同样需要签发。</summary>
+    public static void FunctionOwnedClosureLayout(object signature,object source,string[] names)
+    {
+        if(signature is not PySignature target)throw new PyRuntimeError("invalid owned closure signature");
+        PyClosureReflection.RegisterOwned(target,CompiledCodeSource.Require(source),names);
     }
 }

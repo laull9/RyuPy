@@ -66,6 +66,7 @@ fn foreach_selection_uses_real_plan_not_reason_or_policy_name() {
                         execution,
                         automatic,
                         definition_issuer: None,
+                        nested_closure_source: None,
                         reason: reason.into(),
                     };
                     let s = session(selected);

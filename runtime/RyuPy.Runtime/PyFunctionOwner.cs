@@ -47,6 +47,15 @@ public static partial class PyModuleInstances
         return new PyFunction(name, signature, owner.Invoke, defaults, usesSuper, cells);
     }
 
+    /// <summary>仅真实普通实例签名冷工厂可附公开cell收据；不改变原函数/owner/Env。</summary>
+    public static PyFunction CreateOwnedFunctionWithClosureReceipt(object capturedContext,string name,PySignature signature,
+        PyOwnedCall body,object?[] defaults,bool usesSuper,object?[]? cells)
+    {
+        var function=CreateOwnedFunction(capturedContext,name,signature,body,defaults,usesSuper,cells);
+        PyClosureReflection.TryPublishOwned(function);
+        return function;
+    }
+
     /// <summary>只用于参数读取已发射物化指令的同步回调入口，保持既有函数对象和签名 ABI。</summary>
     public static PyFunction CreateOwnedFunctionWithDeferredArguments(object capturedContext, string name,
         PySignature signature, PyOwnedCall body, object?[] defaults, bool usesSuper, object?[]? cells)

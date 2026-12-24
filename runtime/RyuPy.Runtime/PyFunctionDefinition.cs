@@ -56,6 +56,11 @@ internal static class PyFunctionDefinition
     internal static bool OwnsOrdinaryGetDescriptor(PyFunction function) =>
         function.Body.Target is null && IsOrdinarySourceDefinition(function.Signature);
 
+    // 词法元数据与同一真实Instance代码来源；不授予未实际定义的函数实例。
+    internal static bool IsInstanceSourceDefinition(PySignature signature,CompiledCodeSource source) =>
+        source.IsInstance && Definitions.TryGetValue(signature,out var info)
+        && info.LexicalQualname is not null && info.FirstLine>0 && ReferenceEquals(info.Source,source);
+
     internal static CompiledCodeSource? Source(PySignature signature) =>
         Definitions.TryGetValue(signature, out DefinitionInfo? info) ? info.Source : null;
 

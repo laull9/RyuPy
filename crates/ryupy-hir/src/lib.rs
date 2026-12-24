@@ -45,7 +45,7 @@ pub use handler_semantics::HandlerSemantics;
 pub mod expr;
 mod function_definition;
 mod function_exception_imports;
-pub use function_definition::DefinitionInfo;
+pub use function_definition::{DefinitionInfo, mark_owned_closure_sites};
 #[cfg(test)]
 mod function_definition_tests;
 mod future_imports;
@@ -174,8 +174,8 @@ mod stock_entry;
 mod stock_thin;
 pub use instance_aot::{
     validate_instance_aot, validate_instance_aot_direct_globals,
-    validate_instance_aot_inspect_profile, validate_instance_factory_aot,
-    validate_package_aot_direct_globals,
+    validate_instance_aot_inspect_profile, validate_instance_aot_nested_direct_globals,
+    validate_instance_factory_aot, validate_package_aot_direct_globals,
 };
 pub use stock_entry::{stock_entry_capabilities, stock_entry_supported};
 mod ordinary_dynamic;
@@ -204,7 +204,10 @@ mod lexical_class_boundary_tests;
 mod direct_globals_tests;
 
 mod direct_globals;
-pub use direct_globals::{ordinary_direct_globals_required, package_direct_globals_required};
+pub use direct_globals::{
+    ordinary_direct_globals_required, ordinary_nested_direct_globals_required,
+    package_direct_globals_required,
+};
 
 #[cfg(test)]
 mod coroutine_tests;

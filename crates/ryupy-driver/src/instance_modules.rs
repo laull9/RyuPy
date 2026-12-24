@@ -123,6 +123,7 @@ pub(crate) struct ValidatedAot<'a> {
     // 定义签发须核对真实来源，不可把另一闭图中恰好相同的索引当成已验证来源。
     sources: &'a [SourceModule],
     selected: Vec<usize>,
+    nested_direct: std::collections::BTreeSet<usize>,
     required: Vec<usize>,
     package: Option<package_aot::Proof>,
     // 默认包只有已证的这个源码索引可以使用其规范部署锚。
@@ -134,6 +135,15 @@ impl ValidatedAot<'_> {
             .get(index)
             .is_some_and(|item| std::ptr::eq(item, source))
             && self.selects(index)
+            && !self.nested_direct.contains(&index)
+    }
+
+    pub(crate) fn selects_nested_at(&self, index: usize, source: &SourceModule) -> bool {
+        self.sources
+            .get(index)
+            .is_some_and(|item| std::ptr::eq(item, source))
+            && self.selects(index)
+            && self.nested_direct.contains(&index)
     }
 
     pub(crate) fn selects(&self, index: usize) -> bool {
@@ -247,11 +257,32 @@ pub(crate) fn validate_indices<'a>(
     selected: &[usize],
     automatic_direct_globals: &[usize],
 ) -> Result<Option<ValidatedAot<'a>>> {
+    validate_indices_nested(
+        sess,
+        sources,
+        entry,
+        resources,
+        selected,
+        automatic_direct_globals,
+        &Default::default(),
+    )
+}
+
+pub(crate) fn validate_indices_nested<'a>(
+    sess: &mut Session,
+    sources: &'a [SourceModule],
+    entry: usize,
+    resources: Option<&crate::resources::ResourcePlan>,
+    selected: &[usize],
+    automatic_direct_globals: &[usize],
+    nested: &std::collections::BTreeMap<usize, crate::nested_direct_globals::SelectedFile<'a>>,
+) -> Result<Option<ValidatedAot<'a>>> {
     let mut validated = ValidatedAot {
         sources,
         package: None,
         default_packages: Default::default(),
         selected: Vec::new(),
+        nested_direct: Default::default(),
         required: Vec::new(),
     };
     for (index, source) in sources.iter().enumerate() {
@@ -291,7 +322,16 @@ pub(crate) fn validate_indices<'a>(
             let direct = crate::module_factory::select(sess, source);
             #[cfg(not(feature = "native-instance-factory"))]
             let direct = None;
-            let validation = if source.kind == SourceKind::Package
+            let validation = if let Some(&ticket) = nested.get(&index) {
+                if !ticket.matches(index, source)
+                    || !automatic_direct_globals.contains(&index)
+                    || source.kind != SourceKind::ModuleFile
+                {
+                    reject(sess, source, "普通嵌套直接globals缺少真实本源资格")?;
+                }
+                validated.nested_direct.insert(index);
+                ryupy_hir::validate_instance_aot_nested_direct_globals(&source.parsed)
+            } else if source.kind == SourceKind::Package
                 && automatic_direct_globals.contains(&index)
             {
                 let anchor = format!("{}{}", crate::resources::PREFIX, source.logical_source);
@@ -327,6 +367,10 @@ pub(crate) fn validate_indices<'a>(
             validated.selected.push(index);
         }
     }
+    anyhow::ensure!(
+        validated.nested_direct.len() == nested.len(),
+        "嵌套直接globals资格未被实际消费"
+    );
     crate::stop_if_errors(sess)?;
     Ok(Some(validated))
 }

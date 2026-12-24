@@ -43,6 +43,7 @@ mod native_locales;
 mod native_module_requirements;
 #[cfg(test)]
 mod native_module_requirements_tests;
+mod nested_direct_globals;
 mod reflection_namespaces;
 mod warm_source_pairs;
 use linked_compile::compile_linked_traced;
@@ -213,6 +214,9 @@ fn compile_module(
         && let Some(sites) = named_sites
     {
         hir.hard_named_sites = sites.clone();
+    }
+    if plan.proves_owned_closure_source(module) {
+        ryupy_hir::mark_owned_closure_sites(&mut hir);
     }
     sess.diagnostics.extend(diags);
     stop_if_errors(sess)?;
