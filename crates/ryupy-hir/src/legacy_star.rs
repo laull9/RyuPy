@@ -2,6 +2,11 @@
 #[cfg(test)]
 mod annotation_flow_tests;
 mod flow;
+mod flow_alias;
+#[cfg(test)]
+mod flow_alias_tests;
+pub use flow_alias::has_flow_alias_conflicts;
+pub(crate) use flow_alias::validate_slots as validate_flow_alias_slots;
 mod instance;
 mod leaf;
 pub use leaf::{plan, plan_annotated, plan_composed};
@@ -292,15 +297,40 @@ pub(crate) fn register(
             .map(String::as_str)
             .collect();
         if !conflicts.is_empty() {
-            if plan.flow
-                || !globals.dataclass_markers.is_empty()
-                || !overlap::accepted(parsed, info, range, leaves, &plan.direct, &conflicts)
-            {
-                continue;
-            }
-            // 整条边准入后才撤销静态身份；执行时仍对真实叶子逐项写入。
-            for name in conflicts {
-                globals.exception_imports.remove(&Name::from(name));
+            if plan.flow {
+                if !globals.ordinary_flow_alias_role || plan.explicit || plan.facade {
+                    continue;
+                }
+                let Some(aliases) = flow_alias::qualify(parsed, info, leaves, range, &conflicts)
+                else {
+                    continue;
+                };
+                // 不撤销任何已登记静态身份；实际消费在 HIR 完成后交叉核销。
+                if aliases.iter().any(|(name, proof)| {
+                    globals
+                        .flow_alias_slots
+                        .get(name)
+                        .is_some_and(|previous| previous.import_range != proof.import_range)
+                }) {
+                    continue;
+                }
+                for (name, proof) in aliases {
+                    if let Some(previous) = globals.flow_alias_slots.get_mut(&name) {
+                        previous.star_ranges.extend(proof.star_ranges);
+                    } else {
+                        globals.flow_alias_slots.insert(name, proof);
+                    }
+                }
+            } else {
+                if !globals.dataclass_markers.is_empty()
+                    || !overlap::accepted(parsed, info, range, leaves, &plan.direct, &conflicts)
+                {
+                    continue;
+                }
+                // 既有同源静态合同保持原行为；新普通流不使用此撤销机制。
+                for name in conflicts {
+                    globals.exception_imports.remove(&Name::from(name));
+                }
             }
         }
         for n in &plan.names {

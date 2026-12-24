@@ -78,6 +78,7 @@ fn hir_accepts_only_proved_unpublished_slot_and_actual_eager_role() {
             false,
             false,
             role,
+            false,
         )
     };
     let (hir, errors) = lower("value:int=1\nmissing:int\n", true);

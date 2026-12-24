@@ -64,6 +64,7 @@ pub fn lower_with_factory(
         package_key_guards,
         false,
         false,
+        false,
     )
 }
 
@@ -80,6 +81,7 @@ pub fn lower_with_file_role(
     package_key_guards: bool,
     native_script: bool,
     ordinary_module_annotations: bool,
+    ordinary_flow_alias_role: bool,
 ) -> (Module, Vec<Diagnostic>) {
     let script_package = native_script
         && !info.instance_globals
@@ -125,6 +127,15 @@ pub fn lower_with_file_role(
             && !info.instance_capabilities.provider_namespace
             && !info.package.is_empty()
             && info.name == info.package,
+        ordinary_flow_alias_role: ordinary_flow_alias_role
+            && info.resolve_file_at_runtime
+            && !info.instance_globals
+            && !info.foreign_class_construction
+            && !info.stock_thin_functions
+            && !info.introspection_profile
+            && info.instance_capabilities == Default::default()
+            && (info.package.is_empty() || info.name != info.package)
+            && !crate::future_imports::annotations(&parsed.module.body),
         ordinary_module_annotations: ordinary_module_annotations
             && info.resolve_file_at_runtime
             && !info.instance_globals
@@ -607,6 +618,7 @@ pub fn lower_with_file_role(
         legacy_star_flow: leaves.get(&info.name).is_some_and(|p| p.flow),
         legacy_hidden_flow: leaves.get(&info.name).is_some_and(|p| p.hidden_flow),
         legacy_annotation_flow: leaves.get(&info.name).is_some_and(|p| p.annotation_flow),
+        flow_alias_slots: global_scope.flow_alias_slots.clone(),
         star_annotation_flow_sources: leaves
             .iter()
             .filter(|(_, p)| p.annotation_flow)
@@ -689,6 +701,7 @@ pub fn lower_with_file_role(
     }
     crate::unresolved_globals::resolve(&mut module);
     crate::instance_dictionary_demand::select(&mut module);
+    crate::legacy_star::validate_flow_alias_slots(&module, &mut diagnostics);
     crate::legacy_star::validate_slots(&module, leaves, &mut diagnostics);
     (module, diagnostics)
 }
