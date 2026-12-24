@@ -178,3 +178,89 @@ dependency. Assert rejected explicit builds do not replace old valid
 deliverables; normal mode keeps full semantics and assets. Standard full checks
 and the frozen project matrix also remain mandatory. No timing, RSS,
 true-single, or complete-package claim follows from the inventory.
+
+## Subsequent actual link and guarded-import evidence (still not admission)
+
+Actual accepted narrow experiment base
+`92dbd5930d6fa88e9c51559b790b2f17c1c1fb05` (tree
+`0ab580ab734f74a8dd7fd3ee47aecc4acc09e877`). A test-only ephemeral compiler
+observation is inserted after actual link/export validation; it deliberately
+stops before code generation or NativeAOT, and does not execute any Python
+source. Carrier `8c1f9db65075472ffa7fca5b8bf370582bcb20da`,
+[51506010843](https://github.com/laull9/RyuPy/actions/runs/51506010843)
+job 159175769481, retained own artifact 17735607430 SHA256
+`78aaf576a5fdc3116b8b0bc20375d861a92fbf59778c85ecc5c911ba4162ced6`.
+Official receipt-only inspection [51506578702](https://github.com/laull9/RyuPy/actions/runs/51506578702)
+job 159177624678 verified source/run/artifact identity and actual MIR.
+No actual executable, compatibility, or runtime root claims follow.
+
+* Original Tomli: actual user hard nodes 5, linked function ranges
+  `0..2,2..3,3..44,44..49,49..50`, all LegacySingleton,
+  actual `ImportAttr=31, ImportModule=3`, class factories, closures and
+  callback transfers. The original source bytes are SHA-verified at actual
+  parser input. In particular `_parser.py` SHA
+  `83df8435a00b4be07c768918a42bb35056a55a5a20ed3f922183232d9496aed3`
+  declares keyword-only `parse_float=float` defaults on `load` and
+  `loads`, with actual nested `safe_parse_float` capture and callback
+  at line 686. This cannot be replaced by an unconditional builtin grant.
+* Original wcwidth: actual hard nodes 7, linked function ranges
+  `0..1,1..2,2..3,3..4,4..5,5..7,7..14`, all LegacySingleton,
+  actual warm source pair package 1→child 6,
+  `ImportAttr=18, ImportModule=3`, 6,290 MakeTuple operations for source
+  data. Actual linked owner Fn12 executes both potential import sites:
+  block 1 `ImportAttr("functools","lru_cache")`,
+  block 4 `ImportAttr("backports.functools_lru_cache","lru_cache")`.
+  Source-only exact subsequent inspection
+  `8058df8431f0b0ec2da55a78e822f8765a55819f` /
+  [51509026222](https://github.com/laull9/RyuPy/actions/runs/51509026222),
+  job 159185683179, source SHA
+  `4cbcf21f56a17440c33ce20c72a54ee14d20c8ac12c9977302c4a010fb951466`:
+  **line 76 try**, line 78 functools import, **line 79 except ImportError**,
+  line 82 backports fallback. The `_PY3 = sys.version_info[0] >= 3`
+  assignment is later at line 85; it does not dominate the fallback. A
+  fixed language-version assumption cannot eliminate this edge.
+  Also actual default `unicode_version='auto'`, `lru_cache` decorations
+  at lines 116/219/232 with maxsizes 1000/128/8, and line 275 external env read.
+* Full original CPython colorsys source (4,062 B, SHA
+  `65e3dfbf7bad61d4d7d7731a69dd7e75a347fd350d91327a51010a94e6fd2f1d`)
+  copied unchanged as a real **local** hard source (not borrowing catalog
+  permission). Original broad API consumer has actual generator, StarArg,
+  alias and general call-value effects, so first flat direct-call slice does
+  not admit it. A separate direct numeric API consumer spans two actual
+  linked hard modules and nine functions, not full-library coverage.
+  Original sieve/bigint source imported by separate real call entries also
+  provides actual two-source linked evidence, not complex-project admission.
+
+Actual ordinary flat module import in the sieve-linked MIR: owner 0
+`ImportModule("sieve")` creates local 10, immediately `SetGlobal(7,local10)`;
+actual export Global7 belongs to owner 0. `LoadName(Global7,"sieve")`
+leads to the same local receiver for
+`IsModule` and `CaptureModuleTarget("sieve")`, then
+`DynCallMethod(captured flag, captured value, "sieve")`.
+The ordinary function's actual exported Global16 and private origin Global19
+are both written from the same actual `MakeFunction(Fn1)` local 11 in
+owner 1's initializer. Compiler-produced input slots have an original
+contiguous CLR Null reset before `ModuleExecutionSourceWithCode` and
+`TracePushWithOrigin`, not arbitrary user null/deletion authority.
+
+The first implemented source graph experiment remains intentionally flat and
+acyclic, single user search root, unconditional unaliased top-level imports,
+known local direct functions, Core or Core+Math existing registrar roots.
+It tracks actual linked owner/ranges, qualified receiver and captured call
+identity, and must establish actual fresh publication (not a stable slot
+self-copy or same-name function). Unknown or conflicting identity rejects.
+No package, general alias, callback, arbitrary default, or native module
+registrar is granted by this first slice.
+
+Next general package capability stage: separate explicit import/data edges
+from implicit parent-path initialization and current proven warm source
+pairs; verify actual `ImportAttr` target export and parent/child owner in
+the resulting graph. A conditional fallback on **ImportError** requires
+actual registrar/export identity, verified absence of that exception on that
+real import path, and preserved exceptional flow. Neither success on observed
+inputs nor a language-version constant proves that effect. If these
+conditions cannot be proven, keep the unknown path conservative and refuse
+strict registration (ordinary full registration remains unchanged). Known
+native decorators and callback/default binding require actual value-flow,
+argument and return identity and exception contracts as separate generic
+capabilities. Do not encode wcwidth or Tomli names in a product rule.
