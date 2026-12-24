@@ -1,0 +1,84 @@
+name: four missing mixed hard-family physical receipts
+on:
+  push:
+    branches: [wip/main-mixed-hard-family-named-receipt-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/mixed-hard-physical-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 只补四个真实named站点及旧缺失搬迁，精确数组/receipt/字段/权限证明
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = a3aa930ab2d323d23498085d3a946d01a44de92e
+          test "$(git rev-parse 'HEAD^^{tree}')" = 4f45e354e606f2b0139ff25775de39383ad86bfc
+          test "$(git hash-object 'tests/cases/function_definition/function_get_capture/entry.py')" = 'b3db1905ce107d66777a36b56173e0a0dd811c4a'
+          test "$(git hash-object 'tests/validation/native_source_bindings/relative-pe/inspect.cs')" = '6bd4a609de9890337faf2a7f0fa3c182011c85f2'
+          test "$(git hash-object 'tests/fixtures/native_default_relative_context/entry.py')" = '967865e3f1ab523dfb72725ec3c81ed66799fb6e'
+          test "$(git hash-object 'tests/fixtures/native_default_relative_context/grove/__init__.py')" = '382e41eb43e4682199204f1cc96bba4238aedc2b'
+          test "$(git hash-object 'tests/fixtures/native_default_relative_context/grove/reader.py')" = 'd2e7ee81f0c4fe11da9e196e3e1b4b31f5749927'
+          test "$(git hash-object 'tests/fixtures/native_default_relative_context/grove/side.py')" = '2d15e533556c674477b95f15d3b015aa6cb5043e'
+          test "$(git hash-object 'tests/fixtures/native_default_relative_context/marsh/__init__.py')" = '1a68d4355200319764fe2e9b3c61163c68cdbb38'
+          test "$(git hash-object 'tests/fixtures/native_default_relative_context/marsh/side.py')" = '754a72c60aee9b86090d15434846201a3bb7c0c5'
+          test "$(git hash-object 'tests/fixtures/native_default_relative_unproved/entry.py')" = '8a5bbf69007552723ae1721407f5d917d6290ffe'
+          test "$(git hash-object 'tests/fixtures/native_default_relative_unproved/birch/__init__.py')" = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'
+          test "$(git hash-object 'tests/fixtures/native_default_relative_unproved/birch/reader.py')" = 'e00993b3f3657a2d9ddf926c2b8a71975d30b376'
+          test "$(git hash-object 'tests/fixtures/native_default_relative_unproved/birch/item.py')" = '7fbd5ddcc7e7112d4186bdabd63fd7c93216809d'
+          test "$(git hash-object 'runtime/RyuPy.Runtime/PyFunctionGetDescriptor.cs')" = 'a9acbee2c89260088978199214cfeaacf9f1c6b9'
+          test "$(git hash-object 'tests/validation/foreach_pe_audit/Program.cs')" = '648c75a1f49d07324771d95d8472fefad72ff20f'
+          test "$(git hash-object 'tests/run_projects_onefile.py')" = '281fb7715182dd1703339ace88a7910d78644f76'
+          test "$(git hash-object 'tests/aot/v19_guard_cross/combined.py')" = '6249e2ab3e0a93592bc024fc4f6fabb33406200e'
+          test "$(git hash-object 'tests/aot/v19_guard_cross/mixed_suffix.py')" = '5cadc56baddf31169f02e4327ab0d6a53f048979'
+          test "$(git hash-object 'tests/aot/v19_guard_cross/nested_origin.py')" = '1decc7fd18712b10d5950228108d0559e1e72cce'
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          test "$(dotnet --version)" = 10.0.403
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          mkdir -p "$t/receipts"
+          cargo fmt --all -- --check
+          CARGO_TARGET_DIR="$t/new-target" cargo build --locked --release -p ryupy-cli --features native-mixed-hard-families --message-format=json-render-diagnostics > "$t/receipts/new.jsonl"
+          "$PYTHON" -IBS -c 'import json,sys; assert all([r["features"] for r in map(json.loads,open(p)) if r.get("target",{}).get("name")=="ryupy_driver"]==[["native-mixed-hard-families"]] for p in sys.argv[1:])' "$t/receipts/new.jsonl"
+          runtime="$("$PYTHON" -IBS -c 'import json,sys; from pathlib import Path; rows=[x for x in map(json.loads,open(sys.argv[1])) if x["reason"]=="build-script-executed" and "/crates/ryupy-driver#" in x["package_id"]]; assert len(rows)==1,rows; p=Path(rows[0]["out_dir"])/"dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"; assert p.is_file() and Path(sys.argv[2]).resolve() in p.resolve().parents; print(p)' "$t/receipts/new.jsonl" "$t/new-target")"
+          sha256sum "$runtime" "$t/new-target/release/ryupy" | tee "$t/receipts/new.sha256"
+          dotnet build tests/validation/native_source_bindings/relative-pe/Inspect.csproj -c Release -o "$t/relative-pe"
+          "$PYTHON" -IBS tests/aot/v19_guard_cross/gate_mixed.py "$t/new-target/release/ryupy" "$t/3.9.25/bin/python" "$t/receipts/mixed" "$runtime" "$t/relative-pe/Inspect.dll" | tee "$t/receipts/mixed.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mixed-hard-family-named-receipt
+          path: |
+            ${{ runner.temp }}/receipts/*.log
+            ${{ runner.temp }}/receipts/*.sha256
+            ${{ runner.temp }}/receipts/**/evidence/*.*
+          retention-days: 5
