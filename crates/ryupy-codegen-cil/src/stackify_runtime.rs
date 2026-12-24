@@ -444,6 +444,12 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         RuntimeFn::ImportHiddenFlowStar => ins.push(Instruction::call(
             ctx.runtime_refs.bindings.import_hidden_flow_star,
         )),
+        RuntimeFn::OpenAnnotationFlowStar => ins.push(Instruction::call(
+            ctx.runtime_refs.bindings.open_annotation_flow_star,
+        )),
+        RuntimeFn::ImportAnnotationFlowStar => ins.push(Instruction::call(
+            ctx.runtime_refs.bindings.import_annotation_flow_star,
+        )),
         RuntimeFn::RecordFlowStar => ins.push(Instruction::call(
             ctx.runtime_refs.bindings.record_flow_star,
         )),

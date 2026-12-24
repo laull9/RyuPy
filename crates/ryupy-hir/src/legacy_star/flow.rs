@@ -72,6 +72,14 @@ struct Flow {
     keys: Vec<String>,
     seen: BTreeSet<String>,
     hidden: bool,
+    annotation_dependency: bool,
+    saw_annotation_only: bool,
+    annotation_only: BTreeSet<String>,
+}
+#[derive(Clone, Copy)]
+struct Mode {
+    annotated: bool,
+    own_eager: bool,
 }
 impl Flow {
     fn add(&mut self, key: &str) -> Option<()> {
@@ -97,11 +105,24 @@ impl Flow {
         }
     }
 
+    fn annotation_only(&mut self, target: &ast::Expr) -> Option<()> {
+        match target {
+            ast::Expr::Name(n) if private(n.id.as_str()) => Some(()),
+            ast::Expr::Name(n) if allowed(n.id.as_str()) => {
+                self.annotation_only.insert(n.id.to_string());
+                Some(())
+            }
+            ast::Expr::Attribute(_) | ast::Expr::Subscript(_) => Some(()),
+            _ => None,
+        }
+    }
+
     fn walk(
         &mut self,
         body: &[ast::Stmt],
         graph: Option<(&str, &Leaves)>,
         depth: usize,
+        mode: Mode,
     ) -> Option<()> {
         // 限制证明复杂度，不改变实际执行的条件和表达式。
         if depth > 32 {
@@ -118,6 +139,10 @@ impl Flow {
                     }
                 }
                 ast::Stmt::AnnAssign(a) if a.value.is_some() => self.target(&a.target)?,
+                ast::Stmt::AnnAssign(a) if mode.own_eager => {
+                    self.annotation_only(&a.target)?;
+                    self.saw_annotation_only = true;
+                }
                 ast::Stmt::Delete(d)
                     if d.targets
                         .iter()
@@ -154,28 +179,36 @@ impl Flow {
                             package,
                         )?;
                         let plan = leaves.get(&source)?;
-                        if plan.facade || plan.instance.is_some() || plan.explicit {
+                        if plan.facade
+                            || plan.instance.is_some()
+                            || plan.explicit
+                            || (plan.annotation_flow && !mode.annotated)
+                        {
                             return None;
                         }
                         for key in &plan.names {
                             self.add(key)?;
                         }
                         self.hidden |= plan.hidden_flow;
+                        self.annotation_dependency |= plan.annotation_flow;
                     }
                 }
                 ast::Stmt::If(branch) => {
                     let before = self.clone();
                     let mut first = before.clone();
-                    first.walk(&branch.body, graph, depth + 1)?;
+                    first.walk(&branch.body, graph, depth + 1, mode)?;
                     let mut has_else = false;
                     for arm in &branch.elif_else_clauses {
                         let mut current = before.clone();
-                        current.walk(&arm.body, graph, depth + 1)?;
+                        current.walk(&arm.body, graph, depth + 1, mode)?;
                         if current.keys != first.keys {
                             return None;
                         }
                         has_else |= arm.test.is_none();
                         first.hidden |= current.hidden;
+                        first.annotation_dependency |= current.annotation_dependency;
+                        first.saw_annotation_only |= current.saw_annotation_only;
+                        first.annotation_only.extend(current.annotation_only);
                     }
                     if !has_else && first.keys != before.keys {
                         return None;
@@ -190,6 +223,42 @@ impl Flow {
 }
 
 pub(super) fn plan(parsed: &ParsedModule, graph: Option<(&str, &Leaves)>) -> Option<StarExports> {
+    plan_mode(
+        parsed,
+        graph,
+        Mode {
+            annotated: false,
+            own_eager: false,
+        },
+    )
+}
+
+pub(super) fn plan_annotated(
+    parsed: &ParsedModule,
+    graph: Option<(&str, &Leaves)>,
+    own_eager: bool,
+) -> Option<StarExports> {
+    // 未获真实模块急切注解资格的 relay 只能无本地模块注解，不能借依赖激活 future 或其他域。
+    if crate::annotation_stmts::has_module_annotations(&parsed.module.body)
+        && (!own_eager || !crate::annotation_stmts::has_eager_module_annotations(parsed))
+    {
+        return None;
+    }
+    plan_mode(
+        parsed,
+        graph,
+        Mode {
+            annotated: true,
+            own_eager,
+        },
+    )
+}
+
+fn plan_mode(
+    parsed: &ParsedModule,
+    graph: Option<(&str, &Leaves)>,
+    mode: Mode,
+) -> Option<StarExports> {
     let mut indirect = Indirect::default();
     indirect.visit_body(&parsed.module.body);
     if indirect.refused {
@@ -199,13 +268,22 @@ pub(super) fn plan(parsed: &ParsedModule, graph: Option<(&str, &Leaves)>) -> Opt
         hidden: indirect.hidden,
         ..Default::default()
     };
-    state.walk(&parsed.module.body, graph, 0)?;
+    state.walk(&parsed.module.body, graph, 0, mode)?;
+    if mode.annotated && !state.saw_annotation_only && !state.annotation_dependency {
+        return None;
+    }
+    state
+        .annotation_only
+        .retain(|name| !state.seen.contains(name));
     Some(StarExports {
         instance: None,
         direct: Default::default(),
         facade: false,
         flow: true,
-        hidden_flow: state.hidden,
+        hidden_flow: state.hidden && !mode.annotated,
+        annotation_flow: mode.annotated,
+        own_eager_annotations: mode.own_eager,
+        unpublished_annotations: state.annotation_only,
         explicit: false,
         names: state.keys,
     })

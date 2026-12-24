@@ -18,6 +18,7 @@ pub(crate) fn instrument(
     owner: &str,
     exports: &[ModuleExport],
     hidden: bool,
+    annotation: bool,
 ) -> Option<()> {
     // 不能破坏已有来源表对合成 name 与帧前言的实际顺序校验。
     let open_at = crate::source_provenance::legacy_name_publication(program, exports)?;
@@ -62,7 +63,9 @@ pub(crate) fn instrument(
     body.blocks[body.entry].stmts.insert(
         open_at,
         call(
-            if hidden {
+            if annotation {
+                RuntimeFn::OpenAnnotationFlowStar
+            } else if hidden {
                 RuntimeFn::OpenHiddenFlowStar
             } else {
                 RuntimeFn::OpenFlowStar

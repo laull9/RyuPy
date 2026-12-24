@@ -140,7 +140,9 @@ impl FunctionBuilder<'_> {
                     };
                     self.push_stmt(Statement::Eval(Rvalue::Call {
                         callee: Callee::Runtime(
-                            if self.hir.star_hidden_flow_sources.contains(module) {
+                            if self.hir.star_annotation_flow_sources.contains(module) {
+                                RuntimeFn::ImportAnnotationFlowStar
+                            } else if self.hir.star_hidden_flow_sources.contains(module) {
                                 RuntimeFn::ImportHiddenFlowStar
                             } else if self.hir.star_flow_sources.contains(module) {
                                 RuntimeFn::ImportFlowStar

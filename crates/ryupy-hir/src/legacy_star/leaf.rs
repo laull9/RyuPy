@@ -37,6 +37,16 @@ pub fn plan_composed(parsed: &ParsedModule, package: &str, leaves: &Leaves) -> O
         .or_else(|| super::flow::plan(parsed, Some((package, leaves))))
 }
 
+/// 仅在 driver 认证真实普通源后调用；旧已证明的路径优先，未按形状放宽原授权。
+pub fn plan_annotated(
+    parsed: &ParsedModule,
+    package: &str,
+    leaves: &Leaves,
+    own_eager: bool,
+) -> Option<StarExports> {
+    super::flow::plan_annotated(parsed, Some((package, leaves)), own_eager)
+}
+
 fn scan(parsed: &ParsedModule, graph: Option<(&str, &Leaves)>) -> Option<StarExports> {
     let mut exports = None;
     for stmt in &parsed.module.body {
@@ -111,7 +121,7 @@ fn scan(parsed: &ParsedModule, graph: Option<(&str, &Leaves)>) -> Option<StarExp
                             package,
                         )?;
                         let parent = leaves.get(&source)?;
-                        if parent.facade || parent.instance.is_some() {
+                        if parent.facade || parent.instance.is_some() || parent.annotation_flow {
                             return None;
                         }
                         // 这里只建有序键集合：覆盖不改变首次插入位置，真实值仍在语句处逐项读取。
@@ -139,6 +149,9 @@ fn scan(parsed: &ParsedModule, graph: Option<(&str, &Leaves)>) -> Option<StarExp
         facade: false,
         flow,
         hidden_flow,
+        annotation_flow: false,
+        own_eager_annotations: false,
+        unpublished_annotations: Default::default(),
         explicit,
         names,
     })

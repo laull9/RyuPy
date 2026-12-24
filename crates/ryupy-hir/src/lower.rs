@@ -110,6 +110,9 @@ pub fn lower_with_file_role(
     let line_starts = crate::source_lines::line_starts(source);
     let mut functions = Arena::default();
     let mut classes = Arena::default();
+    let requested_annotated_flow = leaves
+        .get(&info.name)
+        .is_some_and(|p| p.own_eager_annotations);
     let mut global_scope = GlobalScope {
         #[cfg(feature = "native-forward")]
         forward_sites,
@@ -129,10 +132,11 @@ pub fn lower_with_file_role(
             && !info.stock_thin_functions
             && !info.instance_capabilities.provider_namespace
             && crate::annotation_stmts::has_eager_module_annotations(parsed)
-            && !leaves.contains_key(&info.name)
-            && crate::legacy_star::edges(parsed, &info.package)
-                .next()
-                .is_none(),
+            && (requested_annotated_flow
+                || (!leaves.contains_key(&info.name)
+                    && crate::legacy_star::edges(parsed, &info.package)
+                        .next()
+                        .is_none())),
         instance_globals: info.instance_globals,
         provider_namespace: info.instance_capabilities.provider_namespace,
         foreign_class_construction: info.foreign_class_construction,
@@ -153,6 +157,16 @@ pub fn lower_with_file_role(
         },
         ..GlobalScope::default()
     };
+
+    if requested_annotated_flow && !global_scope.ordinary_module_annotations {
+        diagnostics.push(
+            Diagnostic::error(
+                Span::new(parsed.file, parsed.module.range),
+                "星号急切注解来源缺少真实普通模块权限",
+            )
+            .with_code("E0100"),
+        );
+    }
 
     crate::decorators::validate_mutable_markers(
         &parsed.module.body,
@@ -592,6 +606,12 @@ pub fn lower_with_file_role(
         legacy_facade: leaves.get(&info.name).is_some_and(|p| p.facade),
         legacy_star_flow: leaves.get(&info.name).is_some_and(|p| p.flow),
         legacy_hidden_flow: leaves.get(&info.name).is_some_and(|p| p.hidden_flow),
+        legacy_annotation_flow: leaves.get(&info.name).is_some_and(|p| p.annotation_flow),
+        star_annotation_flow_sources: leaves
+            .iter()
+            .filter(|(_, p)| p.annotation_flow)
+            .map(|(n, _)| n.clone())
+            .collect(),
         star_hidden_flow_sources: leaves
             .iter()
             .filter(|(_, p)| p.hidden_flow)

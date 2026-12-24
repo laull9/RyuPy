@@ -15,12 +15,16 @@ public static partial class PyModules
     public static void OpenHiddenFlowStar(string owner)
         => OpenFlowStarCore(owner, true);
 
-    private static void OpenFlowStarCore(string owner, bool hidden)
+    /// <summary>真实急切注解源码及其认证中转专用发布收据；不能与其它流混用。</summary>
+    public static void OpenAnnotationFlowStar(string owner)
+        => OpenFlowStarCore(owner, false, true);
+
+    private static void OpenFlowStarCore(string owner, bool hidden, bool annotation = false)
     {
         if (PyProvider.Current is not null || !Cache.TryGetValue(owner, out var module) || module.State != 1
             || !MatchesFlowSource(module, owner) || module.Publications is not null)
             throw UnsupportedStar("flow source initialization ownership");
-        module.Publications = new FacadeLog(flow: true, hiddenFlow: hidden);
+        module.Publications = new FacadeLog(flow: true, hiddenFlow: hidden, annotationFlow: annotation);
     }
 
     // 使用运行时实际模块 metadata/身份/字典、查找和星号协议；与 HIR RESERVED 同步。

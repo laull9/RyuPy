@@ -118,6 +118,8 @@ pub struct Module {
     /// 只有通过同次编译图核定的来源开启真实公开键写入收据。
     pub legacy_star_flow: bool,
     pub legacy_hidden_flow: bool,
+    pub legacy_annotation_flow: bool,
+    pub star_annotation_flow_sources: std::collections::BTreeSet<String>,
     pub star_hidden_flow_sources: std::collections::BTreeSet<String>,
     pub star_flow_sources: std::collections::BTreeSet<String>,
     /// 被静态模块异常 handler 使用的稳定导入别名；外部重绑定明确拒绝。

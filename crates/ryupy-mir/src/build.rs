@@ -545,6 +545,7 @@ pub(crate) fn build_program_cores(
             &hir.info.name,
             &flow_exports,
             hir.legacy_hidden_flow,
+            hir.legacy_annotation_flow,
         )
         .is_none()
         {

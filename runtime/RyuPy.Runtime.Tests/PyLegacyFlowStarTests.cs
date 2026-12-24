@@ -172,4 +172,86 @@ public class PyLegacyFlowStarTests
         Assert.Equal(2,attempts);
     }
 
+    [Theory]
+    [InlineData("annotation","annotation",true)]
+    [InlineData("annotation","hidden",false)]
+    [InlineData("annotation","ordinary",false)]
+    [InlineData("ordinary","annotation",false)]
+    [InlineData("hidden","annotation",false)]
+    public void AnnotationModeRequiresItsOwnGenerationReceipt(string opened,string consumed,bool passes)
+    {
+        string source=SourceImportFixture.Unique(), target=SourceImportFixture.Unique();
+        var metadata=new PyDict();
+        Register(source, fields =>
+        {
+            if (opened=="annotation") PyModules.OpenAnnotationFlowStar(source);
+            else if (opened=="hidden") PyModules.OpenHiddenFlowStar(source);
+            else PyModules.OpenFlowStar(source);
+            // 合成字典直接写入，不是公开键或外部元数据变更。
+            fields["__annotations__"]=metadata;
+            fields["value"]=1L;
+            PyModules.RecordFlowStar(source,"value");
+        });
+        var result=Register(target,_=>
+        {
+            if (consumed=="annotation") PyModules.ImportAnnotationFlowStar(target,source,"",false,["value"]);
+            else if (consumed=="hidden") PyModules.ImportHiddenFlowStar(target,source,"",false,["value"]);
+            else PyModules.ImportFlowStar(target,source,"",false,["value"]);
+        });
+        if (passes) {
+            PyModules.Import(target);
+            Assert.Equal(["value"],result.Keys.ToArray());
+            Assert.Same(metadata,PyModules.Import(source).GetAttr("__annotations__"));
+        }
+        else { Assert.Throws<PyNotImplementedError>(()=>PyModules.Import(target)); Assert.Empty(result); }
+    }
+
+    [Theory]
+    [InlineData("__annotations__")]
+    [InlineData("__dir__")]
+    [InlineData("__all__")]
+    [InlineData("unbound_annotation")]
+    public void AnnotationModeRejectsActualExternalProtocolOrPreviouslyUnpublishedKey(string key)
+    {
+        string source=SourceImportFixture.Unique(), target=SourceImportFixture.Unique();
+        Register(source, fields =>
+        {
+            PyModules.OpenAnnotationFlowStar(source);
+            fields["__annotations__"]=new PyDict();
+            fields["value"]=1L;
+            PyModules.RecordFlowStar(source,"value");
+        });
+        PyModules.Import(source).SetAttr(key,PyNone.Instance);
+        var result=Register(target,_=>PyModules.ImportAnnotationFlowStar(target,source,"",false,["value"]));
+        Assert.Throws<PyNotImplementedError>(()=>PyModules.Import(target));
+        Assert.Empty(result);
+        Assert.False(SourceImportFixture.Cached(target));
+    }
+
+    [Fact]
+    public void AnnotationModeFailureDiscardsActualProtocolAndOnlyPublishesNewGeneration()
+    {
+        string source=SourceImportFixture.Unique(), target=SourceImportFixture.Unique();
+        int attempts=0;
+        Register(source,fields=>
+        {
+            PyModules.OpenAnnotationFlowStar(source);
+            fields["__annotations__"]=new PyDict();
+            fields["value"]=++attempts;
+            PyModules.RecordFlowStar(source,"value");
+            if (attempts==1)
+            {
+                Assert.True(PyModules.TryCached(source,out var current));
+                current!.SetAttr("__annotations__",PyNone.Instance);
+                throw new PyValueError("retry");
+            }
+        });
+        Assert.Throws<PyValueError>(()=>PyModules.Import(source));
+        Assert.False(SourceImportFixture.Cached(source));
+        var result=Register(target,_=>PyModules.ImportAnnotationFlowStar(target,source,"",false,["value"]));
+        PyModules.Import(target);
+        Assert.Equal(["value"],result.Keys.ToArray());
+        Assert.Equal(2,result["value"]);
+        Assert.Equal(2,attempts);
+    }
 }

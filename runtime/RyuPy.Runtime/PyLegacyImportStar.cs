@@ -17,7 +17,11 @@ public static partial class PyModules
     public static void ImportHiddenFlowStar(string owner, string module, string package, bool explicitNames, object[] names)
         => ImportStarCore(owner, module, package, explicitNames, names, true, true);
 
-    private static void ImportStarCore(string owner, string module, string package, bool explicitNames, object[] names, bool flow, bool hiddenFlow = false)
+    /// <summary>实际急切注解来源只能由匹配的新模式收据消费。</summary>
+    public static void ImportAnnotationFlowStar(string owner, string module, string package, bool explicitNames, object[] names)
+        => ImportStarCore(owner, module, package, explicitNames, names, true, false, true);
+
+    private static void ImportStarCore(string owner, string module, string package, bool explicitNames, object[] names, bool flow, bool hiddenFlow = false, bool annotationFlow = false)
     {
         if (!Cache.TryGetValue(owner, out PyModule? target) || target.State != 1
             || !LegacySource(target, owner) || PyProvider.Current is not null)
@@ -33,6 +37,7 @@ public static partial class PyModules
         {
             if (explicitNames || PyProvider.Current is not null || target.State != 1
                 || source.Publications is not { Flow: true } receipt || receipt.HiddenFlow != hiddenFlow
+                || receipt.AnnotationFlow != annotationFlow
                 || source.ReturnedDuringInitialization || !MatchesFlowSource(source, module)
                 || !MatchesFlowSource(target, owner) || !Cache.TryGetValue(owner, out var liveTarget)
                 || !ReferenceEquals(target, liveTarget) || ReadStar(source, "__path__", out _)
@@ -98,16 +103,17 @@ public static partial class PyModules
         return target;
     }
 
-    internal sealed class FacadeLog(bool flow = false, bool hiddenFlow = false)
+    internal sealed class FacadeLog(bool flow = false, bool hiddenFlow = false, bool annotationFlow = false)
     {
         internal bool Flow { get; } = flow;
         internal bool HiddenFlow { get; } = hiddenFlow;
+        internal bool AnnotationFlow { get; } = annotationFlow;
         private bool protocolChanged;
 
         // 实际存储按首次公开写入记账。形状不符时在目标发布前拒绝，不猜测顺序。
         internal void PublishFlow(PyModule source, PyModule target, object[] names)
         {
-            if (protocolChanged) throw UnsupportedStar("hidden flow module protocol changed");
+            if (protocolChanged) throw UnsupportedStar(AnnotationFlow ? "annotation flow module protocol changed" : "hidden flow module protocol changed");
             if (order.Count != names.Length) throw UnsupportedStar("flow publication count changed");
             var values = new object?[names.Length];
             for (int i = 0; i < names.Length; i++)
@@ -127,7 +133,7 @@ public static partial class PyModules
         internal void Record(string key)
         {
             // 实际 setter 已成功。元数据前言直接槽写不经过此路径；失败重试新对象新收据。
-            if (HiddenFlow && HiddenFlowProtocolName(key)) protocolChanged = true;
+            if ((HiddenFlow || AnnotationFlow) && HiddenFlowProtocolName(key)) protocolChanged = true;
             if (!key.StartsWith('_') && seen.Add(key)) order.Add(key);
         }
 

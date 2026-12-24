@@ -1,8 +1,10 @@
 //! 只为原生 Legacy 普通源码叶子规划星号导入；真实值与模块初始化一律留到语句执行时。
+#[cfg(test)]
+mod annotation_flow_tests;
 mod flow;
 mod instance;
 mod leaf;
-pub use leaf::{plan, plan_composed};
+pub use leaf::{plan, plan_annotated, plan_composed};
 mod ordered;
 pub use instance::{instance_edge, stable_instance_edge};
 pub use ordered::{ordered_instance_edges, ordered_with_publication, prove_ordered_sites};
@@ -28,6 +30,11 @@ pub struct StarExports {
     pub(crate) flow: bool,
     // 仅新增普通隐藏dunder资格的来源及其组合边需要保留协议写入守卫。
     pub(crate) hidden_flow: bool,
+    // 新模式必须有真实急切注解或已认证依赖；不能退回旧 flow/hidden ABI。
+    pub(crate) annotation_flow: bool,
+    pub(crate) own_eager_annotations: bool,
+    // 语法声明但所有成功路径未写入的精确公开槽；真实外部写入仍会记账。
+    pub(crate) unpublished_annotations: BTreeSet<String>,
     pub(crate) explicit: bool,
     pub(crate) names: Vec<String>,
 }
@@ -37,6 +44,10 @@ pub type Leaves = BTreeMap<String, StarExports>;
 impl StarExports {
     pub fn requires_flow(&self) -> bool {
         self.flow
+    }
+
+    pub fn requires_annotation_flow(&self) -> bool {
+        self.annotation_flow
     }
 }
 
@@ -176,6 +187,9 @@ pub fn facade(
                 facade: true,
                 flow: false,
                 hidden_flow: false,
+                annotation_flow: false,
+                own_eager_annotations: false,
+                unpublished_annotations: Default::default(),
                 explicit: true,
                 names: exports,
             });
@@ -197,6 +211,9 @@ pub fn facade(
             facade: true,
             flow: false,
             hidden_flow: false,
+            annotation_flow: false,
+            own_eager_annotations: false,
+            unpublished_annotations: Default::default(),
             explicit: false,
             names: names.into_iter().collect(),
         })
@@ -237,7 +254,12 @@ pub(crate) fn register(
         let Some(plan) = leaves.get(&source) else {
             continue;
         };
-        if plan.instance.is_some() {
+        if plan.instance.is_some()
+            || (plan.annotation_flow
+                && leaves
+                    .get(&info.name)
+                    .is_some_and(|owner| !owner.annotation_flow))
+        {
             continue;
         }
         // 不可覆盖已经静态解析的函数、类、特例导入身份。其余写回与后续读取使用同一动态槽。
@@ -312,7 +334,10 @@ pub(crate) fn validate_slots(
     {
         for (_, slot) in module.vars.iter() {
             let name = slot.name.as_str();
-            if !name.starts_with('_') && !plan.names.iter().any(|n| n == name) {
+            if !name.starts_with('_')
+                && !plan.names.iter().any(|n| n == name)
+                && !(plan.annotation_flow && plan.unpublished_annotations.contains(name))
+            {
                 errors.push(
                     ryupy_base::Diagnostic::error(
                         ryupy_base::Span::new(module.file, slot.range),
