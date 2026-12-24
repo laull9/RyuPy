@@ -1,0 +1,16 @@
+"""CI-scratch-only manually selected whole registrars; never a product or admission implementation."""
+from pathlib import Path
+import subprocess as sp,hashlib,os
+p=Path("runtime/RyuPy.Runtime/PyNativeModules.cs")
+before=p.read_text(encoding='utf-8')
+assert sp.check_output(['git','hash-object',p],text=True).strip()=='c3e50d7a0f742797dcb0e5db4e0389c82d3dbb38'
+old="        RegisterPrefix();\n        RegisterSuffix();\n        baseComplete = true;"
+new="        RegisterBuiltins();\n        // 捕获实际登记字典的compile身份；不提前Import，不为见证另建一份re。\n        var regex = PyRegex.CreateAttributes();\n        var dedentCompile = new PyTextDedentCompile((PyFunction)regex[\"compile\"]!);\n        PyModules.RegisterNative(\"re\", regex, (key, _) =>\n        {\n            if (key == \"error\")\n                throw new PyNotImplementedError(\"rebinding re.error is not supported\");\n        });\n        PyTextWrap.Register(dedentCompile);\n        PyModules.RegisterNative(\"collections\", PyCollections.CreateAttributes());\n        PyModules.RegisterNative(\"collections.abc\", PyAbc.CreateAttributes());\n        PyModules.Import(\"collections.abc\");\n        // 只登记已闭合的真实类型，不提前导入，保留源码同名模块覆盖和普通属性重绑定。\n        PyModules.RegisterNative(\"types\", new Dictionary<string, object?>\n        {\n            [\"MappingProxyType\"] = PyMappingProxy.Type,\n            [\"TracebackType\"] = PyNativeTraceback.Type,\n            [\"ModuleType\"] = PyModuleIdentity.Root,\n            [\"MethodType\"] = PyType.Get(\"method\"),\n        });\n        PyModules.RegisterNative(\"functools\", PyFunctools.CreateAttributes());\n        PyContextLib.RegisterWithTyping();\n        PyModules.RegisterNative(\"__future__\", PyFuture.CreateAttributes());\n        PyModules.RegisterNative(\"datetime\", PyDateTimeModule.CreateAttributes());\n        PyModules.RegisterNative(\"string\", PyStringModule.CreateAttributes());\n        PyModules.RegisterNative(\"warnings\", PyWarnings.CreateAttributes(), PyWarnings.BeforeSet);\n        var os = PyOs.CreateAttributes();\n        os[\"environ\"] = new PyEnvironment();\n        os[\"getenv\"] = PyNativeFunctions.Create(\"getenv\", [\"key\", \"default\"], [null, PyNone.Instance], 1,\n            args => PyEnvironment.Get(args[0], args[1]));\n        os[\"putenv\"] = PyNativeFunctions.Create(\"putenv\", [\"key\", \"value\"], [null, null], 2, args =>\n        { PyEnvironment.Set(args[0], args[1]); return PyNone.Instance; });\n        os[\"unsetenv\"] = PyNativeFunctions.Create(\"unsetenv\", [\"key\"], [null], 1, args =>\n        { PyEnvironment.Unset(args[0]); return PyNone.Instance; });\n        PyModules.RegisterNative(\"os\", os);\n        PyModules.RegisterNative(\"os.path\", PyOsPath.CreateAttributes());\n        // os.path同时是os的公开属性；与import os.path返回同一模块对象。\n        PyModules.Import(\"os.path\");\n        baseComplete = true;"
+assert before.count(old)==1
+after=before.replace(old,new)
+p.write_text(after,encoding='utf-8')
+diff=sp.check_output(['git','diff','--',str(p)])
+assert diff and sp.check_output(['git','diff','--name-only'],text=True).splitlines()==[str(p)]
+receipts=Path(os.environ['RYUPY_PACKAGE_EFFECTS_ROOT'])/'receipts'
+(receipts/'scratch-register-base.diff').write_bytes(diff)
+print('SCRATCH_INTERVENTION_ONLY',p,hashlib.sha256(before.encode()).hexdigest(),hashlib.sha256(after.encode()).hexdigest(),flush=True)
