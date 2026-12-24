@@ -1,5 +1,7 @@
 //! 默认原生普通类由有限源码图签发；显式旧开关保留独立的四单元菱形合同。
 use std::collections::BTreeMap;
+#[path = "linked_combined_receipts.rs"]
+pub(crate) mod combined_receipts;
 #[path = "linked_descriptors.rs"]
 mod linked_descriptors;
 #[path = "linked_property_receipts.rs"]

@@ -1,6 +1,53 @@
 //! 普通跨源码类的有限命名空间证明。仅判资格；已有 HIR 按源码顺序执行每项并发布实际方法对象。
 use rustc_hash::FxHashMap;
+use ryupy_base::{Ranged, TextRange};
 use ryupy_syntax::ast;
+
+#[derive(Debug, Clone)]
+pub struct LinkedCachedSite {
+    pub key: String,
+    pub alias: String,
+    pub range: TextRange,
+}
+
+// 新组合只认可本类尚未遮蔽的真实前序导入候选；旧单协议路径不变。
+pub(crate) fn combined_cache_sites(
+    c: &ast::StmtClassDef,
+    is_cache: impl Fn(&str) -> bool,
+) -> Option<Vec<LinkedCachedSite>> {
+    let mut stored = rustc_hash::FxHashSet::default();
+    let mut result = Vec::new();
+    for stmt in &c.body {
+        match stmt {
+            ast::Stmt::FunctionDef(f) => {
+                if let [d] = f.decorator_list.as_slice()
+                    && let ast::Expr::Name(n) = &d.expression
+                    && is_cache(n.id.as_str())
+                {
+                    if stored.contains(n.id.as_str()) {
+                        return None;
+                    }
+                    result.push(LinkedCachedSite {
+                        key: f.name.to_string(),
+                        alias: n.id.to_string(),
+                        range: f.range(),
+                    });
+                }
+                stored.insert(f.name.as_str());
+            }
+            ast::Stmt::Assign(a) => {
+                let [ast::Expr::Name(n)] = a.targets.as_slice() else {
+                    return None;
+                };
+                stored.insert(n.id.as_str());
+            }
+            ast::Stmt::Pass(_) => {}
+            ast::Stmt::Expr(e) if matches!(e.value.as_ref(), ast::Expr::StringLiteral(_)) => {}
+            _ => return None,
+        }
+    }
+    Some(result)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Value {
@@ -120,8 +167,17 @@ pub(crate) fn eligible_with_setters(
     // 纯 setter 图（或只继承缓存的未证组合）保持旧静态拒绝。
     let has_setter = locals.values().any(|value| *value == Value::Setter);
     let has_cache = locals.values().any(|value| *value == Value::Cached);
-    // 新property updater初切不混本类自身缓存或新helper收据；原布局资格不改变。
-    (!has_setter || has_cache) && (property_updates.is_empty() || !has_setter && !has_cache)
+    if has_setter && !has_cache {
+        return false;
+    }
+    // 组合限本类实际helper+cache：既有helper路径才延期真实公开槽发布。
+    // 无helper的property/cache保持旧静态拒绝；联合后置核销仍逐实际事件验证。
+    property_updates.is_empty()
+        || !has_cache && !has_setter
+        || has_setter
+            && has_cache
+            && combined_cache_sites(c, |key| descriptor_name(key) == Some(true))
+                .is_some_and(|sites| !sites.is_empty())
 }
 
 #[cfg(test)]
