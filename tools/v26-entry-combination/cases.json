@@ -1,0 +1,20 @@
+{
+  "discover_deep": {
+    "files": {
+      "entry.py": "import origin\nfrom relay import acquire\nfrom typed import bump\nfirst=acquire(True,\"orders\")\nif bump(0)==1:\n    second=acquire(False,\"audit\")\nelse:\n    second=acquire(True,\"backup\")\nsaved=first\nprint(\"typed\",bump(41))\nprint(\"calls\",first(\"open\"),second(\"open\"),saved is first)\ntry:\n    mapping=saved.__globals__\nexcept NotImplementedError:\n    print(\"map-refused\")\nelse:\n    print(\"map\",mapping is origin.__dict__,mapping is second.__globals__,mapping is first.__globals__)\n    mapping[\"marker\"]=\"changed\"\n    print(\"changed\",first(\"tick\"),second(\"tick\"),origin.marker)\n    del mapping[\"marker\"]\n    try:\n        first(\"missing\")\n    except NameError:\n        print(\"deleted\")\n    mapping[\"marker\"]=\"restored\"\n    print(\"restored\",first(\"done\"),second(\"done\"))\ntry:\n    l=first.__closure__; r=second.__closure__\nexcept NotImplementedError:\n    print(\"cell-refused\")\nelse:\n    print(\"cells\",l is saved.__closure__,l[0] is not r[0],l[1] is not r[1])\n    l[1].cell_contents=\"retuned\"\n    print(\"cell\",first(\"last\"),second(\"last\"))\n\nclass Root:\n    def __init__(self, value):\n        self.value=value\n    def chain(self):\n        return \"root\"\n    def owner(self):\n        return Root\nclass Left(Root):\n    def chain(self):\n        return \"left/\" + super().chain()\nclass Right(Root):\n    def chain(self):\n        return \"right/\" + super().chain()\nclass Both(Left,Right):\n    def chain(self):\n        return \"both/\" + super().chain()\nclass Leaf(Both):\n    def chain(self):\n        return \"leaf/\" + super().chain()\nclass Other(Root):\n    def chain(self):\n        return \"other/\" + super().chain()\nclass Tip(Leaf,Other):\n    def chain(self):\n        return \"tip/\" + super().chain()\nx=Tip(17)\nm=x.owner\nprint(\"mro\",Tip.__mro__==(Tip,Leaf,Both,Left,Right,Other,Root,object),Tip.__bases__==(Leaf,Other),Leaf.__base__ is Both)\nprint(\"call\",x.chain(),x.value,m() is Root,m.__self__ is x,m.__func__ is Root.owner)\nprint(\"type\",type(x) is Tip,isinstance(x,Both),isinstance(x,Other),issubclass(Tip,Right))\nx.value=31\nprint(\"receiver\",m() is Root,x.value,Tip.owner is Root.owner)\n",
+      "origin.py": "import ledger\nmarker=\"old\" if ledger.generation==0 else \"new\"\ndef make(kind,prefix):\n    count=0\n    if kind:\n        def add(event):\n            nonlocal count\n            count=count+1\n            return marker,prefix,event,count\n        chosen=add\n    else:\n        def double(event):\n            nonlocal count\n            count=count+2\n            return marker,prefix,event,count\n        chosen=double\n    return chosen\ndef open_ticket(kind,prefix):\n    local=make(kind,prefix)\n    return local\nif ledger.fail and ledger.generation==0:\n    ledger.old=open_ticket(True,\"retained\")\n    ledger.generation=1\n    raise ValueError(\"transient\")\n",
+      "ledger.py": "fail=False\ngeneration=0\nold=None\n",
+      "typed.py": "def bump(value:int)->int: return value+1\n",
+      "relay.py": "from origin import open_ticket as build\ndef acquire(kind,prefix):\n    local=build(kind,prefix)\n    return local\n"
+    },
+    "flags": [
+      "--discover-owned-closures"
+    ],
+    "expect": [
+      "static",
+      "pass"
+    ],
+    "linked": 7,
+    "owner": "origin"
+  }
+}
