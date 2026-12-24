@@ -53,6 +53,7 @@ jobs:
           $env:WORKROOT=Join-Path /tmp ("cr"+[Guid]::NewGuid().ToString('N').Substring(0,7))
           New-Item -ItemType Directory -Path $env:WORKROOT | Out-Null
           "WORKROOT=$env:WORKROOT" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "RECEIPT_DIR=$env:WORKROOT/receipts" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           $env:TMPDIR=Join-Path $env:WORKROOT t
           New-Item -ItemType Directory -Path $env:TMPDIR | Out-Null
           "TMPDIR=$env:TMPDIR" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
@@ -69,14 +70,12 @@ jobs:
           Push-Location candidate
           make runtime
           cargo build --locked --release -p ryupy-cli
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj --filter 'FullyQualifiedName~PySqliteTests|FullyQualifiedName~CompiledStartupAddsOnlyTheDeclaredInitializerAndPreservesLegacyAbi' -v minimal
           Pop-Location
           Push-Location stock
           make runtime
           cargo build --locked --release -p ryupy-cli
           Pop-Location
-      - name: Focused managed SQLite taxonomy and old startup ABI
-        working-directory: candidate
-        run: dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj --filter 'FullyQualifiedName~PySqliteTests|FullyQualifiedName~CompiledStartupAddsOnlyTheDeclaredInitializerAndPreservesLegacyAbi' -v minimal
       - name: Actual default and closed CIL and native roots with negative source controls
         working-directory: candidate
         shell: pwsh

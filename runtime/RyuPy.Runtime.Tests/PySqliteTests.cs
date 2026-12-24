@@ -54,7 +54,7 @@ public sealed class PySqliteTests : IDisposable
         foreach (var (category, name) in actual)
         {
             Assert.Same(PyType.Get(name), attributes[category]);
-            var error = Assert.IsType<PySqliteError>(PyExceptionFactories.Create(name, "marker"));
+            var error = Assert.IsType<PySqliteError>(PyExceptionTypes.Create(name, "marker"));
             Assert.Equal(name, error.PyTypeName);
             Assert.True(PyErrors.MatchDynamicException(error, attributes[category]));
             Assert.True(PyErrors.MatchDynamicException(error, PyType.Get("Exception")));
