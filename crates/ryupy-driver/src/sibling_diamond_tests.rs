@@ -235,7 +235,11 @@ fn closed_entry_leaf_uses_one_live_source_capability_per_definition() {
                     };
                     assert_eq!(
                         bases.len() + 1,
-                        proof.strip_prefix("@linked:@live:").unwrap().split(',').count()
+                        proof
+                            .strip_prefix("@linked:@live:")
+                            .unwrap()
+                            .split(',')
+                            .count()
                     );
                     assert!(actual.insert(name.as_str(), proof.as_str()).is_none());
                 }
