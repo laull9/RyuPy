@@ -85,6 +85,7 @@ pub(super) fn validate(p: &LinkedProgram) -> bool {
     }
     let mut expected = BTreeMap::<FnId, Vec<(i64, i64, i64, String, String)>>::new();
     let mut receiving = BTreeSet::new();
+    let mut publishers = BTreeSet::new();
     let module_by_id: BTreeMap<_, _> = modules.iter().map(|(id, m)| (*id, *m)).collect();
     for site in &p.receiver_star_sites {
         let Some((owner, source)) = module_by_id
@@ -105,7 +106,8 @@ pub(super) fn validate(p: &LinkedProgram) -> bool {
                 && m.name != "__main__"
                 && m.file_backed_by_global
                 && m.execution == ModuleExecutionKind::InstanceGlobals
-                && m.instance_capabilities.direct_globals
+                && m.instance_capabilities.ordinary_name_handlers
+                && m.instance_capabilities.relative_from_import
                 && m.instance_capabilities.stable_star == Default::default()
                 && !m.instance_capabilities.package_globals
                 && !m.instance_capabilities.provider_namespace
@@ -115,6 +117,17 @@ pub(super) fn validate(p: &LinkedProgram) -> bool {
                 && m.protected_exports.is_empty()
                 && kind(m) != 0
         };
+        let source_role = match site.publisher {
+            ReceiverPublisherKind::ExistingDirectGlobals => {
+                source.environment_reason == "ordinary-direct-globals"
+                    && source.instance_capabilities.direct_globals
+            }
+            ReceiverPublisherKind::DemandedNamespace => {
+                publishers.insert(site.source);
+                source.environment_reason == "ordinary-star-publisher"
+                    && !source.instance_capabilities.direct_globals
+            }
+        };
         if site.owner == site.source
             || site.init != owner.init
             || owner.init == source.init
@@ -122,7 +135,8 @@ pub(super) fn validate(p: &LinkedProgram) -> bool {
             || site.start < 0
             || site.end <= site.start
             || owner.environment_reason != "ordinary-receiver-star"
-            || source.environment_reason != "ordinary-direct-globals"
+            || owner.instance_capabilities.direct_globals != site.receiver_direct_globals
+            || !source_role
             || !valid(owner)
             || !valid(source)
             || kind(owner) != kind(source)
@@ -154,6 +168,14 @@ pub(super) fn validate(p: &LinkedProgram) -> bool {
             owner.name.clone(),
             source.name.clone(),
         ));
+    }
+    // 新的 owner 角色必须由对应真实链接站点完整消费；旧reason字符串不能独立授予资格。
+    if p.modules.iter().any(|(id, m)| {
+        (m.environment_reason == "ordinary-star-publisher" && !publishers.contains(&id))
+            || (m.environment_reason == "ordinary-receiver-star"
+                && !receiving.iter().any(|(owner, _)| *owner == id))
+    }) {
+        return false;
     }
     // 不接受漏掉站点、额外helper、跨函数调用、排序或重复站点。
     expected == actual

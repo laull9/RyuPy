@@ -1,4 +1,4 @@
-//! 仅显式全图普通接收站点。原自动发件 owner、provider、旧静态导出模式均不迁移。
+//! 仅显式真实普通星号闭图：发布者和接收者各自签发实例域。旧自动/静态/provider能力不迁移。
 use crate::{
     Session, module_environments,
     modules::{SourceKind, SourceModule},
@@ -15,25 +15,49 @@ pub(crate) struct Receiver<'a> {
     index: usize,
     source: &'a SourceModule,
     sites: Vec<ReceiverStarSite>,
+    direct_globals: bool,
 }
 impl Receiver<'_> {
+    pub(crate) fn direct_globals(&self) -> bool {
+        self.direct_globals
+    }
     pub(crate) fn matches(&self, index: usize, source: &SourceModule) -> bool {
         index == self.index && std::ptr::eq(source, self.source)
+    }
+}
+/// 实际已匹配一个或多个真实接收语句的普通源；不提供direct globals或静态def权限。
+pub(crate) struct Publisher<'a> {
+    index: usize,
+    source: &'a SourceModule,
+    consumers: BTreeSet<(usize, usize)>,
+}
+impl Publisher<'_> {
+    pub(crate) fn matches(&self, index: usize, source: &SourceModule) -> bool {
+        self.index == index && std::ptr::eq(self.source, source) && !self.consumers.is_empty()
     }
 }
 #[derive(Default)]
 pub(crate) struct Plan<'a> {
     receivers: BTreeMap<usize, Receiver<'a>>,
+    publishers: BTreeMap<usize, Publisher<'a>>,
 }
 impl<'a> Plan<'a> {
     pub(crate) fn receiver(&self, index: usize) -> Option<&Receiver<'a>> {
         self.receivers.get(&index)
     }
+    pub(crate) fn publisher(&self, index: usize) -> Option<&Publisher<'a>> {
+        self.publishers.get(&index)
+    }
     pub(crate) fn sites(&self, index: usize) -> &[ReceiverStarSite] {
         self.receiver(index).map_or(&[], |r| r.sites.as_slice())
     }
     pub(crate) fn indices(&self) -> impl Iterator<Item = usize> + '_ {
-        self.receivers.keys().copied()
+        self.receivers.keys().chain(self.publishers.keys()).copied()
+    }
+    pub(crate) fn direct_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.receivers
+            .iter()
+            .filter_map(|(index, request)| request.direct_globals.then_some(*index))
     }
     pub(crate) fn is_empty(&self) -> bool {
         self.receivers.is_empty()
@@ -80,7 +104,6 @@ impl<'a> Plan<'a> {
             || sess.require_cil_import_plan
             || sess.omit_compiled_sources
             || sources.len() > 128
-            || direct.is_empty()
         {
             return None;
         }
@@ -119,11 +142,11 @@ impl<'a> Plan<'a> {
                 return None;
             }
             if scan.stars != 0 {
-                let sites = ryupy_hir::ordinary_receiver_star_sites(&s.parsed)?;
+                let request = ryupy_hir::ordinary_receiver_star_request(&s.parsed)?;
                 if i == entry
                     || direct.contains(&i)
-                    || sites.len() != scan.stars
-                    || sites.len() > 128
+                    || request.sites().len() != scan.stars
+                    || request.sites().len() > 128
                 {
                     return None;
                 }
@@ -132,7 +155,8 @@ impl<'a> Plan<'a> {
                     Receiver {
                         index: i,
                         source: s,
-                        sites,
+                        sites: request.sites().to_vec(),
+                        direct_globals: request.direct_globals(),
                     },
                 );
             }
@@ -147,14 +171,35 @@ impl<'a> Plan<'a> {
                     edges.insert(*target);
                 }
             }
-            for site in plan.sites(i) {
-                let target = *names.get(site.source())?;
-                if target == i
-                    || plan.receivers.contains_key(&target)
-                    || !direct.contains(&target)
-                    || !module_environments::direct_globals_candidate(sess, &sources[target])
-                {
+            let targets: Vec<_> = plan
+                .sites(i)
+                .iter()
+                .map(|site| Some((*names.get(site.source())?, site.ordinal())))
+                .collect::<Option<_>>()?;
+            for (target, ordinal) in targets {
+                if target == i || target == entry || plan.receivers.contains_key(&target) {
                     return None;
+                }
+                let source = &sources[target];
+                if direct.contains(&target) {
+                    if !module_environments::direct_globals_candidate(sess, source) {
+                        return None;
+                    }
+                } else {
+                    // 不借DirectGlobals许可：真实发布需求只启用现有普通原生字典/普通Instance语法域。
+                    if !ryupy_hir::validate_instance_aot_direct_globals(&source.parsed, false)
+                        .is_empty()
+                    {
+                        return None;
+                    }
+                    let publisher = plan.publishers.entry(target).or_insert_with(|| Publisher {
+                        index: target,
+                        source,
+                        consumers: BTreeSet::new(),
+                    });
+                    if !publisher.consumers.insert((i, ordinal)) {
+                        return None;
+                    }
                 }
                 edges.insert(target);
             }
@@ -242,6 +287,17 @@ impl<'a> Plan<'a> {
                         owner,
                         source: resolve(target)?.0,
                         init,
+                        publisher: if let Some(proof) = self.publisher(target) {
+                            anyhow::ensure!(
+                                proof.matches(target, &sources[target])
+                                    && proof.consumers.contains(&(*index, site.ordinal())),
+                                "发布者未签发此实际接收站点"
+                            );
+                            ryupy_mir::ReceiverPublisherKind::DemandedNamespace
+                        } else {
+                            ryupy_mir::ReceiverPublisherKind::ExistingDirectGlobals
+                        },
+                        receiver_direct_globals: receiver.direct_globals,
                         ordinal: i64::try_from(site.ordinal())?,
                         start: i64::try_from(site.range().start().to_usize())?,
                         end: i64::try_from(site.range().end().to_usize())?,
@@ -260,7 +316,9 @@ impl<'a> Plan<'a> {
             anyhow::ensure!(
                 receiver.matches(receiver.index, &sources[receiver.index])
                     && plans[receiver.index].instance_globals()
-                    && plans[receiver.index].reason == "ordinary-receiver-star",
+                    && plans[receiver.index].reason == "ordinary-receiver-star"
+                    && plans[receiver.index].capabilities.direct_globals == receiver.direct_globals
+                    && plans[receiver.index].definition_issuer.is_none(),
                 "接收方真实Instance计划未消费站点权限"
             );
             for site in &receiver.sites {
@@ -271,11 +329,19 @@ impl<'a> Plan<'a> {
                 let (i, _) = found
                     .next()
                     .ok_or_else(|| anyhow::anyhow!("缺少星号硬源"))?;
+                let actual_publisher = if let Some(proof) = self.publisher(i) {
+                    proof.matches(i, &sources[i])
+                        && proof.consumers.contains(&(receiver.index, site.ordinal()))
+                        && plans[i].reason == "ordinary-star-publisher"
+                        && !plans[i].capabilities.direct_globals
+                        && plans[i].definition_issuer.is_none()
+                } else {
+                    plans[i].reason == "ordinary-direct-globals"
+                        && plans[i].capabilities.direct_globals
+                };
                 anyhow::ensure!(
-                    found.next().is_none()
-                        && plans[i].instance_globals()
-                        && plans[i].reason == "ordinary-direct-globals",
-                    "星号发件方没有实际旧DirectGlobals计划"
+                    found.next().is_none() && plans[i].instance_globals() && actual_publisher,
+                    "星号发件方没有实际旧DirectGlobals或独立发布Instance计划"
                 );
             }
         }
@@ -380,6 +446,91 @@ mod tests {
             "one=1\nimport sink\ndef own():\n    return globals()\n",
         )
         .unwrap();
+        assert!(crate::compile_linked(&mut sess, &entry, &[], false, None).is_err());
+    }
+    #[test]
+    fn native_namespace_demand_does_not_invent_direct_globals() {
+        let root = crate::test_temp::Root::new("receiver-publisher-demand");
+        let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+        let entry = root.join("entry.py");
+        write(
+            "entry.py",
+            "import sink,source\nprint(sink.read() is source.one)\n",
+        );
+        for source_direct in [false, true] {
+            let mut source = "one=[]\n__all__=['one']+[]\ndef own():\n    return one\n".to_owned();
+            if source_direct {
+                source.push_str("def _source_namespace():\n    return globals()\n")
+            }
+            write("source.py", &source);
+            for receiver_direct in [false, true] {
+                let mut receiver = "from source import *\ndef read():\n    return one\n".to_owned();
+                if receiver_direct {
+                    receiver.push_str("def _receiver_namespace():\n    return globals()\n")
+                }
+                write("sink.py", &receiver);
+                assert!(
+                    crate::compile_linked(&mut Session::default(), &entry, &[], false, None)
+                        .is_err()
+                );
+                for aot in [false, true] {
+                    let mut sess = Session {
+                        experimental_native_star_receiver: true,
+                        ..Default::default()
+                    };
+                    let (mut p, _, _) =
+                        crate::compile_linked(&mut sess, &entry, &[], aot, None).unwrap();
+                    assert_eq!(p.receiver_star_sites.len(), 1);
+                    let site = p.receiver_star_sites[0].clone();
+                    assert_eq!(site.receiver_direct_globals, receiver_direct);
+                    assert_eq!(
+                        p.modules[site.owner].instance_capabilities.direct_globals,
+                        receiver_direct
+                    );
+                    assert_eq!(
+                        p.modules[site.source].instance_capabilities.direct_globals,
+                        source_direct
+                    );
+                    assert_eq!(
+                        site.publisher,
+                        if source_direct {
+                            ryupy_mir::ReceiverPublisherKind::ExistingDirectGlobals
+                        } else {
+                            ryupy_mir::ReceiverPublisherKind::DemandedNamespace
+                        }
+                    );
+                    assert_eq!(
+                        p.modules[site.source].environment_reason,
+                        if source_direct {
+                            "ordinary-direct-globals"
+                        } else {
+                            "ordinary-star-publisher"
+                        }
+                    );
+                    assert_eq!(
+                        p.modules[p.entry].execution,
+                        ModuleExecutionKind::LegacySingleton
+                    );
+                    assert!(validate_linked_exports(&p).is_ok());
+                    p.receiver_star_sites[0].receiver_direct_globals = !receiver_direct;
+                    assert!(validate_linked_exports(&p).is_err());
+                    p.receiver_star_sites[0] = site.clone();
+                    p.receiver_star_sites[0].publisher = if source_direct {
+                        ryupy_mir::ReceiverPublisherKind::DemandedNamespace
+                    } else {
+                        ryupy_mir::ReceiverPublisherKind::ExistingDirectGlobals
+                    };
+                    assert!(validate_linked_exports(&p).is_err());
+                    p.receiver_star_sites[0] = site;
+                    assert!(validate_linked_exports(&p).is_ok());
+                }
+            }
+        }
+        write("source.py", "one=[]\n__all__=['one']\n");
+        let mut sess = Session {
+            experimental_native_star_receiver: true,
+            ..Default::default()
+        };
         assert!(crate::compile_linked(&mut sess, &entry, &[], false, None).is_err());
     }
 }

@@ -188,7 +188,8 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                         args,
                     } = value
                         && (id != program.entry
-                            || !caps.direct_globals
+                            || !caps.ordinary_name_handlers
+                            || !caps.relative_from_import
                             || caps.package_globals
                             || caps.provider_namespace
                             || caps.entry_namespace
