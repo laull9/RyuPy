@@ -2364,3 +2364,19 @@ method/property/classmethod/staticmethod 与已支持的零参数 super 调用�
 普通 JIT、原非链接缓存类、原反射字典与类来源守卫仍独立。未覆盖任意自定义描述符、
 并发缓存锁或完整第三方应用，更未据此宣称性能提升。
 实际边界与逐字输入见 `tests/aot/ordinary_mi/cached_dictionary_README.md`。
+
+### 普通链接类体的一次外部原生容器值捕获
+
+已经通过原有限普通 `@linked:@live` 类体资格和实际当前 source/owner/cache 验证的
+外部名字读取，可额外保存确切的内建 list、dict、普通 tuple、set、frozenset 引用。
+只在原 `CaptureLinkedNamespaceValue` 的真实类域读取之后检查封闭原生载体与私有规范
+Python 根类型对象的同一性（tuple 必须为确切普通载体，不接受 namedtuple/URL 派生）。
+不猜名字、不查公开可重绑的类型名，不扫描、哈希、复制或物化容器元素。容器本身不应用
+用户描述符协议；容器内的任意对象仍为原始值，不因捕获而绑定或调用。
+
+类体别名、继承与实例读取均保留同一原值；共享可变内容及捕获前后的模块槽/类槽重绑仍
+按真实执行顺序。此项不放宽类体 HIR 表达式资格，不新增布局/类/描述符签发，不允许直接
+用户对象、用户容器子类、同名类、特殊原生或外部对象。规范类型写入与公开 builtins 模块
+改绑仍保旧拒绝；记录旧异常类型差异，不声称 CP 全等。旧 scalar/builtin root、JIT、缓存字典、
+反射字典与来源守卫不变。九份实物正回归及旧边界见
+`tests/aot/ordinary_mi/linked_container_README.md`，不代表任意第三方项目支持。
