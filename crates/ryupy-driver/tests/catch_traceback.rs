@@ -21,18 +21,75 @@ fn snapshot_catch_restores_current_frame() {
         .split("fn main(")
         .next()
         .unwrap();
-    assert!(caught.contains("catch ValueError handler"));
-    assert!(caught.contains("catch io.UnsupportedOperation handler"));
-    // catch入口保留当前帧，仅回退到base+1；正常退出才移除自身帧。
-    let restore = caught.find("Add(_1, const 1_i64)").unwrap();
-    let pop = caught.find("RuntimeFn::TracePopTo(_5)").unwrap();
-    let enter = caught.find("RuntimeFn::HandlerEnter(_4)").unwrap();
-    assert!(restore < pop && pop < enter);
-    assert!(
-        caught.find("RuntimeFn::HandlerLeave").unwrap()
-            < caught.find("TypeObject(const \"RuntimeError\"").unwrap()
+    // 检查实际def-use和异常边，不把优化/guard新增的临时槽误认成旧编号。
+    let lines: Vec<_> = caught.lines().map(str::trim).collect();
+    let frame = lines
+        .iter()
+        .find_map(|line| line.split_once(" = RuntimeFn::TracePushWithOrigin("))
+        .unwrap()
+        .0;
+    let receive = lines
+        .iter()
+        .position(|line| line.starts_with("RuntimeFn::TracebackReceive("))
+        .unwrap();
+    let (exception, received_frame) = lines[receive]
+        .strip_prefix("RuntimeFn::TracebackReceive(")
+        .unwrap()
+        .strip_suffix(");")
+        .unwrap()
+        .split_once(", ")
+        .unwrap();
+    assert_eq!(received_frame, frame);
+    // 两个catch实际入口都必须先保存同一异常，并跳到这一恢复块。
+    let restore_block = lines[..receive]
+        .iter()
+        .rev()
+        .find_map(|line| line.strip_suffix(": {").filter(|name| name.starts_with("bb")))
+        .unwrap();
+    for clause in [
+        "catch ValueError handler->",
+        "catch io.UnsupportedOperation handler->",
+    ] {
+        let handler = lines
+            .iter()
+            .find_map(|line| line.split_once(clause).map(|(_, block)| block))
+            .unwrap();
+        let heading = format!("{handler}: {{");
+        let begin = lines
+            .iter()
+            .position(|line| *line == heading)
+            .unwrap();
+        assert_eq!(lines[begin + 1], format!("{exception} = caught_exception;"));
+        assert_eq!(lines[begin + 2], format!("goto -> {restore_block};"));
+    }
+
+    // catch仅回退到当前帧base+1，然后以同一真实异常进入handler。
+    let restored = lines[receive + 1]
+        .strip_suffix(&format!(" = Add({frame}, const 1_i64);"))
+        .unwrap();
+    assert_eq!(
+        lines[receive + 2],
+        format!("RuntimeFn::TracePopTo({restored});")
     );
-    assert!(caught.contains("RuntimeFn::TracePopTo(_1)"));
+    let token = lines[receive + 3]
+        .strip_suffix(&format!(" = RuntimeFn::HandlerEnter({exception});"))
+        .unwrap();
+    let leave = format!("RuntimeFn::HandlerLeave({token});");
+    assert!(
+        lines
+            .iter()
+            .position(|line| *line == leave)
+            .unwrap()
+            < lines
+                .iter()
+                .position(|line| line.contains("TypeObject(const \"RuntimeError\""))
+                .unwrap()
+    );
+    // 正常返回才弹当前帧，不经过catch的base+1值。
+    let normal_pop = format!("RuntimeFn::TracePopTo({frame});");
+    assert!(lines.windows(2).any(|pair| {
+        pair[0] == normal_pop && pair[1].starts_with("return ")
+    }));
 }
 
 #[test]
