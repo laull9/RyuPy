@@ -236,6 +236,7 @@ fn run(command: Command, sess: &mut Session) -> Result<ExitCode> {
         }
         Command::Run {
             input,
+            script_args,
             diagnostic_stages,
             search_paths,
             include_modules,
@@ -262,6 +263,8 @@ fn run(command: Command, sess: &mut Session) -> Result<ExitCode> {
                 command.arg(&artifacts.dll);
                 command
             };
+            // 不经过shell、不拼接引号，保留每一个已验证的实际OsString参数。
+            command.args(script_args);
             let status = command.status()?;
             Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
         }

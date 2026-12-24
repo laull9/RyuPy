@@ -471,6 +471,9 @@ pub fn parse_class_def(
     Some(Class {
         lexical: None,
         materialize_instance_dictionary: false,
+        ordinary_control_publication: globals
+            .ordinary_control_publication
+            .contains(&class_def.range),
         has_class_cell: false,
         name: class_name,
         base,

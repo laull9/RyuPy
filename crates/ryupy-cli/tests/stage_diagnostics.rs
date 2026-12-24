@@ -71,7 +71,7 @@ impl Fixture {
             .filter_map(|line| line.strip_prefix("已生成 "))
             .collect::<Vec<_>>();
         assert_eq!(generated, [entry.to_str().unwrap()]);
-        let managed = root.join("internal/main.dll");
+        let managed = root.join("internal").join("main.dll");
         assert!(managed.is_file());
         let intermediate = report
             .lines()

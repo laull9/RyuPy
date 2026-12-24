@@ -54,6 +54,8 @@ pub struct GlobalScope {
     pub(crate) class_import_roots: FxHashSet<TextRange>,
     /// 仅直属普通类RHS的真实生成器站点，保持语句/隐式函数的不同作用域。
     pub(crate) class_generator_roots: FxHashMap<TextRange, crate::class_generator::Plan>,
+    /// 独立控制块中的普通类：真实公开绑定仅在终结成功后更新。
+    pub(crate) ordinary_control_publication: FxHashSet<TextRange>,
     /// TypedDict仅登记候选语法，真实根/父身份仍在执行定义时验证。
     pub(crate) typed_dict_roots: FxHashSet<Name>,
     pub(crate) typed_dict_modules: FxHashSet<Name>,

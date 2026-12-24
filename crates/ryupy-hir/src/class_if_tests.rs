@@ -380,3 +380,68 @@ fn class_generator_site_never_grants_other_comprehensions_or_scope() {
         assert!(!diagnostics.is_empty(), "{info:?}");
     }
 }
+
+#[test]
+fn control_class_publication_reads_real_prior_slot_and_keeps_internal_identity() {
+    let (module, diagnostics) = lower(
+        "Published=7\ndef observe():\n    return Published\ntry:\n    class Published:\n        before=observe()\n        def read(self, x=Published):\n            return x\nexcept ValueError:\n    pass\nresult=Published\n",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let (id, class) = module
+        .classes
+        .iter()
+        .find(|(_, class)| class.name.as_str() == "Published")
+        .unwrap();
+    assert!(class.ordinary_control_publication);
+    assert!(class.base.is_none() && class.ordinary_mi_bases.is_none());
+    assert!(!class.deferred_runtime_base && !class.materialize_instance_dictionary);
+    let binding = class.decorated_binding.expect("必须是真实公开模块槽");
+    assert!(module.vars[binding].is_global);
+    assert_eq!(module.vars[binding].name.as_str(), "Published");
+    let mut reads = 0;
+    for (_, function) in module.functions.iter() {
+        for (_, expr) in function.body.exprs.iter() {
+            if matches!(expr.kind, ExprKind::ModuleVar(var) if var == binding) {
+                reads += 1;
+            }
+            assert!(!matches!(expr.kind, ExprKind::Class(class) if class == id));
+        }
+    }
+    assert!(reads >= 3);
+}
+
+#[test]
+fn control_class_publication_preserves_old_static_and_opaque_domains() {
+    for source in [
+        "class Candidate:\n    value=7\n",
+        "class Root:\n    pass\nclass Derived(Root):\n    pass\nif True:\n    class Candidate:\n        value=7\n",
+        "if True:\n    class Candidate:\n        value=7\ndef typed(v: Candidate):\n    return v\n",
+        "if True:\n    class Candidate:\n        pass\nitem=Candidate()\nprint(vars(item))\n",
+        "if True:\n    class Candidate:\n        field=(1 for n in range(2))\n",
+        "if True:\n    class Candidate:\n        def owner(self):\n            return __class__\n",
+    ] {
+        let (module, _) = lower(source);
+        assert!(
+            module
+                .classes
+                .iter()
+                .all(|(_, class)| !class.ordinary_control_publication),
+            "{source}"
+        );
+    }
+    let (module, diagnostics) = lower(
+        "if True:\n    class Candidate:\n        pass\nif False:\n    class Candidate:\n        pass\n",
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == Some("E0102")),
+        "{diagnostics:?}"
+    );
+    assert!(
+        module
+            .classes
+            .iter()
+            .all(|(_, class)| !class.ordinary_control_publication)
+    );
+}
