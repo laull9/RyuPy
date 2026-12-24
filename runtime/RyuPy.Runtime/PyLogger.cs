@@ -16,13 +16,15 @@ public sealed class PyLogger : PyNativeObject
     /// <inheritdoc/>
     public override object? GetAttr(string name) => name switch
     {
+        "__class__" => IsRoot ? PyLoggingTypes.RootLogger : PyLoggingTypes.Logger,
         "name" => Name, "level" => _level, "disabled" => _disabled, "propagate" => _propagate,
         "parent" => Parent ?? (object)PyNone.Instance, "handlers" => _handlers,
         "setLevel" => PyLogging.One(name, value => { _level = PyLogging.Level(value); return null; }),
         "getEffectiveLevel" => PyLogging.Zero(name, () => Effective()),
         "isEnabledFor" => PyLogging.One(name, value => Enabled(PyLogging.Level(value))),
         "addHandler" => PyLogging.One(name, value =>
-        { if (value is not PyLoggingHandler) throw new PyTypeError("handler must be StreamHandler");
+        { if (value is not (PyLoggingHandler or PyLoggingNullHandler))
+            throw new PyTypeError("handler must be a supported native logging.Handler");
             if (!_handlers.Items.Contains(value)) _handlers.Items.Add(value); return null; }),
         "removeHandler" => PyLogging.One(name, value => { _handlers.Items.Remove(value); return null; }),
         "debug" => LogMethod(name, 10), "info" => LogMethod(name, 20), "warning" or "warn" => LogMethod(name, 30),
@@ -63,15 +65,22 @@ public sealed class PyLogger : PyNativeObject
         {
             for (int i = 0; i < item._handlers.Count; i++)
             {
-                found++; var handler = item._handlers.Items[i] as PyLoggingHandler
-                    ?? throw new PyTypeError("handler must be StreamHandler");
-                if (level >= handler.Level) handler.Emit(record);
+                found++;
+                // 保持既有流处理器的直接分派；真实 NullHandler 只占据一个处理器位置，
+                // 不格式化、不调用用户属性，且不截断自身 Logger 的父级传播。
+                object? handler = item._handlers.Items[i];
+                if (handler is PyLoggingHandler stream)
+                { if (level >= stream.Level) stream.Emit(record); }
+                else if (handler is PyLoggingNullHandler silent)
+                { if (level >= silent.Level) silent.Handle(record); }
+                else throw new PyTypeError("handler must be a supported native logging.Handler");
             }
         }
         if (found == 0)
         {
             object? fallback = PyLogging.Option("lastResort", null);
             if (fallback is PyLoggingHandler handler) { if (level >= handler.Level) handler.Emit(record); }
+            else if (fallback is PyLoggingNullHandler silent) { if (level >= silent.Level) silent.Handle(record); }
             else if (fallback is not (null or PyNone)) throw new PyNotImplementedError("custom lastResort handler is not supported");
             else if (!PyLogging.WarnedNoHandler && PyOps.Truthy(PyLogging.Option("raiseExceptions", true)))
             {

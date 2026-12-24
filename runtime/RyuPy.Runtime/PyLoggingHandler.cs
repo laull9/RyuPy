@@ -18,6 +18,7 @@ public sealed class PyLoggingHandler : PyNativeObject
     /// <inheritdoc/>
     public override object? GetAttr(string name) => name switch
     {
+        "__class__" => DynamicError ? PyLoggingTypes.StderrHandler : PyLoggingTypes.StreamHandler,
         "stream" => Stream ?? PyNone.Instance, "level" => Level, "terminator" => _terminator,
         "formatter" => _formatter ?? (object)PyNone.Instance,
         "setLevel" => PyLogging.One(name, value => { Level = PyLogging.Level(value); return null; }),

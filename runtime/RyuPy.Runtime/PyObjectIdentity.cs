@@ -35,6 +35,11 @@ public static partial class PyObject
     {
         if (native is PyPrimitiveNumberMembers.Descriptor descriptor) return descriptor.TypeIdentity;
         if (native is PyPrimitiveNumberMembers.Protocol) return PyType.Get("method-wrapper");
+        // 日志类型按真实 sealed 载体确定，不由短名回查或用户同名实例授权。
+        if (native is PyLoggingNullHandler) return PyLoggingTypes.NullHandler;
+        if (native is PyLoggingHandler handler)
+            return handler.DynamicError ? PyLoggingTypes.StderrHandler : PyLoggingTypes.StreamHandler;
+        if (native is PyLogger logger) return logger.IsRoot ? PyLoggingTypes.RootLogger : PyLoggingTypes.Logger;
         string name = native.TypeName;
         if (name == "TextIOWrapper")
             return PyTextStreamIdentity.Accepts(native) ? PyTextStreamIdentity.Type : PyType.Get(name);
