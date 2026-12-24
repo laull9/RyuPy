@@ -40,6 +40,30 @@ fn scan(s: &SourceModule) -> Scan<'_> {
     }
     out
 }
+// 限定异常叶子只消费已在本图最终签发的真实具名相对站点。
+#[cfg(target_os = "linux")]
+pub(super) fn relative_sites_verified(source: &SourceModule, plan: &Plan) -> bool {
+    scan(source).0.into_iter().filter(|s| s.level > 0).all(|s| {
+        let Some(site) = plan.callers.get(&source.name).and_then(|sites| {
+            sites.get(&(s.range.start().to_usize(), s.range.end().to_usize()))
+        }) else {
+            return false;
+        };
+        let raw = s.module.as_ref().map_or("", |n| n.as_str());
+        let lexical = ryupy_hir::imports::absolute_module(
+            s.module.as_ref().map(|n| n.as_str()),
+            s.level,
+            &source.package,
+        );
+        lexical.as_deref() == Some(site.module.as_str())
+            && plan.participants.contains(&source.name)
+            && site.members.iter().map(String::as_str).eq(s.names.iter().map(|a| a.name.as_str()))
+            && site.relative.as_ref().is_some_and(|r| {
+                r.level == s.level && r.raw == raw && r.targets.contains_key(&site.module)
+            })
+    })
+}
+
 #[cfg(target_os = "linux")]
 pub(super) fn collect(sources: &[SourceModule]) -> Vec<(&str, &ast::StmtImportFrom)> {
     if sources.len() < 3 || !sources.iter().any(|s| s.kind == SourceKind::Package) {

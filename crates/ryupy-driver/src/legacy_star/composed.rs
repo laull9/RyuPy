@@ -1,6 +1,8 @@
 //! 仅在实际选入的普通源码文件之间组合星号计划；环、缺失来源或不确定形状不授予导出资格。
 use crate::modules::SourceModule;
-use ryupy_hir::legacy_star::{Leaves, edges, plan, plan_annotated, plan_composed, plan_exception};
+use ryupy_hir::legacy_star::{
+    Leaves, edges, plan, plan_annotated, plan_composed, plan_exception, plan_qualified_exception,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 // 新控制流来源必须是实际硬源码解析出的唯一物理普通文件；不借候选或别名签发。
@@ -32,6 +34,7 @@ fn flow_source(src: &SourceModule) -> bool {
 pub(super) fn leaves<'a>(
     sess: &crate::Session,
     sources: impl Iterator<Item = &'a SourceModule>,
+    qualified: &dyn Fn(&SourceModule) -> bool,
 ) -> Leaves {
     let mut leaves = Leaves::new();
     let mut ready = Vec::new();
@@ -54,13 +57,17 @@ pub(super) fn leaves<'a>(
                 }
             })
             .or_else(|| {
-                if !src.package.is_empty()
-                    || edges(&src.parsed, &src.package).next().is_some()
+                if edges(&src.parsed, &src.package).next().is_some()
                     || !crate::ordinary_source::eligible(sess, src)
                 {
                     return None;
                 }
-                plan_exception(&src.parsed, &src.package, &leaves)
+                if src.package.is_empty() {
+                    plan_exception(&src.parsed, &src.package, &leaves)
+                } else {
+                    let proof = plan_qualified_exception(&src.parsed, &src.package)?;
+                    qualified(src).then_some(proof)
+                }
             })
             && (!proof.requires_flow() || flow_source(src))
         {

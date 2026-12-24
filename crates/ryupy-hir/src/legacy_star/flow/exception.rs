@@ -42,7 +42,12 @@ fn note(state: &Flow, trace: Option<&mut Prefixes>) -> Option<()> {
 
 // 检查整个模块控制流的能力边界，包括明确异常终止后的不可达语句；
 // 无正常出口并不代表可借类、删除、循环或其它未经认证的源码权限。
-fn checked_shape(body: &[ast::Stmt], depth: usize, remaining: &mut usize) -> Option<()> {
+fn checked_shape(
+    body: &[ast::Stmt],
+    depth: usize,
+    remaining: &mut usize,
+    qualified: Option<&str>,
+) -> Option<()> {
     if depth > 32 {
         return None;
     }
@@ -62,24 +67,33 @@ fn checked_shape(body: &[ast::Stmt], depth: usize, remaining: &mut usize) -> Opt
                 }) => {}
             ast::Stmt::FunctionDef(_) if depth == 0 => {}
             ast::Stmt::ImportFrom(i)
-                if i.level == 0
+                if (i.level == 0
+                    || qualified.is_some_and(|package| {
+                        i.names.iter().all(|a| a.name.as_str() != "*")
+                            && crate::imports::absolute_module(
+                                i.module.as_ref().map(|n| n.as_str()),
+                                i.level,
+                                package,
+                            )
+                            .is_some()
+                    }))
                     && i.module.as_ref().is_none_or(|n| n.as_str() != "__future__")
                     && (depth == 0 || i.names.iter().all(|a| a.name.as_str() != "*")) => {}
             ast::Stmt::If(i) => {
-                checked_shape(&i.body, depth + 1, remaining)?;
+                checked_shape(&i.body, depth + 1, remaining, qualified)?;
                 for arm in &i.elif_else_clauses {
-                    checked_shape(&arm.body, depth + 1, remaining)?;
+                    checked_shape(&arm.body, depth + 1, remaining, qualified)?;
                 }
             }
             ast::Stmt::Try(t) if !t.is_star && t.finalbody.is_empty() && !t.handlers.is_empty() => {
-                checked_shape(&t.body, depth + 1, remaining)?;
-                checked_shape(&t.orelse, depth + 1, remaining)?;
+                checked_shape(&t.body, depth + 1, remaining, qualified)?;
+                checked_shape(&t.orelse, depth + 1, remaining, qualified)?;
                 for h in &t.handlers {
                     let ast::ExceptHandler::ExceptHandler(h) = h;
                     if h.name.is_some() {
                         return None;
                     }
-                    checked_shape(&h.body, depth + 1, remaining)?;
+                    checked_shape(&h.body, depth + 1, remaining, qualified)?;
                 }
             }
             _ => return None,
@@ -291,14 +305,33 @@ pub fn plan_exception(
     package: &str,
     leaves: &Leaves,
 ) -> Option<StarExports> {
-    if !package.is_empty()
-        || crate::annotation_stmts::has_module_annotations(&parsed.module.body)
+    if !package.is_empty() {
+        return None;
+    }
+    plan_finite_exception(parsed, leaves, None)
+}
+
+/// 新的限定叶子资格由真实 driver 包家族及本语句具名收据签发；这里不推断导入权限。
+pub fn plan_qualified_exception(parsed: &ParsedModule, package: &str) -> Option<StarExports> {
+    if package.is_empty() || crate::legacy_star::edges(parsed, package).next().is_some() {
+        return None;
+    }
+    // 初切不组合任何来源图；尤其不能把已解析的相对星号当作本地发布。
+    plan_finite_exception(parsed, &Leaves::new(), Some(package))
+}
+
+fn plan_finite_exception(
+    parsed: &ParsedModule,
+    leaves: &Leaves,
+    qualified: Option<&str>,
+) -> Option<StarExports> {
+    if crate::annotation_stmts::has_module_annotations(&parsed.module.body)
         || crate::future_imports::annotations(&parsed.module.body)
     {
         return None;
     }
     let mut shape_budget = MAX_WORK;
-    checked_shape(&parsed.module.body, 0, &mut shape_budget)?;
+    checked_shape(&parsed.module.body, 0, &mut shape_budget, qualified)?;
     let mut indirect = Indirect::default();
     indirect.visit_body(&parsed.module.body);
     if indirect.refused || indirect.hidden {
@@ -340,6 +373,22 @@ mod tests {
         assert!(d.is_empty(), "{d:?}");
         p
     }
+    #[test]
+    fn qualified_leaf_proof_is_not_a_relative_star_or_protocol_licence() {
+        let good = parse("from . import journal as _j\ntry:\n a=_j.value\nexcept ValueError:\n a=0");
+        assert!(plan_exception(&good, "a.b", &Leaves::new()).is_none());
+        let proof = plan_qualified_exception(&good, "a.b").unwrap();
+        assert!(proof.exception_flow && proof.names == ["a"]);
+        for src in [
+            "from .leaf import *\ntry:\n a=1\nexcept ValueError:\n a=2",
+            "from first import *\ntry:\n a=1\nexcept ValueError:\n a=2",
+            "from ... import journal as _j\ntry:\n a=1\nexcept ValueError:\n a=2",
+            "__package__='other'\ntry:\n a=1\nexcept ValueError:\n a=2",
+        ] {
+            assert!(plan_qualified_exception(&parse(src), "a.b").is_none(), "{src}");
+        }
+    }
+
     #[test]
     fn exception_prefixes_not_just_final_body_or_name_set() {
         let p = |s: &str| plan_exception(&parse(s), "", &Leaves::new());

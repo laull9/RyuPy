@@ -82,7 +82,7 @@ pub(super) fn requested(sources: &[SourceModule], stars: &legacy_star::Plans) ->
 
 // 锚定方案本身没有硬链接证据；新接收方及其所有真实包祖先都核实际普通文件。
 #[cfg(target_os = "linux")]
-fn plain_package(s: &SourceModule) -> bool {
+pub(super) fn plain_package(s: &SourceModule) -> bool {
     use std::os::unix::fs::MetadataExt;
     s.kind == SourceKind::Package
         && s.name == s.package

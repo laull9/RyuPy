@@ -9,7 +9,7 @@ pub(crate) use flow_alias::validate_slots as validate_flow_alias_slots;
 pub use flow_alias::{PackageFlowEdge, has_flow_alias_conflicts, package_flow_edges};
 mod instance;
 mod leaf;
-pub use flow::plan_exception;
+pub use flow::{plan_exception, plan_qualified_exception};
 pub use leaf::{plan, plan_annotated, plan_composed};
 mod ordered;
 pub use instance::{instance_edge, stable_instance_edge};

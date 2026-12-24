@@ -303,8 +303,39 @@ pub(super) fn compile_linked_traced(
         .filter(|source| source.candidate)
         .map(|source| source.name.clone())
         .collect();
-    let stars =
-        instance_star.unwrap_or_else(|| legacy_star::plans(sess, &sources, &plans, &packages));
+    let stars = instance_star.unwrap_or_else(|| {
+        #[cfg(target_os = "linux")]
+        if package_flow_graph
+            && (!aot_locations || hard_active)
+            && plans
+                .iter()
+                .all(|p| p.execution == ryupy_mir::ModuleExecutionKind::LegacySingleton)
+        {
+            // 只在某个新有限证明真实提出限定源时复核现有家族，不为旧星号增添目录扫描。
+            let qualified = std::cell::OnceCell::new();
+            let admit = |source: &modules::SourceModule| {
+                qualified
+                    .get_or_init(|| {
+                        let live = if aot_locations {
+                            None
+                        } else {
+                            hard_package_locations::candidates(sess, &sources, &roots, entry_index)
+                        };
+                        let selected = if hard_active {
+                            resource_plan.as_ref().map(|p| &p.selected)
+                        } else {
+                            live.as_ref()
+                        };
+                        selected.map_or_else(std::collections::BTreeSet::new, |proof| {
+                            legacy_star::qualified::sources(sess, &sources, proof, &named_plan)
+                        })
+                    })
+                    .contains(&source.name)
+            };
+            return legacy_star::plans_with_qualified(sess, &sources, &plans, &packages, &admit);
+        }
+        legacy_star::plans(sess, &sources, &plans, &packages)
+    });
     #[cfg(target_os = "linux")]
     let package_flow = if package_flow_graph
         && plans

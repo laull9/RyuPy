@@ -1,6 +1,8 @@
 //! 只给默认原生 Legacy 实际选入的用户源码叶子授予星号导入；不能凭 catalog 名单猜测闭包。
 mod composed;
 pub(crate) mod instance;
+#[cfg(target_os = "linux")]
+pub(crate) mod qualified;
 use crate::{
     ModuleEnvironmentPolicy, Session,
     module_environments::ModuleEnvironmentPlan,
@@ -86,6 +88,16 @@ pub(crate) fn plans(
     plans: &[ModuleEnvironmentPlan],
     certified_packages: &crate::default_package_globals::VerifiedPackages,
 ) -> Plans {
+    plans_with_qualified(sess, sources, plans, certified_packages, &|_| false)
+}
+
+pub(crate) fn plans_with_qualified(
+    sess: &Session,
+    sources: &[SourceModule],
+    plans: &[ModuleEnvironmentPlan],
+    certified_packages: &crate::default_package_globals::VerifiedPackages,
+    qualified: &dyn Fn(&SourceModule) -> bool,
+) -> Plans {
     if !enabled(sess) {
         return Plans::default();
     }
@@ -137,6 +149,7 @@ pub(crate) fn plans(
         sources.iter().filter(|s| {
             wanted.contains(&s.name) && users.contains(&s.name) && s.kind == SourceKind::ModuleFile
         }),
+        qualified,
     );
     // 包之间仅准入指向直系子包的星号边。子包名以父包名为真前缀，因此逆字典序就是
     // 自底向上的证明顺序；既不递归重扫，也不改变语句或模块的实际执行顺序。

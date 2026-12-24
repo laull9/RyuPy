@@ -2,7 +2,7 @@
 //! 每个成功出口必须具有同一顺序，真正的发布、导出值与缓存身份由执行期收据校验。
 use super::{Leaves, StarExports, allowed};
 mod exception;
-pub use exception::plan_exception;
+pub use exception::{plan_exception, plan_qualified_exception};
 use ryupy_syntax::{
     ParsedModule,
     ast::{
