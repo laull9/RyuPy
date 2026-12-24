@@ -6,6 +6,8 @@
 长期方向已规划为[全 CIL 执行与 libpython 底层化](docs/cil-execution-roadmap.md)：
 全部 Python 函数体进入 CIL，内部 Python 胶水逐步收敛；C0已完成，C1–C3有已验子合同，
 C4业务闭包分切实施。完整阶段与默认晋升分别验收，当前兼容模式继续维护。
+RyuPy 不以运行时执行或编译任意新 Python 源码（内建 `exec/eval/compile`）为目标，JIT 也不例外；普通动态对象、模块字典和反射不是同一种能力。CPython 底层接口与必要登记胶水不可作为业务源码执行器。
+见 [原生执行边界](docs/adr/0249-native-runtime-source-boundary.md)。
 
 ## 使用
 
@@ -68,11 +70,9 @@ Linux glibc x64 可用 `ryupy app.py --onefile --onefile-symbols detached -o out
 
 ## 当前验收
 
-2026-12-23：纯 RyuPy 固定 20 项在产品提交 `441c5de1` 上，默认 JIT 与 NativeAOT OneFile
-均为 14/20。剩余 6 项为 `six`（`exec`）、`pyparsing`（`from ... import *`）、`attrs`
-（内建基类 `int`）、`networkx`（装饰异常 / dataclass / Enum 基类，OneFile 另阻于
-NativeAOT 多继承 C3）、`python-dateutil`（默认路径 `globals`）、`click`（特殊类与元类
-协议）。该成绩只登记纯原生执行率。本轮 Linux `make check` 通过，详见 [TODO](TODO.md)。
+2026-12-24：产品提交 `33ffc0a7` 的 [固定 20 项联合验收](https://github.com/laull9/RyuPy/actions/runs/51576272589) 中，Linux x64 默认原生 JIT 与删除输入后搬迁 NativeAOT OneFile 各 **15/20**（保留 14 项、新增 Click；联合报告 promotion=false，原既定 ID 门不变）。
+剩余五项：six 与 attrs 关联故意不支持的任意运行期源码（attrs 默认首墙仍为内建 int 基类）；pyparsing、python-dateutil、NetworkX 仍为普通导入或类协议待修。
+分母仍为 20，未通过不改为成功；逐项首诊断及历史记录见 [兼容性清单](docs/compatibility.md)。
 CPython provider 的产品功能兼容率继续单独登记。
 
 2026-11-16：显式整模块/入口委派、编译类继承 CPython 类型、Tk 资源与发布旁件处理已接入。
@@ -88,7 +88,7 @@ macOS arm64 的真实 FastAPI 和原业务编译 SanBudget 均通过 JIT、stand
 
 固定20项目CPython provider在macOS的JIT、NativeAOT及输入删除搬迁各通过19项，attrs缺入口
 模块活字典。2026-11-14 当时纯RyuPy保留门为13通过、6未支持、1失败；当前纯原生
-固定20项以文首 2026-12-23 的 14/20 为准，独立登记。范围见
+固定20项以文首 2026-12-24 的 15/20 为准，独立登记。旧 `441c5de1` 的 14/20 保留为历史记录。范围见
 [兼容性清单](docs/compatibility.md)、[平台状态](docs/cpython-platform-support.md)和[TODO](TODO.md)。
 
 ## 从源码构建

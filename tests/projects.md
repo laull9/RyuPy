@@ -3,6 +3,8 @@
 固定项目集的**验收路径**：编译项目的入口样例、真正运行、并与 CPython 基线逐字节比较。
 编译成功、`import` 成功都不算通过。
 
+2026-12-24：[ADR-0249](../docs/adr/0249-native-runtime-source-boundary.md) 将任意运行期 Python 源码的 `exec/eval/compile` 明确列为设计限制。原固定 20 的选集、入口、版本、输入、全部状态、保留与默认晋升判据不变；设计限制不算项目通过或从分母移除。最新 [v29 联合门](https://github.com/laull9/RyuPy/actions/runs/51576272589) 两原生模式各 15/20，仍 `promotion=false`。首诊断与待修分类见 [现时兼容登记](../docs/compatibility.md#2026-12-24-纯原生固定-20-项现状)，历史矩阵继续保留。
+
 ## 选集
 
 `tests/projects/manifest.tsv` 是唯一事实来源，TAB 分隔 8 列：

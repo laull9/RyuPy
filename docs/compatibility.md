@@ -1,5 +1,21 @@
 # 兼容性清单与偏差
 
+## 2026-12-24 纯原生固定 20 项现状
+
+产品提交 `33ffc0a78544e944ecb6ebf4aff9d3b8ea197113`（v29）的 [独立联合验收](https://github.com/laull9/RyuPy/actions/runs/51576272589/job/159407972779)（测试载体 `bda9a980eace04d39fce08881c41250baa2eac85`）在 Linux x64 上两模式的 CPython 对照均 20/20，保留原 14 项，新增原版 `click`，默认原生 JIT 与删除输入后搬迁 NativeAOT OneFile 各 **15/20**。剩余 5 项两模式均为 unsupported；联合报告 `promotion=false`，没有默认切换。原 JIT 保留与既定 ID 晋升门仍为 `preserve_pass=true` / `promotion_pass=true`，与联合报告的默认晋升标志分开。本轮仅登记固定入口，不代表整个库、其他平台或性能。
+
+| 项目 | 当次默认 JIT 首诊断 | 当次原生 OneFile 首诊断 | 后续分类 |
+| --- | --- | --- | --- |
+| six | E0100：内建 `exec` 未实现 | 同左 | 与故意设计限制直接相关 |
+| attrs | E0100：未知基类 `int` | 同左 | 当前实际首墙尚存在；原实现另依赖任意运行期新源码，见下 |
+| pyparsing | E0100：不支持 `from ... import *` | 同左 | 待修普通导入/模块语义 |
+| python-dateutil | E0100：不支持 `from ... import *` | 同左 | 待修普通导入/模块语义 |
+| networkx | E0100：装饰后的异常类、dataclass 或已定义 Enum 作为基类 | E0100：普通多继承 C3 的 NativeAOT 能力尚未通过此入口 | 待修类协议/原生链接布局 |
+
+另一次 [attrs 23.2.0 原入口定向诊断](https://github.com/laull9/RyuPy/actions/runs/51584930345) 保留同次 CPython 对照：默认两模式均真实诊断 `_make.py:82:25` 的 int 基类及 `317:16` / `318:5` 的 `compile` / `eval`；显式候选消除 int 基类首墙后，两模式仍在后两处失败（分别为 `compile(script, filename, "exec")` 与 `eval(bytecode, globs, locs)`）。这不是默认支持、不是完整 attrs 通过，也不把首墙改报成动态执行。
+
+按 [ADR-0249](adr/0249-native-runtime-source-boundary.md)，任意运行时 Python 源码的 `exec/eval/compile` 不再属于 JIT 或 AOT 的支持目标。以上 **2 个与设计边界关联、3 个普通语义待修** 是开发分类，不是改变通过状态或统计口径；原 20 分母、两道原始门及显式候选/CPython provider 分列规则保持不变。不能据此剔除两个原入口、报告 15/18，或自动晋升。
+
 ## 2026-12-23 纯原生固定 20 项现状
 
 在产品提交 `441c5de1` 的 [联合验收](https://github.com/laull9/RyuPy/actions/runs/51235610389) 中，Linux x64、固定 CPython 3.12.13 对照 20/20；默认原生 JIT 与删除输入后搬迁 NativeAOT OneFile 各 **14/20**（5 不支持、1 失败/运行错误）。通过项：`sortedcontainers`、`toml`、`tomli`、`docopt`、`pyfiglet`、`tabulate`、`texttable`、`markdown`、`chardet`、`wcwidth`、`colorama`、`termcolor`、`binaryornot`、`progress`。
@@ -26,8 +42,7 @@ PR #4 于当日合入 `main` (`f6a7c36a`)，[常驻 Linux CI](https://github.com
 逐项登记的必要启动、导入、编码与清理胶水，记录其来源、版本、阶段与运行成本。
 应用和第三方业务体的解释委派继续列为兼容执行域；胶水清单不接纳整包业务委派。
 自定义内核及启动/运行/关闭零字节码保留独立研究合同。候选模式缺口明确报错；
-原文查询、任意运行期新代码、精确 CPython
-函数/code/frame 布局等边界逐项定义。C0 已完成；C1–C3 分切实现与回归，C4 独立内核原型已通过源码构建和零字节码探针。
+原文查询、精确 CPython 函数/code/frame 布局等边界逐项定义；任意运行期新增 Python 源码按 [ADR-0249](adr/0249-native-runtime-source-boundary.md) 不纳入支持目标。C0 已完成；C1–C3 分切实现与回归，C4 独立内核原型已通过源码构建和零字节码探针。
 完整阶段完成门继续单列，现有兼容性矩阵保持原记录。
 
 ## stock 薄函数 Host 首切（2026-11-17）
@@ -424,7 +439,9 @@ D001 接受生命周期模型差异，不自动接受任何 `__del__` / weakref 
 
 | 可以默认采用 | 需要守卫或用户选择 | 当前暂缓 |
 | --- | --- | --- |
-| 保留结果和副作用的拆箱、shape 槽位、模块槽位、有上限的 PIC（`RYUPY_PIC=0` 可关闭）、非逃逸临时对象消除 | 固定宽度整数、可观察的值类型身份变化、浮点重排、改变匹配或随机序列的替代算法；新增前写 ADR，默认关闭 | 任意元类、多重继承、完整描述符协议、`eval/exec`、动态 import hook、frame / tracing 内部接口、完整 asyncio |
+| 保留结果和副作用的拆箱、shape 槽位、模块槽位、有上限的 PIC（`RYUPY_PIC=0` 可关闭）、非逃逸临时对象消除 | 固定宽度整数、可观察的值类型身份变化、浮点重排、改变匹配或随机序列的替代算法；新增前写 ADR，默认关闭 | 任意元类、多重继承、完整描述符协议、动态 import hook、frame / tracing 内部接口、完整 asyncio |
+
+任意运行期 Python 新源码的 `exec/eval/compile` 并非上表的暂缓项目，按 [ADR-0249](adr/0249-native-runtime-source-boundary.md) 不纳入支持目标。
 
 有界 PIC 与动态热路径优化是当前默认性能实现，可用环境变量 `RYUPY_PIC=0` 关闭快速入口
 （见 ADR-0012 / ADR-0013）。其它性能扩展仍是边界说明。字典顺序、相等与哈希、可变别名、异常传播、求值顺序和普通对象身份

@@ -248,8 +248,8 @@ SQLAlchemy 事务/取消/关闭。符号扫描与现有 async 状态机证据各
 
 默认以构建期冻结能力并生成 CIL，随后走 JIT 或 NativeAOT。
 NativeAOT 的动态类、反射和方法替换通过预编译操作函数与运行时数据实现。
-任意运行期 `eval/exec`、新增函数体、动态加载新 CIL 的能力独立规划为 JIT 路径；
-NativeAOT 对构建期无法确定的新代码给出诊断，禁止回落 CPython 或加入解释器绕过目标。
+[ADR-0249](adr/0249-native-runtime-source-boundary.md) 取代此前任意运行期 Python 新增代码的 JIT 规划：任意运行期源码 `eval/exec/compile` 与据此新增的函数体不纳入支持目标，JIT 与 NativeAOT 均明确给出能力诊断，不回落 CPython、添加业务解释器或借运行期生成/加载 CIL 绕过目标。
+普通动态类、字典、模块与反射协议和已有预编译有限子合同保持独立，不因上述边界而统一退为不支持。
 具体 CLI 与能力清单到对应实现切片再确定，本次规划不新增开关。
 
 ## 5. 防回退与实测要求

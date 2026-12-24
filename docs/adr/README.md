@@ -5,6 +5,7 @@
 
 最新长期方向：[ADR-0208：全 CIL 执行与 libpython 底层化](0208-cil-execution-libpython-kernel.md)
 （C0 已完成，C1–C4 分切实施与验收中）；详细执行顺序见[实施路线](../cil-execution-roadmap.md)。
+任意运行期 Python 源码不纳入原生支持目标的最新决定见 [ADR-0249](0249-native-runtime-source-boundary.md)；仅修订 0208 第 4 项相关规划。
 
 每篇 ADR 记录一个**有取舍的决定**：当时的背景、考虑过的方案、最终选择及其代价。
 ADR 一旦「已接受」就不再修改正文；推翻时新写一篇，并把旧的状态改为「已被 ADR-XXXX 取代」。
@@ -148,3 +149,4 @@ ADR 一旦「已接受」就不再修改正文；推翻时新写一篇，并把�
 - [0246：macOS 应用包与显式 wheel 载荷裁剪](0246-macos-app-and-wheel-payload-pruning.md)
 - [0247：批量拉回跨域同步字典](0247-batch-cpython-dictionary-pull.md)
 - [0248：显式排除已审计的单一 site 启动钩子](0248-reviewed-site-hook-exclusion.md)
+- [0249：原生编译与任意运行期 Python 源码的边界](0249-native-runtime-source-boundary.md)（已接受；范围/验收口径决策，不是新实现）

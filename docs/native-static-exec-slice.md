@@ -9,5 +9,5 @@
 - 只在最终链接图出现编译器发出的执行点时，于应用入口、任何用户代码之前发布一次原生 callable；普通产物不增启动引用，不给未实现的运行时能力背书。关闭源码的 Trace V1 域不准入此形状，维持完整 PE 检查。
 - 两个字典可不同。读取顺序为 locals → globals → 进入时捕获的 builtins，所有写入作用于 locals。缺失内建表时将实际共享原生表写回 globals。
 - 在 `<string>` 的原语句行保存错误；已成功的写入保留，后续语句不执行；正常与失败路径都不泄漏跟踪栈深度。
-- 未准入的形状不偷偷求值：运行期源码、代码对象、隐式调用者命名空间、自定义映射、间接调用的内建、函数定义及跨执行域帧需分别验收。静态不支持项保留 E0100；运行期未准入的对象明确报不支持。故不能据此宣称 six 或固定 20 项分子提升。
+- 未准入的形状不偷偷求值：任意运行期源码与其代码对象的执行不纳入支持目标（[ADR-0249](adr/0249-native-runtime-source-boundary.md)）；其它未证形状（隐式调用者命名空间、自定义映射、间接调用、函数定义、跨执行域帧）仍不由本合同认证。静态不支持项保留 E0100；运行期未准入的对象明确报不支持。故不能据此宣称 six 或固定 20 项分子提升。
 - 常驻验证：`cargo test -p ryupy-hir static_exec::tests`、`dotnet test runtime/RyuPy.Runtime.Tests --filter FullyQualifiedName~PyStaticExecTests`、`tests/e2e/phase3/aot_exec_static_namespace.py`（含跨模块替换）。
