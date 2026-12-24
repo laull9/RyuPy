@@ -123,40 +123,24 @@ public static class PyNativeModules
             if (key == "JSONDecodeError")
                 throw new PyNotImplementedError("rebinding json.JSONDecodeError is not supported");
         });
-        // 捕获实际登记字典的compile身份；不提前Import，不为见证另建一份re。
-        var regex = PyRegex.CreateAttributes();
-        var dedentCompile = new PyTextDedentCompile((PyFunction)regex["compile"]!);
-        PyModules.RegisterNative("re", regex, (key, _) =>
-        {
-            if (key == "error")
-                throw new PyNotImplementedError("rebinding re.error is not supported");
-        });
-        PyTextWrap.Register(dedentCompile);
-        PyModules.RegisterNative("collections", PyCollections.CreateAttributes());
-        PyModules.RegisterNative("collections.abc", PyAbc.CreateAttributes());
-        PyModules.Import("collections.abc");
+        RegisterRegexTextWrap();
+        RegisterCollections();
         // 只登记已闭合的真实类型，不提前导入，保留源码同名模块覆盖和普通属性重绑定。
         PyModules.RegisterNative("weakref", new Dictionary<string, object?>
         {
             ["WeakKeyDictionary"] = PyWeakKeyDictionary.Type,
         });
-        PyModules.RegisterNative("types", new Dictionary<string, object?>
-        {
-            ["MappingProxyType"] = PyMappingProxy.Type,
-            ["TracebackType"] = PyNativeTraceback.Type,
-            ["ModuleType"] = PyModuleIdentity.Root,
-            ["MethodType"] = PyType.Get("method"),
-        });
+        RegisterTypes();
         PyModules.RegisterNative("itertools", PyItertools.CreateAttributes());
-        PyModules.RegisterNative("functools", PyFunctools.CreateAttributes());
+        RegisterFunctools();
     }
 
     // 完整首次登记保持functools→inspect→operator的通知顺序；基础路径不引用inspect。
     private static void RegisterSuffix()
     {
         PyModules.RegisterNative("operator", PyOperator.CreateAttributes());
-        PyContextLib.RegisterWithTyping();
-        PyModules.RegisterNative("__future__", PyFuture.CreateAttributes());
+        RegisterContextTyping();
+        RegisterFuture();
         PyModules.RegisterNative("logging", PyLogging.CreateAttributes());
         PyModules.RegisterNative("getopt", PyGetopt.CreateAttributes(), (key, _) =>
         {
@@ -175,16 +159,16 @@ public static class PyNativeModules
         {
             if (key == "BadZipFile") throw new PyNotImplementedError("rebinding zipfile.BadZipFile is not supported");
         });
-        PyModules.RegisterNative("datetime", PyDateTimeModule.CreateAttributes());
+        RegisterDateTime();
         PyModules.RegisterNative("random", PyRandomModule.CreateAttributes());
-        PyModules.RegisterNative("string", PyStringModule.CreateAttributes());
+        RegisterString();
         PyModules.RegisterNative("enum", PyEnum.CreateAttributes(), (key, _) =>
         {
             if (key is "Enum" or "Flag" or "auto")
                 throw new PyNotImplementedError($"rebinding enum.{key} is not supported");
         });
         PyModules.RegisterNative("atexit", PyAtexit.CreateAttributes());
-        PyModules.RegisterNative("warnings", PyWarnings.CreateAttributes(), PyWarnings.BeforeSet);
+        RegisterWarnings();
         PyModules.RegisterNative("unittest", PyUnittest.CreateAttributes(), (key, _) =>
         {
             if (key == "TestCase")
@@ -195,18 +179,7 @@ public static class PyNativeModules
             if (key == "FrozenInstanceError")
                 throw new PyNotImplementedError("rebinding dataclasses.FrozenInstanceError is not supported");
         });
-        var os = PyOs.CreateAttributes();
-        os["environ"] = new PyEnvironment();
-        os["getenv"] = PyNativeFunctions.Create("getenv", ["key", "default"], [null, PyNone.Instance], 1,
-            args => PyEnvironment.Get(args[0], args[1]));
-        os["putenv"] = PyNativeFunctions.Create("putenv", ["key", "value"], [null, null], 2, args =>
-        { PyEnvironment.Set(args[0], args[1]); return PyNone.Instance; });
-        os["unsetenv"] = PyNativeFunctions.Create("unsetenv", ["key"], [null], 1, args =>
-        { PyEnvironment.Unset(args[0]); return PyNone.Instance; });
-        PyModules.RegisterNative("os", os);
-        PyModules.RegisterNative("os.path", PyOsPath.CreateAttributes());
-        // os.path同时是os的公开属性；与import os.path返回同一模块对象。
-        PyModules.Import("os.path");
+        RegisterOs();
         PyModules.RegisterNative("pathlib", PyPaths.CreateAttributes());
         PyModules.RegisterNative("urllib", new Dictionary<string, object?>());
         PyModules.RegisterNative("urllib.parse", PyUrlParse.CreateAttributes());
@@ -220,6 +193,66 @@ public static class PyNativeModules
         PyModules.RegisterNative("importlib.resources", PyImportlibResources.CreateAttributes());
         PyModules.RegisterNative("importlib.machinery", PyModuleSpec.CreateAttributes());
         PyModules.RegisterNative("importlib.util", PyImportlibUtil.CreateAttributes());
+    }
+
+    // 这些私有whole-registrar helper只抽取原有登记序列；默认路径与已验Core/Math权限不变。
+    private static void RegisterRegexTextWrap()
+    {
+        // 捕获实际登记字典的compile身份；不提前Import，不为见证另建一份re。
+        var regex = PyRegex.CreateAttributes();
+        var dedentCompile = new PyTextDedentCompile((PyFunction)regex["compile"]!);
+        PyModules.RegisterNative("re", regex, (key, _) =>
+        {
+            if (key == "error")
+                throw new PyNotImplementedError("rebinding re.error is not supported");
+        });
+        PyTextWrap.Register(dedentCompile);
+    }
+
+    private static void RegisterCollections()
+    {
+        PyModules.RegisterNative("collections", PyCollections.CreateAttributes());
+        PyModules.RegisterNative("collections.abc", PyAbc.CreateAttributes());
+        PyModules.Import("collections.abc");
+    }
+
+    private static void RegisterTypes()
+    {
+        PyModules.RegisterNative("types", new Dictionary<string, object?>
+        {
+            ["MappingProxyType"] = PyMappingProxy.Type,
+            ["TracebackType"] = PyNativeTraceback.Type,
+            ["ModuleType"] = PyModuleIdentity.Root,
+            ["MethodType"] = PyType.Get("method"),
+        });
+    }
+
+    private static void RegisterFunctools() => PyModules.RegisterNative("functools", PyFunctools.CreateAttributes());
+
+    private static void RegisterContextTyping() => PyContextLib.RegisterWithTyping();
+
+    private static void RegisterFuture() => PyModules.RegisterNative("__future__", PyFuture.CreateAttributes());
+
+    private static void RegisterDateTime() => PyModules.RegisterNative("datetime", PyDateTimeModule.CreateAttributes());
+
+    private static void RegisterString() => PyModules.RegisterNative("string", PyStringModule.CreateAttributes());
+
+    private static void RegisterWarnings() => PyModules.RegisterNative("warnings", PyWarnings.CreateAttributes(), PyWarnings.BeforeSet);
+
+    private static void RegisterOs()
+    {
+        var os = PyOs.CreateAttributes();
+        os["environ"] = new PyEnvironment();
+        os["getenv"] = PyNativeFunctions.Create("getenv", ["key", "default"], [null, PyNone.Instance], 1,
+            args => PyEnvironment.Get(args[0], args[1]));
+        os["putenv"] = PyNativeFunctions.Create("putenv", ["key", "value"], [null, null], 2, args =>
+        { PyEnvironment.Set(args[0], args[1]); return PyNone.Instance; });
+        os["unsetenv"] = PyNativeFunctions.Create("unsetenv", ["key"], [null], 1, args =>
+        { PyEnvironment.Unset(args[0]); return PyNone.Instance; });
+        PyModules.RegisterNative("os", os);
+        PyModules.RegisterNative("os.path", PyOsPath.CreateAttributes());
+        // os.path同时是os的公开属性；与import os.path返回同一模块对象。
+        PyModules.Import("os.path");
     }
 
     private static void RegisterBuiltins()
