@@ -1,0 +1,71 @@
+name: v36 remaining actual setter-receiver and relative guards
+on:
+  push:
+    branches: [wip/main-integrated-20261224-v36-star-remaining]
+permissions:
+  contents: read
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9.25'
+      - run: echo "CP39=$(which python)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: tests/pinned-python.txt
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact product plus test-only diagnostic carrier
+        run: |
+          set -euxo pipefail
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          test "$(git rev-parse HEAD^)" = c334fa9bd96c0920afc85fe0259b2061d823abf5
+          test "$(git rev-parse 'HEAD^1^{tree}')" = e6f4087e26381d94ac786211702ea9209f215471
+          git diff HEAD^ HEAD --exit-code -- crates runtime tests/cases tests/projects
+          test "$(git rev-parse HEAD:tests/validation/hybrid_native_owner_demand/check.py)" = '314ea914a5beecd26c01a7bc4cd158af33d97794'
+          test "$(git rev-parse HEAD:tests/validation/hybrid_native_owner_demand/hard_pe.py)" = 'b65a9464da18a5df22d09b9ae406b07bb9cc2445'
+          test "$(git rev-parse HEAD:tests/validation/hybrid_native_owner_demand/source-sha256.json)" = 'd216ac4300d7c3aaca35a6896dcc218ecc81b183'
+          test "$(git rev-parse HEAD:tests/validation/hybrid_native_owner_demand/observer.rs)" = '32558b40e9f119c733c1fbe85466272bd3ef56e4'
+          test "$(git rev-parse HEAD:tests/cases/ordinary_mi_setter_dictionary/setter_hard_dag/entry.py)" = 00e331443688686c858bb4cd112a6539f7797c48
+          test "$(git rev-parse HEAD:tests/cases/ordinary_mi_setter_dictionary/setter_hard_dag/shapes.py)" = 495a73f5d8bca2929e49ff05c94b55be6dd1f111
+          test "$(git rev-parse HEAD:tests/validation/native_source_bindings/relative_flow.py)" = 44b33bfb9b1b2a5fa5066eb228ae4db103224439
+          test "$(git rev-parse HEAD:tests/validation/v16_relative_owner_cross/Inspect.csproj)" = 5c7eaaaad559c5ca575c09fa28f1a41f61a9b9b1
+          test "$(git rev-parse HEAD:tests/validation/v16_relative_owner_cross/inspect.cs)" = c2e6e6a4567d95f884df1d9fd0cada64f0fbd5eb
+          printf '%s\n' .github/workflows/hybrid-owner-demand-physical.yml tests/validation/v16_relative_owner_cross/Inspect.csproj tests/validation/v16_relative_owner_cross/inspect.cs tools/v36-star-cross/remaining.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(dotnet --version)" = '10.0.404'
+          test "$("$CP39" -V)" = 'Python 3.9.25'
+          test "$(python -V)" = 'Python 3.12.13'
+      - run: cargo fmt --all -- --check
+      - name: Exact native CLI and old relative inspector
+        run: |
+          set -euo pipefail
+          cargo build --locked -p ryupy-cli
+          dotnet build tests/validation/v16_relative_owner_cross/Inspect.csproj -c Release -o "$RUNNER_TEMP/relative"
+          git diff HEAD --exit-code -- crates runtime
+      - name: Only actual previously unexecuted cases
+        run: |
+          set -euo pipefail
+          failed=0
+          python -B tools/v36-star-cross/remaining.py target/debug/ryupy "$CP39" "$(which python)" || failed=1
+          python -B tests/validation/native_source_bindings/relative_flow.py target/debug/ryupy "$CP39" "$(which python)" "$RUNNER_TEMP/relative/Inspect.dll" --onefile --only branches || failed=1
+          exit "$failed"
