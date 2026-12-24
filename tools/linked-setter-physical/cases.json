@@ -1,0 +1,10 @@
+{
+  "multi_receiver_capture": {
+    "expect": "new_positive",
+    "files": {
+      "shapes.py": "from functools import cached_property\nclass Reset:\n    def __set__(self, receiver, value):\n        mapping=receiver.__dict__\n        mapping[\"raw\"]=value\n        for key in (\"first\",\"second\"):\n            if key in mapping:\n                del mapping[key]\nclass Root:\n    field=Reset()\n    alias=field\n    def __init__(self,value=2):\n        self.field=value\n    @cached_property\n    def first(self): return self.raw+1\nclass Left(Root):\n    extra=Reset()\n    extra_alias=extra\n    @cached_property\n    def second(self): return self.raw+10\nclass Right(Root): pass\nclass Join(Left,Right): pass\n",
+      "alternate.py": "class Reset:\n    def __set__(self,receiver,value):\n        receiver.raw=value+1000\n",
+      "entry.py": "import shapes\nfrom shapes import Root,Left,Join\nfrom alternate import Reset as Replacement\nold=shapes.Reset\nfield=Root.field\nextra=Left.extra\nx=Join()\ndictionary=x.__dict__\nprint(\"receivers\",type(field) is old,type(extra) is old,field is not extra,Root.alias is field,Left.extra_alias is extra)\nprint(\"initial\",x.first,x.second,dictionary[\"first\"],dictionary[\"second\"])\nshapes.Reset=Replacement\nprint(\"rebound\",shapes.Reset is Replacement,old is not Replacement,Root.field is field,Left.extra is extra)\nx.extra_alias=5\nprint(\"invalidated\",\"first\" not in dictionary,\"second\" not in dictionary,x.first,x.second)\nx.alias=7\nprint(\"old captured\",type(x.field) is old,type(x.extra) is old,x.first,x.second,x.__dict__ is dictionary)\n"
+    }
+  }
+}
