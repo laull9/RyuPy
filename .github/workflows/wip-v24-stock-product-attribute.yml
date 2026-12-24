@@ -1,0 +1,69 @@
+name: Exact own stock PE AssemblyProductAttribute provenance read-only
+on:
+  push:
+    branches: [wip/main-perf-20261224-v24-stock-product-attribute]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify both exact own raw stock PE artifact identities
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/laull9/RyuPy/actions/artifacts/17762115698 > "$RUNNER_TEMP/b1-meta.json"
+          gh api repos/laull9/RyuPy/actions/artifacts/17761548355 > "$RUNNER_TEMP/d2-meta.json"
+          python3 - "$RUNNER_TEMP/b1-meta.json" "$RUNNER_TEMP/d2-meta.json" <<'PY'
+          import json,sys
+          expect=[(17762115698,51569268342,'09df4627914f096a12e1b7fb38fc5fd87ff91ab4','fcbb4fcfe0041be5fe8fe8586e12e508d36925cbb5a0d572694725fe2f0c3eb0',2268122),
+                  (17761548355,51571308141,'bb7cee61578dc7fea9bc96250eb4e743a0ad4f9f','e88e52948566cccc797f985f273848fa693235f05fbc47756cbd3d662e671377',1135153)]
+          for path,(i,run,head,digest,size) in zip(sys.argv[1:],expect):
+              x=json.load(open(path))
+              assert x['id']==i and x['workflow_run']['id']==run and x['workflow_run']['head_sha']==head
+              assert x['digest']=='sha256:'+digest and x['size_in_bytes']==size and not x['expired']
+              print('EXACT_OWN_STOCK_RUNTIME_RECEIPT',i,x['digest'])
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          name: packed-runtime-identity-preflight
+          path: ${{ runner.temp }}/b1
+          run-id: 51569268342
+          repository: laull9/RyuPy
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: stock-runtime-identity-final-attempt
+          path: ${{ runner.temp }}/d2
+          run-id: 51571308141
+          repository: laull9/RyuPy
+          github-token: ${{ github.token }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: Actual attribute only, do not execute or normalize prior PE
+        run: |
+          set -euo pipefail
+          b="$RUNNER_TEMP/b1/stock-RyuPy.Runtime.dll"
+          d="$RUNNER_TEMP/d2/stock-RyuPy.Runtime.dll"
+          echo "b1a2454f318d2f5b6ff7e97e33d00cecb646e1c3783da547f091fd46bc1032d8  $b" | sha256sum -c -
+          echo "d2f9ad9938c6860e2b6fbf7b5f1cd068bf52e850d2b243bb682d92ffa003f6c7  $d" | sha256sum -c -
+          tool="$RUNNER_TEMP/attr-tool";mkdir "$tool"
+          cp tests/validation/stock_product_attribute/Program.cs "$tool/Program.cs"
+          printf '%s\n' '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup></Project>' > "$tool/Attr.csproj"
+          (cd "$tool"; dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable; dotnet build -c Release -o out)
+          "$tool/out/Attr" "b1=$b" "d2=$d" | tee "$RUNNER_TEMP/assembly-product.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stock-product-attribute-read-only
+          path: ${{ runner.temp }}/assembly-product.json
+          if-no-files-found: ignore
+          retention-days: 7
