@@ -1,0 +1,58 @@
+name: v15真实native传播链与旧formatter诊断
+on:
+  push:
+    branches: [wip/main-native-traceback-format-old-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/native-traceback-format-old-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 精确已验v15、双CP真实handler链/文本limit/tb_next/writer与无源码搬迁
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = c1e8d85892e79cfb02b8fee825aa9915e8143b66
+          test "$(git rev-parse 'HEAD^^{tree}')" = 337e41fbf7a6980f1ab90246415d0babe7171528
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          test "$(dotnet --version)" = 10.0.403
+          CARGO_TARGET_DIR="$t/target" cargo build --locked --release -p ryupy-cli
+          sha256sum "$t/target/release/ryupy"
+          "$t/3.12.13/bin/python" -IBS tests/aot/native_traceback_format_old/gate.py "$t/target/release/ryupy" "$t/3.9.25/bin/python" "$t/receipts"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-traceback-format-old-receipts
+          path: |
+            ${{ runner.temp }}/receipts/**/evidence/*.*
+          retention-days: 5
