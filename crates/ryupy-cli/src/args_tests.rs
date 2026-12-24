@@ -662,10 +662,41 @@ fn standalone_symbols_is_explicit_native_canonical_and_independent() {
         vec!["main.py", "--native", "--mode", "jit", flag, "detached"],
         vec!["main.py", "--native", "--mode", "app", flag, "detached"],
         vec!["main.py", "--native", "--standalone", flag, "strip"],
-        vec!["main.py", "--native", "--standalone", flag, "detached", flag, "detached"],
-        vec!["main.py", "--native", "--standalone", flag, "detached", "--onefile-symbols", "detached"],
-        vec!["main.py", "--native", "--standalone", flag, "detached", "--onefile-compression", "balanced"],
-        vec!["main.py", "--native", "--standalone", flag, "detached", "--discover-owned-closures"],
+        vec![
+            "main.py",
+            "--native",
+            "--standalone",
+            flag,
+            "detached",
+            flag,
+            "detached",
+        ],
+        vec![
+            "main.py",
+            "--native",
+            "--standalone",
+            flag,
+            "detached",
+            "--onefile-symbols",
+            "detached",
+        ],
+        vec![
+            "main.py",
+            "--native",
+            "--standalone",
+            flag,
+            "detached",
+            "--onefile-compression",
+            "balanced",
+        ],
+        vec![
+            "main.py",
+            "--native",
+            "--standalone",
+            flag,
+            "detached",
+            "--discover-owned-closures",
+        ],
         vec!["build", "main.py", "--native", "--aot", flag, "detached"],
         vec!["--native", "--licenses", flag, "detached"],
     ] {
@@ -673,11 +704,34 @@ fn standalone_symbols_is_explicit_native_canonical_and_independent() {
     }
     for good in [
         vec!["main.py", "--native", "--standalone", flag, "detached"],
-        vec!["main.py", "--native", "--mode", "standalone", "--standalone-symbols=detached"],
+        vec![
+            "main.py",
+            "--native",
+            "--mode",
+            "standalone",
+            "--standalone-symbols=detached",
+        ],
     ] {
-        assert_eq!(accepts(&good), cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")), "{good:?}");
+        assert_eq!(
+            accepts(&good),
+            cfg!(all(
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            )),
+            "{good:?}"
+        );
     }
-    let mut default = Cli::try_parse_from(["ryupy", "main.py", "--native", "--mode", "standalone"]).unwrap();
+    let mut default =
+        Cli::try_parse_from(["ryupy", "main.py", "--native", "--mode", "standalone"]).unwrap();
     assert!(default.standalone_symbols.is_none() && default.onefile_symbols.is_none());
-    assert!(default.take_checked_command(["main.py", "--native", "--mode", "standalone"].into_iter().map(std::ffi::OsString::from)).is_ok());
+    assert!(
+        default
+            .take_checked_command(
+                ["main.py", "--native", "--mode", "standalone"]
+                    .into_iter()
+                    .map(std::ffi::OsString::from)
+            )
+            .is_ok()
+    );
 }

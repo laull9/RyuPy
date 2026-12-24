@@ -9,7 +9,7 @@ use std::{
     fs,
     io::Write,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
-    path::{Path, PathBuf},
+    path::Path,
     time::SystemTime,
 };
 
@@ -144,7 +144,10 @@ fn stage(source: &Path, dist: &Path, kit: &Path, stem: &str, pair: &Pair) -> Res
     // Only this private copy is changed. Never strip the entry or the full tree.
     fs::remove_file(dist.join(&pair.relative))?;
     let manifest_path = dist.join(MANIFEST);
-    ensure!(plain_metadata(&manifest_path)?.is_file(), "精简清单不是普通文件");
+    ensure!(
+        plain_metadata(&manifest_path)?.is_file(),
+        "精简清单不是普通文件"
+    );
     let mut manifest = fs::OpenOptions::new()
         .write(true)
         .truncate(true)
@@ -152,7 +155,10 @@ fn stage(source: &Path, dist: &Path, kit: &Path, stem: &str, pair: &Pair) -> Res
     manifest.write_all(&pair.payload)?;
     manifest.sync_all()?;
     drop(manifest);
-    save(&kit.join("pair.json"), &serde_json::to_vec_pretty(&pair.record)?)?;
+    save(
+        &kit.join("pair.json"),
+        &serde_json::to_vec_pretty(&pair.record)?,
+    )?;
     Ok(())
 }
 
@@ -240,7 +246,10 @@ pub(crate) fn build_standalone(sess: &mut Session, opts: &BuildOptions) -> Resul
         "独立目录调试套件仅接受本轮显式普通原生 AOT"
     );
     #[cfg(feature = "native-forward")]
-    ensure!(sess.frozen_forward_bank.is_none(), "独立目录符号不混用转发输入");
+    ensure!(
+        sess.frozen_forward_bank.is_none(),
+        "独立目录符号不混用转发输入"
+    );
     crate::aot::validate_before_build(&opts.input, true)?;
     let stem = crate::assembly_name(&opts.input);
     crate::binding_build::validate_name(&stem)?;
@@ -274,7 +283,9 @@ pub(crate) fn build_standalone(sess: &mut Session, opts: &BuildOptions) -> Resul
         let kit = candidate.join("symbols");
         stage(&source, &dist, &kit, &stem, &pair)?;
         let expected = pair.record;
-        verify(&artifacts, &source, &candidate, &dist, &kit, &stem, &expected)?;
+        verify(
+            &artifacts, &source, &candidate, &dist, &kit, &stem, &expected,
+        )?;
         artifacts.native_exe = Some(target.join(&folder).join(&stem));
         artifacts.manifest = Some(target.join(&folder).join(MANIFEST));
         // Exactly one same-parent no-replace rename publishes both directories.
@@ -309,7 +320,11 @@ mod tests {
         assert_eq!(value["artifacts"][2]["relative_path"], "internal/LICENSE");
         for field in ["resources", "module_locations", "native_bindings"] {
             let mut value = manifest();
-            let key = if field == "resources" { "relative_path" } else { "relative_file" };
+            let key = if field == "resources" {
+                "relative_path"
+            } else {
+                "relative_file"
+            };
             value[field] = json!([{(key):"internal/sdk.dbg"}]);
             assert!(remove_debug_row(&mut value, "internal/sdk.dbg", "app").is_err());
         }
@@ -341,7 +356,10 @@ mod tests {
         files::copy_tree(&source, &candidate).unwrap();
         fs::remove_file(candidate.join("internal/sdk.dbg")).unwrap();
         fs::write(candidate.join(MANIFEST), b"new").unwrap();
-        assert!(files::verify_single_detachment(&source, &candidate, "internal/sdk.dbg", MANIFEST).is_ok());
+        assert!(
+            files::verify_single_detachment(&source, &candidate, "internal/sdk.dbg", MANIFEST)
+                .is_ok()
+        );
         let other = candidate.join("internal/user.dbg");
         let modified = fs::metadata(&other).unwrap().modified().unwrap();
         fs::write(&other, b"wrong").unwrap();
@@ -351,7 +369,13 @@ mod tests {
             .unwrap()
             .set_modified(modified)
             .unwrap();
-        assert!(files::verify_single_detachment(&source, &candidate, "internal/sdk.dbg", MANIFEST).is_err());
-        assert_eq!(fs::read(source.join("internal/user.dbg")).unwrap(), b"other");
+        assert!(
+            files::verify_single_detachment(&source, &candidate, "internal/sdk.dbg", MANIFEST)
+                .is_err()
+        );
+        assert_eq!(
+            fs::read(source.join("internal/user.dbg")).unwrap(),
+            b"other"
+        );
     }
 }

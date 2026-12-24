@@ -219,7 +219,10 @@ fn run(command: Command, sess: &mut Session) -> Result<ExitCode> {
                     );
                 }
                 if sess.detached_standalone
-                    && let Some(kit) = exe.parent().and_then(|p| p.parent()).map(|p| p.join("symbols"))
+                    && let Some(kit) = exe
+                        .parent()
+                        .and_then(|p| p.parent())
+                        .map(|p| p.join("symbols"))
                 {
                     eprintln!(
                         "私有调试套件（请单独保留，不随应用分发）：{}",
