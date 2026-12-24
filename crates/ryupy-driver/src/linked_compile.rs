@@ -326,7 +326,10 @@ pub(super) fn compile_linked_traced(
                     && matches!(
                         source.kind,
                         modules::SourceKind::ModuleFile | modules::SourceKind::Entry
-                    ))
+                    )
+                    && (source.kind != modules::SourceKind::Entry
+                        || (ordinary_source::eligible(sess, source)
+                            && ordinary_source::physical(source))))
                 .then_some(source)
             }),
             #[cfg(not(any(
