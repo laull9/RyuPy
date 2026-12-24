@@ -1,0 +1,35 @@
+name: Prospective public macro workload input freeze (no timing)
+on:
+  push:
+    branches: [wip/main-perf-20261224-v30-public-macro-freeze]
+permissions:
+  contents: read
+jobs:
+  freeze:
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [traffic, weather]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact test-only parent and bounded official source freeze
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse 'HEAD^')" = dd3d544265d78b67497399bfd4e4381268c3c429
+          test "$(git rev-parse "$(git rev-parse 'HEAD^')^{tree}")" = 83c424fb03d02b3f5c4a6fcdfa1f03ee01b9680a
+          work="$(mktemp -d /tmp/ryu-public-macro-freeze.XXXXXX)"
+          mkdir -p "$work"
+          echo "RECEIPT_DIR=$work/receipts" >> "$GITHUB_ENV"
+          WORKROOT="$work" python3 -B tests/validation/public_macro_freeze/freeze.py ${{ matrix.source }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-macro-${{ matrix.source }}-freeze-only
+          path: ${{ env.RECEIPT_DIR }}
+          if-no-files-found: ignore
+          retention-days: 7
