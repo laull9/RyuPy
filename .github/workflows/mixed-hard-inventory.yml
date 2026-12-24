@@ -1,0 +1,35 @@
+name: mixed hard-family compiler/manifest source inventory
+on:
+  push:
+    branches: [wip/main-mixed-hard-inventory-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  source-inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: 真正已验源码的manifest ABI、C3 transit及owner调用者
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 2c23a3d086bffa72e80edb3f8f950eda70d786e7
+          test "$(git rev-parse 'HEAD^^{tree}')" = eb09c91577e5dcc60325263f616abc5571d9512e
+          git grep -n -E 'closed_hard_package_families|automatic_instance_modules|candidate_payload_sha256|default_source_plan' HEAD^ -- crates tests runtime docs/adr > "$RUNNER_TEMP/manifest-uses.txt"
+          cat "$RUNNER_TEMP/manifest-uses.txt"
+          git ls-tree -r --name-only HEAD^ -- crates/ryupy-driver/src | grep -E 'linked_diamond|transit|manifest|candidate_source|default_aot' > "$RUNNER_TEMP/source-paths.txt"
+          cat "$RUNNER_TEMP/source-paths.txt"
+          git grep -n -E 'struct Captures|type Captures|struct Inputs|provider_only\(|struct FunctionSites|struct Family|fn plan\(' HEAD^ -- crates/ryupy-driver/src/ordinary_mi* > "$RUNNER_TEMP/c3-paths.txt"
+          cat "$RUNNER_TEMP/c3-paths.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-mixed-hard-source-inventory
+          path: |
+            ${{ runner.temp }}/manifest-uses.txt
+            ${{ runner.temp }}/source-paths.txt
+            ${{ runner.temp }}/c3-paths.txt
+          retention-days: 5
