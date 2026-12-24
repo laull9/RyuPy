@@ -106,7 +106,10 @@ impl<'a> Plan<'a> {
                 return None;
             }
             // 静态扫描只提供负面不确定证据；实际新权限仍来自真实硬源及链接站点。
-            if !crate::source_scan::collect(&s.parsed, "").dynamic.is_empty() {
+            if !crate::source_scan::collect(&s.parsed, "")
+                .dynamic
+                .is_empty()
+            {
                 return None;
             }
             let mut scan = Shape::default();
