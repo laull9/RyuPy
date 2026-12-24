@@ -105,6 +105,8 @@ pub struct Session {
     pub diagnostic_scalar_slp: bool,
     /// 实验：两lane packed SLP已实现，但相对同守卫标量无净收益，默认关闭。
     pub experimental_packed_slp: bool,
+    /// 显式纯来源native目录AOT编译期整数tuple树数据表示实验。
+    pub experimental_packed_literal_trees: bool,
 }
 
 impl Session {

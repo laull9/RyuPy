@@ -102,6 +102,21 @@ pub fn lower_function(
     class_info: &ClassInfoMap,
     site_counter: &Cell<u32>,
 ) -> CompiledBody {
+    lower_function_with_packed(func, all_functions, thunks, runtime_refs, fn_map, class_types, class_info, site_counter, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lower_function_with_packed(
+    func: &ryupy_mir::Function,
+    all_functions: &la_arena::Arena<ryupy_mir::Function>,
+    thunks: &FxHashMap<FnId, MethodIndex>,
+    runtime_refs: &RuntimeRefs,
+    fn_map: &FxHashMap<FnId, MethodIndex>,
+    class_types: &ClassTypeMap,
+    class_info: &ClassInfoMap,
+    site_counter: &Cell<u32>,
+    packed: Option<(&crate::packed_literals::FunctionPacking, &crate::literals::PackedRefs)>,
+) -> CompiledBody {
     // 区分形参（ldarg）与局部变量（ldloc）
     let mut param_slots = FxHashMap::default();
     let read = func.uses_deferred_callback_arguments().then(|| {
@@ -125,7 +140,7 @@ pub fn lower_function(
     let mut local_slots: FxHashMap<LocalId, u16> = FxHashMap::default();
     let mut locals = Vec::new();
     for (loc_id, local_decl) in func.body.locals.iter() {
-        if param_slots.contains_key(&loc_id) {
+        if param_slots.contains_key(&loc_id) || packed.is_some_and(|(plan, _)| plan.erased_locals.contains(&loc_id)) {
             continue;
         }
         if let Some(var) = crate::types::mir_type_to_local_var(&local_decl.ty, class_types) {
@@ -230,10 +245,17 @@ pub fn lower_function(
         }
         block_starts.insert(block_id, instructions.len());
 
-        for stmt in &block.stmts {
+        for (statement_index, stmt) in block.stmts.iter().enumerate() {
+            if packed.is_some_and(|(plan, _)| plan.erased_sites.contains(&(block_id, statement_index))) { continue; }
             match stmt {
                 Statement::Assign { dest, value } => {
-                    lower_rvalue(value, &mut instructions, &ctx);
+                    if let Some((data, refs)) = packed.and_then(|(plan, refs)| plan.roots.get(&(block_id, statement_index)).map(|data| (data, refs))) {
+                        instructions.push(Instruction::LoadStaticField { volatile: false, param0: FieldSource::Definition(refs.pool) });
+                        instructions.push(Instruction::LoadString(data.clone()));
+                        instructions.push(Instruction::call(refs.materialize));
+                    } else {
+                        lower_rvalue(value, &mut instructions, &ctx);
+                    }
                     if let Some(slot) = param_slots.get(dest) {
                         instructions.push(Instruction::StoreArgument(slot.index));
                     } else if let Some(&local_idx) = local_slots.get(dest) {

@@ -133,6 +133,9 @@ pub(super) struct Cli {
         conflicts_with = "diagnostic_scalar_slp"
     )]
     pub(super) experimental_packed_slp: bool,
+    /// 实验：只对真实无逃逸模块初始化整数tuple树压紧CIL数据（native Linux目录AOT）。
+    #[arg(long, global = true, requires = "native")]
+    pub(super) experimental_packed_literal_trees: bool,
     /// 实验：在原生执行域只解析真实文本布局和已缓存 UTF-8，不安装模块 provider。
     #[cfg(feature = "native-text-abi")]
     #[arg(long, global=true, requires="native", conflicts_with_all=["omit_compiled_sources","require_cil_import_plan","native_aot_package","experimental_package_globals","native_locales","instance_modules","trace_product_v1"])]
@@ -239,6 +242,14 @@ impl Cli {
             );
         }
         let command = self.resolve_command()?;
+        if self.experimental_packed_literal_trees {
+            anyhow::ensure!(
+                cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))
+                && self.native
+                && matches!(&command, Command::Build {aot:true, onefile:false, macos_app:None, resources:None, native_binding:None, include_modules, ..} if include_modules.is_empty()),
+                "--experimental-packed-literal-trees 仅支持明确 --native 的 Linux glibc x64 standalone AOT（无绑定/资源或显式附加模块）"
+            );
+        }
         if let Command::Run { script_args, .. } = &command {
             // .NET Main(string[]) 未认证的非Unicode系统参数不能被替换后悄悄传进Python业务。
             anyhow::ensure!(

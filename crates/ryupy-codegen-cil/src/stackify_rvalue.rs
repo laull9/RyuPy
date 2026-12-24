@@ -213,6 +213,12 @@ pub(crate) fn lower_rvalue(rval: &Rvalue, ins: &mut Vec<Instruction>, ctx: &Lowe
                 ctx.local_slots,
                 ctx.runtime_refs,
             );
+            if let Operand::Const(ryupy_mir::Constant::I64(v)) = value
+                && *from == ryupy_mir::MirType::I64
+                && ctx.runtime_refs.packed_only_literals.contains(v)
+            {
+                panic!("internal packed literal proof error: ordinary use of removed field");
+            }
             emit_box(ins, from, ctx.runtime_refs, ctx.class_types);
         }
         Rvalue::IsVector128Supported => ins.push(Instruction::call(

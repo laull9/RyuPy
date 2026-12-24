@@ -466,6 +466,11 @@ fn publish_owned(
         let manifest = if let Some(context) = context {
             platform.validate_manifest_image(&executable)?;
             let sdk_version = crate::manifest_sdk::read_version(&sdk_record)?;
+            if let AotManifest::Ordinary(c) = context
+                && c.options.get("experimental_packed_literal_trees").is_some()
+            {
+                anyhow::ensure!(sdk_version == "10.0.403", "packed literal trees 尚未验证此实际 SDK 版本：{sdk_version}");
+            }
             let inputs = crate::manifest::input_digests(dll, runtime)?;
             anyhow::ensure!(
                 input_digests.as_ref() == Some(&inputs),

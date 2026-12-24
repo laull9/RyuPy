@@ -96,6 +96,7 @@ fn main() -> ExitCode {
         omit_compiled_sources: cli.omit_compiled_sources,
         diagnostic_scalar_slp: cli.diagnostic_scalar_slp,
         experimental_packed_slp: cli.experimental_packed_slp,
+        experimental_packed_literal_trees: cli.experimental_packed_literal_trees,
         ..Session::default()
     };
     if cli.native_aot_package {

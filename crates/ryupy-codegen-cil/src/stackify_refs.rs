@@ -86,6 +86,8 @@ pub struct RuntimeRefs {
     pub empty_array: MethodRefIndex,
     /// 动态数值字面量池：`Rvalue::Box` 直接复用静态字段里的装箱对象。
     pub literal_fields: FxHashMap<String, FieldIndex>,
+    /// 编译期拒绝任何漏出私有树的已移除常量字段普通访问；不是运行时状态。
+    pub packed_only_literals: rustc_hash::FxHashSet<i64>,
     /// 精确Python Unicode码点工厂；输入为每码点两个UTF16单元的静态数据。
     pub unicode_from_codepoints: MethodRefIndex,
     pub dyn_from_decimal: MethodRefIndex,

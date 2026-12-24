@@ -45,6 +45,7 @@ mod lexical_super;
 #[cfg(test)]
 mod lexical_super_tests;
 mod literals;
+mod packed_literals;
 mod locals_refs;
 mod modules;
 mod native_fromlist_refs;
@@ -132,6 +133,36 @@ pub fn emit_source_assembly_with_report(
 ) -> Result<EmissionArtifact, CodegenError> {
     source_provenance::require(program)?;
     emit_assembly_with_report(program, opts)
+}
+
+
+/// Explicit source-only packed literal experiment. The ordinary pipeline remains unchanged
+/// for every unproved tree and for programs outside the bounded profile.
+pub fn emit_source_assembly_with_packed_report(
+    program: &LinkedProgram,
+    opts: &EmitOptions,
+) -> Result<(EmissionArtifact, String, usize), CodegenError> {
+    source_provenance::require(program)?;
+    match crate::packed_literals::select(program) {
+        crate::packed_literals::Selection::Ordinary(reason) => Ok((
+            emit_assembly_with_report(program, opts)?,
+            format!("schema=1 status=ordinary reason={reason}\n"),
+            0,
+        )),
+        crate::packed_literals::Selection::Apply(plan) => {
+            ryupy_mir::generator_product::validate_emission(program).map_err(CodegenError::Unsupported)?;
+            crate::source_provenance::validate(program)?;
+            let (res, _, report) = assembly::build_resolution_with_packed_report(program, opts, &plan);
+            crate::distribution_metadata::validate_heap(program, &res)?;
+            let bytes = res
+                .write(dotnetdll::prelude::WriteOptions {
+                    is_32_bit: true,
+                    is_executable: false,
+                })
+                .map_err(|error| CodegenError::Write(error.to_string()))?;
+            Ok((EmissionArtifact { bytes, report }, plan.receipt, plan.root_count))
+        }
+    }
 }
 
 /// MIR/CIL转储也属于真实源码生产链，不能把缺来源的损坏产物显示成可用结果。

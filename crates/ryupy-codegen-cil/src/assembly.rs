@@ -29,15 +29,23 @@ pub(crate) fn build_resolution(
     program: &LinkedProgram,
     opts: &EmitOptions,
 ) -> (Resolution<'static>, TypeIndex) {
-    let (res, module, _, _) = build_resolution_core(program, opts, false, &[], None);
+    let (res, module, _, _) = build_resolution_core(program, opts, false, &[], None, None);
     (res, module)
 }
 pub(crate) fn build_resolution_with_report(
     program: &LinkedProgram,
     opts: &EmitOptions,
 ) -> (Resolution<'static>, TypeIndex, crate::EmissionReport) {
-    let (res, module, report, _) = build_resolution_core(program, opts, true, &[], None);
+    let (res, module, report, _) = build_resolution_core(program, opts, true, &[], None, None);
     (res, module, report.expect("requested emission report"))
+}
+pub(crate) fn build_resolution_with_packed_report(
+    program: &LinkedProgram,
+    opts: &EmitOptions,
+    plan: &crate::packed_literals::PackedPlan,
+) -> (Resolution<'static>, TypeIndex, crate::EmissionReport) {
+    let (res, module, report, _) = build_resolution_core(program, opts, true, &[], None, Some(plan));
+    (res, module, report.expect("requested packed literal emission report"))
 }
 /// 调用者必须先验证sidecar；普通发射仍传空集合且不建立固定绑定引用。
 pub(crate) fn build_resolution_with_bindings(
@@ -45,7 +53,7 @@ pub(crate) fn build_resolution_with_bindings(
     opts: &EmitOptions,
     bindings: &[crate::fixed_bindings::FixedI32Binding],
 ) -> (Resolution<'static>, TypeIndex) {
-    let (res, module, _, _) = build_resolution_core(program, opts, false, bindings, None);
+    let (res, module, _, _) = build_resolution_core(program, opts, false, bindings, None, None);
     (res, module)
 }
 pub(crate) fn build_binding_report(
@@ -59,7 +67,7 @@ pub(crate) fn build_binding_report(
     Vec<crate::fixed_bindings::BindingEmission>,
 ) {
     let (res, _, report, records) =
-        build_resolution_core(program, opts, true, bindings, Some(deployment));
+        build_resolution_core(program, opts, true, bindings, Some(deployment), None);
     (res, report.expect("requested binding report"), records)
 }
 
@@ -69,6 +77,7 @@ fn build_resolution_core(
     report_requested: bool,
     bindings: &[crate::fixed_bindings::FixedI32Binding],
     deployment: Option<&crate::fixed_bindings::BindingDeployment>,
+    packed: Option<&crate::packed_literals::PackedPlan>,
 ) -> (
     Resolution<'static>,
     TypeIndex,
@@ -154,13 +163,18 @@ fn build_resolution_core(
 
     // 动态数值字面量池：循环里的 `1`、`0.5` 等只装箱一次。
     let literal_inits = collect_literal_inits(program);
-    let (literal_fields, init_literals) = emit_literal_init(
-        &mut res,
-        module_class,
-        &literal_inits,
-        &object_member,
-        &runtime_refs,
-    );
+    let packed_refs;
+    let (literal_fields, init_literals) = if let Some(plan) = packed {
+        let (fields, init, refs) = crate::literals::emit_packed_literal_init(
+            &mut res, module_class, &literal_inits, &object_member, &runtime_refs, ryupy_runtime, plan,
+        );
+        packed_refs = Some(refs);
+        runtime_refs.packed_only_literals = plan.packed_only.clone();
+        (fields, init)
+    } else {
+        packed_refs = None;
+        emit_literal_init(&mut res, module_class, &literal_inits, &object_member, &runtime_refs)
+    };
     runtime_refs.literal_fields = literal_fields;
 
     // 2. dataclass：extends、字段与 .ctor。
@@ -517,16 +531,20 @@ fn build_resolution_core(
             }
             continue;
         }
-        let compiled = lower_function(
-            func,
-            &program.functions,
-            &thunks,
-            &runtime_refs,
-            &fn_indices,
-            &class_types,
-            &class_info,
-            &site_counter,
-        );
+        let compiled = if let Some((function_packing, references)) = packed
+            .and_then(|plan| plan.functions.get(&fn_id))
+            .zip(packed_refs.as_ref())
+        {
+            crate::stackify::lower_function_with_packed(
+                func, &program.functions, &thunks, &runtime_refs, &fn_indices,
+                &class_types, &class_info, &site_counter, Some((function_packing, references)),
+            )
+        } else {
+            lower_function(
+                func, &program.functions, &thunks, &runtime_refs, &fn_indices,
+                &class_types, &class_info, &site_counter,
+            )
+        };
         let mut method_body = body::Method::with_locals(compiled.locals, compiled.instructions);
         method_body.header.maximum_stack_size = compiled.max_stack_size;
         if !compiled.exceptions.is_empty() {

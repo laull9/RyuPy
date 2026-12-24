@@ -437,6 +437,7 @@ pub fn build_configured(
         resources.is_none() || opts.aot,
         "--resources 仅可与 --aot 同用"
     );
+    anyhow::ensure!(!sess.experimental_packed_literal_trees || binding.is_none(), "packed literal trees 不支持固定绑定");
     if let Some(path) = binding {
         return if opts.aot {
             aot_layout::build(opts, |inner, owned| {
@@ -456,6 +457,35 @@ pub fn build_with_resources(
     resource_request: Option<&Path>,
 ) -> Result<Artifacts> {
     accumulator_options::validate(sess)?;
+    if sess.experimental_packed_literal_trees {
+        anyhow::ensure!(
+            cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))
+                && opts.aot && !sess.legacy_onefile_layout
+                && resource_request.is_none()
+                && !sess.fixed_binding_build
+                && sess.cpython_provider.is_none()
+                && sess.cpython_provider_state.plan.is_none()
+                && sess.cpython_modules.is_empty()
+                && sess.cpython_dynamic_modules.is_empty()
+                && !sess.cpython_entry
+                && sess.instance_modules.is_empty() && !sess.instance_direct_globals
+                && !sess.instance_owned_closures && !sess.discover_owned_closures
+                && !sess.native_aot_package && sess.include_modules.is_empty()
+                && !sess.trace_product_v1 && !sess.experimental_package_globals
+                && !sess.experimental_stock_thin_functions && !sess.experimental_stock_module_namespaces
+                && !sess.require_cil_import_plan && !sess.omit_compiled_sources
+                && sess.distribution_metadata.is_none() && sess.bundle_data.is_none()
+                && sess.native_locales.is_none() && sess.cpython_native_components.is_none()
+                && !sess.experimental_direct_accumulator && !sess.experimental_records_increment
+                && !sess.experimental_foreach_accumulator && !sess.experimental_leaf_inline
+                && !sess.diagnostic_scalar_slp && !sess.experimental_packed_slp,
+            "packed literal trees 只支持隔离的纯原生 Linux x64 目录 AOT"
+        );
+        #[cfg(feature = "native-text-abi")]
+        anyhow::ensure!(!sess.experimental_native_text_abi, "packed literal trees 不支持原生Python文本ABI");
+        #[cfg(feature = "native-forward")]
+        anyhow::ensure!(sess.frozen_forward_bank.is_none(), "packed literal trees 不混用 frozen forward");
+    }
     anyhow::ensure!(
         resource_request.is_none() || opts.aot,
         "--resources 仅可与 --aot 同用"
@@ -534,15 +564,26 @@ fn build_with_resources_inner(
         entry_source_path: Some(opts.input.to_string_lossy().into_owned()),
     };
     trace.mark("begin", "emit", "-");
+    let mut packed_receipt = None;
     let (bytes, context) = if opts.aot {
-        let emitted = ryupy_codegen_cil::emit_source_assembly_with_report(&linked, &emit_opts)?;
-        let context = manifest::ManifestContext::new(
+        let emitted = if sess.experimental_packed_literal_trees {
+            let (emitted, receipt, roots) =
+                ryupy_codegen_cil::emit_source_assembly_with_packed_report(&linked, &emit_opts)?;
+            packed_receipt = Some((receipt, roots));
+            emitted
+        } else {
+            ryupy_codegen_cil::emit_source_assembly_with_report(&linked, &emit_opts)?
+        };
+        let mut context = manifest::ManifestContext::new(
             emitted.report,
             sources,
             linked.entry.into_raw().into_u32(),
             &emitted.bytes,
             sess,
         )?;
+        if let Some((_, roots)) = &packed_receipt {
+            context.options["experimental_packed_literal_trees"] = serde_json::json!({"requested":true,"applied_roots":roots});
+        }
         (emitted.bytes, Some(context))
     } else {
         let bytes = ryupy_codegen_cil::emit_source_assembly(&linked, &emit_opts)?;
@@ -554,6 +595,9 @@ fn build_with_resources_inner(
     std::fs::create_dir_all(&opts.out_dir)?;
     let dll = opts.out_dir.join(format!("{name}.dll"));
     std::fs::write(&dll, bytes)?;
+    if let Some((receipt, _)) = packed_receipt {
+        std::fs::write(opts.out_dir.join("packed-literal-plan.txt"), receipt)?;
+    }
     std::fs::write(
         opts.out_dir.join(format!("{name}.runtimeconfig.json")),
         ryupy_codegen_cil::runtimeconfig::render(),
@@ -649,3 +693,6 @@ mod stock_namespace_probe_tests;
 mod stage_audit_tests;
 #[cfg(test)]
 mod stock_module_namespaces_tests;
+
+#[cfg(test)]
+mod packed_literal_tests;
