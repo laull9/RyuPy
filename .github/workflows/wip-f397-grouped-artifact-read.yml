@@ -1,0 +1,37 @@
+name: Read exact own grouped registrar root symbol receipt
+on:
+  push:
+    branches: [wip/main-perf-20261224-f397-grouped-artifact-read]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  receipt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: verify exact same repository receipt and read only known symbol file
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/grouped-root-artifact.zip"
+          gh api repos/laull9/RyuPy/actions/artifacts/17745230004 > "$RUNNER_TEMP/grouped-root-artifact.json"
+          python3 -B - "$RUNNER_TEMP/grouped-root-artifact.json" <<'PY'
+          import json,sys
+          x=json.load(open(sys.argv[1]))
+          assert x['id']==17745230004 and x['name']=='actual-f397-grouped-registrar-devgate' and not x['expired']
+          assert x['workflow_run']['id']==51528288390 and x['workflow_run']['head_sha']=='0235be943feca9d9ff3849bf8cd2a5749dfe6796' and x['workflow_run']['repository_id']==x['workflow_run']['head_repository_id']==1441512708
+          assert x['digest']=='sha256:f255fbe45701e79c3357fcb62f63f605c3a8e1716fe7f542589a1ede7bc18fdc'
+          PY
+          gh api repos/laull9/RyuPy/actions/artifacts/17745230004/zip > "$target"
+          echo "f255fbe45701e79c3357fcb62f63f605c3a8e1716fe7f542589a1ede7bc18fdc  $target" | sha256sum -c -
+          python3 -B - "$target" <<'PY'
+          import zipfile,sys
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              name,=[n for n in z.namelist() if n.endswith('group-host-symbols.txt')]
+              payload=z.read(name)
+          residual=[l for l in payload.decode().splitlines() if 'PySqlite' in l]
+          assert len(residual)==2
+          for line in residual: print('ACTUAL_GROUPED_SQLITE_PREFIX_RESIDUAL',line)
+          PY
