@@ -85,7 +85,7 @@ public static partial class PyObject
         PyClass cls when cls.ForeignClass is not null =>
             PyForeignClassBridge.IsPlainType(cls.ForeignClass.ForeignType)
                 ? PyType.Get("type") : cls.ForeignClass.ForeignType,
-        PyClass cls when PyAbc.NeedsMetaclass(cls) => throw new PyNotImplementedError("ABCMeta reflection is not supported"),
+        PyClass cls when PyAbc.IsHashableRoot(cls) || PyAbc.NeedsMetaclass(cls) => throw new PyNotImplementedError("ABCMeta reflection is not supported"),
         PyClass => PyType.Get("type"),
         PyBaseException exception when exception.PythonClass is not null => exception.PythonClass,
         PyBoundMethod => PyType.Get("method"),
@@ -522,6 +522,8 @@ public static partial class PyObject
     private static object? GetClassAttr(PyClass cls, string name)
     {
         cls.RequireLexicalFactoryReady();
+        if (PyAbc.IsHashableRoot(cls) && (name is "register" or "__subclasshook__" or "__subclasscheck__" or "__instancecheck__" or "_abc_caches_clear" or "_abc_registry_clear"))
+            throw new PyNotImplementedError("Hashable metaclass protocols are not supported");
         if (cls.TryForeignGetClassAttr(name, out object? foreignValue)) return foreignValue;
         if (PyTypingGenericMetadata.ClassAttribute(cls, name, out object? genericValue)) return genericValue;
         if (PyTypingIo.TryClassMetadata(cls, name, out object? ioValue)) return ioValue;
