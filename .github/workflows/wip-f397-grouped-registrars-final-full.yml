@@ -1,0 +1,57 @@
+name: Exact grouped public ABI corrected guard and standard make check
+on:
+  push:
+    branches: [wip/main-perf-20261224-f397-grouped-registrars-final-full]
+permissions:
+  contents: read
+env:
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+  RUSTUP_TOOLCHAIN: '1.99.1'
+jobs:
+  full:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Native prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Standard source, runtime, pinned CPython and e2e check
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 2d68386e78e25b8a642b51dbee0984d3debce9a1
+          test "$(git rev-parse '2d68386e78e25b8a642b51dbee0984d3debce9a1^{tree}')" = 8cc84ae62a1f36dbd16f08128e445cea770866c0
+          test "$(git diff --name-only 2d68386e78e25b8a642b51dbee0984d3debce9a1 HEAD)" = ".github/workflows/wip-f397-grouped-registrars-final-full.yml"
+          echo "EXACT_PRODUCT 2d68386e78e25b8a642b51dbee0984d3debce9a1 PRODUCT_TREE 8cc84ae62a1f36dbd16f08128e445cea770866c0 CARRIER_TREE $(git rev-parse 'HEAD^{tree}')"
+          root=$(mktemp -d /tmp/multi-full-XXXXXX)
+          uv venv --managed-python --python 3.12.13 "$root/cp"
+          export PYTHON="$root/cp/bin/python"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          "$PYTHON" -B -c 'import sys; assert sys.version_info[:3]==(3,12,13) and sys.implementation.name=="cpython";print(sys.version)'
+          test ! -e global.json
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          actual_sdk=$(dotnet --version)
+          echo "EXACT_SDK $actual_sdk"
+          test "$actual_sdk" = "10.0.403"
+          "$PYTHON" -B scripts/test_release_tag.py
+          "$PYTHON" -B tests/cpython/test_portable.py
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release --filter FullyQualifiedName~CompiledStartupAddsOnlyTheDeclaredInitializerAndPreservesLegacyAbi --logger 'console;verbosity=detailed'
+          echo 'REAL_STANDARD_MAKE_CHECK_START'
+          make check
