@@ -1,0 +1,6 @@
+# 一次性预注册真实 EUC-JP 编码批次资格实验
+本文件在任何计时前冻结。产品精确 04672d1f3009b15cea5bd85069723c6fe0c21b2c/tree39c9a91caaabd9811517634c330eea787b74cf65；原 chardet5.2.0 锁 sdist SHA 1b3b6ff479a8c414bc3fa2c0852995695c4a026dcd6d0633b2dd092ca39c1cf7；官方tag commit fa905b359cbcaba93a35fd6429ba9ec4b156c1c1/tree f0ca98e34d8a92b0369e9bc3eeec57fc29ed4bb1 完整 tests/EUC-JP 天然编码组 29项640126B，每原始Git blob核验，原 full-425 consumer 原业务逐文件 detect() 不变。全425发现业务和原共门 false 保持不变。本scope只该完整cohort自然业务，不外推全项目/所有业务。CP3.12.13作为计时对照；CP3.9.25仅独立语义对照；真实目录AOT直接payload PID，不测shell。
+ 
+先固定真实原始dual CP、repeated driver每N=1/2/3输出精确、删native build/source搬迁目录JIT/AOT一致、实际Cargo嵌入DLL与ILC SHA、loader独立无CPython/CoreCLR；保持原原始开发入口不变，repeated driver只为原51e3斜率精度（N=1固定，不把复制工作量当新自然业务）。不instrument计时进程；直接posix_spawn/wait4、完整stdout/exit/stderr；源/目标字节复证。同一fresh GitHub Ubuntu runner/驱动、own affinity单CPU、复用80490b7 exact initial-cgroup/noise screen 及整个父链、mount/cpuset/quota/throttle/steal全链，原初筛runner不转用，核初始两snapshot/每组/结束，不提权、不修改约束。
+ 
+原 unscored 3组 CRcr（C/c同CP, R/r同AOT）全dose0/1/2/3；每个user 20ms–15s、相邻增加>=500ms。若任意失败立即保存已跑raw并停止；不另选N、数据、cohort，不重跑旧49261058714，不删outlier、不比较该旧样本。只有全过，在同fresh screened进程继续原51e3十二counterbalanced blocks和gate函数原字节：10ms floor、>=250ms相邻、5% A/A、分半/顺序/比漂移、斜率线性及A/A-slope；全部trial 20ms–15s且host稳定、原业务与斜率的user/CPU/wall各自全部门过才报告该自然原scope独立指标；任何失败保raw并明确无ratio。无RSS或peak claim，无遥测/第三方特化、无Main修改。
