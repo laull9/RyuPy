@@ -1,0 +1,30 @@
+name: Exact v17 actual host overlay and registration lifetime source audit
+on:
+  push:
+    branches: [wip/main-v17-callable-host-registration-audit-20261224]
+permissions: {contents: read}
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: 'a2d8d1582d8b7b70895221c136cab08f2a0d49ec', persist-credentials: false}
+      - name: Exact source-only host entry aliases and failed generations
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = a2d8d1582d8b7b70895221c136cab08f2a0d49ec
+          test "$(git rev-parse HEAD^{tree})" = df47e4c178cf658847b89c4adac596459f5cbf41
+          mkdir "$RUNNER_TEMP/audit"
+          git grep -n -E 'SetDynamic|module_set_dynamic' -- runtime crates tests/validation > "$RUNNER_TEMP/audit/actual-host-setdynamic.txt"
+          git grep -n -E 'RejectFailedGeneration|RecordFailedGeneration|GuardsFailedGeneration|GuardsCallableGeneration' -- runtime/RyuPy.Runtime crates/ryupy-driver crates/ryupy-codegen-cil > "$RUNNER_TEMP/audit/failed-generation.txt"
+          git grep -n -E 'RegisterSourceLocated|RegisterLegacy|MatchesLegacyRegistration|FacadeLog|Publications' -- runtime/RyuPy.Runtime crates/ryupy-codegen-cil/src/modules.rs crates/ryupy-driver/src > "$RUNNER_TEMP/audit/registration-identity.txt"
+          echo 'ACTUAL_HOST_CALLS'; cat "$RUNNER_TEMP/audit/actual-host-setdynamic.txt"
+          echo 'ACTUAL_FAILURE_GENERATION'; cat "$RUNNER_TEMP/audit/failed-generation.txt"
+          echo 'ACTUAL_REGISTRATION_IDENTITY'; cat "$RUNNER_TEMP/audit/registration-identity.txt"
+          for f in $(git grep -l -E 'void RejectFailedGeneration|void RecordFailedGeneration' -- runtime/RyuPy.Runtime);do
+            echo "ACTUAL_FAILURE_SOURCE $f"; cat "$f"; done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: exact-v17-host-overlay-registration-paths
+          path: ${{ runner.temp }}/audit
