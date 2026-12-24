@@ -162,7 +162,7 @@ internal static class PyWarningFilters
 
     internal static string ActionKnown(object? text, object category, string module, int line, object environment)
     {
-        string action = Select(category, module, line);
+        string action = Select(text, category, module, line);
         // 保有限原message合同：always/ignore/error不提前hash任意message。
         if (action is "ignore" or "error" or "always") return action;
         var keys = Environments.GetValue(environment, static _ => new EnvironmentRegistry()).Keys;
