@@ -1,0 +1,3 @@
+marker=73
+class ABCMeta:
+    pass
