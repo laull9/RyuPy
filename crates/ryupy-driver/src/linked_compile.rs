@@ -741,7 +741,8 @@ pub(super) fn compile_linked_traced(
                 .for_module(&s.name)
                 .get(&s.name)
                 .is_some_and(|p| p.requires_exception_flow())
-    }) && let Err(reason) = legacy_star::qualified::effect::verify(&linked) {
+    }) && let Err(reason) = legacy_star::qualified::effect::verify(&linked)
+    {
         sess.diagnostics.push(
             ryupy_base::Diagnostic::error(
                 ryupy_base::Span::new(source.parsed.file, ryupy_base::TextRange::default()),

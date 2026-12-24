@@ -195,18 +195,23 @@ mod tests {
         std::fs::create_dir_all(root.join("orchard")).unwrap();
         for (path, text) in [
             ("orchard/__init__.py", ""),
-            ("orchard/leaf.py", "try:\n value=['warm']\nexcept ValueError:\n value=['other']\n"),
-            ("entry.py", "import operator,builtins\nfrom orchard import leaf\nedit=operator.attrgetter('setattr')(builtins)\nedit(leaf,'__package__','renamed')\nfrom orchard.leaf import *\nprint(value)\n"),
+            (
+                "orchard/leaf.py",
+                "try:\n value=['warm']\nexcept ValueError:\n value=['other']\n",
+            ),
+            (
+                "entry.py",
+                "import operator,builtins\nfrom orchard import leaf\nedit=operator.attrgetter('setattr')(builtins)\nedit(leaf,'__package__','renamed')\nfrom orchard.leaf import *\nprint(value)\n",
+            ),
         ] {
             std::fs::write(root.join(path), text).unwrap();
         }
-        let entry=root.join("entry.py");
-        let mut s=Session::default();
-        assert!(compile_linked_locations(&mut s,&entry,&[],true,None,false).is_err());
+        let entry = root.join("entry.py");
+        let mut s = Session::default();
+        assert!(compile_linked_locations(&mut s, &entry, &[], true, None, false).is_err());
         assert!(s.render_diagnostics(false).contains("闭合值/效果"));
         std::fs::write(&entry,"import operator,builtins\nfrom orchard import leaf\nedit=operator.attrgetter('setattr')(builtins)\nedit(leaf,'__package__','renamed')\nfrom orchard.leaf import value\nprint(value)\n").unwrap();
-        let mut s=Session::default();
-        assert!(compile_linked_locations(&mut s,&entry,&[],true,None,false).is_ok());
+        let mut s = Session::default();
+        assert!(compile_linked_locations(&mut s, &entry, &[], true, None, false).is_ok());
     }
-
 }
