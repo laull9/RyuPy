@@ -1,0 +1,71 @@
+name: v16 actual explicit Instance missing and complete source anchors
+on:
+  push:
+    branches: [wip/main-v16-relative-explicit-anchors-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  cross:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arm: baseline
+            sha: c1e8d85892e79cfb02b8fee825aa9915e8143b66
+            tree: 337e41fbf7a6980f1ab90246415d0babe7171528
+          - arm: candidate
+            sha: d581c7ca9a462d395468c0f80effa7d8572b6319
+            tree: b7059e6ebbcd73fd5639970efbca91ba6120a08a
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: receipt
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/checkout@v4
+        with:
+          path: product
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: product
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9.25'
+      - run: echo "CP39=$(which python)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: product/tests/pinned-python.txt
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact product and source fixture identities
+        run: |
+          test "$(git -C product rev-parse HEAD)" = "${{ matrix.sha }}"
+          test "$(git -C product rev-parse 'HEAD^{tree}')" = "${{ matrix.tree }}"
+          test "$(git -C receipt rev-parse HEAD^)" = "d581c7ca9a462d395468c0f80effa7d8572b6319"
+          test "$(git -C receipt rev-parse 'HEAD^1^{tree}')" = "b7059e6ebbcd73fd5639970efbca91ba6120a08a"
+          git -C receipt diff HEAD^ HEAD --exit-code -- crates runtime tests/e2e tests/fixtures tests/projects
+          for f in tests/fixtures/native_default_warm_package tests/fixtures/native_resolved_fromlist_retry tests/aot/ordinary_mi/package_member_controls.py; do git -C product rev-parse "HEAD:$f"; done
+      - run: cd product && cargo build --locked -p ryupy-cli
+      - name: Real PE registration/getter/seal and warm/class inspector
+        run: dotnet build receipt/tests/validation/v16_relative_owner_cross/Inspect.csproj -c Release -o "$RUNNER_TEMP/inspect"
+      - name: Explicit Instance unchanged absent-anchor and complete physical controls
+        shell: bash
+        run: |
+          args=()
+          if [ "${{ matrix.arm }}" = baseline ]; then args+=(--baseline); fi
+          python -B receipt/tests/validation/v16_relative_owner_cross/gate.py product product/target/debug/ryupy "$CP39" "$(which python)" "$RUNNER_TEMP/inspect/Inspect.dll" "${args[@]}" --case instance_explicit
