@@ -1,7 +1,7 @@
 //! 有限静态原生注册根的链接后复验。只描述入口注册选择，不授予运行时导入权限。
 use crate::{
-    ClosedGraphNode, Callee, Constant, LinkedProgram, ModuleExecutionKind, ModuleLocation, Operand, RuntimeFn,
-    Rvalue, Statement, Terminator,
+    Callee, ClosedGraphNode, Constant, LinkedProgram, ModuleExecutionKind, ModuleLocation, Operand,
+    RuntimeFn, Rvalue, Statement, Terminator,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,20 +68,30 @@ impl ClosedNativeRegistrationPlan {
         plan.validate(program)?;
         Ok(plan)
     }
-    pub fn check_linked_graph(roots: ClosedNativeRoots, graph: Vec<ClosedGraphNode>, program: &LinkedProgram) -> Result<Self,String> {
-        let plan=Self { entry:program.entry.into_raw().into_u32(),roots,graph:Some(graph) };
+    pub fn check_linked_graph(
+        roots: ClosedNativeRoots,
+        graph: Vec<ClosedGraphNode>,
+        program: &LinkedProgram,
+    ) -> Result<Self, String> {
+        let plan = Self {
+            entry: program.entry.into_raw().into_u32(),
+            roots,
+            graph: Some(graph),
+        };
         plan.validate(program)?;
         Ok(plan)
     }
-    pub fn graph(&self) -> Option<&[ClosedGraphNode]> { self.graph.as_deref() }
+    pub fn graph(&self) -> Option<&[ClosedGraphNode]> {
+        self.graph.as_deref()
+    }
     pub fn roots(&self) -> ClosedNativeRoots {
         self.roots
     }
 
     pub fn validate(&self, program: &LinkedProgram) -> Result<(), String> {
-        if let Some(graph)=&self.graph {
-            crate::closed_graph_plan::validate_linked_graph_structure(self.roots,graph,program)?;
-            return crate::closed_graph_plan::validate_linked_graph_values(self,graph,program);
+        if let Some(graph) = &self.graph {
+            crate::closed_graph_plan::validate_linked_graph_structure(self.roots, graph, program)?;
+            return crate::closed_graph_plan::validate_linked_graph_values(self, graph, program);
         }
         let require = |ok: bool, message: &str| {
             if ok {

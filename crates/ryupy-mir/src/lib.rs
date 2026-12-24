@@ -102,9 +102,12 @@ mod loop_assignment_join;
 mod mir;
 mod native_modules;
 pub use native_modules::{NativeInterfacePolicy, NativeModuleRequirements};
-mod closed_native_registration;
 mod closed_graph_plan;
-pub use closed_graph_plan::{ClosedGraphNode,ClosedGraphEdge,ClosedGraphTarget,closed_graph_builtin,validate_closed_graph_structure};
+mod closed_native_registration;
+pub use closed_graph_plan::{
+    ClosedGraphEdge, ClosedGraphNode, ClosedGraphTarget, closed_graph_builtin,
+    validate_closed_graph_structure,
+};
 pub use closed_native_registration::{
     ClosedNativeRegistrationPlan, ClosedNativeRoots, closed_math_constant, closed_math_function,
     closed_numeric_builtin,
