@@ -1,0 +1,3 @@
+# Exact original SortedContainers only, unfinished cross-platform gate
+
+Direct same v28 parent; previous 51580778748 two Sorted cases did not reach source/oracle/build due a test-only archive-root license lookup. This isolated continuation executes only the original unchanged SortedContainers 2.4.0 sample, fixed original lock, same CP/original input/output, exact actual sdist top-root LICENSE/NOTICE bytes, complete original standalone and OneFile delivery gates, real owned child loader trace. No SQLite/Pyfiglet/rollback reruns. Mac actual previously-read dyld two record formats separated, unknown/forbidden/identity failures remain HOLD. No product changes; no extra assets; missing third-party license remains delivery insufficiency, semantic separately.
