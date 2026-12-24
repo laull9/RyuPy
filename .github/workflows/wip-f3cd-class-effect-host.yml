@@ -1,0 +1,35 @@
+name: Actual runtime ordinary class and capture effects only
+on:
+  push:
+    branches: [wip/main-perf-20261224-f3cd-class-effect-host]
+permissions:
+  contents: read
+env:
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: Build exact runtime and run actual identity/effect controls
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = f3cd3bd84b9378af62be09fbf166dc07363eebca
+          test "$(git rev-parse 'HEAD^1^{tree}')" = f4e4bade6651b20b0d4d284d269249d4c4cb349f
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          test "$(dotnet --version)" = 10.0.403
+          root=$(mktemp -d /tmp/native-receiver-effect-XXXXXXXX)
+          dotnet build runtime/RyuPy.CPython/RyuPy.CPython.csproj -c Release -p:Platform=AnyCPU -p:UseSharedCompilation=false -nologo -v q --artifacts-path "$root/runtime" -p:NativeModuleSubclass=false -p:NativeFrozenForward=false -p:RecordsGuardDiagnostics=false -p:NativeTypeFactory=false -p:NativeIntSubclass=false -p:RyuPyLocalReductionProbe=false -p:NativeUuidValues=false -p:RyuPyNativeAsyncGenerators=false -p:NativeTextAbi=false
+          r="$root/runtime/bin/RyuPy.CPython/release"
+          dotnet build tests/validation/native_receiver_host/Receiver.csproj -c Release -nologo -v q --artifacts-path "$root/host" "-p:RuntimeDir=$r"
+          mkdir "$root/empty"
+          (cd "$root/empty" && dotnet "$root/host/bin/Receiver/release/Receiver.dll" "$r/RyuPy.Runtime.dll")
