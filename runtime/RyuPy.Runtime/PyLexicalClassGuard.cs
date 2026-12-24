@@ -27,6 +27,8 @@ public sealed partial class PyClass
         // 仅真实已提交的反射字典族在原版本失效冷路重查可变普通父。命中旧版本和未选类的热路不变。
         if (_linkedReflectedDictionaryProtected && !VerifyReflectedDictionaryOnlyLayout())
             throw new PyNotImplementedError("linked reflected dictionary layout no longer matches actual parent protocol");
+        if (_linkedCachedDictionaryProtected && !VerifyCachedDictionaryOnlyLayout())
+            throw new PyNotImplementedError("linked cached dictionary layout no longer matches actual parent protocol");
         _lexicalValidatedVersion = GlobalVersion;
     }
 }
