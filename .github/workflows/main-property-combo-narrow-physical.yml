@@ -1,0 +1,97 @@
+name: Helper-only ordered class composition actual physical gate
+on:
+  push:
+    branches: [wip/main-property-combo-narrow-physical-20261224]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [core, repeat, shadows, legacy, helper_bounds]
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/c3-sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 精确产品编译、CPython 差分与无源码搬迁
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '18affe28bf290b5480539bceec89b4dd36815880'
+          gate="$GITHUB_WORKSPACE/tools/property-combo-narrow-physical/check.py"
+          arm='${{ matrix.arm }}'
+          product='18affe28bf290b5480539bceec89b4dd36815880'
+          git worktree add --detach "$RUNNER_TEMP/product" "$product"
+          cd "$RUNNER_TEMP/product"
+          test "$(git rev-parse HEAD)" = "$product"
+          test "$(git rev-parse HEAD^{tree})" = '130775f7c3feb25360d8dd05753218600e2ac13a'
+          test -z "$(git status --porcelain)"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils zstd
+          out="$RUNNER_TEMP/c3-proof"
+          mkdir "$out"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$RUNNER_TEMP/$v"
+            test "$("$RUNNER_TEMP/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$RUNNER_TEMP/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$RUNNER_TEMP/3.12.13/bin/python" CARGO_TARGET_DIR="$RUNNER_TEMP/c3-target"
+          unset RYUPY_RUNTIME_DIR
+          candidate="$CARGO_TARGET_DIR"
+          cd "$RUNNER_TEMP/product"
+          export CARGO_TARGET_DIR="$candidate"
+          cargo fmt --all --check
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$out/default.jsonl"
+          cp "$CARGO_TARGET_DIR/debug/ryupy" "$RUNNER_TEMP/default-cli"
+          "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$out/default.jsonl"
+          export IO_FEED="$RUNNER_TEMP/c3-feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          runtime="$("$PYTHON" -IB -c 'import json,sys; from pathlib import Path; rows=[x for x in map(json.loads,open(sys.argv[1])) if x["reason"]=="build-script-executed" and "/crates/ryupy-driver#" in x["package_id"]]; assert len(rows)==1,rows; p=Path(rows[0]["out_dir"])/"dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"; assert p.is_file() and Path(sys.argv[2]).resolve() in p.resolve().parents; print(p)' "$out/default.jsonl" "$CARGO_TARGET_DIR")"
+          sha256sum "$runtime" | tee "$out/runtime.sha256"
+          failed=0
+          case "$arm" in
+            core) version=exact; samples='own_cache_combo own_helper_combo hard_ordered';;
+            repeat) version=exact; samples='old_mixed repeat_hard old_cache property_entry_dag property_hard_dag property_root property_single';;
+            shadows) version=exact; samples='pure_setter_no_cache property_shadow module_cache_shadow local_cache_shadow inherited_property_combo external_cache_wrong external_cache_canonical external_mixed_cache_wrong external_mixed_cache_canonical module_mixed_cache_shadow local_mixed_cache_shadow';;
+            legacy) version=exact; samples='global_access alias_target getter_update deleter_update slots metaclass local_shadow fake_accessor external_shadow inherited_access';;
+            helper_bounds) version=exact; samples='inherited_mixed_property_combo global_mixed_property_combo native_helper_base external_helper setter_effect_ctor setter_shadow reflected_mixed_property_combo';;
+            *) exit 1;;
+          esac
+          for sample in $samples; do
+            "$PYTHON" -IBS "$gate" "$RUNNER_TEMP/default-cli" "$RUNNER_TEMP/3.9.25/bin/python" "$(cut -d' ' -f1 "$out/runtime.sha256")" "$version" "$sample" |tee "$out/$sample.log" || failed=1
+          done
+          exit "$failed"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: property-combo-narrow-physical-${{ matrix.arm }}
+          path: ${{ runner.temp }}/c3-proof
+          retention-days: 5
+          if-no-files-found: warn
