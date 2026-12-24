@@ -106,6 +106,45 @@ dependency closure of these modules by grep.
    `native_retention_proven=false` until their full contracts can genuinely
    be proven; this is not a security boundary or single-file admission.
 
+## Existing v17 integration anchors (source inspection)
+
+* `crates/ryupy-driver/src/modules.rs:34–55` retains each actual
+  `SourceModule` with hard/candidate/catalog flags, resolver-selected
+  `SourceKind`, lexical `resolved_source_path`, logical source,
+  parsed tree and exact source text. Its path is explicitly **not**
+  canonical security identity. Use the bytes consumed by parsing and the
+  verified resolver owner/rules to issue the new certificate; do not trust
+  mutable public `__file__` or path spelling. `:80–132` is the existing
+  ordered entry/search-root and explicit include/dependency discovery boundary.
+  Keep source-discovery and candidate ownership separate.
+* `crates/ryupy-mir/src/mir.rs:55–82` `LinkedProgram` already contains
+  `source_fn_ranges` (actual linked-unit ranges, same order as modules),
+  `warm_source_pairs`, `hard_named_sources`, actual `ModuleId/FnId`,
+  optional provider/candidate/locales/metadata flags, and `trace_product`
+  precedent for a typed certificate whose presence is insufficient.
+  `:94–119` `ModuleDef` carries actual package identity,
+  location, initialization entry, execution/state capabilities and exports.
+  These are sound points for cross-checking graph ownership, not by themselves
+  complete effect or reachable-import evidence.
+* `mir.rs:564–568` separates direct `Callee::Fn(FnId)`
+  from `Callee::Runtime(RuntimeFn)`. The latter is a static ABI enum at
+  `runtime_fn.rs`, not an effect proof: dynamic attribute/method/call/builtin,
+  exception, and container protocol operations may invoke user behavior.
+  A finite typed operation-effect table (default unknown), guarded by proven
+  operands and dispatch identity, is a natural place to join effects; a broad
+  allowlist of ABI names would be unsound. Indirect calls, receiver/operand
+  changes, and lowered exception edges must be represented explicitly.
+* The old `crates/ryupy-driver/src/native_module_requirements.rs` is a
+  deliberately finite AST scan for inspect retention (its source header states
+  no alias/value-flow). `crates/ryupy-mir/src/native_modules.rs` defaults to
+  `inspect=true, interfaces=None`; this is not dynamic import or deployment
+  closure certification. Keep the old behavior distinct from a new, explicitly
+  opted-in multi-module capability certificate. Do not reinterpret an old
+  `complete_graph` boolean or absent inspect marker as new admission.
+
+These anchors are exact baseline source observations; there is still no
+actual Tomli or wcwidth `ClosedGraphPlan` issuance.
+
 ## Future minimal qualification
 
 Before implementation, collect actual compiler resolver+MIR source provenance,
