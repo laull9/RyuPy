@@ -1,0 +1,108 @@
+name: independent mixed-family default and explicit full gates
+on:
+  push:
+    branches: [wip/main-mixed-hard-full-isolated-sdk-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  full:
+    name: full-${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [default, explicit]
+    env:
+      CARGO_TERM_COLOR: always
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      INSTA_UPDATE: 'no'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: a3aa930ab2d323d23498085d3a946d01a44de92e
+          persist-credentials: false
+      - name: Exact independent product identity
+        run: |
+          test "$(git rev-parse HEAD)" = a3aa930ab2d323d23498085d3a946d01a44de92e
+          test "$(git rev-parse 'HEAD^{tree}')" = 4f45e354e606f2b0139ff25775de39383ad86bfc
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: mixed-hard-full-${{ matrix.mode }}
+      - name: Record host SDK selection and isolate pinned SDK
+        run: |
+          command -v dotnet
+          dotnet --list-sdks
+          dotnet --version
+          echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/mixed-hard-full-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: Native test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Release tag guard and portable download regressions
+        run: |
+          python -B scripts/test_release_tag.py
+          python -B tests/cpython/test_portable.py
+      - name: Exact original whole stages with independent feature resolution
+        env:
+          PYTHON: ${{ steps.python.outputs.python-path }}
+          RYUPY_FOREACH_PYTHON: ${{ steps.python.outputs.python-path }}
+          GATE_MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/receipts"; mkdir "$d"
+          {
+            command -v dotnet
+            dotnet --list-sdks
+            dotnet --version
+            "$PYTHON" -V
+            git status --porcelain --untracked-files=all
+            rustc --version
+            cargo --version
+          } | tee "$d/preflight.log"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(readlink -f "$(command -v dotnet)")" = "$(readlink -f "$RUNNER_TEMP/mixed-hard-full-dotnet/dotnet")"
+          test "$("$PYTHON" -V)" = "Python 3.12.13"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          if [ "$GATE_MODE" = default ]; then
+            cargo metadata --locked --format-version 1 > "$d/feature-resolution.json"
+            "$PYTHON" -IBS -c 'import json,sys; n=json.load(open(sys.argv[1]))["resolve"]["nodes"]; d=[x for x in n if any("/crates/"+p+"#" in x["id"] for p in ("ryupy-cli","ryupy-driver"))]; assert len(d)==2 and all("native-mixed-hard-families" not in x["features"] for x in d),d;print("MIX_HARD_FULL_DEFAULT_FEATURES",d)' "$d/feature-resolution.json"
+            make check 2>&1 | tee "$d/whole.log"
+          else
+            cargo metadata --locked --format-version 1 --features ryupy-cli/native-mixed-hard-families > "$d/feature-resolution.json"
+            "$PYTHON" -IBS -c 'import json,sys; n=json.load(open(sys.argv[1]))["resolve"]["nodes"]; d=[x for x in n if any("/crates/"+p+"#" in x["id"] for p in ("ryupy-cli","ryupy-driver"))]; assert len(d)==2 and all("native-mixed-hard-families" in x["features"] for x in d),d;print("MIX_HARD_FULL_EXPLICIT_FEATURES",d)' "$d/feature-resolution.json"
+            # 与make check原四阶段相同；e2e本包无同名alias，只能明确使用其真实driver依赖feature。
+            lint=0; test=0; cases=0; e2e=0
+            make lint CARGO_FEATURES=ryupy-cli/native-mixed-hard-families 2>&1 | tee "$d/lint.log" || lint=$?
+            make test CARGO_FEATURES=ryupy-cli/native-mixed-hard-families 2>&1 | tee "$d/test.log" || test=$?
+            make cases-selftest CARGO_FEATURES=ryupy-driver/native-mixed-hard-families 2>&1 | tee "$d/cases.log" || cases=$?
+            make e2e CARGO_FEATURES=ryupy-driver/native-mixed-hard-families 2>&1 | tee "$d/e2e.log" || e2e=$?
+            echo "MIX_HARD_FULL_EXPLICIT lint=$lint test=$test cases=$cases e2e=$e2e" | tee "$d/result.txt"
+            test "$lint:$test:$cases:$e2e" = 0:0:0:0
+          fi
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test -z "$(find crates -name '*.snap.new' -print -quit)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mixed-hard-full-${{ matrix.mode }}
+          path: |
+            ${{ runner.temp }}/receipts/*.log
+            ${{ runner.temp }}/receipts/result.txt
+            ${{ runner.temp }}/receipts/feature-resolution.json
+          retention-days: 5
