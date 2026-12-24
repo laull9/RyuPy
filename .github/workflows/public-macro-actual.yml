@@ -1,0 +1,119 @@
+name: Exact main and v30 real public applications (functional and allocation only)
+on:
+  push:
+    branches: [wip/main-perf-20261224-v30-public-macro-actual]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [traffic, weather]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      DATASET: ${{ matrix.source }}
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f6a7c36ac3e10e6d30ab3719e22656e4348bea1a
+          path: main
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: dd3d544265d78b67497399bfd4e4381268c3c429
+          path: latest
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact own original freeze artifact provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$DATASET" == traffic ]]; then id=17771498044; else id=17770269335; fi
+          gh api "repos/laull9/RyuPy/actions/artifacts/$id" > "$RUNNER_TEMP/public-freeze-metadata.json"
+          python3 - "$RUNNER_TEMP/public-freeze-metadata.json" "$DATASET" <<'PY'
+          import json,sys
+          x=json.load(open(sys.argv[1]));source=sys.argv[2]
+          expect={"traffic":(17771498044,26524121,"12c7d4a021086a5ba6c68906d9adfe37a52ecc82cf50bb4750fadd627af782a1"),"weather":(17770269335,6305552,"0b44b14bf6428566155a29c7e6f645e6481cb0c991c8703e2c470e604b34e136")}
+          i,size,digest=expect[source]
+          assert x["id"]==i and x["name"]=="public-macro-"+source+"-freeze-only" and x["workflow_run"]["id"]==51593454394 and x["workflow_run"]["head_sha"]=="cda7901906eef637b4a08a130ea64fb82df5676a"
+          assert x["size_in_bytes"]==size and x["digest"]=="sha256:"+digest and not x["expired"]
+          print("PUBLIC_MACRO_LOCKED_ARTIFACT",i,x["digest"])
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          name: public-macro-${{ matrix.source }}-freeze-only
+          path: ${{ runner.temp }}/public-projection
+          run-id: 51593454394
+          repository: laull9/RyuPy
+          github-token: ${{ github.token }}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact source/toolchain and script preflight
+        run: |
+          set -euo pipefail
+          test "$(git -C main rev-parse HEAD)" = f6a7c36ac3e10e6d30ab3719e22656e4348bea1a
+          test "$(git -C latest rev-parse HEAD)" = dd3d544265d78b67497399bfd4e4381268c3c429
+          test "$(git -C latest rev-parse 'HEAD^{tree}')" = 83c424fb03d02b3f5c4a6fcdfa1f03ee01b9680a
+          test "$(git -C harness rev-parse 'HEAD^')" = dd3d544265d78b67497399bfd4e4381268c3c429
+          work="$(mktemp -d /tmp/ryu-public-macro.XXXXXX)"
+          mkdir -p "$work/receipts" "$work/t"
+          echo "WORKROOT=$work" >> "$GITHUB_ENV"
+          echo "RECEIPT_DIR=$work/receipts" >> "$GITHUB_ENV"
+          echo "TMPDIR=$work/t" >> "$GITHUB_ENV"
+          echo "FROZEN_PROJECTION=$RUNNER_TEMP/public-projection" >> "$GITHUB_ENV"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$work"
+          uv venv --managed-python --python 3.12.13 "$work/cp"
+          uv venv --managed-python --python 3.9.25 "$work/cp39"
+          echo "CP39=$work/cp39/bin/python" >> "$GITHUB_ENV"
+          echo "CP=$work/cp/bin/python" >> "$GITHUB_ENV"
+          echo "PYTHON=$work/cp/bin/python" >> "$GITHUB_ENV"
+          echo "RYUPY_FOREACH_PYTHON=$work/cp/bin/python" >> "$GITHUB_ENV"
+          "$work/cp/bin/python" -B -c 'import pathlib; [compile(p.read_bytes(),str(p),"exec") for p in pathlib.Path("harness/tests/validation/public_macro_actual").glob("*.py")]'
+          dotnet --version
+          rustc --version
+      - name: Same exact Release recipe both original source products
+        run: |
+          set -euo pipefail
+          for arm in main latest; do
+            (
+              cd "$arm"
+              test "$(dotnet --version)" = 10.0.404
+              make runtime
+              cargo build --locked --release -p ryupy-cli
+              test -z "$(git status --porcelain --untracked-files=no)"
+            )
+          done
+      - name: Actual dual CP, source-removed JIT and directory AOT, cumulative allocation and qualified JIT stack
+        run: '"$CP" -B harness/tests/validation/public_macro_actual/check.py'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-macro-${{ matrix.source }}-actual
+          path: ${{ env.RECEIPT_DIR }}
+          if-no-files-found: ignore
+          retention-days: 7
