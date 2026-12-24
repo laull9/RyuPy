@@ -8,12 +8,14 @@ pub enum NativeInterfacePolicy {
 pub struct NativeModuleRequirements {
     pub inspect: bool,
     pub interfaces: Option<NativeInterfacePolicy>,
+    pub closed_registration: Option<crate::ClosedNativeRegistrationPlan>,
 }
 impl Default for NativeModuleRequirements {
     fn default() -> Self {
         Self {
             inspect: true,
             interfaces: None,
+            closed_registration: None,
         }
     }
 }

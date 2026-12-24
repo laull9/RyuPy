@@ -208,6 +208,10 @@ public static partial class PyModules
 
     private static readonly Dictionary<string, Registration> Registry = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, PyModule> Cache = new(StringComparer.Ordinal);
+    // 新的显式启动不借已有registry/cache/候选或cache alias的权限。
+    internal static bool FreshClosedRegistration => Registry.Count == 0 && Cache.Count == 0
+        && CandidateCode.Count == 0 && ActiveUnavailable.Count == 0 && CandidateRoots.Count == 0
+        && candidatePlan is null && CacheAliasNames is null && PyProvider.Current is null;
 
     /// <summary>类定义冷路读取已注册模块的真实全局槽，不导入、不借缓存模块的固定 Name。</summary>
     internal static bool TryGetClassDefinitionModule(string key, out object? value)

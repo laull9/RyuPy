@@ -1,0 +1,14 @@
+# 静态原生注册根独立试点
+
+- 状态：实验待实际门，不改默认，不删除发布资产，不是真单体。
+- 固定完全验收基线 v17 a2d8d1582d8b7b70895221c136cab08f2a0d49ec / tree df47e4c178cf658847b89c4adac596459f5cbf41。
+- 真实 v16 Sorted 原始业务 link 审计 51487085932/job159113488592：实际 ILC 181refs，真实 object 62,419,562B；实际配对最终ELF/.dbg匹配条目 sqlite_runtime210 / SQLitePCL906 / resolver10、相关 relocation 394/1478/16。非函数执行次数或完整闭包证明。独立 SDK NuGet真实6包 contentHash/whole archive hash分别核；2.1.13同还原 SQLite 包只有 browser-wasm .a，目标Linux/macOS/Win对应动态库；无同RID官方静态ABI证明。保全部动态库/NOTICE，拒 strict single。
+
+显式实验入口（实现与默认入口完全独立）：
+`ryupy --native --mode standalone --experimental-closed-native-registration main.py`
+
+首切只支持一个实际硬源Entry、无provider/候选/额外源码根/绑定/数据/其它执行实验。只有 Core 或 Core+Math，允许普通顶层无注解/无默认/无闭包函数、直调已证身份、数值/字符串/布尔/None、列表/tuple与下标、简单循环/条件；禁止多模块、模块反射/状态观察/自定义导入、属性与别名写入、动态调用未知值、外部IO、资源及SQLite等。显式普通 math 需实际唯一 resolver 无本地源码遮蔽，MIR真实唯一常量 ImportModule 后再核；未知而非假定无依赖。所有分支扫描，现有真实 HIR builtin 表保守排除 builtin/函数/Math 原对象作为普通值、绑定阴影；实际最终MIR runtime operations独立有限允许列表。只是编译入口根选择，非沙箱、非完整动态执行证明。拒绝的项目仍使用原正常模式。
+
+生成新的 CIL private 静态 wrapper 逐个直接 MethodRef，原 Main try/EH/退出域完全保留；不使用运行期 bitmask 分派。新 Core sys路径不调用 SQLite resolver，独立 Core builtins/Math registrar；仅新Fresh入口单次、完成封口；重复/混合已有registry、provider/候选状态不得授予权威。原 Initialize/Register/InitializeCompiledBase 保原顺序和签名。真实 plan 进入现有 manifest 的显式 compiler.options 扩展，动态闭包/保留证明字段仍 false。普通 manifest SHA 空字段与 ADR-0182 不变。
+
+预先固定两个现有独立算法程序 sieve.py（布尔列表）+bigint.py（大整数计算），不是复杂第三方项目；原 mandelbrot 注解元数据超限故本轮不准入。math 单源通用控制。真实原 v17/新显式新入口/普通default，双CP、真实PE根/EH、实际ILC object/最终配对ELF符号/reloc及真实目录搬迁相等，必须保原所有SDK资产/许可证。动态算名/别名/本地阴影/资源/文件/sizeof状态观察/SQLite/provider等真实负控。若实际图仍保SQLite根，明确未完成，不能通过删库伪造静态。仅该实验通过后研究一般多模块实际硬图与 native capability dependencies。无速度、RSS 或用户正式部署声称。

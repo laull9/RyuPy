@@ -41,6 +41,7 @@ mod legacy_star;
 mod linked_compile;
 mod native_locales;
 mod native_module_requirements;
+mod closed_native_registration;
 #[cfg(test)]
 mod native_module_requirements_tests;
 mod reflection_namespaces;
@@ -390,6 +391,7 @@ pub fn build_configured(
         resources.is_none() || opts.aot,
         "--resources 仅可与 --aot 同用"
     );
+    anyhow::ensure!(!sess.experimental_closed_native_registration || binding.is_none(), "静态原生注册根不接受原生绑定");
     if let Some(path) = binding {
         return if opts.aot {
             aot_layout::build(opts, |inner, owned| {
@@ -413,6 +415,7 @@ pub fn build_with_resources(
         resource_request.is_none() || opts.aot,
         "--resources 仅可与 --aot 同用"
     );
+    anyhow::ensure!(!sess.experimental_closed_native_registration || (opts.aot && !sess.legacy_onefile_layout && resource_request.is_none()), "静态原生注册根仅支持无额外资源声明的直接目录AOT");
     if opts.aot {
         return aot_layout::build(opts, |inner, owned| {
             build_with_resources_inner(sess, inner, resource_request, Some(owned))
@@ -489,13 +492,20 @@ fn build_with_resources_inner(
     trace.mark("begin", "emit", "-");
     let (bytes, context) = if opts.aot {
         let emitted = ryupy_codegen_cil::emit_source_assembly_with_report(&linked, &emit_opts)?;
-        let context = manifest::ManifestContext::new(
+        let mut context = manifest::ManifestContext::new(
             emitted.report,
             sources,
             linked.entry.into_raw().into_u32(),
             &emitted.bytes,
             sess,
         )?;
+        if let Some(plan) = linked.native_modules.closed_registration {
+            context.options["closed_native_registration"] = serde_json::json!({
+                "schema_version": 1, "entry_module": linked.entry.into_raw().into_u32(),
+                "source_domain": "single-hard-numeric-v1", "registrars": plan.roots().names(),
+                "runtime_dependency_closure_proven": false
+            });
+        }
         (emitted.bytes, Some(context))
     } else {
         let bytes = ryupy_codegen_cil::emit_source_assembly(&linked, &emit_opts)?;

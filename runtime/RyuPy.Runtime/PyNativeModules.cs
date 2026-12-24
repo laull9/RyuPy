@@ -9,10 +9,45 @@ public static class PyNativeModules
 {
     private static bool _registered;
     private static bool baseComplete;
+    // 仅实验产品启动时写；旧宿主从未使用该状态时保持原路径和登记顺序。
+    private static int closedState;
+    private static bool closedCore;
+    private static bool closedMath;
+    internal static void RequireFullRegistration()
+    {
+        if (closedState != 0) throw new PyRuntimeError("closed native registration cannot mix with full startup");
+    }
+    internal static void BeginClosedRegistration()
+    {
+        if (_registered || closedState != 0) throw new PyRuntimeError("closed native registration requires a fresh startup");
+        closedState = 1;
+    }
+    internal static void RegisterClosedCore()
+    {
+        if (closedState != 1 || closedCore || PyProvider.Current is not null) throw new PyRuntimeError("closed native registration is not open");
+        closedState = 3; // 异常即保持不可重试状态，不能转旧完整路径。
+        RegisterBuiltins();
+        closedCore = true;
+        closedState = 1;
+    }
+    internal static void RegisterClosedMath()
+    {
+        if (closedState != 1 || !closedCore || closedMath || PyProvider.Current is not null) throw new PyRuntimeError("closed native math registration is not open");
+        closedState = 3;
+        RegisterMath();
+        closedMath = true;
+        closedState = 1;
+    }
+    internal static void SealClosedRegistration()
+    {
+        if (closedState != 1 || !closedCore || PyProvider.Current is not null) throw new PyRuntimeError("closed native registration is not open");
+        closedState = 2;
+    }
 
     /// <summary>系统入口初始化时登记；不运行任何第三方或用户代码。</summary>
     public static void Register()
     {
+        RequireFullRegistration();
         if (_registered)
         {
             // 保原先登记中的重入短路；只有已完成的基础启动才能补齐可选模块。
@@ -29,6 +64,7 @@ public static class PyNativeModules
     // 编译产品只调用基础冷注册；所有原模块顺序保留，inspect由独立完整路径补齐。
     internal static void RegisterBase()
     {
+        RequireFullRegistration();
         if (_registered) return;
         _registered = true;
         RegisterPrefix();
@@ -42,13 +78,7 @@ public static class PyNativeModules
         if (Environment.GetEnvironmentVariable("RYUPY_TEST_UUID_VALUES") == "1")
             PyUuid.Register();
 #endif
-        // 直接复用同一受限内建字典；其它静态内建尚未支持动态重绑，不能假装写入生效。
-        PyModules.RegisterNativeLazy("builtins", "", "", static () => { },
-            static key => PyModuleBuiltins.Default.TryGet(key, out var value) ? value
-                : PyModuleBuiltins.IsUnsupported(key)
-                    ? throw new PyNotImplementedError($"builtin '{key}' is not implemented")
-                    : throw new PyAttributeError($"module 'builtins' has no attribute '{key}'"),
-            static (_, _, _) => throw new PyNotImplementedError("rebinding the builtins module is not supported"));
+        RegisterBuiltins();
         var io = PyNativeIoHierarchy.Attributes();
         io["open"] = Forward("open", PyIO.Open);
         io["UnsupportedOperation"] = PyType.Get("UnsupportedOperation");
@@ -77,7 +107,7 @@ public static class PyNativeModules
         var elementTree = PyXmlElementTree.CreateAttributes();
         PyModules.RegisterNative("xml.etree.ElementTree", elementTree, PyXmlElementTree.BeforeSet);
         PyXmlTreeBuilder.RegisterFactories(elementTree);
-        PyModules.RegisterNative("math", PyMathModule.CreateAttributes());
+        RegisterMath();
         PyModules.RegisterNative("decimal", PyDecimal.CreateAttributes());
         PyModules.RegisterNative("sqlite3", PySqlite.CreateAttributes());
         PyModules.RegisterNative("bisect", PyBisect.CreateAttributes());
@@ -191,6 +221,19 @@ public static class PyNativeModules
         PyModules.RegisterNative("importlib.machinery", PyModuleSpec.CreateAttributes());
         PyModules.RegisterNative("importlib.util", PyImportlibUtil.CreateAttributes());
     }
+
+    private static void RegisterBuiltins()
+    {
+        // 直接复用同一受限内建字典；其它静态内建尚未支持动态重绑，不能假装写入生效。
+        PyModules.RegisterNativeLazy("builtins", "", "", static () => { },
+            static key => PyModuleBuiltins.Default.TryGet(key, out var value) ? value
+                : PyModuleBuiltins.IsUnsupported(key)
+                    ? throw new PyNotImplementedError($"builtin '{key}' is not implemented")
+                    : throw new PyAttributeError($"module 'builtins' has no attribute '{key}'"),
+            static (_, _, _) => throw new PyNotImplementedError("rebinding the builtins module is not supported"));
+    }
+
+    private static void RegisterMath() => PyModules.RegisterNative("math", PyMathModule.CreateAttributes());
 
     private static PyFunction Forward(string name, Func<object?[], string[], object?[], object?> call) =>
         new(name, PySignature.Create(name, [], [], []), (_, args, names, values) => call(args, names, values), [], false);

@@ -102,6 +102,8 @@ mod loop_assignment_join;
 mod mir;
 mod native_modules;
 pub use native_modules::{NativeInterfacePolicy, NativeModuleRequirements};
+mod closed_native_registration;
+pub use closed_native_registration::{ClosedNativeRegistrationPlan, ClosedNativeRoots, closed_numeric_builtin, closed_math_function, closed_math_constant};
 mod module_execution;
 mod module_location;
 pub mod native_abi;

@@ -1,0 +1,92 @@
+name: v17 experimental static native registration roots
+on:
+  push:
+    branches: [wip/main-perf-20261224-v17-closed-native-registration]
+permissions:
+  contents: read
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a2d8d1582d8b7b70895221c136cab08f2a0d49ec
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Format diagnostic only, no tree writes
+        working-directory: candidate
+        continue-on-error: true
+        run: cargo fmt --all -- --check
+      - name: Actual product and stock compiler builds
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          $env:WORKROOT=Join-Path /tmp ("cr"+[Guid]::NewGuid().ToString('N').Substring(0,7))
+          New-Item -ItemType Directory -Path $env:WORKROOT | Out-Null
+          "WORKROOT=$env:WORKROOT" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          $env:TMPDIR=Join-Path $env:WORKROOT t
+          New-Item -ItemType Directory -Path $env:TMPDIR | Out-Null
+          "TMPDIR=$env:TMPDIR" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o $env:GITHUB_WORKSPACE
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o $env:WORKROOT
+          if ((dotnet --version) -ne '10.0.403') { throw '未安装固定 SDK' }
+          uv venv --managed-python --python 3.12.13 (Join-Path $env:WORKROOT c3)
+          uv venv --managed-python --python 3.9.25 (Join-Path $env:WORKROOT c9)
+          $CP=Join-Path (Join-Path $env:WORKROOT c3) bin/python
+          $env:CP39=Join-Path (Join-Path $env:WORKROOT c9) bin/python
+          "CP39=$env:CP39" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          $env:PYTHON=$CP
+          $env:RYUPY_FOREACH_PYTHON=$CP
+          Push-Location candidate
+          make runtime
+          cargo build --locked --release -p ryupy-cli
+          Pop-Location
+          Push-Location stock
+          make runtime
+          cargo build --locked --release -p ryupy-cli
+          Pop-Location
+      - name: Actual default and closed CIL and native roots with negative source controls
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          $CP=Join-Path (Join-Path $env:WORKROOT c3) bin/python
+          "RECEIPT_DIR=$env:WORKROOT/receipts" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          & $CP -B tests/validation/closed_native_registration/check.py
+      - name: Independent actual observations (not released binaries)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: actual-v17-closed-registration
+          path: ${{ env.RECEIPT_DIR }}
+          if-no-files-found: ignore
+          retention-days: 7

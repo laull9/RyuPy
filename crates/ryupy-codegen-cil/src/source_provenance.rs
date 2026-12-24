@@ -57,6 +57,9 @@ pub(crate) fn require(program: &LinkedProgram) -> Result<(), crate::CodegenError
 }
 
 pub(crate) fn validate(program: &LinkedProgram) -> Result<(), crate::CodegenError> {
+    if let Some(plan) = program.native_modules.closed_registration {
+        plan.validate(program).map_err(crate::CodegenError::Unsupported)?;
+    }
     ryupy_mir::validate::validate_linked_exports(program).map_err(source_error)
 }
 

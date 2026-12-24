@@ -35,6 +35,7 @@ pub(crate) fn freeze_parsed<'a>(
     ryupy_mir::NativeModuleRequirements {
         inspect: scan.inspect || (!complete_graph && scan.imports),
         interfaces: None,
+        closed_registration: None,
     }
 }
 

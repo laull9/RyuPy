@@ -7,6 +7,7 @@ use super::*;
 /// 其他模块的内容只会以 `Import` 节点出现。
 pub fn dump(sess: &mut Session, input: &Path, stage: Stage) -> Result<String> {
     accumulator_options::validate(sess)?;
+    anyhow::ensure!(!sess.experimental_closed_native_registration, "静态原生注册根只允许真实闭图目录发布，不支持单文件dump");
     sess.module_environment_report.clear();
     let module =
         if sess.experimental_stock_thin_functions || sess.experimental_stock_module_namespaces {

@@ -45,6 +45,7 @@ fn main() -> ExitCode {
         experimental_native_text_abi: cli.experimental_native_text_abi,
         onefile_compression: cli.compression(),
         detached_onefile: cli.onefile_symbols.is_some(),
+        experimental_closed_native_registration: cli.experimental_closed_native_registration,
         native_locales: cli.native_locales,
         distribution_metadata: cli.distribution_metadata,
         #[cfg(feature = "native-forward")]

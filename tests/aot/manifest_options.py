@@ -13,13 +13,22 @@ POLICIES = frozenset(('explicit-only', 'catalog-only', 'ordinary-dynamic-module-
 
 def validate_options(options):
     if (not isinstance(options, dict) or not OPTION_KEYS <= set(options)
-            or set(options) - OPTION_KEYS - OPTIONAL_BOOL_OPTIONS - {'distribution_metadata'}):
+            or set(options) - OPTION_KEYS - OPTIONAL_BOOL_OPTIONS - {'distribution_metadata', 'closed_native_registration'}):
         raise ManifestError('compiler.options缺少必需字段或包含未登记扩展')
     if any(type(options[key]) is not bool
            for key in BOOL_OPTIONS | (OPTIONAL_BOOL_OPTIONS & set(options))):
         raise ManifestError('优化开关必须是bool')
     if 'distribution_metadata' in options and not isinstance(options['distribution_metadata'], dict):
         raise ManifestError('distribution_metadata必须是冻结的元数据报告对象')
+    if 'closed_native_registration' in options:
+        plan = options['closed_native_registration']
+        if (type(plan) is not dict or set(plan) != {'schema_version', 'entry_module', 'source_domain', 'registrars', 'runtime_dependency_closure_proven'}
+                or type(plan['schema_version']) is not int or plan['schema_version'] != 1
+                or type(plan['entry_module']) is not int or plan['entry_module'] != 0
+                or plan['source_domain'] != 'single-hard-numeric-v1'
+                or plan['registrars'] not in (['core'], ['core', 'math'])
+                or plan['runtime_dependency_closure_proven'] is not False):
+            raise ManifestError('未知或越界的静态原生注册根审计记录')
     modules = options['instance_modules']
     # Session允许重复的显式选择；这里只验真实序列/字符串，不凭空去重或扩大选择能力。
     if type(modules) is not list or any(type(name) is not str or not name for name in modules):

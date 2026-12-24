@@ -78,6 +78,10 @@ mod native_bases;
 pub mod operator;
 pub mod pretty;
 mod scope;
+/// 只供保守源码闭域检查排除现有内建名字的值逃逸/遮蔽，不增加导入权限。
+pub fn known_builtin_name(name: &str) -> bool {
+    scope::resolve_builtin(name).is_some()
+}
 mod source_lines;
 mod typed_dict;
 mod with;

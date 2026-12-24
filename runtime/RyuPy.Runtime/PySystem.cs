@@ -39,7 +39,14 @@ public static partial class PySystem
 
     private static void InitializeState(string sourceName, string[] args)
     {
+        PyNativeModules.RequireFullRegistration();
         PyApplicationLayout.InstallSqliteResolver();
+        InitializeStateCore(sourceName, args);
+    }
+
+    // 狭域入口不引用 SQLite resolver；旧入口仍先安装resolver再进入完全相同sys状态。
+    private static void InitializeStateCore(string sourceName, string[] args)
+    {
         var argv = new List<object?> { sourceName };
         argv.AddRange(args);
         var attributes = new Dictionary<string, object?>(StringComparer.Ordinal)
