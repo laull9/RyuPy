@@ -149,6 +149,8 @@ pub struct Module {
     pub flow_alias_slots: std::collections::BTreeMap<String, FlowAliasSlot>,
     /// 真实 ordinary Package 接收方的已证冲突站点；不成为 flow 来源。
     pub package_flow_alias_sites: rustc_hash::FxHashSet<ryupy_base::TextRange>,
+    /// 精确同文件星号站点；仅新显式普通Instance接收域。
+    pub receiver_star_sites: rustc_hash::FxHashMap<ryupy_base::TextRange, crate::ReceiverStarSite>,
     pub star_annotation_flow_sources: std::collections::BTreeSet<String>,
     pub star_hidden_flow_sources: std::collections::BTreeSet<String>,
     pub star_flow_sources: std::collections::BTreeSet<String>,

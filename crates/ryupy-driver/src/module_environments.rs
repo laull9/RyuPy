@@ -168,6 +168,7 @@ pub(crate) fn direct_globals_candidate(session: &Session, source: &SourceModule)
 pub(crate) enum AutomaticOwner<'a> {
     None,
     DirectGlobals,
+    ReceiverStar(&'a crate::receiver_star::Receiver<'a>),
     NestedDirectGlobals(crate::nested_direct_globals::SelectedFile<'a>),
     ExplicitOwnedClosures(crate::nested_direct_globals::SelectedFile<'a>),
     DiscoveredOwnedClosures(
@@ -189,6 +190,7 @@ impl AutomaticOwner<'_> {
     ) -> Option<RegisteredFileDefinitionIssuer<'a>> {
         match self {
             Self::None
+            | Self::ReceiverStar(_)
             | Self::NestedDirectGlobals(_)
             | Self::ExplicitOwnedClosures(_)
             | Self::DiscoveredOwnedClosures(_, _) => {
@@ -309,6 +311,7 @@ pub(crate) fn plan_validated<'a>(
     }
     let admitted = (!aot || validated.is_some_and(|v| v.selects(index)))
         && match automatic_owner {
+            AutomaticOwner::ReceiverStar(ticket) => ticket.matches(index, source),
             AutomaticOwner::NestedDirectGlobals(ticket) => {
                 !ticket.is_explicit_owned()
                     && ticket.matches(index, source)
@@ -322,7 +325,7 @@ pub(crate) fn plan_validated<'a>(
             capabilities: ryupy_base::InstanceCapabilities {
                 direct_globals: matches!(
                     automatic_owner,
-                    AutomaticOwner::DirectGlobals | AutomaticOwner::NestedDirectGlobals(_)
+                    AutomaticOwner::DirectGlobals | AutomaticOwner::ReceiverStar(_) | AutomaticOwner::NestedDirectGlobals(_)
                 ),
                 owned_closure_reflection: matches!(
                     automatic_owner,
@@ -350,7 +353,9 @@ pub(crate) fn plan_validated<'a>(
                 source,
                 witness: None,
             }),
-            reason: if matches!(automatic_owner, AutomaticOwner::NestedDirectGlobals(_)) {
+            reason: if matches!(automatic_owner, AutomaticOwner::ReceiverStar(_)) {
+                "ordinary-receiver-star"
+            } else if matches!(automatic_owner, AutomaticOwner::NestedDirectGlobals(_)) {
                 "ordinary-nested-direct-globals"
             } else if matches!(automatic_owner, AutomaticOwner::ReflectedNamespace(_)) {
                 "ordinary-reflected-namespace"

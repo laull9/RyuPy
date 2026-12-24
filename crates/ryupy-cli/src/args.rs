@@ -77,6 +77,9 @@ pub(super) struct Cli {
         requires = "experimental_package_globals"
     )]
     pub(super) experimental_instance_star_source: Option<String>,
+    /// 隔离普通原生动态字典星号接收站点；仅显式 native run/build。
+    #[arg(long, global = true, hide = true, requires = "native")]
+    pub(super) experimental_native_star_receiver: bool,
     /// 隔离实验：同一包边的纯字面量前序及安全覆盖。仍仅限原生 JIT。
     #[arg(
         long,

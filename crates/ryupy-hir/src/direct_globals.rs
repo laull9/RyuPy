@@ -29,6 +29,41 @@ pub fn package_direct_globals_required(parsed: &ryupy_syntax::ParsedModule) -> b
     demand(parsed) && crate::validate_package_aot_direct_globals(parsed).is_empty()
 }
 
+/// 每个站点来自本次解析的直属绝对语句；不是可变模块属性或用户名称列表。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReceiverStarSite {
+    file: ryupy_base::FileId,
+    range: ryupy_base::TextRange,
+    source: String,
+    ordinal: usize,
+}
+impl ReceiverStarSite {
+    pub fn range(&self) -> ryupy_base::TextRange { self.range }
+    pub fn source(&self) -> &str { &self.source }
+    pub fn ordinal(&self) -> usize { self.ordinal }
+}
+
+/// 仅已有普通直接 globals 域的确切冲突站点。所有其它旧语法/名字检查原样保留。
+pub fn ordinary_receiver_star_sites(parsed: &ryupy_syntax::ParsedModule) -> Option<Vec<ReceiverStarSite>> {
+    use ryupy_syntax::ast::visitor::Visitor;
+    let sites: Vec<_> = parsed.module.body.iter().filter_map(|statement| {
+        let ast::Stmt::ImportFrom(from) = statement else { return None };
+        let raw = from.module.as_ref()?.as_str();
+        (from.level == 0
+            && !raw.is_empty() && !raw.contains('.') && raw != "__future__"
+            && matches!(&from.names[..], [a] if a.name.as_str() == "*" && a.asname.is_none()))
+            .then_some((from.range, raw.to_owned()))
+    }).enumerate().map(|(ordinal,(range,source))| ReceiverStarSite {
+        file: parsed.file, range, source, ordinal,
+    }).collect();
+    if sites.is_empty() { return None; }
+    let mut demand = Demand { certified: &sites, ..Default::default() };
+    demand.visit_body(&parsed.module.body);
+    (demand.direct && !demand.conflict
+        && crate::validate_instance_aot_direct_globals(parsed, true).is_empty())
+        .then_some(sites)
+}
+
 fn demand(parsed: &ryupy_syntax::ParsedModule) -> bool {
     use ryupy_syntax::ast::visitor::Visitor;
     let mut demand = Demand::default();
@@ -37,12 +72,13 @@ fn demand(parsed: &ryupy_syntax::ParsedModule) -> bool {
 }
 
 #[derive(Default)]
-struct Demand {
+struct Demand<'s> {
+    certified: &'s [ReceiverStarSite],
     direct: bool,
     conflict: bool,
 }
 
-impl<'a> ast::visitor::Visitor<'a> for Demand {
+impl<'a> ast::visitor::Visitor<'a> for Demand<'_> {
     fn visit_expr(&mut self, expr: &'a ast::Expr) {
         match expr {
             ast::Expr::Call(c)
@@ -62,6 +98,14 @@ impl<'a> ast::visitor::Visitor<'a> for Demand {
     }
 
     fn visit_stmt(&mut self, stmt: &'a ast::Stmt) {
+        if let ast::Stmt::ImportFrom(from) = stmt
+            && from.level == 0
+            && matches!(&from.names[..], [a] if a.name.as_str() == "*" && a.asname.is_none())
+            && self.certified.iter().any(|s| s.range == from.range
+                && from.module.as_ref().is_some_and(|m| m.as_str() == s.source))
+        {
+            return;
+        }
         match stmt {
             ast::Stmt::FunctionDef(f) => self.conflict |= f.name.as_str() == "globals",
             // class / 模式捕获 / 类型参数有自己的名字空间；暂不授予这个普通函数模块合同。

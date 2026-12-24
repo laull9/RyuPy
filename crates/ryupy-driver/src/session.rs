@@ -72,6 +72,8 @@ pub struct Session {
     pub experimental_package_globals: bool,
     /// 仅给显式包的首条相对星号边选定一个实例源码文件；不自动扩展到其它模块。
     pub experimental_instance_star_source: Option<String>,
+    /// 显式全图普通实例接收站点；不选择旧 --instance-module。
+    pub experimental_native_star_receiver: bool,
     /// 同一条显式星号边的安全重绑实验；未声明边或其它执行域必须拒绝。
     pub experimental_instance_star_overlap: bool,
     /// 精确的有序来源请求；只在硬源码图逐点验证后生效。

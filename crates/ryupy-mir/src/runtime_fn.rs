@@ -106,6 +106,8 @@ pub enum RuntimeFn {
     InstanceImportStableStar,
     /// 有序实例初始化专用；下一站由注册时的不可变代码序列决定。
     InstanceImportOrderedStar,
+    /// 仅显式普通接收站点，同一活Instance context与已冻结真实source。
+    InstanceImportReceiverStar,
     /// 仅已登记的有序父子站点；不会降级到通用 IMPORT_FROM。
     InstancePublishOrderedName,
     InstanceReadOrderedParent,

@@ -15,6 +15,8 @@ pub(crate) struct InstanceRefs {
     pub import_star: Option<MethodRefIndex>,
     pub import_stable_star: Option<MethodRefIndex>,
     pub import_ordered_star: Option<MethodRefIndex>,
+    pub import_receiver_star: Option<MethodRefIndex>,
+    pub bind_receiver_star: Option<MethodRefIndex>,
     pub bind_ordered_star: Option<MethodRefIndex>,
     pub bind_parent_read: Option<MethodRefIndex>,
     pub publish_name: Option<MethodRefIndex>,
@@ -60,6 +62,8 @@ impl InstanceRefs {
             import_star: None,
             import_stable_star: None,
             import_ordered_star: None,
+            import_receiver_star: None,
+            bind_receiver_star: None,
             bind_ordered_star: None,
             bind_parent_read: None,
             publish_name: None,
@@ -123,6 +127,14 @@ pub(crate) fn for_program(
         .any(|(_, module)| module.execution == ryupy_mir::ModuleExecutionKind::InstanceGlobals)
         .then(|| {
             let mut refs = InstanceRefs::build(res, runtime);
+            if !program.receiver_star_sites.is_empty() {
+                let instances = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleInstances in #runtime });
+                let instances: MethodType = BaseType::class(instances).into();
+                let execute = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleExecute in #runtime });
+                let execute: MethodType = BaseType::class(execute).into();
+                refs.import_receiver_star = Some(res.push_method_reference(method_ref! { static void @instances::ImportReceiverStar(object,string,long,long,long,string) }));
+                refs.bind_receiver_star = Some(res.push_method_reference(method_ref! { static void @instances::BindReceiverStarSite(string,@execute,long,long,long,string,@execute) }));
+            }
             // 普通实例程序不新增引用或改变现有 token。
             if program.functions.iter().any(|(_, f)| {
                 f.instance_capabilities.package_globals && f.body.blocks.iter().any(|(_, b)| {
@@ -203,5 +215,28 @@ pub(crate) fn bind_ordered_stars(
             refs.and_then(|r| r.bind_parent_read)
                 .expect("validated named read"),
         ));
+    }
+}
+
+
+// 两端实际已登记的execute代理来自本次真实链接MethodDef，冷绑定不触发用户正文。
+pub(crate) fn bind_receiver_stars(
+    ins:&mut Vec<Instruction>, program:&ryupy_mir::LinkedProgram,
+    refs:Option<&InstanceRefs>, fn_indices:&rustc_hash::FxHashMap<ryupy_mir::FnId,MethodIndex>,
+) {
+    let Some(r)=refs else {return};
+    let Some(bind)=r.bind_receiver_star else {return};
+    for site in &program.receiver_star_sites {
+        let owner=&program.modules[site.owner];let source=&program.modules[site.source];
+        ins.push(Instruction::load_string(&owner.name));
+        ins.push(Instruction::LoadNull);
+        ins.push(Instruction::LoadMethodPointer(MethodSource::User(UserMethod::Definition(fn_indices[&site.init]))));
+        ins.push(Instruction::NewObject(UserMethod::Reference(r.execute_ctor)));
+        for n in [site.ordinal,site.start,site.end] {ins.push(Instruction::LoadConstantInt64(n));}
+        ins.push(Instruction::load_string(&source.name));
+        ins.push(Instruction::LoadNull);
+        ins.push(Instruction::LoadMethodPointer(MethodSource::User(UserMethod::Definition(fn_indices[&source.init]))));
+        ins.push(Instruction::NewObject(UserMethod::Reference(r.execute_ctor)));
+        ins.push(Instruction::call(bind));
     }
 }

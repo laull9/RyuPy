@@ -69,6 +69,9 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
             MirType::Unit,
         ));
     }
+    if runtime == RuntimeFn::InstanceImportReceiverStar {
+        return Some((&[MirType::Dynamic,MirType::Str,MirType::I64,MirType::I64,MirType::I64,MirType::Str],MirType::Unit));
+    }
     if runtime == RuntimeFn::InstanceFinishSubclassCell {
         return Some((&[MirType::Dynamic, MirType::Dynamic], MirType::Unit));
     }
@@ -96,6 +99,12 @@ pub(crate) fn valid_values(runtime: RuntimeFn, args: &[Operand]) -> bool {
         s.starts_with(|c: char| c.is_ascii_alphabetic())
             && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
     };
+    if runtime == RuntimeFn::InstanceImportReceiverStar {
+        return matches!(args,[Operand::Local(_),Operand::Const(Constant::Str(o)),
+            Operand::Const(Constant::I64(ordinal)),Operand::Const(Constant::I64(start)),
+            Operand::Const(Constant::I64(end)),Operand::Const(Constant::Str(s))]
+            if owner(o) && owner(s) && o!=s && *ordinal>=0 && *start>=0 && end>start);
+    }
     if runtime == RuntimeFn::OpenDeletionFlowStar {
         return matches!(args,[Operand::Const(Constant::Str(o))] if owner(o));
     }
