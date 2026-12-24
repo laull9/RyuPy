@@ -48,6 +48,7 @@ mod reflection_namespaces;
 mod warm_source_pairs;
 use linked_compile::compile_linked_traced;
 mod distribution_metadata;
+mod flow_alias_slots;
 mod instance_modules;
 mod module_environments;
 #[cfg(feature = "native-instance-factory")]
@@ -55,6 +56,7 @@ mod module_factory;
 mod module_hints;
 mod ordinary_annotations;
 mod ordinary_mi;
+mod ordinary_source;
 pub use module_environments::{ModuleEnvironmentDecision, ModuleEnvironmentPolicy};
 #[cfg(feature = "native-forward")]
 pub mod frozen_forward;
@@ -197,6 +199,10 @@ fn compile_module(
         && module.parse_diagnostics.is_empty()
         && module.logical_source == format!("entry/{}", module.file)
         && module_environments::default_direct_allowed(sess);
+    let flow_alias_role =
+        ryupy_hir::legacy_star::has_flow_alias_conflicts(&module.parsed, &module.package, leaves)
+            && ordinary_source::eligible(sess, module)
+            && ordinary_source::physical(module);
     let (mut hir, diags) = ryupy_hir::lower::lower_with_file_role(
         direct,
         #[cfg(feature = "native-forward")]
@@ -209,6 +215,7 @@ fn compile_module(
         package_key_guards,
         native_script,
         ordinary_annotations::source_role(sess, module),
+        flow_alias_role,
     );
     hir.native_fromlist_targets = fromlist.clone();
     if !hir.legacy_facade
@@ -233,6 +240,9 @@ fn compile_module(
     if let Some(sites) = functions {
         ordinary_mi::linked_diamond::functions::mark(&mut hir, sites)?;
     }
+    sess.diagnostics
+        .extend(flow_alias_slots::validate_linked(&hir));
+    stop_if_errors(sess)?;
     if (plan.automatic || plan.capabilities.provider_namespace) && !hir.protected_exports.is_empty()
     {
         bail!("内部错误：实例计划仍依赖静态异常导出保护");
@@ -256,6 +266,9 @@ fn compile_module(
         ryupy_mir::build_program(&hir, &types)
     };
     sess.diagnostics.extend(diags);
+    stop_if_errors(sess)?;
+    sess.diagnostics
+        .extend(flow_alias_slots::validate_mir(&hir, &mir, &exports));
     stop_if_errors(sess)?;
     if !hir.linked_class_sites.qualified_bases.is_empty() {
         ordinary_mi::linked_diamond::qualified::finish(&hir, &mir)?;

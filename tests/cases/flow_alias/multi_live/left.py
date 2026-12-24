@@ -1,0 +1,2 @@
+key=None
+ghost:int

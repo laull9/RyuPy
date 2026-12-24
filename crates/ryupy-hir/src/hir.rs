@@ -123,6 +123,14 @@ pub struct HardNamedSite {
     pub members: Vec<String>,
     pub absent: Vec<String>,
 }
+
+/// 同一普通模块实际导入位置与逐个已选星号语句共享的动态目标槽。
+#[derive(Debug, Clone)]
+pub struct FlowAliasSlot {
+    pub import_range: ryupy_base::TextRange,
+    pub star_ranges: Vec<ryupy_base::TextRange>,
+}
+
 #[derive(Debug)]
 pub struct Module {
     /// 同图可选入两阶段命名导入的原生包目标；未选中的模块不改变既有调用成本。
@@ -136,6 +144,7 @@ pub struct Module {
     pub legacy_star_flow: bool,
     pub legacy_hidden_flow: bool,
     pub legacy_annotation_flow: bool,
+    pub flow_alias_slots: std::collections::BTreeMap<String, FlowAliasSlot>,
     pub star_annotation_flow_sources: std::collections::BTreeSet<String>,
     pub star_hidden_flow_sources: std::collections::BTreeSet<String>,
     pub star_flow_sources: std::collections::BTreeSet<String>,

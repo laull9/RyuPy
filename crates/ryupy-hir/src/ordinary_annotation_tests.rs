@@ -24,6 +24,7 @@ fn lower(source: &str, role: bool) -> (Module, Vec<Diagnostic>) {
         false,
         false,
         role,
+        false,
     )
 }
 
