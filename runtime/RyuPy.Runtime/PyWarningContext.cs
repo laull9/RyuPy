@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace RyuPy.Runtime;
@@ -9,6 +10,7 @@ internal sealed class PyWarningContext : PyNativeObject
     private bool _entered;
     private List<PyWarningFilters.Rule>? _previous;
     private PyList? _previousRecords;
+    private Action<PyWarningMessage>? _previousHook;
     internal PyWarningContext(object?[] options)
     {
         if (options[1] is not (null or PyNone))
@@ -31,11 +33,13 @@ internal sealed class PyWarningContext : PyNativeObject
         _entered = true;
         _previous = PyWarningFilters.Enter();
         _previousRecords = PyWarnings.Records;
+        _previousHook = PyWarnings.CaptureHook;
         if (_options[2] is not (null or PyNone))
             PyWarningFilters.Simple(_options[2], _options[3], _options[4], _options[5]);
         if (!PyOps.Truthy(_options[0])) return PyNone.Instance;
         var records = new PyList();
         PyWarnings.Records = records;
+        PyWarnings.CaptureHook = null;
         return records;
     }
     private bool Exit()
@@ -43,6 +47,8 @@ internal sealed class PyWarningContext : PyNativeObject
         if (!_entered || _previous is null) throw new PyRuntimeError("Cannot exit catch_warnings without entering first");
         PyWarningFilters.Restore(_previous);
         PyWarnings.Records = _previousRecords;
+        // 只恢复当前hook，不回滚logging私有的此前保存槽。
+        PyWarnings.CaptureHook = _previousHook;
         return false;
     }
 }

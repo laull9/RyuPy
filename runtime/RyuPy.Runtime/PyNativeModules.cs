@@ -131,7 +131,12 @@ public static class PyNativeModules
         // 复用已经创建的context父ABC和已签发根元类；不为普通类创建/虚拟注册增权。
         PyModules.RegisterNative("abc", PyAbc.CreateMetaAttributes());
         PyModules.RegisterNative("__future__", PyFuture.CreateAttributes());
-        PyModules.RegisterNative("logging", PyLogging.CreateAttributes());
+        // 只由实际native登记签发captureWarnings；旧宿主属性工厂不获得新的路由权限。
+        var logging = PyLogging.CreateAttributes();
+        var captureWarnings = new PyLoggingWarningCapture((PyFunction)logging["getLogger"]!);
+        logging["captureWarnings"] = captureWarnings.Function;
+        PyModules.RegisterNative("logging", logging);
+        captureWarnings.BindLogging(PyModules.CaptureRegisteredNativeImport("logging"));
         PyModules.RegisterNative("getopt", PyGetopt.CreateAttributes(), (key, _) =>
         {
             if (key is "GetoptError" or "error")
@@ -159,6 +164,7 @@ public static class PyNativeModules
         });
         PyModules.RegisterNative("atexit", PyAtexit.CreateAttributes());
         PyModules.RegisterNative("warnings", PyWarnings.CreateAttributes(regex.Compile, regex.Import), PyWarnings.BeforeSet);
+        captureWarnings.BindWarnings(PyModules.CaptureRegisteredNativeImport("warnings"));
         PyModules.RegisterNative("unittest", PyUnittest.CreateAttributes(), (key, _) =>
         {
             if (key == "TestCase")
