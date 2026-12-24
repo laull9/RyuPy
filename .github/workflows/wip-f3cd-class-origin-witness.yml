@@ -1,0 +1,44 @@
+name: Actual ordinary class origin structural witness
+on:
+  push:
+    branches: [wip/main-perf-20261224-f3cd-class-origin-witness]
+permissions:
+  contents: read
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  observation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: Actual compiler source-class inventory only
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = f3cd3bd84b9378af62be09fbf166dc07363eebca
+          test "$(git rev-parse 'HEAD^1^{tree}')" = f4e4bade6651b20b0d4d284d269249d4c4cb349f
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          test "$(dotnet --version)" = 10.0.403
+          root=$(mktemp -d /tmp/native-class-inventory-XXXXXXXX)
+          export RYUPY_PACKAGE_EFFECTS_ROOT="$root"
+          echo "RYUPY_PACKAGE_EFFECTS_ROOT=$root" >> "$GITHUB_ENV"
+          python3 -B tests/validation/native_class_inventory/prepare.py
+          cargo test --locked -p ryupy-driver actual_ordinary_class_origin_witness --lib -- --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-ordinary-class-origin-witness
+          path: ${{ env.RYUPY_PACKAGE_EFFECTS_ROOT }}/receipts
+          if-no-files-found: ignore
+          retention-days: 7
