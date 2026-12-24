@@ -259,3 +259,6 @@ mod inspect_kind_tests;
 
 #[cfg(test)]
 mod stock_thin_tests;
+
+#[cfg(test)]
+mod native_registry_pe_census_tests;

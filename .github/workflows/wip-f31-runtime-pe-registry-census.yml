@@ -1,0 +1,37 @@
+name: f31 actual runtime PE registry Rust metadata parser comparison
+on:
+  push:
+    branches: [wip/main-perf-20261224-f31-runtime-pe-registry-census]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: exact own compiled runtime and real Rust PE metadata parse
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = f31bd2839d4ff459a761c2fb5ec11609db220738
+          test "$(git rev-parse HEAD~1^{tree})" = e61f4fb9c3acfce7ea115dd6479318360443f476
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          test "$(dotnet --version)" = 10.0.403
+          make runtime
+          export RYUPY_RUNTIME_PE_CENSUS="$(realpath runtime/RyuPy.Runtime/bin/Release/net10.0/RyuPy.Runtime.dll)"
+          sha256sum "$RYUPY_RUNTIME_PE_CENSUS"
+          cargo test --locked --release -p ryupy-codegen-cil --lib actual_runtime_native_registry_pe_census -- --nocapture
