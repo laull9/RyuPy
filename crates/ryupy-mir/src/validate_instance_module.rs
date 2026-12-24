@@ -183,6 +183,24 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                     {
                         errors.push(format!("函数 {} 的实例星号边身份不合法", function.name));
                     }
+                    if let Rvalue::Call {
+                        callee: Callee::Runtime(RuntimeFn::InstanceImportReceiverStar),
+                        args,
+                    } = value
+                        && (id != program.entry
+                            || !caps.direct_globals
+                            || caps.package_globals
+                            || caps.provider_namespace
+                            || caps.entry_namespace
+                            || caps.stable_star != Default::default()
+                            || !matches!(stmt, Statement::Eval(_))
+                            || !matches!(args.first(),Some(Operand::Local(state)) if Some(*state)==function.module_state))
+                    {
+                        errors.push(format!(
+                            "函数 {} 的普通接收星号缺少真实入口context",
+                            function.name
+                        ));
+                    }
                     if matches!(
                         value,
                         Rvalue::Call {
@@ -224,6 +242,7 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
                                 | RuntimeFn::InstanceImportStar
                                 | RuntimeFn::InstanceImportStableStar
                                 | RuntimeFn::InstanceImportOrderedStar
+                                | RuntimeFn::InstanceImportReceiverStar
                                 | RuntimeFn::InstancePublishOrderedName
                                 | RuntimeFn::InstanceReadOrderedParent
                                 | RuntimeFn::InstanceImportName

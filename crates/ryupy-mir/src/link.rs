@@ -350,6 +350,7 @@ pub(crate) fn link_with_origins(
         source_fn_ranges,
         hard_named_sources: Default::default(),
         package_flow_sites: Vec::new(),
+        receiver_star_sites: Vec::new(),
         native_modules: Default::default(),
         external_provider: None,
         candidate_modules: Vec::new(),

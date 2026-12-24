@@ -62,6 +62,17 @@ pub struct PackageFlowSite {
     pub aliases: Vec<String>,
 }
 
+/// 实际普通动态接收语句的模块、函数与原始源码顺序凭据。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiverStarLink {
+    pub owner: ModuleId,
+    pub source: ModuleId,
+    pub init: FnId,
+    pub ordinal: i64,
+    pub start: i64,
+    pub end: i64,
+}
+
 /// 合并后的程序：所有可达模块 + 入口模块。
 #[derive(Debug)]
 pub struct LinkedProgram {
@@ -71,6 +82,7 @@ pub struct LinkedProgram {
     pub source_fn_ranges: Vec<std::ops::Range<usize>>,
     pub hard_named_sources: std::collections::BTreeSet<String>,
     pub package_flow_sites: Vec<PackageFlowSite>,
+    pub receiver_star_sites: Vec<ReceiverStarLink>,
     pub ordered_parent_read: Option<Box<OrderedParentRead>>,
     /// driver冻结的可选原生模块需求；手工MIR保守默认保留完整宿主启动。
     pub native_modules: crate::NativeModuleRequirements,

@@ -7,10 +7,15 @@ mod hard_named;
 mod ordered_star;
 #[path = "validate_package_flow.rs"]
 mod package_flow;
+#[path = "validate_receiver_star.rs"]
+mod receiver_star;
 
 /// 验证导出槽与绑定守卫。错误由 driver 在阶段边界报告，不留给后端索引 panic。
 pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
+    if !receiver_star::validate(program) {
+        errors.push("普通动态星号站点与真实实例来源/入口不一致".into());
+    }
     if !hard_named::owners(program) {
         errors.push("绝对具名导入缺少真实普通源签发方".into());
     }

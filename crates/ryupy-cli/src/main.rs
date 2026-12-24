@@ -41,6 +41,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if cli.experimental_native_star_receiver
+        && (!cli.native || !matches!(command, Command::Build { .. } | Command::Run { .. }))
+    {
+        eprintln!(
+            "error: --experimental-native-star-receiver requires explicit --native run/build"
+        );
+        return ExitCode::FAILURE;
+    }
     let mut sess = Session {
         wheel_resources,
         #[cfg(feature = "native-text-abi")]
@@ -85,6 +93,7 @@ fn main() -> ExitCode {
         discover_owned_closures: cli.discover_owned_closures,
         experimental_package_globals: cli.experimental_package_globals,
         experimental_instance_star_source: cli.experimental_instance_star_source,
+        experimental_native_star_receiver: cli.experimental_native_star_receiver,
         experimental_instance_star_overlap: cli.experimental_instance_star_overlap,
         experimental_instance_star_plan: cli
             .experimental_instance_star_plan

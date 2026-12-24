@@ -73,6 +73,17 @@ impl StmtLowerCtx<'_> {
                     let name = alias.name.as_str();
                     if name == "*" {
                         if self.module_scope
+                            && level == 0
+                            && self
+                                .global_scope
+                                .receiver_star_sites
+                                .get(&from.range)
+                                .is_some_and(|s| s.source() == module)
+                        {
+                            star_explicit = Some(false);
+                            continue;
+                        }
+                        if self.module_scope
                             && let Some(plan) = self.global_scope.star_imports.get(&from.range)
                         {
                             star_explicit = Some(plan.explicit);

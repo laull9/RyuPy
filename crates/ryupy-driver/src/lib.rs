@@ -44,6 +44,7 @@ mod native_module_requirements;
 #[cfg(test)]
 mod native_module_requirements_tests;
 mod nested_direct_globals;
+mod receiver_star;
 mod reflection_namespaces;
 mod returned_owner;
 mod warm_source_pairs;
@@ -162,6 +163,7 @@ type CompileModuleInputs<'a> = (
     Option<&'a ordinary_mi::linked_diamond::transits::Sites>,
     Option<&'a hard_named_sites::Sites>,
     &'a [ryupy_hir::legacy_star::PackageFlowEdge],
+    &'a [ryupy_hir::ReceiverStarSite],
 );
 
 /// 同一真实文件角色供最终降级和无授权的来源发现预览复用。
@@ -205,6 +207,7 @@ fn compile_module(
         package_captures,
         named_sites,
         package_flow_sites,
+        receiver_star_sites,
     ): CompileModuleInputs<'_>,
     trace: &stage_trace::StageTrace,
     trace_request: trace_product::Request,
@@ -248,7 +251,7 @@ fn compile_module(
     };
     let (native_script, annotation_role, flow_alias_role) =
         ordinary_file_roles(sess, module, leaves);
-    let (mut hir, diags) = ryupy_hir::lower::lower_with_package_flow_role(
+    let (mut hir, diags) = ryupy_hir::lower::lower_with_receiver_star_sites(
         direct,
         #[cfg(feature = "native-forward")]
         sites,
@@ -262,6 +265,7 @@ fn compile_module(
         annotation_role,
         flow_alias_role,
         package_flow_sites,
+        receiver_star_sites,
     );
     hir.native_fromlist_targets = fromlist.clone();
     if !hir.legacy_facade
@@ -520,6 +524,7 @@ pub fn build_with_resources(
                 && sess.cpython_native_components.is_none()
                 && !sess.require_cil_import_plan
                 && !sess.omit_compiled_sources
+                && !sess.experimental_native_star_receiver
                 && sess.experimental_instance_star_source.is_none()
                 && !sess.experimental_instance_star_overlap
                 && sess.experimental_instance_star_plan.is_none()
