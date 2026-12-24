@@ -10,6 +10,9 @@ struct Capture {
     index: usize,
     function: FnId,
     field: GlobalId,
+    local: LocalId,
+    consumer: (BlockId, usize),
+    forwarded: bool,
 }
 #[derive(Clone, Copy)]
 struct Binding {
@@ -74,12 +77,16 @@ fn capture(
     here: (FnId, BlockId, usize),
     actual: &Operand,
     origin: &Operand,
+    forwarded: bool,
 ) -> Option<Capture> {
     let (caller, block, at) = here;
     let f = &functions[caller];
-    let (_, b, i, Rvalue::Use(Operand::Global(field))) = def(f, origin, block, at)? else {
+    let (local, b, i, Rvalue::Use(Operand::Global(field))) = def(f, origin, block, at)? else {
         return None;
     };
+    if *origin != Operand::Local(local) {
+        return None;
+    }
     let function = *fields.get(field)?;
     let target = &functions[function];
     let public = target.function_global?;
@@ -114,6 +121,9 @@ fn capture(
         index: i,
         function,
         field: *field,
+        local,
+        consumer: (block, at),
+        forwarded,
     })
 }
 fn generated_call(
@@ -216,9 +226,11 @@ fn captures(
                     if !generated_call(f, block, at, source, actual) {
                         return Err("伴生receipt缺少实际生成调用".into());
                     }
-                    for (a, o) in [(wrapper, wrapper_origin), (actual, origin)] {
+                    for (a, o, forward) in
+                        [(wrapper, wrapper_origin, false), (actual, origin, true)]
+                    {
                         result.push(
-                            capture(functions, globals, &fields, here, a, o)
+                            capture(functions, globals, &fields, here, a, o, forward)
                                 .ok_or("伴生receipt缺少真实公开/私有捕获")?,
                         );
                     }
@@ -247,7 +259,7 @@ fn captures(
                     return Err("生成源码receipt缺少实际生成调用".into());
                 }
                 result.push(
-                    capture(functions, globals, &fields, here, actual, origin)
+                    capture(functions, globals, &fields, here, actual, origin, false)
                         .ok_or("生成源码receipt缺少真实公开/私有捕获")?,
                 );
             }
@@ -329,8 +341,11 @@ fn seal(p: &mut Program) -> Result<(), String> {
     }
     let by_function: FxHashMap<_, _> = bindings.iter().map(|b| (b.owner, *b)).collect();
     let by_public: FxHashMap<_, _> = bindings.iter().map(|b| (b.public, *b)).collect();
-    let unique: FxHashSet<_> = uses.into_iter().collect();
-    for c in unique {
+    let mut rewritten = FxHashSet::default();
+    for c in uses {
+        if !rewritten.insert((c.caller, c.block, c.index, c.field)) {
+            continue;
+        }
         let Statement::Assign {
             value: Rvalue::Use(Operand::Global(field)),
             ..

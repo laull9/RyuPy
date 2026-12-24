@@ -136,3 +136,59 @@ fn companion_only_wrapper_and_builder_receipts_not_ordinary_observers() {
     names.sort_unstable();
     assert_eq!(names, ["bridge", "build_invoice"]);
 }
+
+#[test]
+fn receipt_snapshot_cannot_escape_or_reissue_from_a_forged_public_object() {
+    let mut p = compile(DIRECT);
+    let (_, _, _, proof) = receipts(&p)[0];
+    for (_, f) in p.functions.iter_mut() {
+        for (_, b) in f.body.blocks.iter_mut() {
+            if let Some((i, local)) = b.stmts.iter().enumerate().find_map(|(i, s)| match s {
+                Statement::Assign {
+                    dest,
+                    value: Rvalue::Use(Operand::Global(g)),
+                } if *g == proof => Some((i, *dest)),
+                _ => None,
+            }) {
+                b.stmts
+                    .insert(i + 1, Statement::Eval(Rvalue::Use(Operand::Local(local))));
+            }
+        }
+    }
+    rejected(&p);
+
+    let mut p = compile(DIRECT);
+    let (owner, public, private, proof) = receipts(&p)[0];
+    let other = p
+        .functions
+        .iter()
+        .find_map(|(id, f)| (id != owner && f.function_global.is_some()).then_some(id))
+        .unwrap();
+    let entry = p.entry;
+    for (_, b) in p.functions[entry].body.blocks.iter_mut() {
+        if let Some((i, local)) = b.stmts.iter().enumerate().find_map(|(i, s)| match s {
+            Statement::SetGlobal {
+                dest,
+                value: Operand::Local(local),
+            } if *dest == proof => Some((i, *local)),
+            _ => None,
+        }) {
+            assert!(matches!(&b.stmts[i-1],Statement::SetGlobal{dest,..} if *dest==public));
+            assert!(matches!(&b.stmts[i-2],Statement::SetGlobal{dest,..} if *dest==private));
+            let mut changed = false;
+            for s in &mut b.stmts[..i - 2] {
+                if let Statement::Assign {
+                    dest,
+                    value: Rvalue::MakeFunction { func, .. },
+                } = s
+                    && *dest == local
+                {
+                    *func = other;
+                    changed = true;
+                }
+            }
+            assert!(changed);
+        }
+    }
+    rejected(&p);
+}

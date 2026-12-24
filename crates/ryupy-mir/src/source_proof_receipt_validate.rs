@@ -87,9 +87,20 @@ pub(crate) fn validate(
     if fields != used {
         errors.push("生成源码receipt必须对应实际已封存站".into());
     }
+    if fields.is_empty() {
+        return;
+    }
     let reads: FxHashSet<_> = uses
         .iter()
         .map(|c| (c.caller, c.block, c.index, c.field))
+        .collect();
+    let snapshots: FxHashMap<_, _> = uses.iter().map(|c| ((c.caller, c.local), *c)).collect();
+    if snapshots.len() != uses.len() {
+        errors.push("生成源码receipt快照不得跨实际站复用".into());
+    }
+    let consumers: FxHashSet<_> = uses
+        .iter()
+        .map(|c| (c.caller, c.local, c.consumer))
         .collect();
     let mut resets: FxHashMap<GlobalId, usize> = FxHashMap::default();
     let mut definitions: FxHashMap<GlobalId, usize> = FxHashMap::default();
@@ -100,6 +111,16 @@ pub(crate) fn validate(
                     && !matches!(s,Statement::Assign{value:Rvalue::Use(Operand::Global(g)),..} if reads.contains(&(id,bid,i,*g)))
                 {
                     errors.push("生成源码receipt不得作为普通值读取、传输或发布".into());
+                }
+                for local in crate::local_access::statement_reads(s) {
+                    if let Some(c) = snapshots.get(&(id, local))
+                        && !consumers.contains(&(id, local, (bid, i)))
+                        && !is_forwarded_receipt(functions, id, s, *c)
+                    {
+                        errors.push(
+                            "生成源码receipt快照只允许进入真实站/已验证私有伴生，不得逃逸".into(),
+                        );
+                    }
                 }
                 let Statement::SetGlobal { dest, value } = s else {
                     continue;
@@ -127,14 +148,24 @@ pub(crate) fn validate(
                     && *s == mirror(prior, bind, v)
                 {
                     if publication(prior, bind, v) {
-                        if id != bind.entry {
-                            errors.push("生成源码receipt只能由实际module定义重新签发".into());
+                        if id != bind.entry
+                            || !matches!(def(f,v,bid,i),Some((_,producer,_,Rvalue::MakeFunction{func,..})) if producer==bid&&*func==bind.owner)
+                        {
+                            errors.push(
+                                "生成源码receipt只能由实际module定义的新函数对象重新签发".into(),
+                            );
                         }
                         *definitions.entry(*dest).or_default() += 1;
                     }
                 } else {
                     errors.push("生成源码receipt存在未认证写".into());
                 }
+            }
+            if crate::local_access::terminator_reads(&b.terminator)
+                .iter()
+                .any(|local| snapshots.contains_key(&(id, *local)))
+            {
+                errors.push("生成源码receipt快照不得逃逸到终结器".into());
             }
             if terminator_reads(&b.terminator, &fields) {
                 errors.push("生成源码receipt不能逃逸为返回值或分支值".into());
@@ -146,4 +177,37 @@ pub(crate) fn validate(
             errors.push("生成源码receipt必须在真实入口清除并由唯一真实定义发布".into());
         }
     }
+}
+
+#[cfg(feature = "native-source-companion")]
+fn is_forwarded_receipt(
+    functions: &Arena<Function>,
+    caller: FnId,
+    s: &Statement,
+    c: Capture,
+) -> bool {
+    if !c.forwarded {
+        return false;
+    }
+    if let Some(Rvalue::Call {
+        callee: Callee::Fn(target),
+        args,
+    }) = value_of(s)
+        && let Some((_, f)) = functions.iter().find(|(id, _)| id == target)
+        && let FunctionCore::SourceProofCompanion {
+            caller: expected,
+            generator,
+            ..
+        } = f.core
+    {
+        return expected == caller
+            && generator == c.function
+            && args.get(f.param_meta.len() + 1) == Some(&Operand::Local(c.local));
+    }
+    false
+}
+#[cfg(not(feature = "native-source-companion"))]
+fn is_forwarded_receipt(_: &Arena<Function>, _: FnId, _: &Statement, c: Capture) -> bool {
+    debug_assert!(!c.forwarded);
+    false
 }
