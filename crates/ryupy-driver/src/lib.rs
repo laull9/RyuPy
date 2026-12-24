@@ -606,3 +606,7 @@ mod stock_namespace_probe_tests;
 mod stage_audit_tests;
 #[cfg(test)]
 mod stock_module_namespaces_tests;
+
+#[cfg(test)]
+#[path = "factory_owner_hir_diagnostic.rs"]
+mod factory_owner_hir_diagnostic;
