@@ -359,14 +359,16 @@ mod tests {
     #[test]
     fn legacy_layout_resolves_actual_unique_distinct_files_only() {
         assert_eq!(
-            license_paths("2.1", &["LICENSE", "legal/COPYING"], &["LICENSE", "COPYING"])
-                .unwrap(),
+            license_paths(
+                "2.1",
+                &["LICENSE", "legal/COPYING"],
+                &["LICENSE", "COPYING"]
+            )
+            .unwrap(),
             vec!["proof-1.dist-info/COPYING", "proof-1.dist-info/LICENSE"]
         );
         assert!(license_paths("2.2", &["a/LICENSE", "b/LICENSE"], &["LICENSE"]).is_err());
-        assert!(
-            license_paths("2.2", &["a/LICENSE"], &["LICENSE", "licenses/a/LICENSE"]).is_err()
-        );
+        assert!(license_paths("2.2", &["a/LICENSE"], &["LICENSE", "licenses/a/LICENSE"]).is_err());
         assert!(license_paths("2.4", &["a/LICENSE"], &["LICENSE"]).is_err());
         assert_eq!(
             license_paths("2.4", &["a/LICENSE"], &["licenses/a/LICENSE"]).unwrap(),
