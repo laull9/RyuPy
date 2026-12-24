@@ -108,9 +108,18 @@ public class PyMathModuleTests
         foreach (var pair in Attributes)
         {
             if (pair.Value is not PyFunction) continue;
-            Assert.Throws<PyTypeError>(() => Call(pair.Key));
+            // gcd/lcm 是经过双版本CP核实的变参整数函数；其余原固定元函数仍验证0/3参数拒绝。
+            if (pair.Key is "gcd" or "lcm")
+            {
+                Assert.Equal(pair.Key == "gcd" ? 0L : 1L, Call(pair.Key));
+                Assert.Equal(pair.Key == "gcd" ? 1L : 6L, Call(pair.Key, 1L, 2L, 3L));
+            }
+            else
+            {
+                Assert.Throws<PyTypeError>(() => Call(pair.Key));
+                Assert.Throws<PyTypeError>(() => Call(pair.Key, 1L, 2L, 3L));
+            }
             Assert.Throws<PyTypeError>(() => PyOps.CallValue(pair.Value, [], ["x"], [1L]));
-            Assert.Throws<PyTypeError>(() => Call(pair.Key, 1L, 2L, 3L));
             Assert.Throws<PyTypeError>(() => Call(pair.Key, "2"));
         }
     }

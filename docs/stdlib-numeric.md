@@ -4,7 +4,7 @@
 
 ## math
 
-入口：`PyMathModule.CreateAttributes`。以下函数仅接受位置参数；无参数、过多参数与关键字参数报 `TypeError`。
+入口：`PyMathModule.CreateAttributes`。以下函数仅接受位置参数；固定元函数的无参数、过多参数与关键字参数报 `TypeError`，gcd/lcm 另见变参合同。
 
 | API | 参数与返回值 | 已实现边界 |
 | --- | --- | --- |
@@ -17,6 +17,7 @@
 | `exp(x)` | 实数 → float | 有限输入结果溢出报 `OverflowError`；下溢允许零，负无穷得零，正无穷得正无穷 |
 | `pow(x, y)` | 两个实数 → float | 不等同于支持复数的 `**`；有限负底数和非整数有限指数报 `ValueError`；零的有限负次幂报 `ValueError`；有限输入溢出报 `OverflowError` |
 | `sin(x)` / `cos(x)` / `tan(x)` | 实数 → float | 无穷报 `ValueError`；NaN 传播 |
+| `gcd(*integers)` / `lcm(*integers)` | 任意数量整数或类型级 `__index__` → 任意精度 int | 空参数分别为0/1；非负结果，所有实际参数按顺序转换，即使结果已为1/0；不调用 `__int__` 或窄化为ssize_t |
 | `pi` / `e` / `tau` / `inf` / `nan` | float 常量 | tau 为 2 × pi；inf 为正无穷 |
 
 ### 转换和特殊值
@@ -25,6 +26,7 @@
 - `floor` / `ceil` 对其他对象先调用 `__floor__` / `__ceil__`，缺失时才走实数转换；`trunc` 仅使用 `__trunc__`，不以 `__float__` 或 `__index__` 代替。与 CPython 一致，显式取整协议的返回值不再次强制转成 int。
 - `log` / `log10` 对巨大正整数使用大整数对数路径，避免答案有限而输入转 float 先溢出；其他标量 API 不因此放宽巨大整数转换。
 - `pow(nan, 0)` 与 `pow(1, nan)` 为 1；零的负无穷次幂为正无穷。NaN 不是普遍的定义域错误。
+- gcd/lcm 使用既有类型槽取得与调用，用户描述符、警告、异常及参数顺序保留；返回bool的严格子类警告复用已有机制，直接bool输入不警告。未认证外部整数协议和附带int派生布局不引入新资格；不实现不同CP版本的 `operator.index` 或完整Fraction。
 - 未列出的 `math` API 未实现；不声明整个模块或底层 libm 逐位兼容。普通有限输入使用宿主数学库，三角和对数结果以明确容差验收，跨平台末位可能不同。
 
 ### 成本与验收
@@ -32,6 +34,7 @@
 普通标量使用 double 和宿主数学函数；任意精度取整与巨大整数对数使用 `BigInteger`，不为小整数引入统一大整数存储。没有据此宣称未经测量的性能提升。
 
 - `runtime/RyuPy.Runtime.Tests/PyMathModuleTests.cs`：6 项测试覆盖逐 API、错误类型、NaN/无穷/负零、大整数、协议顺序及参数约束。
+- 公约/公倍数采用精确BigInteger欧几里得核、除后乘及真实短路转换；本切独立CPython双版、真NativeAOT搬迁与 `m3_5_math_exact_*.py` 回归，不宣称额外性能收益。
 - `tests/e2e/phase3/m3_5_math_time.py`：CPython 差分覆盖常用结果、协议、定义域与溢出。
 
 ## time
