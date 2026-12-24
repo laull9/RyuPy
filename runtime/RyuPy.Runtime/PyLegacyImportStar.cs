@@ -21,7 +21,16 @@ public static partial class PyModules
     public static void ImportAnnotationFlowStar(string owner, string module, string package, bool explicitNames, object[] names)
         => ImportStarCore(owner, module, package, explicitNames, names, true, false, true);
 
-    private static void ImportStarCore(string owner, string module, string package, bool explicitNames, object[] names, bool flow, bool hiddenFlow = false, bool annotationFlow = false)
+    /// <summary>只消费已认证普通直接源的删除重插收据，不借旧流或包语义。</summary>
+    public static void ImportDeletionFlowStar(string owner, string module, string package, bool explicitNames, object[] names)
+    {
+        if (package.Length != 0 || explicitNames || !OrdinaryDeletionFlowOwner(owner) || !OrdinaryDeletionFlowOwner(module)
+            || !Cache.TryGetValue(owner,out var target) || ReadStar(target,"__path__",out _))
+            throw UnsupportedStar("deletion flow requires ordinary top-level owners");
+        ImportStarCore(owner,module,package,explicitNames,names,true,false,false,true);
+    }
+
+    private static void ImportStarCore(string owner, string module, string package, bool explicitNames, object[] names, bool flow, bool hiddenFlow = false, bool annotationFlow = false, bool deletionFlow = false)
     {
         if (!Cache.TryGetValue(owner, out PyModule? target) || target.State != 1
             || !LegacySource(target, owner) || PyProvider.Current is not null)
@@ -35,7 +44,7 @@ public static partial class PyModules
             throw UnsupportedStar("expected a fully initialized plain source module");
         if (flow)
         {
-            PublishLegacyFlow(source, target, module, owner, explicitNames, names, hiddenFlow, annotationFlow);
+            PublishLegacyFlow(source, target, module, owner, explicitNames, names, hiddenFlow, annotationFlow, deletionFlow);
             return;
         }
         if (source.Publications is { } log)
@@ -85,11 +94,11 @@ public static partial class PyModules
 
     // 两条真实入口只在实际导入完成后共享原有发布检查；旧ABI的条件与写入顺序不变。
     private static void PublishLegacyFlow(PyModule source, PyModule target, string module, string owner,
-        bool explicitNames, object[] names, bool hiddenFlow, bool annotationFlow)
+        bool explicitNames, object[] names, bool hiddenFlow, bool annotationFlow, bool deletionFlow = false)
     {
         if (explicitNames || PyProvider.Current is not null || target.State != 1
             || source.Publications is not { Flow: true } receipt || receipt.HiddenFlow != hiddenFlow
-            || receipt.AnnotationFlow != annotationFlow
+            || receipt.AnnotationFlow != annotationFlow || receipt.DeletionFlow != deletionFlow
             || source.ReturnedDuringInitialization || !MatchesFlowSource(source, module)
             || !MatchesFlowSource(target, owner) || !Cache.TryGetValue(owner, out var liveTarget)
             || !ReferenceEquals(target, liveTarget) || ReadStar(source, "__path__", out _)
@@ -110,17 +119,18 @@ public static partial class PyModules
         return target;
     }
 
-    internal sealed class FacadeLog(bool flow = false, bool hiddenFlow = false, bool annotationFlow = false)
+    internal sealed class FacadeLog(bool flow = false, bool hiddenFlow = false, bool annotationFlow = false, bool deletionFlow = false)
     {
         internal bool Flow { get; } = flow;
         internal bool HiddenFlow { get; } = hiddenFlow;
         internal bool AnnotationFlow { get; } = annotationFlow;
+        internal bool DeletionFlow { get; } = deletionFlow;
         private bool protocolChanged;
 
         // 实际存储按首次公开写入记账。形状不符时在目标发布前拒绝，不猜测顺序。
         internal void PublishFlow(PyModule source, PyModule target, object[] names)
         {
-            if (protocolChanged) throw UnsupportedStar(AnnotationFlow ? "annotation flow module protocol changed" : "hidden flow module protocol changed");
+            if (protocolChanged) throw UnsupportedStar(DeletionFlow ? "deletion flow module protocol changed" : AnnotationFlow ? "annotation flow module protocol changed" : "hidden flow module protocol changed");
             if (order.Count != names.Length) throw UnsupportedStar("flow publication count changed");
             var values = new object?[names.Length];
             for (int i = 0; i < names.Length; i++)
@@ -140,8 +150,16 @@ public static partial class PyModules
         internal void Record(string key)
         {
             // 实际 setter 已成功。元数据前言直接槽写不经过此路径；失败重试新对象新收据。
-            if ((HiddenFlow || AnnotationFlow) && HiddenFlowProtocolName(key)) protocolChanged = true;
+            if ((HiddenFlow || AnnotationFlow || DeletionFlow) && HiddenFlowProtocolName(key)) protocolChanged = true;
             if (!key.StartsWith('_') && seen.Add(key)) order.Add(key);
+        }
+
+        internal void RemovePublished(string key)
+        {
+            if (!DeletionFlow || key.StartsWith('_') || !seen.Contains(key) || !order.Contains(key))
+                throw UnsupportedStar("deletion flow publication missing");
+            seen.Remove(key);
+            order.Remove(key);
         }
 
         // 对包的显式名单，CPython 先做 fromlist 查找。缺项可能隐式加载子模块，

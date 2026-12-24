@@ -229,6 +229,23 @@ fn compile_module(
         .map(|bank| bank.sites(module, &info))
         .transpose()?
         .flatten();
+    // 新删除流限真实普通顶层文件及入口；其余接收端仍看原有三种证明。
+    let filtered;
+    let leaves = if leaves.values().any(|p| p.requires_deletion_flow())
+        && (!module.package.is_empty()
+            || plan.instance_globals()
+            || !ordinary_source::eligible(sess, module)
+            || !ordinary_source::physical(module))
+    {
+        filtered = leaves
+            .iter()
+            .filter(|(_, p)| !p.requires_deletion_flow())
+            .map(|(n, p)| (n.clone(), p.clone()))
+            .collect();
+        &filtered
+    } else {
+        leaves
+    };
     let (native_script, annotation_role, flow_alias_role) =
         ordinary_file_roles(sess, module, leaves);
     let (mut hir, diags) = ryupy_hir::lower::lower_with_package_flow_role(

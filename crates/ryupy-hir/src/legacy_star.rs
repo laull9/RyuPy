@@ -9,6 +9,7 @@ pub(crate) use flow_alias::validate_slots as validate_flow_alias_slots;
 pub use flow_alias::{PackageFlowEdge, has_flow_alias_conflicts, package_flow_edges};
 mod instance;
 mod leaf;
+pub use flow::plan_deletion;
 pub use leaf::{plan, plan_annotated, plan_composed};
 mod ordered;
 pub use instance::{instance_edge, stable_instance_edge};
@@ -38,6 +39,8 @@ pub struct StarExports {
     // 新模式必须有真实急切注解或已认证依赖；不能退回旧 flow/hidden ABI。
     pub(crate) annotation_flow: bool,
     pub(crate) own_eager_annotations: bool,
+    pub(crate) deletion_flow: bool,
+    pub(crate) deleted_public: BTreeSet<String>,
     // 语法声明但所有成功路径未写入的精确公开槽；真实外部写入仍会记账。
     pub(crate) unpublished_annotations: BTreeSet<String>,
     pub(crate) explicit: bool,
@@ -53,6 +56,9 @@ impl StarExports {
 
     pub fn requires_annotation_flow(&self) -> bool {
         self.annotation_flow
+    }
+    pub fn requires_deletion_flow(&self) -> bool {
+        self.deletion_flow
     }
 }
 
@@ -194,6 +200,8 @@ pub fn facade(
                 hidden_flow: false,
                 annotation_flow: false,
                 own_eager_annotations: false,
+                deletion_flow: false,
+                deleted_public: Default::default(),
                 unpublished_annotations: Default::default(),
                 explicit: true,
                 names: exports,
@@ -218,6 +226,8 @@ pub fn facade(
             hidden_flow: false,
             annotation_flow: false,
             own_eager_annotations: false,
+            deletion_flow: false,
+            deleted_public: Default::default(),
             unpublished_annotations: Default::default(),
             explicit: false,
             names: names.into_iter().collect(),
@@ -267,6 +277,14 @@ pub(crate) fn register(
         {
             continue;
         }
+        // 新删除流只准直接普通接收方；不进入源中转、包或静态消费。
+        if plan.deletion_flow
+            && (!package.is_empty()
+                || leaves.contains_key(&info.name)
+                || flow_alias::has_static_use(parsed, &plan.names))
+        {
+            continue;
+        }
         // 不可覆盖已经静态解析的函数、类、特例导入身份。其余写回与后续读取使用同一动态槽。
         // 同源同名绑定及隐式包内后续的单名自读都走动态槽。不开放其它导入身份。
         let self_read = owner
@@ -297,6 +315,9 @@ pub(crate) fn register(
             .map(String::as_str)
             .collect();
         if !conflicts.is_empty() {
+            if plan.deletion_flow {
+                continue;
+            }
             if plan.flow {
                 if (!globals.ordinary_flow_alias_role
                     && !globals.package_flow_alias_sites.contains(&range))
@@ -366,11 +387,28 @@ pub(crate) fn validate_slots(
     if let Some(plan) = leaves.get(&module.info.name)
         && !plan.explicit
     {
+        if plan.deletion_flow
+            && plan.deleted_public.iter().any(|key| {
+                !module
+                    .vars
+                    .iter()
+                    .any(|(_, slot)| slot.name.as_str() == key && slot.may_delete)
+            })
+        {
+            errors.push(
+                ryupy_base::Diagnostic::error(
+                    ryupy_base::Span::new(module.file, module.functions[module.main].range),
+                    "星号删除来源缺少真实可删除槽",
+                )
+                .with_code("E0100"),
+            );
+        }
         for (_, slot) in module.vars.iter() {
             let name = slot.name.as_str();
             if !name.starts_with('_')
                 && !plan.names.iter().any(|n| n == name)
                 && !(plan.annotation_flow && plan.unpublished_annotations.contains(name))
+                && !(plan.deletion_flow && plan.deleted_public.contains(name) && slot.may_delete)
             {
                 errors.push(
                     ryupy_base::Diagnostic::error(

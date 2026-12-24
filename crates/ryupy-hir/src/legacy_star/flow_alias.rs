@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub fn has_flow_alias_conflicts(parsed: &ParsedModule, package: &str, leaves: &Leaves) -> bool {
     let plans: Vec<_> = edges(parsed, package)
         .filter_map(|(_, source)| leaves.get(&source))
-        .filter(|p| p.flow && !p.facade && !p.explicit && p.instance.is_none())
+        .filter(|p| p.flow && !p.facade && !p.explicit && !p.deletion_flow && p.instance.is_none())
         .collect();
     if plans.is_empty() {
         return false;
@@ -64,7 +64,12 @@ pub fn package_flow_edges(
             }
             let source = format!("{package}.{raw}");
             let plan = leaves.get(&source)?;
-            if !plan.flow || plan.facade || plan.explicit || plan.instance.is_some() {
+            if !plan.flow
+                || plan.facade
+                || plan.explicit
+                || plan.deletion_flow
+                || plan.instance.is_some()
+            {
                 return None;
             }
             let aliases: Vec<_> = plan
@@ -149,6 +154,12 @@ impl<'a> Visitor<'a> for StaticSites {
     }
 }
 
+pub(super) fn has_static_use(parsed: &ParsedModule, names: &[String]) -> bool {
+    let mut sites = StaticSites::default();
+    sites.visit_body(&parsed.module.body);
+    sites.type_params || names.iter().any(|n| sites.names.0.contains(n))
+}
+
 // 采集真实直属导入的准确HIR位置（Import按alias，From按整条语句）。
 fn direct_ranges(body: &[ast::Stmt], name: &str) -> Vec<TextRange> {
     let mut out = vec![];
@@ -191,7 +202,7 @@ pub(super) fn qualify(
     // 撤销为当前动态 flow 保留的静态证据。
     if edges(parsed, &info.package).any(|(_, source)| {
         leaves.get(&source).is_some_and(|p| {
-            (!p.flow || p.explicit || p.facade || p.instance.is_some())
+            (!p.flow || p.explicit || p.facade || p.deletion_flow || p.instance.is_some())
                 && p.names.iter().any(|name| conflicts.contains(name.as_str()))
         })
     }) {

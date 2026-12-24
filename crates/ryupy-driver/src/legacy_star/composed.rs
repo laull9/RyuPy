@@ -1,6 +1,6 @@
 //! 仅在实际选入的普通源码文件之间组合星号计划；环、缺失来源或不确定形状不授予导出资格。
 use crate::modules::SourceModule;
-use ryupy_hir::legacy_star::{Leaves, edges, plan, plan_annotated, plan_composed};
+use ryupy_hir::legacy_star::{Leaves, edges, plan, plan_annotated, plan_composed, plan_deletion};
 use std::collections::{BTreeMap, BTreeSet};
 
 // 新控制流来源必须是实际硬源码解析出的唯一物理普通文件；不借候选或别名签发。
@@ -38,18 +38,30 @@ pub(super) fn leaves<'a>(
     let mut waiting = BTreeMap::new();
     let mut users: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for src in sources {
-        if let Some(proof) = plan(&src.parsed).or_else(|| {
-            // 有依赖的源仍须等待依赖实际证明；独立源不借名字列表制造权限。
-            if edges(&src.parsed, &src.package).next().is_some() {
-                return None;
-            }
-            let own = crate::ordinary_annotations::source_role(sess, src);
-            if own {
-                plan_annotated(&src.parsed, &src.package, &leaves, own)
-            } else {
-                None
-            }
-        }) && (!proof.requires_flow() || flow_source(src))
+        if let Some(proof) = plan(&src.parsed)
+            .or_else(|| {
+                // 有依赖的源仍须等待依赖实际证明；独立源不借名字列表制造权限。
+                if edges(&src.parsed, &src.package).next().is_some() {
+                    return None;
+                }
+                let own = crate::ordinary_annotations::source_role(sess, src);
+                if own {
+                    plan_annotated(&src.parsed, &src.package, &leaves, own)
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                if src.package.is_empty()
+                    && crate::ordinary_source::eligible(sess, src)
+                    && flow_source(src)
+                {
+                    plan_deletion(&src.parsed)
+                } else {
+                    None
+                }
+            })
+            && (!proof.requires_flow() || flow_source(src))
         {
             leaves.insert(src.name.clone(), proof);
             ready.push(src.name.as_str());
@@ -102,6 +114,65 @@ pub(super) fn leaves<'a>(
 mod tests {
     use crate::{ModuleEnvironmentPolicy, Session, module_environments};
     use std::fs;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn deletion_flow_uses_the_actual_ordinary_source_and_real_delete_markers() {
+        use ryupy_mir::{Callee, RuntimeFn, Rvalue, Statement};
+        let root = crate::test_temp::Root::new("delete-flow");
+        fs::write(
+            root.join("entry.py"),
+            "from leaf import *\nprint(alpha,beta)\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("leaf.py"),
+            "alpha=['old']\nbeta=2\ndel alpha\nalpha=['new']\nunused=7\ndel unused\n",
+        )
+        .unwrap();
+        let entry = root.join("entry.py");
+        let mut sess = Session::default();
+        let (program, _, _) =
+            crate::compile_linked_locations(&mut sess, &entry, &[], true, None, false).unwrap();
+        let mut opens = 0;
+        let mut deletions = 0;
+        let mut imports = 0;
+        for (_, function) in program.functions.iter() {
+            for (_, block) in function.body.blocks.iter() {
+                for stmt in &block.stmts {
+                    match stmt {
+                        Statement::Eval(Rvalue::Call {
+                            callee: Callee::Runtime(RuntimeFn::OpenDeletionFlowStar),
+                            ..
+                        }) => opens += 1,
+                        Statement::Eval(Rvalue::Call {
+                            callee: Callee::Runtime(RuntimeFn::RecordDeletionFlowStar),
+                            ..
+                        }) => deletions += 1,
+                        Statement::Eval(Rvalue::Call {
+                            callee: Callee::Runtime(RuntimeFn::ImportDeletionFlowStar),
+                            ..
+                        }) => imports += 1,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert_eq!((opens, deletions, imports), (1, 2, 1));
+        fs::hard_link(root.join("leaf.py"), root.join("alias.py")).unwrap();
+        let mut sess = Session::default();
+        assert!(
+            crate::compile_linked_locations(&mut sess, &entry, &[], true, None, false).is_err()
+        );
+        fs::remove_file(root.join("alias.py")).unwrap();
+        fs::create_dir(root.join("pkg")).unwrap();
+        fs::write(root.join("pkg/__init__.py"), "from leaf import *\n").unwrap();
+        fs::write(&entry, "import pkg\n").unwrap();
+        let mut sess = Session::default();
+        assert!(
+            crate::compile_linked_locations(&mut sess, &entry, &[], true, None, false).is_err()
+        );
+    }
 
     #[test]
     fn chains_require_every_source_and_do_not_guess_cycles() {
