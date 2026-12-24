@@ -1,0 +1,181 @@
+name: Combined RyuPy · frozen 20 application gate
+on:
+  push:
+    branches: [wip/main-annotation-flow-preserve20-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    needs: lint-preflight
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      INSTA_UPDATE: 'no'
+      PYTHONDONTWRITEBYTECODE: '1'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: candidate
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Clean product commit, exact source locks and live gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/preserve"
+          d="$w/receipt"
+          mkdir -p "$d" "$w/tmp"
+          exec > >(tee "$d/driver.log") 2>&1
+          export TMPDIR="$w/tmp"
+          export CARGO_TARGET_DIR="$w/target"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$w"
+          cp "$w/global.json" "$GITHUB_WORKSPACE/global.json"
+          uv venv --managed-python --python 3.12.13 "$w/cp"
+          export PYTHON="$w/cp/bin/python"
+          cd candidate
+          test "$(dotnet --version)" = 10.0.403
+          (cd "$d"; test "$(dotnet --version)" = 10.0.403)
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --format='%H %P %T'
+          rustc --version
+          check=tests/validation/combined_frozen20/check.py
+          "$PYTHON" -B "$check" prepare "$d"
+          dotnet build runtime/RyuPy.Runtime -c Release -nologo -v q
+          cargo build --locked -p ryupy-e2e --bin projects
+          cargo build --locked -p ryupy-cli
+          c=0; e=0; f=0
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test -z "$(find crates -name '*.snap.new' -print -quit)"
+          runner="$CARGO_TARGET_DIR/debug/projects"
+          cli="$CARGO_TARGET_DIR/debug/ryupy"
+          runtime=runtime/RyuPy.Runtime/bin/Release/net10.0/RyuPy.Runtime.dll
+          tools=("$PYTHON" "$(command -v dotnet)" "$runner" "$cli" "$runtime")
+          embedded=("$CARGO_TARGET_DIR"/debug/build/*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll)
+          test "${#embedded[@]}" = 1
+          sha256sum "${tools[@]}" "${embedded[@]}" | tee "$d/tools.sha256"
+          "$PYTHON" -B tests/run_projects_gate.py --gate preserve --runner "$runner" --runtime "$runtime" --source-store "$w/store" --output "$d/jit" || c=$?
+          "$PYTHON" -B tests/run_projects_onefile.py --cli "$cli" --source-store "$w/store" --output "$d/onefile" || e=$?
+          sha256sum -c "$d/tools.sha256"
+          "$PYTHON" -B "$check" verify "$d" || f=$?
+          echo "jit=$c onefile=$e verify=$f promotion=false" | tee "$d/results.txt"
+          test "$c:$e:$f" = 0:0:0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: combined-frozen20
+          path: |
+            ${{ runner.temp }}/preserve/receipt/*
+            !${{ runner.temp }}/preserve/receipt/jit/*/native/*/jit-product/**
+            !${{ runner.temp }}/preserve/receipt/onefile/*/搬迁 product/**
+            !${{ runner.temp }}/preserve/receipt/onefile/*/runtime/**
+            !${{ runner.temp }}/preserve/receipt/onefile/*/inputs-*/**
+          if-no-files-found: error
+          retention-days: 5
+
+  full-check:
+    needs: lint-preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CARGO_TERM_COLOR: always
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: a1c0ce3a8c06cde2fd6f77dad254a11697563082
+          persist-credentials: false
+      - name: Exact integrated product identity
+        run: |
+          test "$(git rev-parse HEAD)" = a1c0ce3a8c06cde2fd6f77dad254a11697563082
+          test "$(git rev-parse 'HEAD^{tree}')" = fd9fc922b5d4bbe4165775397164b81ac62375ed
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: Native test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Release tag guard and portable download regressions
+        run: |
+          python -B scripts/test_release_tag.py
+          python -B tests/cpython/test_portable.py
+      - name: Check source and runtime
+        # 差分oracle要求绝对解释器路径；make在无uv时的python3回退不满足该合同。
+        env:
+          PYTHON: ${{ steps.python.outputs.python-path }}
+          RYUPY_FOREACH_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: make check
+
+  lint-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: a1c0ce3a8c06cde2fd6f77dad254a11697563082
+          persist-credentials: false
+      - name: Exact integrated product identity
+        run: |
+          test "$(git rev-parse HEAD)" = a1c0ce3a8c06cde2fd6f77dad254a11697563082
+          test "$(git rev-parse 'HEAD^{tree}')" = fd9fc922b5d4bbe4165775397164b81ac62375ed
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: Native test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Release tag guard and portable download regressions
+        run: |
+          python -B scripts/test_release_tag.py
+          python -B tests/cpython/test_portable.py
+      - name: Pinned full workspace lint
+        # 差分oracle要求绝对解释器路径；make在无uv时的python3回退不满足该合同。
+        env:
+          PYTHON: ${{ steps.python.outputs.python-path }}
+          RYUPY_FOREACH_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: make lint
