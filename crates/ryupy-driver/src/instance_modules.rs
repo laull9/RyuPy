@@ -124,6 +124,7 @@ pub(crate) struct ValidatedAot<'a> {
     sources: &'a [SourceModule],
     selected: Vec<usize>,
     nested_direct: std::collections::BTreeSet<usize>,
+    explicit_owned: std::collections::BTreeMap<usize, (String, std::path::PathBuf, String)>,
     required: Vec<usize>,
     package: Option<package_aot::Proof>,
     // 默认包只有已证的这个源码索引可以使用其规范部署锚。
@@ -136,6 +137,7 @@ impl ValidatedAot<'_> {
             .is_some_and(|item| std::ptr::eq(item, source))
             && self.selects(index)
             && !self.nested_direct.contains(&index)
+            && !self.explicit_owned.contains_key(&index)
     }
 
     pub(crate) fn selects_nested_at(&self, index: usize, source: &SourceModule) -> bool {
@@ -144,6 +146,14 @@ impl ValidatedAot<'_> {
             .is_some_and(|item| std::ptr::eq(item, source))
             && self.selects(index)
             && self.nested_direct.contains(&index)
+    }
+
+    pub(crate) fn selects_explicit_owned_at(&self, index: usize, source: &SourceModule) -> bool {
+        self.sources
+            .get(index)
+            .is_some_and(|item| std::ptr::eq(item, source))
+            && self.selects(index)
+            && self.explicit_owned.contains_key(&index)
     }
 
     pub(crate) fn selects(&self, index: usize) -> bool {
@@ -179,6 +189,15 @@ impl ValidatedAot<'_> {
                     ryupy_mir::ModuleLocation::ExecutableRelative(actual) if actual == anchor))
         {
             reject(sess, source, "默认包的最终模块身份或部署位置发生变化")?;
+        }
+        if let Some((name, path, anchor)) = self.explicit_owned.get(&index)
+            && (source.kind != SourceKind::ModuleFile
+                || &source.name != name
+                || &source.resolved_source_path != path
+                || !matches!(location,
+                    ryupy_mir::ModuleLocation::ExecutableRelative(actual) if actual == anchor))
+        {
+            reject(sess, source, "显式公开cell最终模块来源或部署位置变化")?;
         }
         let bundled = match (location, sess.cpython_provider_state.plan.as_ref()) {
             (ryupy_mir::ModuleLocation::BundleRelative(value), Some(provider)) => {
@@ -283,6 +302,7 @@ pub(crate) fn validate_indices_nested<'a>(
         default_packages: Default::default(),
         selected: Vec::new(),
         nested_direct: Default::default(),
+        explicit_owned: Default::default(),
         required: Vec::new(),
     };
     for (index, source) in sources.iter().enumerate() {
@@ -323,14 +343,33 @@ pub(crate) fn validate_indices_nested<'a>(
             #[cfg(not(feature = "native-instance-factory"))]
             let direct = None;
             let validation = if let Some(&ticket) = nested.get(&index) {
-                if !ticket.matches(index, source)
-                    || !automatic_direct_globals.contains(&index)
-                    || source.kind != SourceKind::ModuleFile
-                {
-                    reject(sess, source, "普通嵌套直接globals缺少真实本源资格")?;
+                if !ticket.matches(index, source) || source.kind != SourceKind::ModuleFile {
+                    reject(sess, source, "普通嵌套实例缺少真实本源资格")?;
                 }
-                validated.nested_direct.insert(index);
-                ryupy_hir::validate_instance_aot_nested_direct_globals(&source.parsed)
+                if ticket.is_explicit_owned() {
+                    let anchor = format!("{}{}", crate::resources::PREFIX, source.logical_source);
+                    if !sess.instance_owned_closures
+                        || sess.instance_direct_globals
+                        || sess.instance_modules.len() != 1
+                        || sess.instance_modules.first() != Some(&source.name)
+                        || automatic_direct_globals.contains(&index)
+                        || resources.and_then(|p| p.module_location(index as u32))
+                            != Some(anchor.as_str())
+                    {
+                        reject(sess, source, "显式公开cell缺少真实单文件请求或部署锚")?;
+                    }
+                    validated.explicit_owned.insert(
+                        index,
+                        (source.name.clone(), source.resolved_source_path.clone(), anchor),
+                    );
+                    ryupy_hir::validate_instance_aot_owned_closures(&source.parsed)
+                } else {
+                    if !automatic_direct_globals.contains(&index) {
+                        reject(sess, source, "普通嵌套直接globals缺少真实本源资格")?;
+                    }
+                    validated.nested_direct.insert(index);
+                    ryupy_hir::validate_instance_aot_nested_direct_globals(&source.parsed)
+                }
             } else if source.kind == SourceKind::Package
                 && automatic_direct_globals.contains(&index)
             {
@@ -368,8 +407,8 @@ pub(crate) fn validate_indices_nested<'a>(
         }
     }
     anyhow::ensure!(
-        validated.nested_direct.len() == nested.len(),
-        "嵌套直接globals资格未被实际消费"
+        validated.nested_direct.len() + validated.explicit_owned.len() == nested.len(),
+        "嵌套实例来源资格未被实际消费"
     );
     crate::stop_if_errors(sess)?;
     Ok(Some(validated))

@@ -56,6 +56,8 @@ pub(super) fn compile_linked_traced(
     let retries = escaping_initialization::recoverable(sess, &sources, &roots);
     let reflections = reflection_namespaces::select(sess, &sources, &roots);
     let nested_direct = crate::nested_direct_globals::select(sess, &sources, &roots);
+    let explicit_owned =
+        crate::nested_direct_globals::select_explicit(sess, &sources, entry_index, &roots)?;
     let direct_globals: Vec<_> = sources
         .iter()
         .enumerate()
@@ -161,6 +163,10 @@ pub(super) fn compile_linked_traced(
     let hard_active = hard_locations.is_some();
     let automatic = prior_automatic || hard_active;
     anyhow::ensure!(
+        explicit_owned.is_empty() || (!automatic && !has_auto_owner),
+        "显式普通公开cell不能借用其它自动来源计划"
+    );
+    anyhow::ensure!(
         !sess.native_aot_package || !automatic,
         "显式包不能复用自动来源计划"
     );
@@ -223,6 +229,17 @@ pub(super) fn compile_linked_traced(
             "普通包家族混入实例选择"
         );
         None
+    } else if aot_locations && !explicit_owned.is_empty() {
+        let selected: Vec<_> = explicit_owned.keys().copied().collect();
+        instance_modules::validate_indices_nested(
+            sess,
+            &sources,
+            entry_index,
+            resource_plan.as_ref(),
+            &selected,
+            &[],
+            &explicit_owned,
+        )?
     } else if prior_automatic || needs_glob_locations {
         instance_modules::validate_indices_nested(
             sess,
@@ -262,7 +279,9 @@ pub(super) fn compile_linked_traced(
                 aot_locations,
                 index,
                 validated_aot.as_ref(),
-                if let Some(&ticket) = nested_direct.get(&index) {
+                if let Some(&ticket) = explicit_owned.get(&index) {
+                    module_environments::AutomaticOwner::ExplicitOwnedClosures(ticket)
+                } else if let Some(&ticket) = nested_direct.get(&index) {
                     module_environments::AutomaticOwner::NestedDirectGlobals(ticket)
                 } else if direct_globals.contains(&index) {
                     module_environments::AutomaticOwner::DirectGlobals
@@ -453,6 +472,9 @@ pub(super) fn compile_linked_traced(
         };
         if nested_direct.contains_key(&index) {
             crate::nested_direct_globals::validate_unit(sess, module, &program)?;
+        }
+        if explicit_owned.contains_key(&index) {
+            crate::nested_direct_globals::validate_explicit_unit(sess, module, &plan, &program)?;
         }
         if aot_locations && plan.instance_globals() && instance_modules::inspect_profile(sess) {
             if let Err(errors) = ryupy_mir::inspect_instance_contract::validate(&program) {

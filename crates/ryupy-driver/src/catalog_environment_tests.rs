@@ -173,6 +173,7 @@ fn default_source_shared_instance_validator_keeps_attribute_and_environment_boun
         entry_namespace: false,
         aot_class_guards: false,
         direct_globals: false,
+        owned_closure_reflection: false,
         ordinary_name_handlers: true,
         relative_from_import: true,
     };

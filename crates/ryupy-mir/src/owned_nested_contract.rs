@@ -58,3 +58,30 @@ pub fn require_nested_direct_owner(program: &Program) -> Result<(), Vec<String>>
     }
     errors.is_empty().then_some(()).ok_or(errors)
 }
+
+/// 额外要求显式普通嵌套图的每一个实际工厂都携带独立公开cell签名布局。
+/// 通用校验仍负责真实hidden State/Env、来源、签名与每个MakeFunction实参。
+pub fn require_nested_public_owner(program: &Program) -> Result<(), Vec<String>> {
+    require_nested_direct_owner(program)?;
+    let mut errors = Vec::new();
+    for (_, caller) in program.functions.iter() {
+        for (_, block) in caller.body.blocks.iter() {
+            for stmt in &block.stmts {
+                if let Statement::Assign { value, .. } | Statement::Eval(value) = stmt
+                    && let Rvalue::MakeFunction { func, .. } = value
+                {
+                    let target = &program.functions[*func];
+                    if !target.instance_capabilities.owned_closure_reflection
+                        || target
+                            .definition
+                            .as_ref()
+                            .is_none_or(|definition| definition.owned_closure_names.is_none())
+                    {
+                        errors.push("显式嵌套环境工厂缺少真实公开cell签名".into());
+                    }
+                }
+            }
+        }
+    }
+    errors.is_empty().then_some(()).ok_or(errors)
+}

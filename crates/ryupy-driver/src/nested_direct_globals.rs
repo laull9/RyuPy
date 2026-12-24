@@ -10,11 +10,16 @@ use std::path::PathBuf;
 pub(crate) struct SelectedFile<'a> {
     index: usize,
     source: &'a SourceModule,
+    explicit_owned: bool,
 }
 
 impl SelectedFile<'_> {
     pub(crate) fn matches(self, index: usize, source: &SourceModule) -> bool {
         self.index == index && std::ptr::eq(self.source, source)
+    }
+
+    pub(crate) fn is_explicit_owned(self) -> bool {
+        self.explicit_owned
     }
 }
 
@@ -46,9 +51,89 @@ pub(super) fn select<'a>(
                 && !protected
                     .get_or_insert_with(|| default_package_globals::protected(sources))
                     .contains(&source.name))
-            .then_some((index, SelectedFile { index, source }))
+            .then_some((
+                index,
+                SelectedFile {
+                    index,
+                    source,
+                    explicit_owned: false,
+                },
+            ))
         })
         .collect()
+}
+
+/// 与默认直接globals需求无关的实验显式来源。只接受一份同根普通硬文件，
+/// JIT/AOT 共用严格AST与实际来源资格；AOT另由资源/最终UnitMeta冻结。
+pub(super) fn select_explicit<'a>(
+    sess: &mut Session,
+    sources: &'a [SourceModule],
+    entry: usize,
+    roots: &[PathBuf],
+) -> anyhow::Result<BTreeMap<usize, SelectedFile<'a>>> {
+    if !sess.instance_owned_closures {
+        return Ok(BTreeMap::new());
+    }
+    let eligible_mode = cfg!(target_os = "linux")
+        && sess.instance_modules.len() == 1
+        && sess.include_modules.is_empty()
+        && roots.len() == 1
+        && sess.module_environment_policy == module_environments::ModuleEnvironmentPolicy::CatalogOnly
+        && !sess.instance_direct_globals
+        && !sess.fixed_binding_build
+        && !sess.native_aot_package
+        && sess.cpython_provider.is_none()
+        && sess.cpython_provider_state.plan.is_none()
+        && !sess.cpython_entry
+        && sess.cpython_modules.is_empty()
+        && sess.cpython_dynamic_modules.is_empty()
+        && sess.cpython_native_components.is_none()
+        && sess.bundle_data.is_none()
+        && sess.distribution_metadata.is_none()
+        && sess.native_locales.is_none()
+        && !sess.trace_product_v1
+        && !sess.experimental_package_globals
+        && sess.experimental_instance_star_source.is_none()
+        && !sess.experimental_instance_star_overlap
+        && sess.experimental_instance_star_plan.is_none()
+        && !sess.experimental_stock_module_namespaces
+        && !sess.experimental_stock_thin_functions
+        && sources
+            .iter()
+            .enumerate()
+            .all(|(i, source)| i == entry || escaping_initialization::genuine(source, roots))
+        && default_package_globals::protected(sources).is_empty();
+    #[cfg(feature = "native-forward")]
+    let eligible_mode = eligible_mode && sess.frozen_forward_bank.is_none();
+    let selected = eligible_mode
+        .then(|| {
+            sources.iter().enumerate().find(|(i, source)| {
+                *i != entry && source.name == sess.instance_modules[0]
+            })
+        })
+        .flatten();
+    if let Some((index, source)) = selected {
+        let diagnostics = ryupy_hir::validate_instance_aot_owned_closures(&source.parsed);
+        if diagnostics.is_empty() {
+            return Ok(BTreeMap::from([(
+                index,
+                SelectedFile {
+                    index,
+                    source,
+                    explicit_owned: true,
+                },
+            )]));
+        }
+        sess.diagnostics.extend(diagnostics);
+    }
+    sess.diagnostics.push(
+        ryupy_base::Diagnostic::error(
+            ryupy_base::Span::new(sources[entry].parsed.file, ryupy_base::TextRange::default()),
+            "显式普通嵌套公开cell需要同根硬源码闭图、单一普通模块及严格同步词法定义",
+        )
+        .with_code("E0100"),
+    );
+    Err(crate::HasErrors.into())
 }
 
 pub(super) fn validate_unit(
@@ -69,6 +154,29 @@ pub(super) fn validate_unit(
     Ok(())
 }
 
+pub(super) fn validate_explicit_unit(
+    sess: &mut Session,
+    source: &SourceModule,
+    plan: &module_environments::ModuleEnvironmentPlan<'_>,
+    program: &ryupy_mir::Program,
+) -> anyhow::Result<()> {
+    if !plan.proves_owned_closure_source(source)
+        || plan.automatic
+        || plan.capabilities.direct_globals
+        || ryupy_mir::owned_nested_contract::require_nested_public_owner(program).is_err()
+    {
+        sess.diagnostics.push(
+            ryupy_base::Diagnostic::error(
+                ryupy_base::Span::new(source.parsed.file, ryupy_base::TextRange::default()),
+                "显式普通嵌套公开cell缺少实际同源定义、State或Env冻结证明",
+            )
+            .with_code("E0100"),
+        );
+        crate::stop_if_errors(sess)?;
+    }
+    Ok(())
+}
+
 #[cfg(all(
     test,
     target_os = "linux",
@@ -78,6 +186,124 @@ mod tests {
     use super::*;
     use crate::{instance_modules, modules, resources::ResourcePlan};
     use module_environments::AutomaticOwner;
+
+    #[test]
+    fn explicit_owned_ticket_is_independent_of_direct_globals_and_cannot_issue_linked_defs() {
+        let dir = crate::test_temp::Root::new("explicit-nested-owner");
+        let entry = dir.join("entry.py");
+        std::fs::write(&entry, "import origin,decoy\n").unwrap();
+        let content = "def factory(x):\n    def inner(): return x\n    return inner\n";
+        std::fs::write(dir.join("origin.py"), content).unwrap();
+        std::fs::write(dir.join("decoy.py"), content).unwrap();
+        let roots = std::slice::from_ref(&*dir);
+        let mut sess = Session {
+            instance_modules: vec!["origin".into()],
+            instance_owned_closures: true,
+            ..Default::default()
+        };
+        let (sources, entry_index) = modules::load_program(&mut sess, &entry, &[]).unwrap();
+        let i = sources.iter().position(|s| s.name == "origin").unwrap();
+        let j = sources.iter().position(|s| s.name == "decoy").unwrap();
+        let tickets = select_explicit(&mut sess, &sources, entry_index, roots).unwrap();
+        assert!(select(&sess, &sources, roots).is_empty());
+        assert_eq!(tickets.len(), 1);
+        assert!(tickets[&i].is_explicit_owned());
+        assert!(!tickets[&i].matches(j, &sources[j]));
+        let resources = ResourcePlan::automatic(&sources).unwrap();
+        let proof = instance_modules::validate_indices_nested(
+            &mut sess,
+            &sources,
+            entry_index,
+            Some(&resources),
+            &[i],
+            &[],
+            &tickets,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(proof.selects_explicit_owned_at(i, &sources[i]));
+        assert!(!proof.selects_nested_at(i, &sources[i]));
+        assert!(!proof.selects_definition_at(i, &sources[i]));
+        for (source, index, aot, seen, want) in [
+            (&sources[i], i, true, Some(&proof), true),
+            (&sources[i], i, false, None, true),
+            (&sources[i], i, true, None, false),
+            (&sources[j], j, true, Some(&proof), false),
+        ] {
+            let plan = module_environments::plan_validated(
+                &sess,
+                source,
+                aot,
+                index,
+                seen,
+                AutomaticOwner::ExplicitOwnedClosures(tickets[&i]),
+            );
+            assert_eq!(plan.instance_globals(), want);
+            assert_eq!(plan.proves_owned_closure_source(source), want);
+            assert_eq!(plan.capabilities.owned_closure_reflection, want);
+            assert!(!plan.capabilities.direct_globals && !plan.automatic);
+            assert!(!plan.proves_file_definition(index, source));
+        }
+        let bad = module_environments::plan_validated(
+            &sess,
+            &sources[i],
+            true,
+            i,
+            Some(&proof),
+            AutomaticOwner::NestedDirectGlobals(tickets[&i]),
+        );
+        assert!(!bad.proves_owned_closure_source(&sources[i]));
+        assert!(!bad.proves_file_definition(i, &sources[i]));
+        let (other, _) = modules::load_program(&mut Session::default(), &entry, &[]).unwrap();
+        assert!(!proof.selects_explicit_owned_at(i, &other[i]));
+        sess.instance_owned_closures = false;
+        assert!(select_explicit(&mut sess, &sources, entry_index, roots)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn explicit_owned_strict_source_graph_rejects_stars_and_direct_globals() {
+        let dir = crate::test_temp::Root::new("explicit-nested-guard");
+        let entry = dir.join("entry.py");
+        let origin = dir.join("origin.py");
+        for (entry_text, origin_text) in [
+            (
+                "from origin import *\n",
+                "def outer(x):\n    def inner(): return x\n    return inner\n",
+            ),
+            (
+                "import origin\n",
+                "def outer(x):\n    def inner(): return globals()['x']\n    return inner\n",
+            ),
+            (
+                "import origin\n",
+                "def outer(x):\n    def inner(): return x\n    return inner\nclass Other: pass\n",
+            ),
+            (
+                "import origin\n",
+                "def outer(x):\n    def inner(): return x\n    return inner\ndef typed(x:int)->int: return x\n",
+            ),
+        ] {
+            std::fs::write(&entry, entry_text).unwrap();
+            std::fs::write(&origin, origin_text).unwrap();
+            let mut sess = Session {
+                instance_modules: vec!["origin".into()],
+                instance_owned_closures: true,
+                ..Default::default()
+            };
+            let (sources, entry_index) = modules::load_program(&mut sess, &entry, &[]).unwrap();
+            assert!(
+                select_explicit(
+                    &mut sess,
+                    &sources,
+                    entry_index,
+                    std::slice::from_ref(&*dir),
+                )
+                .is_err()
+            );
+        }
+    }
 
     #[test]
     fn nested_ticket_requires_actual_hard_file_and_never_issues_linked_definition() {

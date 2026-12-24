@@ -94,6 +94,7 @@ fn relative_capability_does_not_admit_class_body_imports_or_handlers() {
                 entry_namespace: false,
                 aot_class_guards: false,
                 direct_globals: false,
+                owned_closure_reflection: false,
                 relative_from_import: true,
                 ordinary_name_handlers: false,
             },

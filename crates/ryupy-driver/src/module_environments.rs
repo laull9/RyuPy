@@ -85,9 +85,8 @@ impl ModuleEnvironmentPlan<'_> {
                 .is_some_and(|owner| owner.index == index && std::ptr::eq(owner.source, source))
     }
     pub(crate) fn proves_owned_closure_source(&self, source: &SourceModule) -> bool {
-        self.automatic
-            && self.instance_globals()
-            && self.capabilities.direct_globals
+        self.instance_globals()
+            && self.capabilities.owned_closure_reflection
             && self
                 .nested_closure_source
                 .is_some_and(|proof| std::ptr::eq(proof.source, source))
@@ -159,6 +158,7 @@ pub(crate) enum AutomaticOwner<'a> {
     None,
     DirectGlobals,
     NestedDirectGlobals(crate::nested_direct_globals::SelectedFile<'a>),
+    ExplicitOwnedClosures(crate::nested_direct_globals::SelectedFile<'a>),
     EscapedExecution,
     CyclicExecution,
     RecoveredExecution,
@@ -173,7 +173,9 @@ impl AutomaticOwner<'_> {
         location: Option<&crate::instance_modules::ValidatedAot<'_>>,
     ) -> Option<RegisteredFileDefinitionIssuer<'a>> {
         match self {
-            Self::None | Self::NestedDirectGlobals(_) => return None,
+            Self::None | Self::NestedDirectGlobals(_) | Self::ExplicitOwnedClosures(_) => {
+                return None;
+            }
             Self::ReflectedNamespace(origin) if !origin.matches(index, source) => return None,
             Self::ReflectedNamespace(_)
             | Self::DirectGlobals
@@ -232,10 +234,42 @@ pub(crate) fn plan_validated<'a>(
             reason: "stock-entry-live-namespace-no-owned-callables".into(),
         };
     }
+    if let AutomaticOwner::ExplicitOwnedClosures(ticket) = automatic_owner {
+        if session.instance_owned_closures
+            && ticket.is_explicit_owned()
+            && ticket.matches(index, source)
+            && (!aot || validated.is_some_and(|v| v.selects_explicit_owned_at(index, source)))
+        {
+            return ModuleEnvironmentPlan {
+                capabilities: ryupy_base::InstanceCapabilities {
+                    owned_closure_reflection: true,
+                    ordinary_name_handlers: true,
+                    relative_from_import: true,
+                    aot_class_guards: aot,
+                    ..Default::default()
+                },
+                execution: ModuleExecutionKind::InstanceGlobals,
+                automatic: false,
+                definition_issuer: None,
+                nested_closure_source: Some(NestedClosureSource { index, source }),
+                reason: "explicit-ordinary-owned-closures".into(),
+            };
+        }
+        // 错位来源不能退回普通显式实例签发；调用者必须核销请求。
+        return ModuleEnvironmentPlan {
+            capabilities: Default::default(),
+            execution: ModuleExecutionKind::LegacySingleton,
+            automatic: false,
+            definition_issuer: None,
+            nested_closure_source: None,
+            reason: "explicit-owned-closure-unverified".into(),
+        };
+    }
     let admitted = (!aot || validated.is_some_and(|v| v.selects(index)))
         && match automatic_owner {
             AutomaticOwner::NestedDirectGlobals(ticket) => {
-                ticket.matches(index, source)
+                !ticket.is_explicit_owned()
+                    && ticket.matches(index, source)
                     && (!aot || validated.is_some_and(|v| v.selects_nested_at(index, source)))
             }
             _ => true,
@@ -247,6 +281,10 @@ pub(crate) fn plan_validated<'a>(
                 direct_globals: matches!(
                     automatic_owner,
                     AutomaticOwner::DirectGlobals | AutomaticOwner::NestedDirectGlobals(_)
+                ),
+                owned_closure_reflection: matches!(
+                    automatic_owner,
+                    AutomaticOwner::NestedDirectGlobals(_)
                 ),
                 ordinary_name_handlers: true,
                 relative_from_import: true,
@@ -336,6 +374,7 @@ pub(crate) fn plan_validated<'a>(
                     && !session.fixed_binding_build
                     && validated.is_some_and(|v| v.selects(index)),
                 direct_globals: package_globals || (session.instance_direct_globals && ordinary),
+                owned_closure_reflection: false,
                 ordinary_name_handlers: package_globals || ordinary,
                 relative_from_import: package_globals || ordinary,
             },
@@ -359,6 +398,7 @@ pub(crate) fn plan_validated<'a>(
         entry_namespace: false,
         aot_class_guards: aot && validated.is_some_and(|v| v.selects(index)),
         direct_globals: false,
+        owned_closure_reflection: false,
         ordinary_name_handlers: true,
         relative_from_import: true,
     };

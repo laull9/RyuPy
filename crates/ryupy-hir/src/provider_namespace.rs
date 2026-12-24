@@ -10,6 +10,7 @@ pub fn provider_namespace_capabilities() -> InstanceCapabilities {
         entry_namespace: true,
         aot_class_guards: true,
         direct_globals: true,
+        owned_closure_reflection: false,
         ordinary_name_handlers: true,
         relative_from_import: true,
     }

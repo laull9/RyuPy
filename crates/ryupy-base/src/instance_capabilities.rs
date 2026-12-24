@@ -13,6 +13,8 @@ pub struct InstanceCapabilities {
     pub aot_class_guards: bool,
     /// 仅显式普通实例的零参直接globals冷调用。
     pub direct_globals: bool,
+    /// 真实普通实例定义独立签发公开 cell；不授予 globals() 或其它环境操作。
+    pub owned_closure_reflection: bool,
     /// 仅显式普通模块接受运行期相对from-import协议。
     pub relative_from_import: bool,
     /// 仅显式普通模块的非生成器源码Name/bare异常链。

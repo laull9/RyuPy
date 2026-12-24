@@ -37,7 +37,8 @@ pub(crate) fn validate_profile(
             && !capabilities.package_globals
             && !capabilities.provider_namespace
             && !capabilities.entry_namespace
-            && !capabilities.direct_globals,
+            && !capabilities.direct_globals
+            && !capabilities.owned_closure_reflection,
         async_receiver: None,
         ordinary_locals: ordinary
             && capabilities.relative_from_import
@@ -45,7 +46,8 @@ pub(crate) fn validate_profile(
             && !capabilities.package_globals
             && !capabilities.entry_namespace
             && !capabilities.provider_namespace
-            && !capabilities.direct_globals,
+            && !capabilities.direct_globals
+            && !capabilities.owned_closure_reflection,
         nonlocals: Vec::new(),
         handler: Handler::Outside,
         requirements: Vec::new(),

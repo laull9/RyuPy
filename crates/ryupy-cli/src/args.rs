@@ -60,6 +60,9 @@ pub(super) struct Cli {
     /// 显式普通Instance的直接globals冷路；不支持推导式或间接builtin调用
     #[arg(long, global = true, hide = true)]
     pub(super) instance_direct_globals: bool,
+    /// 显式一份普通硬源码的嵌套公开cell；不授予直接globals。
+    #[arg(long, global = true, hide = true)]
+    pub(super) instance_owned_closures: bool,
     /// 仅选择实际源码图中的原生JIT包，启用权威字典和急切推导式环境。
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_package_globals: bool,
@@ -312,6 +315,55 @@ impl Cli {
             anyhow::ensure!(
                 std::env::var_os("RYUPY_CPYTHON_STRIP_DEBUG").is_none(),
                 "--strip-libpython-debug 与已设置的 RYUPY_CPYTHON_STRIP_DEBUG 互斥"
+            );
+        }
+        if self.instance_owned_closures {
+            let mut counts = [0usize; 3];
+            for arg in argv.iter().take_while(|arg| *arg != "--") {
+                match arg.to_str().and_then(|s| s.split('=').next()) {
+                    Some("--instance-owned-closures") => counts[0] += 1,
+                    Some("--instance-module") => counts[1] += 1,
+                    Some("--native") => counts[2] += 1,
+                    _ => {}
+                }
+            }
+            anyhow::ensure!(
+                cfg!(target_os = "linux")
+                    && !legacy
+                    && counts == [1, 1, 1]
+                    && self.native
+                    && self.instance_modules.len() == 1
+                    && !self.instance_direct_globals
+                    && !self.native_aot_package
+                    && !self.experimental_package_globals
+                    && !self.experimental_stock_module_namespaces
+                    && !self.experimental_stock_thin_functions
+                    && !self.trace_product_v1
+                    && self.cpython_provider.is_none()
+                    && self.native_locales.is_none()
+                    && self.distribution_metadata.is_none()
+                    && self.onefile_symbols.is_none()
+                    && (matches!(
+                        &command,
+                        Command::Run {
+                            search_paths,
+                            include_modules,
+                            ..
+                        } if search_paths.is_empty() && include_modules.is_empty()
+                    ) || matches!(
+                        &command,
+                        Command::Build {
+                            aot,
+                            onefile,
+                            resources: Some(_),
+                            native_binding: None,
+                            macos_app: None,
+                            search_paths,
+                            include_modules,
+                            ..
+                        } if (*aot || *onefile) && search_paths.is_empty() && include_modules.is_empty()
+                    )),
+                "--instance-owned-closures 需要原生单一普通硬源码"
             );
         }
         if self.native_aot_package {
