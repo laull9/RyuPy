@@ -85,6 +85,7 @@ public static partial class PyObject
         PyClass cls when cls.ForeignClass is not null =>
             PyForeignClassBridge.IsPlainType(cls.ForeignClass.ForeignType)
                 ? PyType.Get("type") : cls.ForeignClass.ForeignType,
+        PyClass cls when PyAbc.HasCanonicalMetaclass(cls) => PyAbc.Metaclass,
         PyClass cls when PyAbc.NeedsMetaclass(cls) => throw new PyNotImplementedError("ABCMeta reflection is not supported"),
         PyClass => PyType.Get("type"),
         PyBaseException exception when exception.PythonClass is not null => exception.PythonClass,
@@ -210,7 +211,8 @@ public static partial class PyObject
                 exception.UserAttributes[name] = value;
                 return;
             default:
-                throw PyBoundMethodOwner.MutationError(obj, name, value);
+                throw PyAbc.IsCanonicalMetaclass(obj) ? PyAbc.MetaUnsupported("mutation")
+                    : PyBoundMethodOwner.MutationError(obj, name, value);
         }
     }
 

@@ -184,6 +184,8 @@ public static partial class PyOps
         (PyType { Name: "ellipsis" }, PyType { Name: "object" }) => true,
         (_, PyClass abc) when PyAbc.IsAbc(abc) => PyAbc.IsSubclass(child, abc),
         (PyNativeType derived, PyClass protocol) when derived.IsIdentitySubclassOf(protocol) => true,
+        (_, PyNativeType meta) when PyAbc.IsCanonicalMetaclass(meta) => PyAbc.MetaSubclass(child),
+        (PyNativeType derived, PyType root) when PyAbc.IsCanonicalMetaclass(derived) => PyAbc.MetaBuiltinAncestor(root),
         (PyNativeType derived, PyNativeType baseType) => derived.IsSubclassOf(baseType),
         // 真正驻留的object是合法class，但不可能派生任何已冻原生I/O类型；其它PyType边界保留。
         (PyType builtin, PyNativeType target) when ReferenceEquals(builtin, PyBaseObject.Type) && target.HasExactHierarchy => false,

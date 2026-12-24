@@ -2244,3 +2244,13 @@ RHS 完整求值才写该属性，实际普通类终结、既有 hook 守卫成�
 其它推导式、多个/异步for、walrus、lambda、隐式class cell、词法/provider/特殊布局
 保持旧拒绝。未新增生成器反射元数据、任意运行时代码或CP业务授权。
 独立实物见 `tests/aot/class_generator_scope`。
+
+### 已签发ABC的真实元类冷反射
+`abc.ABCMeta` 为独立的canonical类型对象，物理元类为type、直接父为type、真实MRO为
+ABCMeta/type/object；不进入按短名登记的原生类型表或现有十八类ABC布局授权集合。
+仅十八个既有规范根、contextlib的同一实际ABC父/根和真实已完成物理派生类的冻结抽象状态
+授予该元类反射。`abc.ABC` 返回已有Context物理父对象，并非新造普通类/布局资格。
+同名类、公开导出改绑、结构或Mapping虚拟注册不推断元类；已注册的普通类仍为type。
+类值isinstance与真实元类的issubclass关系独立。外部类和未验证的动态__class__协议不猜测。
+显式任意元类构造、一般metaclass关键字、用户元类、动态注册/抽象标记、元类字典/方法及修改仍未验；
+现有Mapping注册与其它ABC原拒绝不扩展，不改基类声明/编译/布局授权。
