@@ -108,6 +108,7 @@ impl ClosedNativeRegistrationPlan {
         crate::source_provenance::require_linked(program)
             .map_err(|errors| format!("静态原生注册根：{}", errors.join("; ")))?;
         let mut imports = 0;
+        let mut problems = std::collections::BTreeSet::new();
         for (_, f) in program.functions.iter() {
             require(
                 f.env.is_none() && f.module_state.is_none(),
@@ -126,9 +127,14 @@ impl ClosedNativeRegistrationPlan {
                         }
                         _ => continue,
                     };
-                    self.check_value(value, &mut imports)?;
+                    if let Err(error) = self.check_value(program, value, &mut imports) {
+                        problems.insert(error);
+                    }
                 }
             }
+        }
+        if !problems.is_empty() {
+            return Err(problems.into_iter().collect::<Vec<_>>().join("; "));
         }
         require(
             imports
@@ -141,7 +147,12 @@ impl ClosedNativeRegistrationPlan {
         )
     }
 
-    fn check_value(self, value: &Rvalue, imports: &mut usize) -> Result<(), String> {
+    fn check_value(
+        self,
+        program: &LinkedProgram,
+        value: &Rvalue,
+        imports: &mut usize,
+    ) -> Result<(), String> {
         match value {
             Rvalue::Call {
                 callee: Callee::Runtime(callee),
@@ -159,10 +170,35 @@ impl ClosedNativeRegistrationPlan {
             }
             Rvalue::MakeFunction {
                 instance_context: None,
+                func,
                 env,
                 defaults,
-                ..
-            } if env.is_empty() && defaults.is_empty() => Ok(()),
+            } => {
+                // 实际lowering为无默认参数也逐槽发出CLR Null占位；binder据HasDefault读取。
+                // 仅真实同源码owner、无闭包/实例环境、无默认mask且逐槽Null准入。
+                let owner = crate::source_provenance::for_function(
+                    &program.globals,
+                    program.modules[program.entry].init,
+                );
+                let target = program.functions.iter().find(|(id, _)| id == func);
+                let valid = env.is_empty()
+                    && owner.is_some()
+                    && owner == crate::source_provenance::for_function(&program.globals, *func)
+                    && target.is_some_and(|(_, f)| {
+                        f.env.is_none()
+                            && f.module_state.is_none()
+                            && f.param_meta.len() == defaults.len()
+                            && f.param_meta.iter().all(|p| !p.has_default)
+                            && defaults
+                                .iter()
+                                .all(|arg| matches!(arg, Operand::Const(Constant::Null)))
+                    });
+                if valid {
+                    Ok(())
+                } else {
+                    Err("静态原生注册根：函数默认槽或源码owner未证".into())
+                }
+            }
             Rvalue::Call {
                 callee: Callee::Fn(_),
                 ..

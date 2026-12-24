@@ -12,3 +12,5 @@
 生成新的 CIL private 静态 wrapper 逐个直接 MethodRef，原 Main try/EH/退出域完全保留；不使用运行期 bitmask 分派。新 Core sys路径不调用 SQLite resolver，独立 Core builtins/Math registrar；仅新Fresh入口单次、完成封口；重复/混合已有registry、provider/候选状态不得授予权威。原 Initialize/Register/InitializeCompiledBase 保原顺序和签名。真实 plan 进入现有 manifest 的显式 compiler.options 扩展，动态闭包/保留证明字段仍 false。普通 manifest SHA 空字段与 ADR-0182 不变。
 
 预先固定两个现有独立算法程序 sieve.py（布尔列表）+bigint.py（大整数计算），不是复杂第三方项目；原 mandelbrot 注解元数据超限故本轮不准入。math 单源通用控制。真实原 v17/新显式新入口/普通default，双CP、真实PE根/EH、实际ILC object/最终配对ELF符号/reloc及真实目录搬迁相等，必须保原所有SDK资产/许可证。动态算名/别名/本地阴影/资源/文件/sizeof状态观察/SQLite/provider等真实负控。若实际图仍保SQLite根，明确未完成，不能通过删库伪造静态。仅该实验通过后研究一般多模块实际硬图与 native capability dependencies。无速度、RSS 或用户正式部署声称。
+
+原实物门51491247765/job159127363752 已过 fmt/构建、11独立宿主、22负控及 stock sieve；新域拒绝实际 MakeFunction 的每参数 CLR Null 占位。根据 expr_builder/build_decorators 与 validate 参数合同，后续仅认可真实同 source owner FnId、逐槽无 HasDefault、全 Null 且无 env/instance_module 的函数工厂。续轮只候选三独立实物，未通过逐项保红并后续正式同条件 stock/default 比对尚待，不重复先前已验 stock。

@@ -16,6 +16,7 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8
+      CLOSED_CANDIDATE_ONLY: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,10 +70,7 @@ jobs:
           make runtime
           cargo build --locked --release -p ryupy-cli
           Pop-Location
-          Push-Location stock
-          make runtime
-          cargo build --locked --release -p ryupy-cli
-          Pop-Location
+          # Stock compiler remains exact prior verified baseline; this pass only qualifies candidate roots.
       - name: Actual default and closed CIL and native roots with negative source controls
         working-directory: candidate
         shell: pwsh
