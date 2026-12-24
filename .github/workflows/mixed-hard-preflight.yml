@@ -1,0 +1,71 @@
+name: explicit mixed hard-family source proof preflight
+on:
+  push:
+    branches: [wip/main-mixed-hard-family-preflight-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/mixed-hard-proof-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 精确WIP编译、真实默认与显式MIR私有来源门，保留独立格式/编译红
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = a7c19a58f13b13b14f50364b35f38c29df1851e7
+          test "$(git rev-parse 'HEAD^^{tree}')" = d53ada6c723448aa810db9345be5462126c68f6c
+          test "$(dotnet --version)" = 10.0.403
+          uv venv --managed-python --python 3.12.13 "$t/cp312"
+          export PYTHON="$t/cp312/bin/python" RYUPY_FOREACH_PYTHON="$t/cp312/bin/python"
+          test "$("$PYTHON" -V)" = "Python 3.12.13"
+          export CARGO_TARGET_DIR="$t/mixed-proof-target"
+          mkdir -p "$t/receipts"
+          set +e
+          cargo fmt --all -- --check >"$t/receipts/fmt-check.log" 2>&1
+          fmt=$?
+          cargo test --locked -p ryupy-driver --features native-mixed-hard-families mixed_hard_families -- --nocapture 2>&1 | tee "$t/receipts/driver.log"
+          driver=${PIPESTATUS[0]}
+          cargo check --locked -p ryupy-cli --features native-mixed-hard-families 2>&1 | tee "$t/receipts/cli.log"
+          cli=${PIPESTATUS[0]}
+          echo "MIXED_HARD_PREFLIGHT driver=$driver cli=$cli fmt=$fmt"
+          set -e
+          test "$(git status --porcelain --untracked-files=no)" = ""
+          # 格式操作只在真实测试之后；打印精确机械diff以便另建产品子commit。
+          if [ "$fmt" != 0 ]; then
+            cargo fmt --all
+            git diff --name-only
+            git diff --no-ext-diff -- crates/ryupy-driver/src crates/ryupy-cli/src > "$t/receipts/fmt-only.diff"
+            cat "$t/receipts/fmt-only.diff"
+          fi
+          test "$driver" = 0 && test "$cli" = 0 && test "$fmt" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mixed-hard-preflight-receipts
+          path: ${{ runner.temp }}/receipts/
+          retention-days: 5
