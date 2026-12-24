@@ -1,0 +1,42 @@
+"""Audit only a disposable Cargo resolution; never alter the product tree remotely."""
+import json,os,pathlib,subprocess,sys,tomllib
+P=pathlib.Path
+source=P(sys.argv[1]);work=P(sys.argv[2]);probe_source=P(sys.argv[3]);work.mkdir(exist_ok=True)
+lock=source/'Cargo.lock';before=tomllib.loads(lock.read_text())
+deps='''zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "=1.1.10", default-features = false, features = ["rust_backend"] }
+csv = { version = "=1.4.0", default-features = false }
+base64 = { version = "=0.22.1", default-features = false, features = ["alloc"] }
+'''
+target=source/'crates/ryupy-driver/Cargo.toml';target.write_text(target.read_text()+'\n# Test-only dependency resolution in disposable worktree.\n'+deps)
+p=subprocess.run(['cargo','metadata','--format-version','1','--filter-platform','x86_64-unknown-linux-gnu'],cwd=source,capture_output=True)
+print('CARGO_METADATA_EXIT',p.returncode,p.stderr.decode('utf-8','replace')[-4000:],flush=True);assert p.returncode==0
+m=json.loads(p.stdout);after=tomllib.loads(lock.read_text())
+allmeta=json.loads(subprocess.check_output(['cargo','metadata','--format-version','1','--locked'],cwd=source))
+def keys(data):return {(r['name'],r['version'],r.get('source','')):r for r in data['package']}
+a,b=keys(before),keys(after);added=sorted(set(b)-set(a));removed=sorted(set(a)-set(b))
+nodes={n['id']:n for n in m['resolve']['nodes']};packages={v['id']:v for v in m['packages']}
+selected={name:next(p for p in m['packages'] if p['name']==name and p['version']==version) for name,version in [('zip','9.10.1'),('flate2','1.1.10'),('csv','1.4.0'),('base64','0.22.1')]}
+features={name:nodes[p['id']]['features'] for name,p in selected.items()}
+assert set(features['zip'])=={'_deflate-any','deflate-flate2'},features['zip']
+assert 'rust_backend' in features['flate2'] and not any(v in features['flate2'] for v in ['zlib','zlib-ng','zlib-ng-compat','zlib-rs']),features
+assert not removed,removed
+new=[]
+for name,version,src in added:
+    found=[p for p in allmeta['packages'] if p['name']==name and p['version']==version]
+    assert found and found[0].get('license'),(name,version)
+    new.append({'name':name,'version':version,'checksum':b[name,version,src].get('checksum'),'license':found[0].get('license') if found else 'target not resolved','rust_version':found[0].get('rust_version') if found else None})
+report={'selected':{name:{'version':p['version'],'license':p['license'],'rust_version':p['rust_version'],'features':features[name]} for name,p in selected.items()},'lock_added':new,'lock_removed':removed,'existing_flate2_reused':True}
+(work/'workspace-Cargo.lock').write_bytes(lock.read_bytes())
+(work/'dependency-resolution.json').write_text(json.dumps(report,indent=2,sort_keys=True)+'\n')
+print('WHEEL_DEPENDENCY_RESOLUTION',json.dumps(report,ensure_ascii=False),flush=True)
+# Independently compile a tiny non-product program with the resolved exact dependencies.
+probe=work/'probe';probe.mkdir();(probe/'src').mkdir()
+(probe/'Cargo.toml').write_text('[package]\nname = "wheel-inventory-dependency-probe"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\n'+deps+'sha2 = "=0.10.9"\n')
+(probe/'src/main.rs').write_bytes(probe_source.read_bytes());(probe/'Cargo.lock').write_bytes(lock.read_bytes())
+# Cargo may prune unrelated workspace packages; the versions of the chosen readers remain exact.
+p=subprocess.run(['cargo','run','--release','--',*sys.argv[4:]],cwd=probe,capture_output=True)
+print('WHEEL_DEPENDENCY_PROBE_EXIT',p.returncode,p.stdout.decode('utf-8','replace'),p.stderr.decode('utf-8','replace')[-3000:],flush=True)
+assert p.returncode==0
+(work/'dependency-probe.stdout').write_bytes(p.stdout)
+(work/'probe-Cargo.lock').write_bytes((probe/'Cargo.lock').read_bytes())
