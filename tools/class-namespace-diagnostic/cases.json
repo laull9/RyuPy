@@ -1,0 +1,129 @@
+{
+  "setter_root": {
+    "files": {
+      "entry.py": "from functools import cached_property\nclass Invalidator:\n    def __set__(self, receiver, value):\n        if value == \"bad\":\n            raise ValueError(\"invalid\")\n        mapping = receiver.__dict__\n        mapping[\"raw\"] = value\n        if \"summary\" in mapping:\n            del mapping[\"summary\"]\n\nclass Root:\n    field = Invalidator()\n    alias = field\n    other = Invalidator()\n    def __init__(self, initial=2):\n        self.calls = 0\n        self.field = initial\n    @cached_property\n    def summary(self):\n        self.calls += 1\n        return [self.raw, self.calls]\n    def read(self):\n        return self.summary\n\na=Root()\nb=Root(9)\nfirst=a.summary\nsaved=a.read\nmapping=a.__dict__\nprint(\"descriptor\",Root.field is Root.alias,Root.field is not Root.other,Root.alias is Root.field,a.field is Root.field)\nprint(\"cache\",first,saved() is first, mapping[\"summary\"] is first,b.summary,b.__dict__ is not mapping)\na.alias=5\nprint(\"invalidated\",\"summary\" not in mapping,mapping[\"raw\"],saved(),a.calls)\ntry:\n    a.field=\"bad\"\nexcept ValueError as e:\n    print(\"error\",str(e),mapping[\"raw\"],saved(),a.calls)\nmapping[\"raw\"]=44\nprint(\"direct\",a.summary,mapping[\"raw\"])\ndel a.summary\nprint(\"recreated\",saved(),mapping[\"summary\"] is a.summary)\na.other=7\nprint(\"other\",\"summary\" not in mapping,a.summary,b.summary)\n"
+    }
+  },
+  "setter_single": {
+    "files": {
+      "entry.py": "from functools import cached_property\nclass Invalidator:\n    def __set__(self, receiver, value):\n        if value == \"bad\":\n            raise ValueError(\"invalid\")\n        mapping = receiver.__dict__\n        mapping[\"raw\"] = value\n        if \"summary\" in mapping:\n            del mapping[\"summary\"]\n\nclass Root:\n    field = Invalidator()\n    alias = field\n    other = Invalidator()\n    def __init__(self, initial=2):\n        self.calls = 0\n        self.field = initial\n    @cached_property\n    def summary(self):\n        self.calls += 1\n        return [self.raw, self.calls]\n    def read(self):\n        return self.summary\n\nclass Child(Root): pass\n\na=Child()\nb=Child(9)\nfirst=a.summary\nsaved=a.read\nmapping=a.__dict__\nprint(\"descriptor\",Root.field is Root.alias,Root.field is not Root.other,Child.alias is Root.field,a.field is Root.field)\nprint(\"cache\",first,saved() is first, mapping[\"summary\"] is first,b.summary,b.__dict__ is not mapping)\na.alias=5\nprint(\"invalidated\",\"summary\" not in mapping,mapping[\"raw\"],saved(),a.calls)\ntry:\n    a.field=\"bad\"\nexcept ValueError as e:\n    print(\"error\",str(e),mapping[\"raw\"],saved(),a.calls)\nmapping[\"raw\"]=44\nprint(\"direct\",a.summary,mapping[\"raw\"])\ndel a.summary\nprint(\"recreated\",saved(),mapping[\"summary\"] is a.summary)\na.other=7\nprint(\"other\",\"summary\" not in mapping,a.summary,b.summary)\n"
+    }
+  },
+  "setter_entry_dag": {
+    "files": {
+      "entry.py": "from functools import cached_property\nclass Invalidator:\n    def __set__(self, receiver, value):\n        if value == \"bad\":\n            raise ValueError(\"invalid\")\n        mapping = receiver.__dict__\n        mapping[\"raw\"] = value\n        if \"summary\" in mapping:\n            del mapping[\"summary\"]\n\nclass Root:\n    field = Invalidator()\n    alias = field\n    other = Invalidator()\n    def __init__(self, initial=2):\n        self.calls = 0\n        self.field = initial\n    @cached_property\n    def summary(self):\n        self.calls += 1\n        return [self.raw, self.calls]\n    def read(self):\n        return self.summary\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n\na=Join()\nb=Join(9)\nfirst=a.summary\nsaved=a.read\nmapping=a.__dict__\nprint(\"descriptor\",Root.field is Root.alias,Root.field is not Root.other,Join.alias is Root.field,a.field is Root.field)\nprint(\"cache\",first,saved() is first, mapping[\"summary\"] is first,b.summary,b.__dict__ is not mapping)\na.alias=5\nprint(\"invalidated\",\"summary\" not in mapping,mapping[\"raw\"],saved(),a.calls)\ntry:\n    a.field=\"bad\"\nexcept ValueError as e:\n    print(\"error\",str(e),mapping[\"raw\"],saved(),a.calls)\nmapping[\"raw\"]=44\nprint(\"direct\",a.summary,mapping[\"raw\"])\ndel a.summary\nprint(\"recreated\",saved(),mapping[\"summary\"] is a.summary)\na.other=7\nprint(\"other\",\"summary\" not in mapping,a.summary,b.summary)\n"
+    }
+  },
+  "setter_hard_dag": {
+    "files": {
+      "shapes.py": "from functools import cached_property\nclass Invalidator:\n    def __set__(self, receiver, value):\n        if value == \"bad\":\n            raise ValueError(\"invalid\")\n        mapping = receiver.__dict__\n        mapping[\"raw\"] = value\n        if \"summary\" in mapping:\n            del mapping[\"summary\"]\n\nclass Root:\n    field = Invalidator()\n    alias = field\n    other = Invalidator()\n    def __init__(self, initial=2):\n        self.calls = 0\n        self.field = initial\n    @cached_property\n    def summary(self):\n        self.calls += 1\n        return [self.raw, self.calls]\n    def read(self):\n        return self.summary\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n",
+      "entry.py": "from shapes import Root,Left,Right,Join\n\na=Join()\nb=Join(9)\nfirst=a.summary\nsaved=a.read\nmapping=a.__dict__\nprint(\"descriptor\",Root.field is Root.alias,Root.field is not Root.other,Join.alias is Root.field,a.field is Root.field)\nprint(\"cache\",first,saved() is first, mapping[\"summary\"] is first,b.summary,b.__dict__ is not mapping)\na.alias=5\nprint(\"invalidated\",\"summary\" not in mapping,mapping[\"raw\"],saved(),a.calls)\ntry:\n    a.field=\"bad\"\nexcept ValueError as e:\n    print(\"error\",str(e),mapping[\"raw\"],saved(),a.calls)\nmapping[\"raw\"]=44\nprint(\"direct\",a.summary,mapping[\"raw\"])\ndel a.summary\nprint(\"recreated\",saved(),mapping[\"summary\"] is a.summary)\na.other=7\nprint(\"other\",\"summary\" not in mapping,a.summary,b.summary)\n"
+    }
+  },
+  "property_root": {
+    "files": {
+      "entry.py": "class Root:\n    def __init__(self, initial=2):\n        self.raw=initial\n    @property\n    def value(self):\n        \"getter\"\n        return self.raw\n    previous=value\n    @value.setter\n    def value(self, supplied):\n        self.raw=supplied\n    current=value\n\na=Root()\nb=Root(9)\nprint(\"descriptors\",Root.previous is not Root.value,Root.current is Root.value,Root.value is Root.value,Root.previous.fset is None,Root.value.fget is Root.previous.fget,Root.value.fset is not None)\nprint(\"before\",a.value,a.previous,b.value)\na.value=7\nprint(\"after\",a.previous,a.current,b.value)\ntry:\n    a.previous=3\nexcept AttributeError:\n    print(\"old alias readonly\",a.value)\n"
+    }
+  },
+  "property_entry_dag": {
+    "files": {
+      "entry.py": "class Root:\n    def __init__(self, initial=2):\n        self.raw=initial\n    @property\n    def value(self):\n        \"getter\"\n        return self.raw\n    previous=value\n    @value.setter\n    def value(self, supplied):\n        self.raw=supplied\n    current=value\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n\na=Join()\nb=Join(9)\nprint(\"descriptors\",Root.previous is not Root.value,Root.current is Root.value,Join.value is Root.value,Root.previous.fset is None,Root.value.fget is Root.previous.fget,Root.value.fset is not None)\nprint(\"before\",a.value,a.previous,b.value)\na.value=7\nprint(\"after\",a.previous,a.current,b.value)\ntry:\n    a.previous=3\nexcept AttributeError:\n    print(\"old alias readonly\",a.value)\n"
+    }
+  },
+  "property_hard_dag": {
+    "files": {
+      "shapes.py": "class Root:\n    def __init__(self, initial=2):\n        self.raw=initial\n    @property\n    def value(self):\n        \"getter\"\n        return self.raw\n    previous=value\n    @value.setter\n    def value(self, supplied):\n        self.raw=supplied\n    current=value\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n",
+      "entry.py": "from shapes import Root,Join\n\na=Join()\nb=Join(9)\nprint(\"descriptors\",Root.previous is not Root.value,Root.current is Root.value,Join.value is Root.value,Root.previous.fset is None,Root.value.fget is Root.previous.fget,Root.value.fset is not None)\nprint(\"before\",a.value,a.previous,b.value)\na.value=7\nprint(\"after\",a.previous,a.current,b.value)\ntry:\n    a.previous=3\nexcept AttributeError:\n    print(\"old alias readonly\",a.value)\n"
+    }
+  },
+  "doc_root": {
+    "files": {
+      "entry.py": "from functools import cached_property\nclass Root:\n    @cached_property\n    def first(self):\n        \"first documentation\"\n        return [1]\n    @cached_property\n    def second(self):\n        \"second documentation\"\n        return [2]\n    second.__doc__=first.__doc__\n\na=Root()\nprint(\"doc\",Root.first.__doc__,Root.second.__doc__,Root.second.func.__doc__)\nprint(\"objects\",Root.second is Root.second,Root.first is not Root.second,a.first,a.second,a.second is a.second)\n"
+    }
+  },
+  "doc_entry_dag": {
+    "files": {
+      "entry.py": "from functools import cached_property\nclass Root:\n    @cached_property\n    def first(self):\n        \"first documentation\"\n        return [1]\n    @cached_property\n    def second(self):\n        \"second documentation\"\n        return [2]\n    second.__doc__=first.__doc__\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n\na=Join()\nprint(\"doc\",Join.first.__doc__,Join.second.__doc__,Join.second.func.__doc__)\nprint(\"objects\",Join.second is Root.second,Join.first is not Join.second,a.first,a.second,a.second is a.second)\n"
+    }
+  },
+  "doc_hard_dag": {
+    "files": {
+      "shapes.py": "from functools import cached_property\nclass Root: pass\nclass Left(Root): pass\nclass Right(Root): pass\nclass Join(Left,Right):\n    @cached_property\n    def first(self):\n        \"first documentation\"\n        return [1]\n    @cached_property\n    def second(self):\n        \"second documentation\"\n        return [2]\n    second.__doc__=first.__doc__\nclass Child(Join): pass\n",
+      "entry.py": "from shapes import Join,Child\na=Child()\nprint(\"doc\",Child.first.__doc__,Child.second.__doc__,Child.second.func.__doc__)\nprint(\"objects\",Child.second is Join.second,Child.first is not Child.second,a.first,a.second,a.second is a.second)\n"
+    }
+  },
+  "setter_late_protocol": {
+    "files": {
+      "entry.py": "from functools import cached_property\nclass Invalidator:\n    def __set__(self, receiver, value):\n        if value == \"bad\":\n            raise ValueError(\"invalid\")\n        mapping = receiver.__dict__\n        mapping[\"raw\"] = value\n        if \"summary\" in mapping:\n            del mapping[\"summary\"]\n\nclass Root:\n    field = Invalidator()\n    alias = field\n    other = Invalidator()\n    def __init__(self, initial=2):\n        self.calls = 0\n        self.field = initial\n    @cached_property\n    def summary(self):\n        self.calls += 1\n        return [self.raw, self.calls]\n    def read(self):\n        return self.summary\n\nclass Child(Root): pass\na=Child()\nmapping=a.__dict__\nsaved=a.read\nbefore=a.summary\nprint(\"before\",before,saved() is before)\ndef replacement(self, receiver, value):\n    mapping=receiver.__dict__\n    mapping[\"raw\"]=value+100\n    if \"summary\" in mapping:\n        del mapping[\"summary\"]\nInvalidator.__set__=replacement\na.alias=3\nprint(\"rebound\",a.summary,Root.field is Root.alias)\ndef getter(self, instance, owner):\n    return \"unsafe\"\ndef read(x):\n    return x.summary\ndef invoke(x):\n    return x.read()\ndef write(x):\n    x.field=4\n    return x.raw\nfor i in range(3):\n    read(a)\n    invoke(a)\nInvalidator.__get__=getter\nfor op in [lambda:read(a),lambda:invoke(a),saved,lambda:write(a),lambda:Child(),lambda:a.field]:\n    try:\n        op()\n        print(\"accepted\")\n    except NotImplementedError:\n        print(\"guarded\")\ndel Invalidator.__get__\nprint(\"restored\",a.read(),Root.field is Root.alias,a.__dict__ is mapping,Child().summary)\n"
+    }
+  },
+  "setter_delete": {
+    "files": {
+      "entry.py": "from functools import cached_property\nclass Invalidator:\n    def __set__(self, receiver, value):\n        if value == \"bad\":\n            raise ValueError(\"invalid\")\n        mapping = receiver.__dict__\n        mapping[\"raw\"] = value\n        if \"summary\" in mapping:\n            del mapping[\"summary\"]\n\nclass Root:\n    field = Invalidator()\n    alias = field\n    other = Invalidator()\n    def __init__(self, initial=2):\n        self.calls = 0\n        self.field = initial\n    @cached_property\n    def summary(self):\n        self.calls += 1\n        return [self.raw, self.calls]\n    def read(self):\n        return self.summary\n\na=Root()\nfirst=a.summary\ntry:\n    del a.field\n    print(\"delete accepted\")\nexcept (AttributeError,TypeError,NotImplementedError) as err:\n    print(\"delete refused\",type(err).__name__)\nprint(\"unchanged\",a.summary is first,a.raw)\n"
+    }
+  },
+  "setter_effect_ctor": {
+    "files": {
+      "shapes.py": "from functools import cached_property\ncalls=0\nclass Invalidator:\n    def __init__(self):\n        global calls\n        calls+=1\n    def __set__(self, receiver, value):\n        if value == \"bad\":\n            raise ValueError(\"invalid\")\n        mapping = receiver.__dict__\n        mapping[\"raw\"] = value\n        if \"summary\" in mapping:\n            del mapping[\"summary\"]\n\nclass Root:\n    field = Invalidator()\n    alias = field\n    other = Invalidator()\n    def __init__(self, initial=2):\n        self.calls = 0\n        self.field = initial\n    @cached_property\n    def summary(self):\n        self.calls += 1\n        return [self.raw, self.calls]\n    def read(self):\n        return self.summary\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n",
+      "entry.py": "from shapes import Root,Join,calls\na=Join()\nprint(\"created\",calls,Root.field is Root.alias,Root.field is not Root.other,a.summary)\n"
+    }
+  },
+  "setter_shadow": {
+    "files": {
+      "shapes.py": "from functools import cached_property\nclass Invalidator:\n    def __set__(self, receiver, value):\n        if value == \"bad\":\n            raise ValueError(\"invalid\")\n        mapping = receiver.__dict__\n        mapping[\"raw\"] = value\n        if \"summary\" in mapping:\n            del mapping[\"summary\"]\n\nclass Decoy:\n    def __set__(self, receiver, value):\n        receiver.__dict__[\"raw\"]=value+100\nInvalidator=Decoy\nclass Root:\n    field = Invalidator()\n    alias = field\n    other = Invalidator()\n    def __init__(self, initial=2):\n        self.calls = 0\n        self.field = initial\n    @cached_property\n    def summary(self):\n        self.calls += 1\n        return [self.raw, self.calls]\n    def read(self):\n        return self.summary\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n",
+      "entry.py": "from shapes import Root,Join,Decoy\na=Join()\nprint(\"shadow\",type(Root.field) is Decoy,a.raw,Root.field is Root.alias)\n"
+    }
+  },
+  "setter_unknown": {
+    "files": {
+      "shapes.py": "from functools import cached_property\nclass Invalidator:\n    def __get__(self, instance, owner):\n        return \"bound\"\n    def __set__(self, receiver, value):\n        if value == \"bad\":\n            raise ValueError(\"invalid\")\n        mapping = receiver.__dict__\n        mapping[\"raw\"] = value\n        if \"summary\" in mapping:\n            del mapping[\"summary\"]\n\nclass Root:\n    field = Invalidator()\n    alias = field\n    other = Invalidator()\n    def __init__(self, initial=2):\n        self.calls = 0\n        self.field = initial\n    @cached_property\n    def summary(self):\n        self.calls += 1\n        return [self.raw, self.calls]\n    def read(self):\n        return self.summary\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n",
+      "entry.py": "from shapes import Root,Join\na=Join()\nprint(\"unknown\",Root.field,a.field,a.summary)\n"
+    }
+  },
+  "setter_slots": {
+    "files": {
+      "shapes.py": "from functools import cached_property\nclass Invalidator:\n    def __set__(self, receiver, value):\n        if value == \"bad\":\n            raise ValueError(\"invalid\")\n        mapping = receiver.__dict__\n        mapping[\"raw\"] = value\n        if \"summary\" in mapping:\n            del mapping[\"summary\"]\n\nclass Root:\n    __slots__=()\n    field = Invalidator()\n    alias = field\n    other = Invalidator()\n    def __init__(self, initial=2):\n        self.calls = 0\n        self.field = initial\n    @cached_property\n    def summary(self):\n        self.calls += 1\n        return [self.raw, self.calls]\n    def read(self):\n        return self.summary\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n",
+      "entry.py": "from shapes import Root,Join\n\na=Join()\nb=Join(9)\nfirst=a.summary\nsaved=a.read\nmapping=a.__dict__\nprint(\"descriptor\",Root.field is Root.alias,Root.field is not Root.other,Join.alias is Root.field,a.field is Root.field)\nprint(\"cache\",first,saved() is first, mapping[\"summary\"] is first,b.summary,b.__dict__ is not mapping)\na.alias=5\nprint(\"invalidated\",\"summary\" not in mapping,mapping[\"raw\"],saved(),a.calls)\ntry:\n    a.field=\"bad\"\nexcept ValueError as e:\n    print(\"error\",str(e),mapping[\"raw\"],saved(),a.calls)\nmapping[\"raw\"]=44\nprint(\"direct\",a.summary,mapping[\"raw\"])\ndel a.summary\nprint(\"recreated\",saved(),mapping[\"summary\"] is a.summary)\na.other=7\nprint(\"other\",\"summary\" not in mapping,a.summary,b.summary)\n"
+    }
+  },
+  "setter_reflected": {
+    "files": {
+      "shapes.py": "from functools import cached_property\nclass Invalidator:\n    def __set__(self, receiver, value):\n        if value == \"bad\":\n            raise ValueError(\"invalid\")\n        mapping = receiver.__dict__\n        mapping[\"raw\"] = value\n        if \"summary\" in mapping:\n            del mapping[\"summary\"]\n\nclass Root:\n    field = Invalidator()\n    alias = field\n    other = Invalidator()\n    def __init__(self, initial=2):\n        self.calls = 0\n        self.field = initial\n    @cached_property\n    def summary(self):\n        self.calls += 1\n        return [self.raw, self.calls]\n    def read(self):\n        return self.summary\n\nclass Reflected:\n    def mapping(self): return self.__dict__\nclass Join(Root,Reflected): pass\n",
+      "entry.py": "from shapes import Root,Join\na=Join()\nprint(\"same dict\",a.mapping() is a.__dict__,a.summary,Root.field is Root.alias)\na.field=8\nprint(\"recomputed\",a.summary,a.mapping()[\"summary\"] is a.summary)\n"
+    }
+  },
+  "doc_shadow": {
+    "files": {
+      "shapes.py": "from functools import cached_property\ncached_property=property\nclass Root:\n    @cached_property\n    def first(self):\n        \"first documentation\"\n        return [1]\n    @cached_property\n    def second(self):\n        \"second documentation\"\n        return [2]\n    second.__doc__=first.__doc__\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n",
+      "entry.py": "from shapes import Root,Join\nprint(\"fake\",Root.second.__doc__,Join().second)\n"
+    }
+  },
+  "doc_inherited": {
+    "files": {
+      "shapes.py": "from functools import cached_property\nclass Root:\n    @cached_property\n    def first(self):\n        \"first documentation\"\n        return [1]\nclass Peer: pass\nclass Join(Root,Peer):\n    @cached_property\n    def second(self):\n        \"second documentation\"\n        return [2]\n    second.__doc__=first.__doc__\n",
+      "entry.py": "try:\n    from shapes import Join\nexcept NameError:\n    print(\"class namespace not inherited\")\n"
+    }
+  },
+  "doc_alias": {
+    "files": {
+      "shapes.py": "from functools import cached_property\nclass Root:\n    @cached_property\n    def first(self):\n        \"first documentation\"\n        return [1]\n    @cached_property\n    def second(self):\n        \"second documentation\"\n        return [2]\n    second.__doc__=first.__doc__\n    alias=second\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n",
+      "entry.py": "try:\n    from shapes import Join\nexcept (RuntimeError,TypeError) as e:\n    print(\"duplicate cached alias refused\",type(e).__name__)\n"
+    }
+  },
+  "property_shadow": {
+    "files": {
+      "shapes.py": "property=staticmethod\nclass Root:\n    def __init__(self, initial=2):\n        self.raw=initial\n    @property\n    def value(self):\n        \"getter\"\n        return self.raw\n    previous=value\n    @value.setter\n    def value(self, supplied):\n        self.raw=supplied\n    current=value\n\nclass Left(Root):\n    def order(self): return \"left\"\nclass Right(Root):\n    def order(self): return \"right\"\nclass Join(Left,Right): pass\n",
+      "entry.py": "try:\n    from shapes import Join\nexcept AttributeError:\n    print(\"wrong property root\")\n"
+    }
+  },
+  "property_single": {
+    "files": {
+      "entry.py": "class Root:\n    def __init__(self, initial=2):\n        self.raw=initial\n    @property\n    def value(self):\n        \"getter\"\n        return self.raw\n    previous=value\n    @value.setter\n    def value(self, supplied):\n        self.raw=supplied\n    current=value\n\nclass Child(Root): pass\n\na=Child()\nb=Child(9)\nprint(\"descriptors\",Root.previous is not Root.value,Root.current is Root.value,Child.value is Root.value,Root.previous.fset is None,Root.value.fget is Root.previous.fget,Root.value.fset is not None)\nprint(\"before\",a.value,a.previous,b.value)\na.value=7\nprint(\"after\",a.previous,a.current,b.value)\ntry:\n    a.previous=3\nexcept AttributeError:\n    print(\"old alias readonly\",a.value)\n"
+    }
+  },
+  "doc_single": {
+    "files": {
+      "entry.py": "from functools import cached_property\nclass Root:\n    @cached_property\n    def first(self):\n        \"first documentation\"\n        return [1]\n    @cached_property\n    def second(self):\n        \"second documentation\"\n        return [2]\n    second.__doc__=first.__doc__\n\nclass Child(Root): pass\n\na=Child()\nprint(\"doc\",Child.first.__doc__,Child.second.__doc__,Child.second.func.__doc__)\nprint(\"objects\",Child.second is Root.second,Root.first is not Root.second,a.first,a.second,a.second is a.second)\n"
+    }
+  }
+}
