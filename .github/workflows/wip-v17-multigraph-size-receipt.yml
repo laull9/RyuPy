@@ -1,0 +1,92 @@
+name: Exact accepted physical multigraph receipt sizes and source inventory
+on:
+  push:
+    branches: [wip/main-perf-20261224-v17-multigraph-size-receipt]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  receipt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact own physical workflow receipt identity, no rebuild
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/laull9/RyuPy/actions/artifacts/17739380628 | python3 -c 'import json,sys; a=json.load(sys.stdin); assert a["id"]==17739380628 and a["name"]=="actual-v17-qualified-multigraph" and not a["expired"] and a["size_in_bytes"]==343044; assert a["workflow_run"]["id"]==51511628226 and a["workflow_run"]["head_sha"]=="f31bd2839d4ff459a761c2fb5ec11609db220738"; assert a["digest"]=="sha256:ad4d9dd48cbb5de1bd63234ada89abba4529dea94e31b2ccee9b0fa70c378f5a"; print("EXACT_PHYSICAL_RECEIPT",a["id"],a["digest"])'
+          gh api repos/laull9/RyuPy/actions/runs/51511628226 | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["id"]==51511628226 and r["head_sha"]=="f31bd2839d4ff459a761c2fb5ec11609db220738" and r["conclusion"]=="success" and r["repository"]["full_name"]=="laull9/RyuPy"; print("SOURCE_WORKFLOW_OK")'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: laull9/RyuPy
+          run-id: '51511628226'
+          name: actual-v17-qualified-multigraph
+          path: ${{ runner.temp }}/receipt
+      - name: Read verified prior inventory and raw loader/output files (no code execution)
+        env:
+          RECEIPT_ROOT: ${{ runner.temp }}/receipt
+        run: |
+          python3 - <<'PY'
+          import json,hashlib,os,re
+          from pathlib import Path
+          root=Path(os.environ["RECEIPT_ROOT"])
+          stock="a2d8d1582d8b7b70895221c136cab08f2a0d49ec"
+          candidate="f31bd2839d4ff459a761c2fb5ec11609db220738"
+          def load(name,cap=1_000_000):
+              f=root/name;assert f.is_file() and not f.is_symlink() and f.stat().st_size<=cap
+              return f.read_bytes()
+          def read(name):return json.loads(load(name))
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          overall=read("overall.json")
+          assert overall["stock"]==stock and overall["candidate"]==candidate and overall["multigraph"]
+          assert overall["negative_count"]==36 and not overall["problems"] and overall["strict_single_admitted"]==0 and not overall["sdk_assets_removed"]
+          expected={"module_sieve":(12,"d4801d4fc6719d026b3e104ceae43635cb4a2dc88ec80f5acf1dd381dee3160b"),
+                    "module_bigint":(75,"81fd44612505e68e4274421d58d62edd0dedbefba431cfe3f52d0507781091cb"),
+                    "colorsys_direct":(627,"15fd993340588ece40b48c38c25f0ab6a6a33b7e547b9f313cca3b2a8fed3acb"),
+                    "nested_math":(25,"3e44f94a6d3fcc9e998ad0b158bf854142302d6ea705dd00ccc5b3330e90b22a"),
+                    "original_tomli":(40,"d4a68402aa675c8b3d0f839bac01c87346f9c01baf49c2a27ce9e54f27b1b3bd"),
+                    "original_wcwidth":(8,"c29e28be95be47b3502159b1369abf04f0da3a460af33f92358a941444e1ff6e")}
+          for case,(n,digest) in expected.items():
+              accepted=read(case+"-accepted.json")
+              arms=("stock","default") if case.startswith("original_") else ("stock","closed","default")
+              assert set(accepted["arms"])==set(arms)
+              sizes={};fixed=None
+              cp=load(case+"-cp-3.12.13.stdout")
+              assert cp==load(case+"-cp-3.9.25.stdout") and len(cp)==n and sha(cp)==digest
+              assert load(case+"-cp-3.12.13.stderr")==load(case+"-cp-3.9.25.stderr")==b""
+              for arm in arms:
+                  r=read(case+"-"+arm+".json");link=read(case+"-"+arm+"-link.json")
+                  assert accepted["arms"][arm]==r and link["product"]==r["product"]==(stock if arm=="stock" else candidate)
+                  assert link["inventory"]==r["inventory"] and link["build_id"]==r["build_id"]
+                  assert r["moved_output"]==r["moved_output_second"] and r["moved_output"]["stdout_sha"]==digest
+                  for i,loader in enumerate(r["loader_receipts"],1):
+                      assert loader["repeat"]==i and loader["empty_tmp"]
+                      k=f"{case}-{arm}-ldr-{i}.txt";trace=load(k)
+                      assert len(trace)==loader["bytes"] and sha(trace)==loader["sha256"]
+                      assert not re.search(rb'libpython|RyuPy[.]CPython|libcoreclr|libhostfxr',trace,re.I)
+                      assert load(f"{case}-{arm}-actual-{i}.stdout")==cp and load(f"{case}-{arm}-actual-{i}.stderr")==b""
+                  assert len(r["loader_receipts"])==2
+                  inv=r["inventory"]
+                  for path,row in inv.items():
+                      assert not path.startswith("/") and ".." not in path.split("/")
+                      assert type(row["size"]) is int and row["size"]>=0 and re.fullmatch("[0-9a-f]{64}",row["sha256"])
+                  exe={k:v for k,v in inv.items() if v["role"]=="native_executable"}
+                  dbg={k:v for k,v in inv.items() if k.endswith(".dbg")}
+                  manifest={k:v for k,v in inv.items() if v["role"]=="artifact_manifest_self"}
+                  assert len(exe)==len(dbg)==len(manifest)==1
+                  other={k:v for k,v in inv.items() if k not in exe and k not in dbg and k not in manifest}
+                  assert other["internal/libe_sqlite3.so"]["role"]=="runtime_native_dependency"
+                  assert other["internal/ThirdPartyNotices.sqlite3.txt"]["role"]=="runtime_dependency_license"
+                  if fixed is None:fixed=other
+                  else:assert fixed==other
+                  source_paths=[k for k in inv if Path(k).suffix.lower() in (".py",".pyc",".pyo")]
+                  source_roles=[k for k,v in inv.items() if "source" in v["role"].lower()]
+                  if arm=="closed":
+                      assert r["plan"]["schema_version"]==2 and not r["manifest_scope"]["dynamic_dependency_closure_complete"] and not r["manifest_scope"]["native_retention_proven"]
+                  d={"executable_B":sum(v["size"] for v in exe.values()),"dbg_B":sum(v["size"] for v in dbg.values()),"manifest_B":sum(v["size"] for v in manifest.values()),"fixed_sidecar_B":sum(v["size"] for v in other.values()),"complete_dist_B":sum(v["size"] for v in inv.values()),"physical_source_paths":source_paths,"source_roles":source_roles,"inventory":inv}
+                  sizes[arm]=d
+                  print("MULTIGRAPH_PHYSICAL_INVENTORY",case,arm,json.dumps(d,ensure_ascii=False,sort_keys=True),flush=True)
+              print("MULTIGRAPH_SIZE_PAIR",case,json.dumps({arm:{k:v for k,v in d.items() if k.endswith("_B") or k in ("physical_source_paths","source_roles")} for arm,d in sizes.items()}),flush=True)
+          print("RECEIPT_SIZE_COMPLETE", "no_rebuild=true", "true_single=false", "timing=unscored")
+          PY
