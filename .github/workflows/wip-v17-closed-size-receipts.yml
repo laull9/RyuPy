@@ -1,0 +1,103 @@
+name: Actual closed registration size receipts only
+on:
+  push:
+    branches: [wip/main-perf-20261224-v17-closed-size-receipts]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify exact repo-owned prior workflow and receipt artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json,subprocess
+          runs=[(51497294060,17732103393,'ac4a4fe04c6cb5738d9ada3150a966bea23408cb','0a0ec6f599a5d3ad17f12981135d58c4121b5a87db9c06f6750f0dc95df7faa9',94800,'failure'),
+                (51500165473,17732709481,'92dbd5930d6fa88e9c51559b790b2f17c1c1fb05','1fb872f4dd28bdf6f7062a798d9c3006acb3ef5653a04fe677fc09dfb0209855',41480,'success')]
+          for run,aid,head,digest,size,outcome in runs:
+              def read(url):return json.loads(subprocess.check_output(['gh','api',url]))
+              a=read(f'repos/laull9/RyuPy/actions/artifacts/{aid}')
+              r=read(f'repos/laull9/RyuPy/actions/runs/{run}')
+              assert a['id']==aid and a['name']=='actual-v17-closed-registration' and not a['expired'] and a['size_in_bytes']==size
+              assert a['workflow_run']['id']==run and a['workflow_run']['head_sha']==head and a['digest']=='sha256:'+digest
+              assert r['id']==run and r['head_sha']==head and r['status']=='completed' and r['conclusion']==outcome
+              assert r['repository']['full_name']=='laull9/RyuPy'
+              print('SIZE_ORIGINAL_PROVENANCE',run,aid,head,a['digest'],outcome)
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: laull9/RyuPy
+          run-id: '51497294060'
+          name: actual-v17-closed-registration
+          path: ${{ runner.temp }}/original-size-receipts
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: laull9/RyuPy
+          run-id: '51500165473'
+          name: actual-v17-closed-registration
+          path: ${{ runner.temp }}/followup-size-receipts
+      - name: Read only bounded JSON and paired actual moved artifact inventories
+        env:
+          ORIGINAL: ${{ runner.temp }}/original-size-receipts
+          FOLLOWUP: ${{ runner.temp }}/followup-size-receipts
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,os,re
+          orig=Path(os.environ['ORIGINAL']);new=Path(os.environ['FOLLOWUP'])
+          stock='a2d8d1582d8b7b70895221c136cab08f2a0d49ec'
+          candidate={orig:'ac4a4fe04c6cb5738d9ada3150a966bea23408cb',new:'92dbd5930d6fa88e9c51559b790b2f17c1c1fb05'}
+          def read(root,name):
+              p=root/name
+              assert p.is_file() and not p.is_symlink() and 0<p.stat().st_size<1000000
+              return json.loads(p.read_bytes())
+          def summarize(root,project,stdout_B,arms):
+              accepted=read(root,project+'-accepted.json')
+              assert set(accepted['arms'])==set(arms)
+              assert re.fullmatch('[0-9a-f]{64}',accepted['actual_source_sha256'])
+              side=None
+              sizes={}
+              for arm in arms:
+                  r=read(root,project+'-'+arm+'.json')
+                  link=read(root,project+'-'+arm+'-link.json')
+                  assert r==accepted['arms'][arm]
+                  assert r['product']==link['product']==(stock if arm=='stock' else candidate[root])
+                  assert r['build_id']==link['build_id'] and r['inventory']==link['inventory']
+                  assert not r['manifest_scope']['dynamic_dependency_closure_complete'] and not r['manifest_scope']['native_retention_proven']
+                  assert r['moved_output']['exit']==0 and r['moved_output']['stdout_B']==stdout_B and r['moved_output']['stderr_B']==0
+                  inv=r['inventory']
+                  for k,v in inv.items():
+                      assert isinstance(v['size'],int) and v['size']>=0 and re.fullmatch('[0-9a-f]{64}',v['sha256']) and isinstance(v['role'],str)
+                      assert not k.startswith('/') and '..' not in k.split('/')
+                  exe={k:v for k,v in inv.items() if v['role']=='native_executable'}
+                  dbg={k:v for k,v in inv.items() if k.endswith('.dbg')}
+                  manifest={k:v for k,v in inv.items() if v['role']=='artifact_manifest_self'}
+                  assert len(exe)==len(dbg)==len(manifest)==1
+                  other={k:v for k,v in inv.items() if k not in exe and k not in dbg and k not in manifest}
+                  assert other['internal/libe_sqlite3.so']['role']=='runtime_native_dependency'
+                  assert other['internal/ThirdPartyNotices.sqlite3.txt']['role']=='runtime_dependency_license'
+                  if side is None:side=other
+                  else:assert side==other
+                  d={'executable_B':sum(v['size'] for v in exe.values()),'dbg_B':sum(v['size'] for v in dbg.values()),
+                     'manifest_B':sum(v['size'] for v in manifest.values()),'fixed_sidecar_B':sum(v['size'] for v in other.values()),
+                     'fixed_sidecar_count':len(other),'complete_dist_B':sum(v['size'] for v in inv.values()),
+                     'inventory':inv,'product':r['product'],'build_id':r['build_id'],'moved_output':r['moved_output']}
+                  sizes[arm]=d
+                  print('ACTUAL_DIST_SIZE',root.name,project,arm,json.dumps(d,ensure_ascii=False,sort_keys=True),flush=True)
+              print('DIST_PAIR',root.name,project,json.dumps({arm:{k:v for k,v in d.items() if k.endswith('_B')} for arm,d in sizes.items()}),flush=True)
+              return accepted['actual_source_sha256'],sizes
+          a,_=summarize(orig,'sieve',7,['stock','closed','default'])
+          summarize(orig,'bigint',41,['stock','closed','default'])
+          summarize(orig,'math_control',12,['stock','closed','default'])
+          summarize(orig,'sqlite_taxonomy',555,['stock','default'])
+          b,_=summarize(new,'sieve',7,['stock','closed','default'])
+          summarize(new,'sqlite_dbapi',364,['stock','default'])
+          assert a==b
+          print('SIZE_RECEIPTS_ONLY_COMPLETE',a,'strict_single_status=unproven','no_rebuild=true','timing=unscored')
+          PY
