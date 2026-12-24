@@ -325,7 +325,9 @@ pub(crate) fn plan_validated<'a>(
             capabilities: ryupy_base::InstanceCapabilities {
                 direct_globals: matches!(
                     automatic_owner,
-                    AutomaticOwner::DirectGlobals | AutomaticOwner::ReceiverStar(_) | AutomaticOwner::NestedDirectGlobals(_)
+                    AutomaticOwner::DirectGlobals
+                        | AutomaticOwner::ReceiverStar(_)
+                        | AutomaticOwner::NestedDirectGlobals(_)
                 ),
                 owned_closure_reflection: matches!(
                     automatic_owner,

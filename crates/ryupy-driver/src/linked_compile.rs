@@ -75,14 +75,24 @@ pub(super) fn compile_linked_traced(
         || !reflections.is_empty();
     let needs_glob_locations = aot_locations && has_auto_owner;
     let prior_automatic = default_aot::needed(sess, &sources);
-    let receiver_incompatible = prior_automatic || resource_request.is_some()
-        || !packages.is_empty() || !escaped.is_empty() || !cycles.is_empty()
-        || !retries.is_empty() || !reflections.is_empty() || !nested_direct.is_empty()
+    let receiver_incompatible = prior_automatic
+        || resource_request.is_some()
+        || (0..sources.len()).any(|i| packages.contains(&i))
+        || !escaped.is_empty()
+        || !cycles.is_empty()
+        || !retries.is_empty()
+        || !reflections.is_empty()
+        || !nested_direct.is_empty()
         || !explicit_owned.is_empty();
     #[cfg(target_os = "linux")]
     let receiver_incompatible = receiver_incompatible || !inventory.is_empty();
     let receiver_star = receiver_star::Plan::select(
-        sess,&sources,entry_index,&roots,&direct_globals,receiver_incompatible,
+        sess,
+        &sources,
+        entry_index,
+        &roots,
+        &direct_globals,
+        receiver_incompatible,
     )?;
     if sess.discover_owned_closures && (has_auto_owner || prior_automatic) {
         sess.diagnostics.push(
@@ -338,7 +348,7 @@ pub(super) fn compile_linked_traced(
             )
         })
         .collect();
-    receiver_star.verify_plans(&sources,&plans)?;
+    receiver_star.verify_plans(&sources, &plans)?;
     let fromlist = packages.fromlist(&sources);
     anyhow::ensure!(
         !hard_active
@@ -449,11 +459,16 @@ pub(super) fn compile_linked_traced(
     };
     let mut linked_functions =
         ordinary_mi::linked_diamond::functions::plan(&sources, &plans, &linked_classes);
-    if !receiver_star.is_empty() && (!linked_classes.is_empty()
-        || !linked_functions.is_empty() || !package_captures.is_empty())
+    if !receiver_star.is_empty()
+        && (!linked_classes.is_empty()
+            || !linked_functions.is_empty()
+            || !package_captures.is_empty())
     {
-        return receiver_star::reject(sess,&sources[entry_index],
-            "普通动态星号不得与未证静态类/函数跨模块捕获组合");
+        return receiver_star::reject(
+            sess,
+            &sources[entry_index],
+            "普通动态星号不得与未证静态类/函数跨模块捕获组合",
+        );
     }
     #[cfg(feature = "native-instance-factory")]
     let mut registrations = Vec::new();
@@ -772,7 +787,7 @@ pub(super) fn compile_linked_traced(
     linked.warm_source_pairs = warm_source_pairs::plan(sess, &sources, &linked);
     linked.hard_named_sources = named_plan.participants;
     package_flow.link(&sources, &mapping, &mut linked)?;
-    receiver_star.link(&sources,&mapping,&mut linked)?;
+    receiver_star.link(&sources, &mapping, &mut linked)?;
     linked.optional_sources = if automatic {
         let plan = resource_plan.as_mut().context("自动位置计划丢失")?;
         let (payload, audit) =

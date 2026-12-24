@@ -38,30 +38,57 @@ pub struct ReceiverStarSite {
     ordinal: usize,
 }
 impl ReceiverStarSite {
-    pub fn range(&self) -> ryupy_base::TextRange { self.range }
-    pub fn source(&self) -> &str { &self.source }
-    pub fn ordinal(&self) -> usize { self.ordinal }
+    pub fn range(&self) -> ryupy_base::TextRange {
+        self.range
+    }
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+    pub fn ordinal(&self) -> usize {
+        self.ordinal
+    }
 }
 
 /// 仅已有普通直接 globals 域的确切冲突站点。所有其它旧语法/名字检查原样保留。
-pub fn ordinary_receiver_star_sites(parsed: &ryupy_syntax::ParsedModule) -> Option<Vec<ReceiverStarSite>> {
+pub fn ordinary_receiver_star_sites(
+    parsed: &ryupy_syntax::ParsedModule,
+) -> Option<Vec<ReceiverStarSite>> {
     use ryupy_syntax::ast::visitor::Visitor;
-    let sites: Vec<_> = parsed.module.body.iter().filter_map(|statement| {
-        let ast::Stmt::ImportFrom(from) = statement else { return None };
-        let raw = from.module.as_ref()?.as_str();
-        (from.level == 0
+    let sites: Vec<_> =
+        parsed
+            .module
+            .body
+            .iter()
+            .filter_map(|statement| {
+                let ast::Stmt::ImportFrom(from) = statement else {
+                    return None;
+                };
+                let raw = from.module.as_ref()?.as_str();
+                (from.level == 0
             && !raw.is_empty() && !raw.contains('.') && raw != "__future__"
             && matches!(&from.names[..], [a] if a.name.as_str() == "*" && a.asname.is_none()))
             .then_some((from.range, raw.to_owned()))
-    }).enumerate().map(|(ordinal,(range,source))| ReceiverStarSite {
-        file: parsed.file, range, source, ordinal,
-    }).collect();
-    if sites.is_empty() { return None; }
-    let mut demand = Demand { certified: &sites, ..Default::default() };
+            })
+            .enumerate()
+            .map(|(ordinal, (range, source))| ReceiverStarSite {
+                file: parsed.file,
+                range,
+                source,
+                ordinal,
+            })
+            .collect();
+    if sites.is_empty() {
+        return None;
+    }
+    let mut demand = Demand {
+        certified: &sites,
+        ..Default::default()
+    };
     demand.visit_body(&parsed.module.body);
-    (demand.direct && !demand.conflict
+    (demand.direct
+        && !demand.conflict
         && crate::validate_instance_aot_direct_globals(parsed, true).is_empty())
-        .then_some(sites)
+    .then_some(sites)
 }
 
 fn demand(parsed: &ryupy_syntax::ParsedModule) -> bool {
@@ -101,8 +128,10 @@ impl<'a> ast::visitor::Visitor<'a> for Demand<'_> {
         if let ast::Stmt::ImportFrom(from) = stmt
             && from.level == 0
             && matches!(&from.names[..], [a] if a.name.as_str() == "*" && a.asname.is_none())
-            && self.certified.iter().any(|s| s.range == from.range
-                && from.module.as_ref().is_some_and(|m| m.as_str() == s.source))
+            && self.certified.iter().any(|s| {
+                s.range == from.range
+                    && from.module.as_ref().is_some_and(|m| m.as_str() == s.source)
+            })
         {
             return;
         }

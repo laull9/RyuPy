@@ -427,7 +427,12 @@ pub(crate) fn append_module_registration(
         }
     }
     crate::instance_refs::bind_ordered_stars(instructions, program, refs.instances.as_ref());
-    crate::instance_refs::bind_receiver_stars(instructions,program,refs.instances.as_ref(),fn_indices);
+    crate::instance_refs::bind_receiver_stars(
+        instructions,
+        program,
+        refs.instances.as_ref(),
+        fn_indices,
+    );
     if let Some(payload) = &program.optional_sources {
         instructions.push(Instruction::load_string(payload));
         instructions.push(Instruction::call(

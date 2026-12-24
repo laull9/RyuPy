@@ -119,17 +119,31 @@ impl FunctionBuilder<'_> {
                 if let Some(explicit) = star_explicit {
                     if let Some(state) = self.module_state {
                         if let Some(site) = self.hir.receiver_star_sites.get(&stmt.range) {
-                            assert!(!*explicit && names.is_empty() && relative.is_none() && site.source()==module);
-                            let args=vec![
+                            assert!(
+                                !*explicit
+                                    && names.is_empty()
+                                    && relative.is_none()
+                                    && site.source() == module
+                            );
+                            let args = vec![
                                 Operand::Local(state),
                                 Operand::Const(Constant::Str(self.hir.info.name.clone())),
-                                Operand::Const(Constant::I64(i64::try_from(site.ordinal()).expect("receiver site ordinal"))),
-                                Operand::Const(Constant::I64(i64::try_from(site.range().start().to_usize()).expect("receiver span"))),
-                                Operand::Const(Constant::I64(i64::try_from(site.range().end().to_usize()).expect("receiver span"))),
+                                Operand::Const(Constant::I64(
+                                    i64::try_from(site.ordinal()).expect("receiver site ordinal"),
+                                )),
+                                Operand::Const(Constant::I64(
+                                    i64::try_from(site.range().start().to_usize())
+                                        .expect("receiver span"),
+                                )),
+                                Operand::Const(Constant::I64(
+                                    i64::try_from(site.range().end().to_usize())
+                                        .expect("receiver span"),
+                                )),
                                 Operand::Const(Constant::Str(module.clone())),
                             ];
                             self.push_stmt(Statement::Eval(Rvalue::Call {
-                                callee:Callee::Runtime(RuntimeFn::InstanceImportReceiverStar), args,
+                                callee: Callee::Runtime(RuntimeFn::InstanceImportReceiverStar),
+                                args,
                             }));
                             return;
                         }

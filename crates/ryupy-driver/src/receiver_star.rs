@@ -1,9 +1,15 @@
 //! 仅显式全图普通接收站点。原自动发件 owner、provider、旧静态导出模式均不迁移。
-use crate::{Session, module_environments, modules::{SourceKind, SourceModule}};
+use crate::{
+    Session, module_environments,
+    modules::{SourceKind, SourceModule},
+};
 use ryupy_base::{Diagnostic, Span, TextRange};
 use ryupy_hir::ReceiverStarSite;
 use ryupy_syntax::ast;
-use std::{collections::{BTreeMap,BTreeSet},path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 pub(crate) struct Receiver<'a> {
     index: usize,
@@ -12,203 +18,365 @@ pub(crate) struct Receiver<'a> {
 }
 impl Receiver<'_> {
     pub(crate) fn matches(&self, index: usize, source: &SourceModule) -> bool {
-        index == self.index && std::ptr::eq(source,self.source)
+        index == self.index && std::ptr::eq(source, self.source)
     }
 }
 #[derive(Default)]
 pub(crate) struct Plan<'a> {
-    receivers: BTreeMap<usize,Receiver<'a>>,
+    receivers: BTreeMap<usize, Receiver<'a>>,
 }
 impl<'a> Plan<'a> {
-    pub(crate) fn receiver(&self,index:usize)->Option<&Receiver<'a>> { self.receivers.get(&index) }
-    pub(crate) fn sites(&self,index:usize)->&[ReceiverStarSite] {
-        self.receiver(index).map_or(&[],|r|r.sites.as_slice())
+    pub(crate) fn receiver(&self, index: usize) -> Option<&Receiver<'a>> {
+        self.receivers.get(&index)
     }
-    pub(crate) fn indices(&self)->impl Iterator<Item=usize>+'_ { self.receivers.keys().copied() }
-    pub(crate) fn is_empty(&self)->bool { self.receivers.is_empty() }
+    pub(crate) fn sites(&self, index: usize) -> &[ReceiverStarSite] {
+        self.receiver(index).map_or(&[], |r| r.sites.as_slice())
+    }
+    pub(crate) fn indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.receivers.keys().copied()
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.receivers.is_empty()
+    }
     pub(crate) fn select(
-        sess: &mut Session, sources: &'a [SourceModule], entry:usize, roots:&[PathBuf],
-        direct:&[usize], incompatible:bool,
-    )->anyhow::Result<Self> {
-        if !sess.experimental_native_star_receiver { return Ok(Self::default()); }
-        let Some(plan)= Self::prove(sess,sources,entry,roots,direct,incompatible) else {
-            return reject(sess,&sources[entry],"普通动态星号缺少真实封闭接收站点或源实例资格");
+        sess: &mut Session,
+        sources: &'a [SourceModule],
+        entry: usize,
+        roots: &[PathBuf],
+        direct: &[usize],
+        incompatible: bool,
+    ) -> anyhow::Result<Self> {
+        if !sess.experimental_native_star_receiver {
+            return Ok(Self::default());
+        }
+        let Some(plan) = Self::prove(sess, sources, entry, roots, direct, incompatible) else {
+            return reject(
+                sess,
+                &sources[entry],
+                "普通动态星号缺少真实封闭接收站点或源实例资格",
+            );
         };
         Ok(plan)
     }
-    fn prove(sess:&Session,sources:&'a [SourceModule],entry:usize,roots:&[PathBuf],
-        direct:&[usize],incompatible:bool)->Option<Self> {
-        if incompatible || roots.len()!=1 || !module_environments::default_direct_allowed(sess)
-            || sess.instance_direct_globals || sess.instance_owned_closures || sess.discover_owned_closures
-            || sess.experimental_package_globals || sess.experimental_instance_star_source.is_some()
-            || sess.experimental_instance_star_overlap || sess.experimental_instance_star_plan.is_some()
-            || sess.native_aot_package || sess.require_cil_import_plan
-            || sess.omit_compiled_sources || sources.len()>128 || direct.is_empty() {
+    fn prove(
+        sess: &Session,
+        sources: &'a [SourceModule],
+        entry: usize,
+        roots: &[PathBuf],
+        direct: &[usize],
+        incompatible: bool,
+    ) -> Option<Self> {
+        if incompatible
+            || roots.len() != 1
+            || !module_environments::default_direct_allowed(sess)
+            || sess.instance_direct_globals
+            || sess.instance_owned_closures
+            || sess.discover_owned_closures
+            || sess.experimental_package_globals
+            || sess.experimental_instance_star_source.is_some()
+            || sess.experimental_instance_star_overlap
+            || sess.experimental_instance_star_plan.is_some()
+            || sess.native_aot_package
+            || sess.require_cil_import_plan
+            || sess.omit_compiled_sources
+            || sources.len() > 128
+            || direct.is_empty()
+        {
             return None;
         }
-        let root=roots[0].canonicalize().ok()?;
-        let mut names=BTreeMap::new();
-        let mut plan=Self::default();
-        let mut imports=BTreeMap::<usize,BTreeSet<usize>>::new();
-        for (i,s) in sources.iter().enumerate() {
-            if !crate::ordinary_source::eligible(sess,s) || !crate::ordinary_source::physical(s)
-                || s.resolved_source_path.parent()!=Some(root.as_path()) || !s.package.is_empty()
-                || (i==entry && s.kind!=SourceKind::Entry)
-                || (i!=entry && (s.kind!=SourceKind::ModuleFile || s.name.contains('.')
-                    || s.name=="__main__" || !std::fs::symlink_metadata(root.join(&s.name)).is_err_and(|error|error.kind()==std::io::ErrorKind::NotFound)))
-                || std::fs::read(&s.resolved_source_path).ok()?.as_slice()!=s.text.as_bytes()
-                || names.insert(s.name.as_str(),i).is_some() {
+        let root = roots[0].canonicalize().ok()?;
+        let mut names = BTreeMap::new();
+        let mut plan = Self::default();
+        let mut imports = BTreeMap::<usize, BTreeSet<usize>>::new();
+        for (i, s) in sources.iter().enumerate() {
+            if !crate::ordinary_source::eligible(sess, s)
+                || !crate::ordinary_source::physical(s)
+                || s.resolved_source_path.parent() != Some(root.as_path())
+                || !s.package.is_empty()
+                || (i == entry && s.kind != SourceKind::Entry)
+                || (i != entry
+                    && (s.kind != SourceKind::ModuleFile
+                        || s.name.contains('.')
+                        || s.name == "__main__"
+                        || !std::fs::symlink_metadata(root.join(&s.name))
+                            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)))
+                || std::fs::read(&s.resolved_source_path).ok()?.as_slice() != s.text.as_bytes()
+                || names.insert(s.name.as_str(), i).is_some()
+            {
                 return None;
             }
-            let mut scan=Shape::default();
+            // 静态扫描只提供负面不确定证据；实际新权限仍来自真实硬源及链接站点。
+            if !crate::source_scan::collect(&s.parsed, "").dynamic.is_empty() {
+                return None;
+            }
+            let mut scan = Shape::default();
             use ast::visitor::Visitor;
             scan.visit_body(&s.parsed.module.body);
-            if scan.other { return None; }
-            if scan.stars!=0 {
-                let sites=ryupy_hir::ordinary_receiver_star_sites(&s.parsed)?;
-                if i==entry || direct.contains(&i) || sites.len()!=scan.stars || sites.len()>128 {
+            if scan.other {
+                return None;
+            }
+            if scan.stars != 0 {
+                let sites = ryupy_hir::ordinary_receiver_star_sites(&s.parsed)?;
+                if i == entry
+                    || direct.contains(&i)
+                    || sites.len() != scan.stars
+                    || sites.len() > 128
+                {
                     return None;
                 }
-                plan.receivers.insert(i,Receiver{index:i,source:s,sites});
+                plan.receivers.insert(
+                    i,
+                    Receiver {
+                        index: i,
+                        source: s,
+                        sites,
+                    },
+                );
             }
         }
-        if plan.is_empty() { return None; }
-        for (i,s) in sources.iter().enumerate() {
-            let edges=imports.entry(i).or_default();
-            for request in ryupy_hir::imports::collect_all_imports(&s.parsed.module.body,"") {
-                if let Some(target)=names.get(request.module.as_str()) { edges.insert(*target); }
+        if plan.is_empty() {
+            return None;
+        }
+        for (i, s) in sources.iter().enumerate() {
+            let edges = imports.entry(i).or_default();
+            for request in ryupy_hir::imports::collect_all_imports(&s.parsed.module.body, "") {
+                if let Some(target) = names.get(request.module.as_str()) {
+                    edges.insert(*target);
+                }
             }
             for site in plan.sites(i) {
-                let target=*names.get(site.source())?;
-                if target==i || plan.receivers.contains_key(&target) || !direct.contains(&target)
-                    || !module_environments::direct_globals_candidate(sess,&sources[target]) {
+                let target = *names.get(site.source())?;
+                if target == i
+                    || plan.receivers.contains_key(&target)
+                    || !direct.contains(&target)
+                    || !module_environments::direct_globals_candidate(sess, &sources[target])
+                {
                     return None;
                 }
                 edges.insert(target);
             }
         }
         // 不激活任何其它已有实例选择；已选 source 必须确为普通 DirectGlobals（而非旧角色）。
-        if direct.iter().any(|i| !module_environments::direct_globals_candidate(sess,&sources[*i])) {
+        if direct
+            .iter()
+            .any(|i| !module_environments::direct_globals_candidate(sess, &sources[*i]))
+        {
             return None;
         }
-        fn acyclic(i:usize, edges:&BTreeMap<usize,BTreeSet<usize>>,
-            active:&mut BTreeSet<usize>, done:&mut BTreeSet<usize>)->bool {
-            if done.contains(&i) { return true }
-            if !active.insert(i) { return false }
-            if !edges[&i].iter().all(|j|acyclic(*j,edges,active,done)) { return false }
-            active.remove(&i);done.insert(i);true
+        fn acyclic(
+            i: usize,
+            edges: &BTreeMap<usize, BTreeSet<usize>>,
+            active: &mut BTreeSet<usize>,
+            done: &mut BTreeSet<usize>,
+        ) -> bool {
+            if done.contains(&i) {
+                return true;
+            }
+            if !active.insert(i) {
+                return false;
+            }
+            if !edges[&i].iter().all(|j| acyclic(*j, edges, active, done)) {
+                return false;
+            }
+            active.remove(&i);
+            done.insert(i);
+            true
         }
-        let mut done=BTreeSet::new();
-        if (0..sources.len()).any(|i|!acyclic(i,&imports,&mut BTreeSet::new(),&mut done)) { return None; }
+        let mut done = BTreeSet::new();
+        if (0..sources.len()).any(|i| !acyclic(i, &imports, &mut BTreeSet::new(), &mut done)) {
+            return None;
+        }
         Some(plan)
     }
 
-    pub(crate) fn link(&self,sources:&[SourceModule],mapping:&[Option<u32>],linked:&mut ryupy_mir::LinkedProgram)->anyhow::Result<()> {
-        if self.is_empty() {return Ok(())}
-        anyhow::ensure!(linked.modules.len()==sources.len(),"动态接收闭图实际源码缺失");
-        let modules:Vec<_>=linked.modules.iter().map(|(id,m)|(id,m.name.clone(),m.init,m.location.clone())).collect();
-        let resolve=|index:usize|->anyhow::Result<_>{
-            let position=mapping[index].ok_or_else(||anyhow::anyhow!("动态接收未链接实际源"))? as usize;
-            let (id,name,init,location)=modules.get(position).ok_or_else(||anyhow::anyhow!("动态接收链接索引无效"))?;
-            let source=&sources[index];
-            let actual=match location {
-                ryupy_mir::ModuleLocation::SourceAbsolute(p)=>source.resolved_source_path.to_str()==Some(p.as_str()),
-                ryupy_mir::ModuleLocation::ExecutableRelative(p)=>p==&format!("{}{}",crate::resources::PREFIX,source.logical_source),
-                _=>false,
+    pub(crate) fn link(
+        &self,
+        sources: &[SourceModule],
+        mapping: &[Option<u32>],
+        linked: &mut ryupy_mir::LinkedProgram,
+    ) -> anyhow::Result<()> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            linked.modules.len() == sources.len(),
+            "动态接收闭图实际源码缺失"
+        );
+        let modules: Vec<_> = linked
+            .modules
+            .iter()
+            .map(|(id, m)| (id, m.name.clone(), m.init, m.location.clone()))
+            .collect();
+        let resolve = |index: usize| -> anyhow::Result<_> {
+            let position =
+                mapping[index].ok_or_else(|| anyhow::anyhow!("动态接收未链接实际源"))? as usize;
+            let (id, name, init, location) = modules
+                .get(position)
+                .ok_or_else(|| anyhow::anyhow!("动态接收链接索引无效"))?;
+            let source = &sources[index];
+            let actual = match location {
+                ryupy_mir::ModuleLocation::SourceAbsolute(p) => {
+                    source.resolved_source_path.to_str() == Some(p.as_str())
+                }
+                ryupy_mir::ModuleLocation::ExecutableRelative(p) => {
+                    p == &format!("{}{}", crate::resources::PREFIX, source.logical_source)
+                }
+                _ => false,
             };
-            anyhow::ensure!(name==&source.name && actual,"动态接收真实来源位置改变");
-            Ok((*id,*init))
+            anyhow::ensure!(name == &source.name && actual, "动态接收真实来源位置改变");
+            Ok((*id, *init))
         };
-        for (index,receiver) in &self.receivers {
-            let (owner,init)=resolve(*index)?;
+        for (index, receiver) in &self.receivers {
+            let (owner, init) = resolve(*index)?;
             for site in &receiver.sites {
-                let target=sources.iter().position(|s|s.name==site.source()).ok_or_else(||anyhow::anyhow!("动态星号硬源缺失"))?;
-                linked.receiver_star_sites.push(ryupy_mir::ReceiverStarLink {
-                    owner,source:resolve(target)?.0,init,
-                    ordinal:i64::try_from(site.ordinal())?,
-                    start:i64::try_from(site.range().start().to_usize())?,
-                    end:i64::try_from(site.range().end().to_usize())?,
-                });
+                let target = sources
+                    .iter()
+                    .position(|s| s.name == site.source())
+                    .ok_or_else(|| anyhow::anyhow!("动态星号硬源缺失"))?;
+                linked
+                    .receiver_star_sites
+                    .push(ryupy_mir::ReceiverStarLink {
+                        owner,
+                        source: resolve(target)?.0,
+                        init,
+                        ordinal: i64::try_from(site.ordinal())?,
+                        start: i64::try_from(site.range().start().to_usize())?,
+                        end: i64::try_from(site.range().end().to_usize())?,
+                    });
             }
         }
         Ok(())
     }
 
-    pub(crate) fn verify_plans(&self,sources:&[SourceModule],plans:&[module_environments::ModuleEnvironmentPlan<'_>])->anyhow::Result<()> {
+    pub(crate) fn verify_plans(
+        &self,
+        sources: &[SourceModule],
+        plans: &[module_environments::ModuleEnvironmentPlan<'_>],
+    ) -> anyhow::Result<()> {
         for receiver in self.receivers.values() {
-            anyhow::ensure!(receiver.matches(receiver.index,&sources[receiver.index])
-                && plans[receiver.index].instance_globals() && plans[receiver.index].reason=="ordinary-receiver-star",
-                "接收方真实Instance计划未消费站点权限");
+            anyhow::ensure!(
+                receiver.matches(receiver.index, &sources[receiver.index])
+                    && plans[receiver.index].instance_globals()
+                    && plans[receiver.index].reason == "ordinary-receiver-star",
+                "接收方真实Instance计划未消费站点权限"
+            );
             for site in &receiver.sites {
-                let mut found=sources.iter().enumerate().filter(|(_,s)|s.name==site.source());
-                let (i,_)=found.next().ok_or_else(||anyhow::anyhow!("缺少星号硬源"))?;
-                anyhow::ensure!(found.next().is_none() && plans[i].instance_globals()
-                    && plans[i].reason=="ordinary-direct-globals","星号发件方没有实际旧DirectGlobals计划");
+                let mut found = sources
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| s.name == site.source());
+                let (i, _) = found
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("缺少星号硬源"))?;
+                anyhow::ensure!(
+                    found.next().is_none()
+                        && plans[i].instance_globals()
+                        && plans[i].reason == "ordinary-direct-globals",
+                    "星号发件方没有实际旧DirectGlobals计划"
+                );
             }
         }
         Ok(())
     }
 }
 #[derive(Default)]
-struct Shape { stars:usize, other:bool }
+struct Shape {
+    stars: usize,
+    other: bool,
+}
 impl<'a> ast::visitor::Visitor<'a> for Shape {
-    fn visit_stmt(&mut self,s:&'a ast::Stmt) {
+    fn visit_stmt(&mut self, s: &'a ast::Stmt) {
         match s {
-            ast::Stmt::ClassDef(_)=>self.other=true,
-            ast::Stmt::ImportFrom(f)=>self.other |= f.level!=0 || f.module.as_ref().is_some_and(|m|m.as_str().contains('.')),
-            ast::Stmt::Import(i)=>self.other |= i.names.iter().any(|a|a.name.as_str().contains('.')),
-            _=>{}
+            ast::Stmt::ClassDef(_) => self.other = true,
+            ast::Stmt::ImportFrom(f) => {
+                self.other |=
+                    f.level != 0 || f.module.as_ref().is_some_and(|m| m.as_str().contains('.'))
+            }
+            ast::Stmt::Import(i) => {
+                self.other |= i.names.iter().any(|a| a.name.as_str().contains('.'))
+            }
+            _ => {}
         }
-        ast::visitor::walk_stmt(self,s);
+        ast::visitor::walk_stmt(self, s);
     }
-    fn visit_alias(&mut self,a:&'a ast::Alias) {
-        if a.name.as_str()=="*" { self.stars+=1; }
-        ast::visitor::walk_alias(self,a);
+    fn visit_alias(&mut self, a: &'a ast::Alias) {
+        if a.name.as_str() == "*" {
+            self.stars += 1;
+        }
+        ast::visitor::walk_alias(self, a);
     }
 }
-pub(crate) fn reject<T>(sess:&mut Session,source:&SourceModule,reason:&str)->anyhow::Result<T> {
-    sess.diagnostics.push(Diagnostic::error(Span::new(source.parsed.file,TextRange::default()),reason).with_code("E0100"));
+pub(crate) fn reject<T>(
+    sess: &mut Session,
+    source: &SourceModule,
+    reason: &str,
+) -> anyhow::Result<T> {
+    sess.diagnostics.push(
+        Diagnostic::error(Span::new(source.parsed.file, TextRange::default()), reason)
+            .with_code("E0100"),
+    );
     Err(crate::HasErrors.into())
 }
 
-
-#[cfg(all(test,target_os="linux"))]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use ryupy_mir::{validate::validate_linked_exports,ModuleExecutionKind};
+    use ryupy_mir::{ModuleExecutionKind, validate::validate_linked_exports};
     #[test]
     fn receiver_exact_sites_and_roles_without_old_mode() {
-        let root=crate::test_temp::Root::new("receiver-native-graph");
-        for (name,content) in [
-            ("entry.py","import sink\nprint(sink.namespace())\n"),
-            ("source.py","one=1\n__all__=['one']+[]\ndef own():\n    return globals()\n"),
-            ("next.py","two=2\ndef own():\n    return globals()\n"),
-            ("sink.py","one=None\nfrom source import *\nfrom next import *\nfrom source import *\ndef namespace():\n    return globals()\n"),
-        ] {std::fs::write(root.join(name),content).unwrap();}
-        let entry=root.join("entry.py");
-        assert!(crate::compile_linked(&mut Session::default(),&entry,&[],false,None).is_err());
-        for aot in [false,true] {
-            let mut sess=Session{experimental_native_star_receiver:true,..Default::default()};
-            let (mut program,_,_)=crate::compile_linked(&mut sess,&entry,&[],aot,None).unwrap();
-            assert_eq!(program.modules[program.entry].execution,ModuleExecutionKind::LegacySingleton);
-            assert_eq!(program.receiver_star_sites.len(),3);
+        let root = crate::test_temp::Root::new("receiver-native-graph");
+        for (name, content) in [
+            ("entry.py", "import sink\nprint(sink.namespace())\n"),
+            (
+                "source.py",
+                "one=1\n__all__=['one']+[]\ndef own():\n    return globals()\n",
+            ),
+            ("next.py", "two=2\ndef own():\n    return globals()\n"),
+            (
+                "sink.py",
+                "one=None\nfrom source import *\nfrom next import *\nfrom source import *\ndef namespace():\n    return globals()\n",
+            ),
+        ] {
+            std::fs::write(root.join(name), content).unwrap();
+        }
+        let entry = root.join("entry.py");
+        assert!(crate::compile_linked(&mut Session::default(), &entry, &[], false, None).is_err());
+        for aot in [false, true] {
+            let mut sess = Session {
+                experimental_native_star_receiver: true,
+                ..Default::default()
+            };
+            let (mut program, _, _) =
+                crate::compile_linked(&mut sess, &entry, &[], aot, None).unwrap();
+            assert_eq!(
+                program.modules[program.entry].execution,
+                ModuleExecutionKind::LegacySingleton
+            );
+            assert_eq!(program.receiver_star_sites.len(), 3);
             assert!(validate_linked_exports(&program).is_ok());
-            let original=program.receiver_star_sites.clone();
-            program.receiver_star_sites[0].source=original[0].owner;
+            let original = program.receiver_star_sites.clone();
+            program.receiver_star_sites[0].source = original[0].owner;
             assert!(validate_linked_exports(&program).is_err());
-            program.receiver_star_sites=original.clone();
-            program.receiver_star_sites[1].ordinal=0;
+            program.receiver_star_sites = original.clone();
+            program.receiver_star_sites[1].ordinal = 0;
             assert!(validate_linked_exports(&program).is_err());
-            program.receiver_star_sites=original.clone();
-            program.receiver_star_sites[1].start+=1;
+            program.receiver_star_sites = original.clone();
+            program.receiver_star_sites[1].start += 1;
             assert!(validate_linked_exports(&program).is_err());
             program.receiver_star_sites.clear();
             assert!(validate_linked_exports(&program).is_err());
-            program.receiver_star_sites=original;
+            program.receiver_star_sites = original;
             assert!(validate_linked_exports(&program).is_ok());
         }
-        let mut sess=Session{experimental_native_star_receiver:true,..Default::default()};
-        std::fs::write(root.join("source.py"),"one=1\nimport sink\ndef own():\n    return globals()\n").unwrap();
-        assert!(crate::compile_linked(&mut sess,&entry,&[],false,None).is_err());
+        let mut sess = Session {
+            experimental_native_star_receiver: true,
+            ..Default::default()
+        };
+        std::fs::write(
+            root.join("source.py"),
+            "one=1\nimport sink\ndef own():\n    return globals()\n",
+        )
+        .unwrap();
+        assert!(crate::compile_linked(&mut sess, &entry, &[], false, None).is_err());
     }
 }

@@ -43,7 +43,9 @@ fn main() -> ExitCode {
     if cli.experimental_native_star_receiver
         && (!cli.native || !matches!(command, Command::Build { .. } | Command::Run { .. }))
     {
-        eprintln!("error: --experimental-native-star-receiver requires explicit --native run/build");
+        eprintln!(
+            "error: --experimental-native-star-receiver requires explicit --native run/build"
+        );
         return ExitCode::FAILURE;
     }
     let mut sess = Session {

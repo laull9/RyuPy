@@ -120,8 +120,17 @@ pub fn lower_with_package_flow_role(
         direct,
         #[cfg(feature = "native-forward")]
         forward_sites,
-        parsed, info, source, native_exceptions, leaves, package_key_guards, native_script,
-        ordinary_module_annotations, ordinary_flow_alias_role, package_flow_edges, &[],
+        parsed,
+        info,
+        source,
+        native_exceptions,
+        leaves,
+        package_key_guards,
+        native_script,
+        ordinary_module_annotations,
+        ordinary_flow_alias_role,
+        package_flow_edges,
+        &[],
     )
 }
 
@@ -224,14 +233,21 @@ pub fn lower_with_receiver_star_sites(
                         .next()
                         .is_none())),
         receiver_star_sites: if info.instance_globals
-            && info.instance_capabilities.direct_globals && info.package.is_empty()
-            && !info.foreign_class_construction && !info.stock_thin_functions
+            && info.instance_capabilities.direct_globals
+            && info.package.is_empty()
+            && !info.foreign_class_construction
+            && !info.stock_thin_functions
             && !info.instance_capabilities.provider_namespace
             && !receiver_sites.is_empty()
             && crate::ordinary_receiver_star_sites(parsed).as_deref() == Some(receiver_sites)
         {
-            receiver_sites.iter().map(|s| (s.range(), s.clone())).collect()
-        } else { Default::default() },
+            receiver_sites
+                .iter()
+                .map(|s| (s.range(), s.clone()))
+                .collect()
+        } else {
+            Default::default()
+        },
         instance_globals: info.instance_globals,
         provider_namespace: info.instance_capabilities.provider_namespace,
         foreign_class_construction: info.foreign_class_construction,

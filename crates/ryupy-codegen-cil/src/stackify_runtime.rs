@@ -103,7 +103,8 @@ pub(crate) fn emit_call(rt_fn: &RuntimeFn, ins: &mut Vec<Instruction>, ctx: &Low
         )),
         RuntimeFn::InstanceImportReceiverStar => ins.push(Instruction::call(
             crate::instance_refs::required(ctx.runtime_refs)
-                .import_receiver_star.expect("validated ordinary receiver star ABI"),
+                .import_receiver_star
+                .expect("validated ordinary receiver star ABI"),
         )),
         RuntimeFn::InstanceImportOrderedStar => ins.push(Instruction::call(
             crate::instance_refs::required(ctx.runtime_refs)

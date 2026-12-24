@@ -70,7 +70,17 @@ pub(crate) fn signature(runtime: RuntimeFn) -> Option<(&'static [MirType], MirTy
         ));
     }
     if runtime == RuntimeFn::InstanceImportReceiverStar {
-        return Some((&[MirType::Dynamic,MirType::Str,MirType::I64,MirType::I64,MirType::I64,MirType::Str],MirType::Unit));
+        return Some((
+            &[
+                MirType::Dynamic,
+                MirType::Str,
+                MirType::I64,
+                MirType::I64,
+                MirType::I64,
+                MirType::Str,
+            ],
+            MirType::Unit,
+        ));
     }
     if runtime == RuntimeFn::InstanceFinishSubclassCell {
         return Some((&[MirType::Dynamic, MirType::Dynamic], MirType::Unit));

@@ -218,25 +218,39 @@ pub(crate) fn bind_ordered_stars(
     }
 }
 
-
 // 两端实际已登记的execute代理来自本次真实链接MethodDef，冷绑定不触发用户正文。
 pub(crate) fn bind_receiver_stars(
-    ins:&mut Vec<Instruction>, program:&ryupy_mir::LinkedProgram,
-    refs:Option<&InstanceRefs>, fn_indices:&rustc_hash::FxHashMap<ryupy_mir::FnId,MethodIndex>,
+    ins: &mut Vec<Instruction>,
+    program: &ryupy_mir::LinkedProgram,
+    refs: Option<&InstanceRefs>,
+    fn_indices: &rustc_hash::FxHashMap<ryupy_mir::FnId, MethodIndex>,
 ) {
-    let Some(r)=refs else {return};
-    let Some(bind)=r.bind_receiver_star else {return};
+    let Some(r) = refs else { return };
+    let Some(bind) = r.bind_receiver_star else {
+        return;
+    };
     for site in &program.receiver_star_sites {
-        let owner=&program.modules[site.owner];let source=&program.modules[site.source];
+        let owner = &program.modules[site.owner];
+        let source = &program.modules[site.source];
         ins.push(Instruction::load_string(&owner.name));
         ins.push(Instruction::LoadNull);
-        ins.push(Instruction::LoadMethodPointer(MethodSource::User(UserMethod::Definition(fn_indices[&site.init]))));
-        ins.push(Instruction::NewObject(UserMethod::Reference(r.execute_ctor)));
-        for n in [site.ordinal,site.start,site.end] {ins.push(Instruction::LoadConstantInt64(n));}
+        ins.push(Instruction::LoadMethodPointer(MethodSource::User(
+            UserMethod::Definition(fn_indices[&site.init]),
+        )));
+        ins.push(Instruction::NewObject(UserMethod::Reference(
+            r.execute_ctor,
+        )));
+        for n in [site.ordinal, site.start, site.end] {
+            ins.push(Instruction::LoadConstantInt64(n));
+        }
         ins.push(Instruction::load_string(&source.name));
         ins.push(Instruction::LoadNull);
-        ins.push(Instruction::LoadMethodPointer(MethodSource::User(UserMethod::Definition(fn_indices[&source.init]))));
-        ins.push(Instruction::NewObject(UserMethod::Reference(r.execute_ctor)));
+        ins.push(Instruction::LoadMethodPointer(MethodSource::User(
+            UserMethod::Definition(fn_indices[&source.init]),
+        )));
+        ins.push(Instruction::NewObject(UserMethod::Reference(
+            r.execute_ctor,
+        )));
         ins.push(Instruction::call(bind));
     }
 }
