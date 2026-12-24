@@ -180,7 +180,7 @@ fn validate_receipts<'a>(
         let [created] = created.as_slice() else {
             anyhow::bail!("wrong actual helper construction")
         };
-        let finishes: Vec<_>=statements.iter().enumerate().filter(|(_,s)|matches!(s,Statement::Eval(Rvalue::Call{callee:Callee::Runtime(RuntimeFn::FinalizeOrdinaryClass),args}) if args==&[local.clone()])).map(|(i,_)|i).collect();
+        let finishes: Vec<_>=statements.iter().enumerate().filter(|(_,s)|matches!(s,Statement::Eval(Rvalue::Call{callee:Callee::Runtime(RuntimeFn::FinalizeOrdinaryClass),args}) if args==std::slice::from_ref(&local))).map(|(i,_)|i).collect();
         let [finished] = finishes.as_slice() else {
             anyhow::bail!("wrong helper finalization")
         };
@@ -252,7 +252,7 @@ fn validate_receipts<'a>(
             .ok_or_else(|| anyhow::anyhow!("setter receiver has no actual public slot"))?
             .value;
         anyhow::ensure!(public.next().is_none(), "duplicate public receiver");
-        let finished:Vec<_>=statements.iter().enumerate().filter_map(|(i,s)| matches!(s,Statement::Eval(Rvalue::Call{callee:Callee::Runtime(RuntimeFn::FinalizeOrdinaryClass),args}) if args==&[own.clone()]).then_some(i)).collect();
+        let finished:Vec<_>=statements.iter().enumerate().filter_map(|(i,s)| matches!(s,Statement::Eval(Rvalue::Call{callee:Callee::Runtime(RuntimeFn::FinalizeOrdinaryClass),args}) if args==std::slice::from_ref(&own)).then_some(i)).collect();
         let [finished] = finished.as_slice() else {
             anyhow::bail!("missing unique mixed receiver finalize");
         };
