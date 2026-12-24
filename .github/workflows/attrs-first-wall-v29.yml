@@ -1,0 +1,105 @@
+name: Exact v29 locked attrs first-wall diagnosis (not promotion)
+on:
+  push:
+    branches: [wip/main-attrs-first-wall-20261224-v29]
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [default, explicit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      BASE: 33ffc0a78544e944ecb6ebf4aff9d3b8ea197113
+      TREE: 6cdbd30b679bfd28502814a609cf1ec1db1a1057
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/attrs-sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact product, real locked archive and two compiler arms
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"; arm='${{ matrix.arm }}'; proof="$t/proof"; mkdir "$proof"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git rev-parse "$BASE:tests/projects/entries/attrs_sample.py")" = e5afbbda13ddf88d3054328714b5504a70776f51
+          test "$(git rev-parse "$BASE:tests/projects/lock.tsv")" = ab7ab6b78f952ca41fb2036e971ec9281bff04d4
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/int_subclass.rs")" = 4b3f3ce652541cfdca2621b5d3214ecec3e33789
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyIntSubclass.cs")" = 75105db2744d02f4fb473a8fbe1b77e50d76970f
+          test "$(git rev-parse "$BASE:tests/aot/int_layout/gate.py")" = ea4efd7d65b3d2288405df19641776b5fcd22a84
+          test "$(git rev-parse "$BASE:tests/projects/probes/strict_int/strict_int_source.py")" = 64e52694f6bf68221e9ee23998601e5d4ef99297
+          test "$(git rev-parse "$BASE:tests/aot/int_layout/shapes.py")" = d732a43ab465e5f86431e3df29cc45b7a33fba36
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.404
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          git worktree add --detach "$t/product" "$BASE"
+          cd "$t/product"; test "$(git rev-parse HEAD)" = "$BASE"; test "$(git rev-parse HEAD^{tree})" = "$TREE"; test -z "$(git status --porcelain)"
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$t/3.12.13/bin/python"
+          "$PYTHON" -IBS - "$t" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path.cwd() / "tests"))
+          import fetch_projects as fetch
+          row, = [r for r in fetch.LOCK.read_text().splitlines() if r.startswith("attrs\t23.2.0\t")]
+          _, _, archive, digest, url = row.split("\t")
+          assert archive == "attrs-23.2.0.tar.gz" and digest == "935dc3b529c262f6cf76e50877d35a4bd3c1de194fd41f47a2b7ae8f19971f30"
+          assert fetch.download(url, Path(sys.argv[1]) / archive) == digest
+          PY
+          flags=(); arg=(); expected='[]'
+          if test "$arm" = explicit; then flags=(--features native-int-subclass); expected='["native-int-subclass"]'; else arg=(--baseline); fi
+          export CARGO_TARGET_DIR="$t/target"; unset RYUPY_RUNTIME_DIR
+          cargo build --locked -p ryupy-cli "${flags[@]}" --message-format=json-render-diagnostics >"$proof/build.jsonl"
+          "$PYTHON" -IBS -c 'import json,sys; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[json.loads(sys.argv[2])]' "$proof/build.jsonl" "$expected"
+          mapfile -t dll < <(find "$t/target/debug/build" -type f -path '*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll')
+          test "${#dll[@]}" = 1
+          sha256sum "$t/target/debug/ryupy" "${dll[0]}" >"$proof/tools.sha256"
+          export IO_FEED="$t/feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          "$PYTHON" -IBS "$GITHUB_WORKSPACE/tools/attrs-first-wall-v29/check.py" --archive "$t/attrs-23.2.0.tar.gz" --cp39 "$t/3.9.25/bin/python" --cli "$t/target/debug/ryupy" --runtime "$(dirname "${dll[0]}")" --evidence "$proof/actual" "${arg[@]}" 2>&1 | tee "$proof/raw.log"
+          sha256sum -c "$proof/tools.sha256"
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: attrs-first-wall-${{ matrix.arm }}
+          path: |
+            ${{ runner.temp }}/proof/raw.log
+            ${{ runner.temp }}/proof/build.jsonl
+            ${{ runner.temp }}/proof/tools.sha256
+            ${{ runner.temp }}/proof/actual/original/**/*.stderr
+            ${{ runner.temp }}/proof/actual/original/**/*.stdout
+            ${{ runner.temp }}/proof/actual/locked/**/*.stderr
+            ${{ runner.temp }}/proof/actual/locked/**/*.stdout
+            ${{ runner.temp }}/proof/actual/shapes-*.json
+            ${{ runner.temp }}/proof/actual/actual-class.txt
+          retention-days: 5
+          if-no-files-found: warn
