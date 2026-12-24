@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Value {
     Null,
+    None,
     Data,
     Text(String),
     Module(ModuleId),
@@ -29,7 +30,7 @@ fn one(v: Value) -> Values {
     vec![v]
 }
 fn data(v: &Value) -> bool {
-    matches!(v, Value::Data | Value::Text(_))
+    matches!(v, Value::Data | Value::Text(_) | Value::None)
 }
 fn modules(v: &Value) -> bool {
     matches!(v, Value::Module(_))
@@ -104,6 +105,7 @@ struct Check<'a> {
     globals: HashMap<GlobalId, Values>,
     locals: HashMap<(FnId, LocalId), Values>,
     metadata_writes: HashSet<GlobalId>,
+    metadata_resets: HashSet<GlobalId>,
     changed: bool,
     strict: bool,
 }
@@ -112,6 +114,7 @@ impl Check<'_> {
     fn operand(&self, f: FnId, o: &Operand) -> Proof<Values> {
         Ok(match o {
             Operand::Const(Constant::Null) => one(Value::Null),
+            Operand::Const(Constant::None) => one(Value::None),
             Operand::Const(Constant::Str(s)) => one(Value::Text(s.clone())),
             Operand::Const(_) => one(Value::Data),
             Operand::Local(l) => self.locals.get(&(f, *l)).cloned().unwrap_or_default(),
@@ -194,6 +197,43 @@ impl Check<'_> {
             merge(&mut values, found)?;
         }
         Ok(values)
+    }
+
+    // 真实文件入口可有 CP 脚本初值 None；不是任意槽或一般 Data 的许可。
+    fn entry_package(&self, f: FnId, owner: ModuleId, global: GlobalId) -> bool {
+        let module = &self.p.modules[owner];
+        if owner != self.p.entry
+            || module.init != f
+            || module.name != "__main__"
+            || !module.package.is_empty()
+            || self.slot(owner, "__package__") != Some(global)
+        {
+            return false;
+        }
+        let Some(name_global) = self.slot(owner, "__name__") else {
+            return false;
+        };
+        let mut sources = self.p.globals.iter().filter_map(|(_, g)| {
+            match &g.storage {
+                GlobalStorage::CodeSource { entry, legacy_entry, .. } if *entry == f => Some(legacy_entry),
+                _ => None,
+            }
+        });
+        matches!(sources.next(), Some(Some(entry)) if entry.initial_name=="__main__" && entry.name_global == name_global)
+            && sources.next().is_none()
+    }
+
+    fn entry_none(&self, f: FnId, value: &Operand) -> bool {
+        let Operand::Local(local) = value else { return false; };
+        let body = &self.p.functions[f].body;
+        let mut writes = body.blocks.iter().flat_map(|(b, block)| {
+            block.stmts.iter().filter_map(move |s| match s {
+                Statement::Assign { dest, value } if dest == local => Some((b, value)),
+                _ => None,
+            })
+        });
+        matches!(writes.next(), Some((block,Rvalue::Call { callee:Callee::Runtime(RuntimeFn::DynNone), args })) if block==body.entry && args.is_empty())
+            && writes.next().is_none()
     }
 
     fn runtime(&mut self, f: FnId, op: RuntimeFn, a: &[Operand]) -> Proof<Values> {
@@ -321,7 +361,7 @@ impl Check<'_> {
             {
                 return Ok(one(Value::ExceptionType));
             }
-            (RuntimeFn::DynNone, []) => return Ok(one(Value::Data)),
+            (RuntimeFn::DynNone, []) => return Ok(one(Value::None)),
             (RuntimeFn::PrintTarget, []) => return Ok(one(Value::Output)),
             (
                 RuntimeFn::DynBuiltin,
@@ -345,8 +385,13 @@ impl Check<'_> {
                 }
                 return Err("hasattr接收者未证明");
             }
-            (RuntimeFn::LoadName | RuntimeFn::LoadChecked, [Operand::Global(g), _]) => {
-                if self.exports.get(g).is_some_and(|(_, key)| protocol(key)) {
+            (RuntimeFn::LoadName | RuntimeFn::LoadChecked, [Operand::Global(g), name]) => {
+                if let Some((owner, key)) = self.exports.get(g)
+                    && protocol(key)
+                    && !(*key == "__package__"
+                        && string(name)==Some("__package__")
+                        && self.entry_package(f,*owner,*g))
+                {
                     return Err("模块元数据读外逃");
                 }
             }
@@ -429,7 +474,7 @@ impl Check<'_> {
             (RuntimeFn::HandlerEnter | RuntimeFn::HandlerEnterGuard, [error])
                 if error
                     .iter()
-                    .all(|v| matches!(v, Value::Error | Value::Data)) =>
+                    .all(|v| matches!(v, Value::Error | Value::None)) =>
             {
                 Ok(one(Value::Handler))
             }
@@ -545,9 +590,14 @@ impl Check<'_> {
                         return Err("跨模块静态槽写");
                     }
                     if protocol(key) {
-                        if !matches!(value, Operand::Const(Constant::Null)) {
+                        if matches!(value, Operand::Const(Constant::Null)) {
+                            if self.strict && !self.metadata_resets.insert(*dest) {
+                                return Err("重复模块协议重置");
+                            }
+                        } else {
                             let expected = match key {
                                 "__name__" => Value::Text(self.p.modules[m].name.clone()),
+                                "__package__" if self.entry_package(f,m,*dest) && self.entry_none(f,value) => Value::None,
                                 "__package__" => Value::Text(self.p.modules[m].package.clone()),
                                 "__file__" | "__spec__" | "__loader__" | "__cached__"
                                 | "__path__" => Value::Metadata(m, key.into()),
@@ -616,6 +666,7 @@ pub(crate) fn verify(p: &LinkedProgram) -> Result<(), String> {
         globals: HashMap::new(),
         locals: HashMap::new(),
         metadata_writes: HashSet::new(),
+        metadata_resets: HashSet::new(),
         changed: false,
         strict: false,
     };
@@ -635,6 +686,20 @@ pub(crate) fn verify(p: &LinkedProgram) -> Result<(), String> {
             if let ExportGuard::BoundFlag(g) = &e.guard {
                 if check.flags.insert(*g, id).is_some() {
                     return Err("重复绑定标志".into());
+                }
+            }
+        }
+    }
+    // 此域没有任意方法调用；在求解前保留真实已发射的不透明调用证据，
+    // 而不是让它被更早的其他未证值掩盖。
+    for (f, fun) in p.functions.iter() {
+        for (_, block) in fun.body.blocks.iter() {
+            for stmt in &block.stmts {
+                if matches!(stmt,
+                    Statement::Assign { value: Rvalue::DynCallMethod { .. }, .. }
+                    | Statement::Eval(Rvalue::DynCallMethod { .. })
+                ) {
+                    return Err(format!("{}: 未证不透明方法调用 ({stmt:?})",p.modules[check.owners[&f]].name));
                 }
             }
         }
@@ -685,7 +750,7 @@ pub(crate) fn verify(p: &LinkedProgram) -> Result<(), String> {
             if check
                 .exports
                 .iter()
-                .any(|(g, (_, key))| protocol(key) && !check.metadata_writes.contains(g))
+                .any(|(g, (_, key))| protocol(key) && (!check.metadata_writes.contains(g) || !check.metadata_resets.contains(g)))
             {
                 return Err("实际模块协议前言不完整".into());
             }
