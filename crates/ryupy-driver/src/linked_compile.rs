@@ -88,6 +88,52 @@ pub(super) fn compile_linked_traced(
     let hard_locations: Option<resources::ResourcePlan> = None;
     #[cfg(target_os = "linux")]
     let raw_named = hard_named_sites::collect(&sources);
+    // 新嵌套实例选择不能使本来能签发的普通硬导入悄悄退回静态旧路。
+    // 仅检查原无自动owner、当前唯一新增域为真实嵌套实例的同一图；
+    // 不借用 hard_active（它仍要求无 Instance），也不发布额外来源权限。
+    #[cfg(target_os = "linux")]
+    if !raw_named.is_empty()
+        && !nested_direct.is_empty()
+        && direct_globals.iter().all(|i| {
+            nested_direct.contains_key(i)
+                && !packages.contains(i)
+                && !module_environments::direct_globals_candidate(sess, &sources[*i])
+        })
+        && escaped.is_empty()
+        && cycles.is_empty()
+        && retries.is_empty()
+        && reflections.is_empty()
+        && !prior_automatic
+        && resource_request.is_none()
+        && inventory.is_empty()
+    {
+        let legacy_sources = if aot_locations {
+            let plan = hard_package_locations::plan(sess, &sources, &roots, entry_index);
+            plan.map(|plan| plan.selected)
+        } else {
+            hard_package_locations::candidates(sess, &sources, &roots, entry_index)
+        };
+        let legacy_sites =
+            hard_named_sites::analyze(&sources, raw_named.clone(), legacy_sources.as_ref());
+        if let Some(&(caller, site)) = raw_named.iter().find(|(caller, site)| {
+            legacy_sites.callers.get(*caller).is_some_and(|sites| {
+                sites.contains_key(&(site.range.start().to_usize(), site.range.end().to_usize()))
+            })
+        }) {
+            let source = sources
+                .iter()
+                .find(|source| source.name == caller)
+                .expect("硬导入站点的真实调用源码");
+            sess.diagnostics.push(
+                ryupy_base::Diagnostic::error(
+                    ryupy_base::Span::new(source.parsed.file, site.range),
+                    "普通嵌套 globals 与已认证具名/相对导入的同图执行尚未证明",
+                )
+                .with_code("E0100"),
+            );
+            stop_if_errors(sess)?;
+        }
+    }
     #[cfg(target_os = "linux")]
     let mut named_plan = if !raw_named.is_empty()
         && !prior_automatic

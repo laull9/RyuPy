@@ -149,4 +149,77 @@ mod tests {
         };
         assert!(select(&explicit, &sources, roots).is_empty());
     }
+
+    #[test]
+    fn new_nested_owner_cannot_silently_disable_real_hard_import_sites() {
+        let dir = crate::test_temp::Root::new("nested-owner-hard-import");
+        let entry = dir.join("entry.py");
+        std::fs::create_dir_all(dir.join("lake")).unwrap();
+        let origin = "ns=globals()\ndef outer(x):\n    def inner(): return x\n    return inner\ncallback=outer(7)\n";
+        let reader = "def read():\n    from .child import x,y\n    return x+y\n";
+        for (path, source) in [
+            ("origin.py", origin),
+            ("lake/__init__.py", "first=1\n"),
+            ("lake/child.py", "x=2\ny=3\n"),
+            ("lake/reader.py", reader),
+        ] {
+            std::fs::write(dir.join(path), source).unwrap();
+        }
+        let named = "from lake import first,child\nprint(first,child.x)\n";
+        let relative = "import lake.reader as r\nprint(r.read())\n";
+        let no_site = "import lake.child as c\nprint(c.x)\n";
+        // 绝对多项来自真实普通文件，不是已认证 Package 的 fromlist；不能只按语法拒绝。
+        let unproved = "from lake.child import x,y\nprint(x,y)\n";
+        for aot in [false, true] {
+            for (source, has_site) in [
+                (named, true),
+                (relative, true),
+                (no_site, false),
+                (unproved, false),
+            ] {
+                for nested in [false, true] {
+                    let body = if nested {
+                        format!("{source}import origin\nprint(origin.callback())\n")
+                    } else {
+                        source.to_owned()
+                    };
+                    std::fs::write(&entry, body).unwrap();
+                    let mut sess = Session::default();
+                    sess.default_source_state.aot_request = aot;
+                    let result =
+                        crate::compile_linked_locations(&mut sess, &entry, &[], true, None, aot);
+                    if has_site && nested {
+                        assert!(result.is_err());
+                        assert!(
+                            sess.render_diagnostics(false)
+                                .contains("普通嵌套 globals 与已认证具名/相对导入的同图执行尚未证明"),
+                            "{:?}",
+                            sess.diagnostics
+                        );
+                        continue;
+                    }
+                    let (linked, _, _) = result.unwrap_or_else(|error| {
+                        panic!(
+                            "{source} nested={nested} aot={aot}: {error:?}: {:?}",
+                            sess.diagnostics
+                        )
+                    });
+                    assert_eq!(!linked.hard_named_sources.is_empty(), has_site);
+                    let owned = linked
+                        .modules
+                        .iter()
+                        .filter(|(_, module)| {
+                            module.execution == ryupy_mir::ModuleExecutionKind::InstanceGlobals
+                        })
+                        .map(|(_, module)| module.name.as_str())
+                        .collect::<Vec<_>>();
+                    if nested {
+                        assert_eq!(owned, ["origin"]);
+                    } else {
+                        assert!(owned.is_empty());
+                    }
+                }
+            }
+        }
+    }
 }
