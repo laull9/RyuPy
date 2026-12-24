@@ -1,0 +1,96 @@
+name: Exact v31 cold-start architecture census (no performance score)
+on:
+  push:
+    branches: [wip/main-perf-20261224-v31-cold-census]
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8594af279030a76dbfd9000509df6734b2f4427f
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 8594af279030a76dbfd9000509df6734b2f4427f
+          path: diag
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Verify exact products, prepare isolated scratch
+        run: |
+          set -euo pipefail
+          test "$(git -C stock rev-parse HEAD)" = 8594af279030a76dbfd9000509df6734b2f4427f
+          test "$(git -C diag rev-parse HEAD)" = 8594af279030a76dbfd9000509df6734b2f4427f
+          test "$(git -C stock rev-parse 'HEAD^{tree}')" = 2b281ae74768cc3b4c8a2eb787dcc690fb6ba615
+          test "$(git -C diag rev-parse 'HEAD^{tree}')" = 2b281ae74768cc3b4c8a2eb787dcc690fb6ba615
+          test -z "$(git -C stock status --porcelain --untracked-files=no)"
+          test -z "$(git -C diag status --porcelain --untracked-files=no)"
+          work="$(mktemp -d /tmp/ryu-v31-cold-census.XXXXXX)"
+          mkdir -p "$work/receipts" "$work/t"
+          echo "WORKROOT=$work" >> "$GITHUB_ENV"
+          echo "RECEIPT_DIR=$work/receipts" >> "$GITHUB_ENV"
+          echo "TMPDIR=$work/t" >> "$GITHUB_ENV"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$work"
+          uv venv --managed-python --python 3.12.13 "$work/cp"
+          uv venv --managed-python --python 3.9.25 "$work/cp39"
+          echo "CP39=$work/cp39/bin/python" >> "$GITHUB_ENV"
+          echo "CP=$work/cp/bin/python" >> "$GITHUB_ENV"
+          echo "PYTHON=$work/cp/bin/python" >> "$GITHUB_ENV"
+          "$work/cp/bin/python" -B -c 'import pathlib; [compile(p.read_bytes(),str(p),"exec") for p in pathlib.Path("harness/tests/validation/cold_census").glob("*.py")]'
+          dotnet --version
+          rustc --version
+      - name: Compile stock and purely diagnostic Runtime/CIL independently
+        run: |
+          set -euo pipefail
+          (
+            cd stock
+            test "$(dotnet --version)" = 10.0.404
+            make runtime
+            cargo build --locked --release -p ryupy-cli
+            test -z "$(git status --porcelain --untracked-files=no)"
+          )
+          "$CP" -B harness/tests/validation/cold_census/inject.py diag
+          (
+            cd diag
+            test "$(dotnet --version)" = 10.0.404
+            make runtime
+            cargo build --locked --release -p ryupy-cli
+          )
+      - name: Actual original package entry phases, source-removed JIT and NativeAOT
+        run: |
+          set -euo pipefail
+          "$CP" -B harness/tests/validation/cold_census/check.py
+      - name: Store observations, including any real failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v31-cold-census-unscored
+          path: ${{ env.RECEIPT_DIR }}
+          if-no-files-found: warn
