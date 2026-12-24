@@ -643,3 +643,210 @@ fn discover_owned_closures_is_independent_and_explicit() {
         }
     }
 }
+
+#[test]
+fn direct_resources_reuse_only_explicit_ordinary_standalone_build() {
+    for mode in [
+        vec!["--standalone"],
+        vec!["--mode", "standalone"],
+        vec!["--mode=standalone"],
+    ] {
+        let args: Vec<_> = [
+            "ryupy",
+            "app.py",
+            "--native",
+            "-I",
+            "site",
+            "--include-module",
+            "pkg.data",
+        ]
+        .into_iter()
+        .chain(mode)
+        .chain(["--resources", "resources.json", "-o", "dist"])
+        .collect();
+        let mut cli = Cli::try_parse_from(args.clone()).unwrap();
+        assert!(matches!(
+            cli.take_checked_command(args.into_iter().skip(1).map(std::ffi::OsString::from))
+                .unwrap(),
+            Command::Build {
+                input, out_dir: Some(out), aot: true, onefile: false, macos_app: None,
+                resources: Some(resources), native_binding: None, search_paths, include_modules, ..
+            } if input == std::path::Path::new("app.py")
+                && out == std::path::Path::new("dist")
+                && resources == std::path::Path::new("resources.json")
+                && search_paths.len() == 1
+                && search_paths[0] == std::path::Path::new("site")
+                && include_modules == ["pkg.data"]
+        ));
+        assert!(cli.cpython_provider.is_none());
+    }
+    for args in [
+        vec!["ryupy", "app.py", "--native", "--mode", "standalone"],
+        vec!["ryupy", "app.py", "--native", "--onefile"],
+    ] {
+        let mut cli = Cli::try_parse_from(args.clone()).unwrap();
+        assert!(matches!(
+            cli.take_checked_command(args.into_iter().skip(1).map(std::ffi::OsString::from))
+                .unwrap(),
+            Command::Build {
+                resources: None,
+                ..
+            }
+        ));
+    }
+    for args in [
+        vec![
+            "ryupy",
+            "--native",
+            "build",
+            "app.py",
+            "--aot",
+            "--resources",
+            "resources.json",
+        ],
+        vec![
+            "ryupy",
+            "--native",
+            "build",
+            "app.py",
+            "--onefile",
+            "--resources",
+            "resources.json",
+        ],
+    ] {
+        let mut cli = Cli::try_parse_from(args.clone()).unwrap();
+        assert!(cli.application.resources.is_none());
+        assert!(matches!(
+            cli.take_checked_command(args.into_iter().skip(1).map(std::ffi::OsString::from))
+                .unwrap(),
+            Command::Build { resources: Some(r), .. } if r == std::path::Path::new("resources.json")
+        ));
+    }
+}
+
+#[test]
+fn direct_resources_reject_ambiguous_or_unverified_modes() {
+    let rejected = |args: Vec<&str>| {
+        !Cli::try_parse_from(args.clone()).is_ok_and(|mut cli| {
+            cli.take_checked_command(args.into_iter().skip(1).map(std::ffi::OsString::from))
+                .is_ok()
+        })
+    };
+    for args in [
+        vec![
+            "ryupy",
+            "app.py",
+            "--mode",
+            "standalone",
+            "--resources",
+            "r.json",
+        ],
+        vec!["ryupy", "app.py", "--native", "--resources", "r.json"],
+        vec![
+            "ryupy",
+            "app.py",
+            "--native",
+            "--onefile",
+            "--resources",
+            "r.json",
+        ],
+        vec![
+            "ryupy",
+            "app.py",
+            "--native",
+            "--mode",
+            "jit",
+            "--resources",
+            "r.json",
+        ],
+        vec![
+            "ryupy",
+            "app.py",
+            "--native",
+            "--mode",
+            "app",
+            "--resources",
+            "r.json",
+        ],
+        vec![
+            "ryupy",
+            "--native",
+            "--resources",
+            "r.json",
+            "build",
+            "app.py",
+            "--aot",
+        ],
+        vec![
+            "ryupy",
+            "app.py",
+            "--native",
+            "--standalone",
+            "--resources",
+            "r.json",
+            "--resources",
+            "s.json",
+        ],
+        vec![
+            "ryupy",
+            "app.py",
+            "--native",
+            "--standalone",
+            "--resources",
+            "r.json",
+            "--native-aot-package",
+            "--instance-module",
+            "pkg",
+        ],
+        vec![
+            "ryupy",
+            "app.py",
+            "--native",
+            "--standalone",
+            "--resources",
+            "r.json",
+            "--instance-module",
+            "ordinary",
+        ],
+        vec![
+            "ryupy",
+            "app.py",
+            "--native",
+            "--standalone",
+            "--resources",
+            "r.json",
+            "--discover-owned-closures",
+        ],
+        vec![
+            "ryupy",
+            "app.py",
+            "--native",
+            "--standalone",
+            "--resources",
+            "r.json",
+            "--onefile-symbols",
+            "detached",
+        ],
+        vec![
+            "ryupy",
+            "app.py",
+            "--native",
+            "--standalone",
+            "--resources",
+            "r.json",
+            "--native-locales",
+            "loc.json",
+        ],
+        vec![
+            "ryupy",
+            "app.py",
+            "--native",
+            "--standalone",
+            "--resources",
+            "r.json",
+            "--trace-product-v1",
+        ],
+    ] {
+        assert!(rejected(args.clone()), "{args:?}");
+    }
+}

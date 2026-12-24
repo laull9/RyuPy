@@ -193,6 +193,9 @@ pub(super) struct Application {
     /// 显式补充动态导入的本地模块，可重复
     #[arg(long = "include-module")]
     pub include_modules: Vec<String>,
+    /// 显式原生目录发布资源清单（与旧 build --resources 相同）。
+    #[arg(long, requires = "native", conflicts_with_all = ["licenses", "help_advanced"])]
+    pub resources: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -222,6 +225,44 @@ impl Cli {
         argv: impl IntoIterator<Item = std::ffi::OsString>,
     ) -> Result<Command> {
         let legacy = self.command.is_some();
+        if self.application.resources.is_some() {
+            anyhow::ensure!(
+                !legacy
+                    && self.native
+                    && !self.application.onefile
+                    && (self.application.standalone
+                        || matches!(self.application.mode, Some(Mode::Standalone)))
+                    && self.onefile_symbols.is_none()
+                    && self.onefile_compression.is_none()
+                    && self.instance_modules.is_empty()
+                    && !self.instance_direct_globals
+                    && !self.instance_owned_closures
+                    && !self.discover_owned_closures
+                    && !self.native_aot_package
+                    && !self.experimental_package_globals
+                    && !self.experimental_stock_thin_functions
+                    && !self.experimental_stock_module_namespaces
+                    && !self.trace_product_v1
+                    && self.native_locales.is_none()
+                    && self.distribution_metadata.is_none()
+                    && !self.experimental_direct_accumulator
+                    && !self.experimental_records_increment
+                    && !self.experimental_leaf_inline
+                    && !self.diagnostic_scalar_slp
+                    && !self.experimental_packed_slp,
+                "--resources 应用入口仅支持普通显式 --native --standalone 或 --mode standalone；其它资源构建仍使用旧 build 入口"
+            );
+            #[cfg(feature = "native-forward")]
+            anyhow::ensure!(
+                self.frozen_forward_plan.is_none(),
+                "--resources 应用入口不支持实验性转发"
+            );
+            #[cfg(feature = "native-text-abi")]
+            anyhow::ensure!(
+                !self.experimental_native_text_abi,
+                "--resources 应用入口不支持实验性文本ABI"
+            );
+        }
         if self.onefile_symbols.is_some() {
             anyhow::ensure!(
                 !legacy
@@ -629,7 +670,7 @@ impl Cli {
             aot: !matches!(mode, Mode::Jit),
             onefile: matches!(mode, Mode::Onefile),
             macos_app,
-            resources: None,
+            resources: app.resources,
             native_binding: None,
             search_paths: app.search_paths,
             include_modules: app.include_modules,
