@@ -323,7 +323,13 @@ pub(super) fn compile_linked_traced(
     }
     #[cfg(all(target_os = "linux", feature = "native-mixed-hard-families"))]
     if let Some(proof) = &mixed_hard {
-        named_plan = proof.activate(sess, &sources, &plans, aot_locations, validated_aot.as_ref())?;
+        named_plan = proof.activate(
+            sess,
+            &sources,
+            &plans,
+            aot_locations,
+            validated_aot.as_ref(),
+        )?;
     }
     module_environments::record(sess, &sources, &plans);
     let candidate_names = sources
@@ -703,7 +709,14 @@ pub(super) fn compile_linked_traced(
     #[cfg(all(target_os = "linux", feature = "native-mixed-hard-families"))]
     let mixed_payload = if let Some(proof) = &mixed_hard {
         anyhow::ensure!(!automatic, "混合硬源不能替换原自动权限");
-        proof.finish(sess, &roots, &mapping, &linked, resource_plan.as_ref(), aot_locations)?
+        proof.finish(
+            sess,
+            &roots,
+            &mapping,
+            &linked,
+            resource_plan.as_ref(),
+            aot_locations,
+        )?
     } else {
         None
     };

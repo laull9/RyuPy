@@ -267,8 +267,12 @@ impl Cli {
                             search_paths,
                             include_modules,
                             ..
-                        } | Command::Run { search_paths, include_modules, .. } =>
-                            search_paths.is_empty() && include_modules.is_empty(),
+                        }
+                        | Command::Run {
+                            search_paths,
+                            include_modules,
+                            ..
+                        } => search_paths.is_empty() && include_modules.is_empty(),
                         _ => false,
                     },
                 "--experimental-mixed-hard-families 仅支持单根 --native run/build，禁止显式资源/绑定/额外源"
