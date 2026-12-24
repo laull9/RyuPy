@@ -44,7 +44,10 @@ fn snapshot_catch_restores_current_frame() {
     let restore_block = lines[..receive]
         .iter()
         .rev()
-        .find_map(|line| line.strip_suffix(": {").filter(|name| name.starts_with("bb")))
+        .find_map(|line| {
+            line.strip_suffix(": {")
+                .filter(|name| name.starts_with("bb"))
+        })
         .unwrap();
     for clause in [
         "catch ValueError handler->",
@@ -55,10 +58,7 @@ fn snapshot_catch_restores_current_frame() {
             .find_map(|line| line.split_once(clause).map(|(_, block)| block))
             .unwrap();
         let heading = format!("{handler}: {{");
-        let begin = lines
-            .iter()
-            .position(|line| *line == heading)
-            .unwrap();
+        let begin = lines.iter().position(|line| *line == heading).unwrap();
         assert_eq!(lines[begin + 1], format!("{exception} = caught_exception;"));
         assert_eq!(lines[begin + 2], format!("goto -> {restore_block};"));
     }
@@ -76,10 +76,7 @@ fn snapshot_catch_restores_current_frame() {
         .unwrap();
     let leave = format!("RuntimeFn::HandlerLeave({token});");
     assert!(
-        lines
-            .iter()
-            .position(|line| *line == leave)
-            .unwrap()
+        lines.iter().position(|line| *line == leave).unwrap()
             < lines
                 .iter()
                 .position(|line| line.contains("TypeObject(const \"RuntimeError\""))
@@ -87,9 +84,11 @@ fn snapshot_catch_restores_current_frame() {
     );
     // 正常返回才弹当前帧，不经过catch的base+1值。
     let normal_pop = format!("RuntimeFn::TracePopTo({frame});");
-    assert!(lines.windows(2).any(|pair| {
-        pair[0] == normal_pop && pair[1].starts_with("return ")
-    }));
+    assert!(
+        lines
+            .windows(2)
+            .any(|pair| { pair[0] == normal_pop && pair[1].starts_with("return ") })
+    );
 }
 
 #[test]
