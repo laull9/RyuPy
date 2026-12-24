@@ -22,7 +22,10 @@ pub(crate) struct StagedResources {
     anchors: Vec<String>,
     pub(crate) automatic: Option<crate::default_aot::Audit>,
     pub(crate) declared: bool,
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     wheel: Option<super::wheel::WheelStaged>,
 }
 
@@ -68,7 +71,10 @@ fn same_target_source(first: usize, next: usize, snapshots: &[Snapshot]) -> bool
 pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources> {
     #[cfg(target_os = "linux")]
     super::sdist::recheck(&plan.evidence)?;
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     if let Some(wheel) = &plan.wheel {
         wheel.recheck()?;
     }
@@ -117,7 +123,10 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
             source_bytes[id] == plan.source_bytes[module_id],
             "编译源码在资源冻结前已变化"
         );
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         if let Some(wheel) = &plan.wheel {
             wheel.verify_source(
                 module_id,
@@ -253,7 +262,10 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
         }
         let snapshot = &snapshots[chosen.context("资源声明缺少来源")?];
         total = checked_total(total, snapshot.size)?;
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         let digest = plan
             .wheel
             .as_ref()
@@ -267,7 +279,10 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
             })
             .transpose()?
             .unwrap_or_default();
-        #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
+        #[cfg(not(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        )))]
         let digest = String::new();
         records.push(ResourceRecord {
             relative_path: target.clone(),
@@ -279,7 +294,10 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
     }
     #[cfg(target_os = "linux")]
     super::sdist::recheck(&plan.evidence)?;
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     let wheel = plan
         .wheel
         .as_ref()
@@ -290,7 +308,10 @@ pub(super) fn freeze(plan: &ResourcePlan, root: &Path) -> Result<StagedResources
         })
         .transpose()?;
     Ok(StagedResources {
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         wheel,
         locations: if let Some(audit) = &plan.automatic {
             plan.locations
@@ -359,7 +380,10 @@ impl StagedResources {
         for record in &self.records {
             targets.insert(&record.relative_path, Kind::Resource)?;
         }
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         if let Some(wheel) = &self.wheel {
             wheel.insert_targets(&mut targets)?;
         }
@@ -395,13 +419,19 @@ impl StagedResources {
                 "资源发布字节与快照不同"
             );
         }
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         if let Some(wheel) = &self.wheel {
             wheel.publish(root)?;
         }
         Ok(())
     }
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     pub(crate) fn wheel_seal(&self) -> Option<super::wheel::WheelSeal> {
         self.wheel.as_ref().map(super::wheel::WheelStaged::seal)
     }
@@ -414,7 +444,10 @@ impl StagedResources {
             ensure!(artifact.size == resource.size, "资源清单大小不一致");
             artifact.role = "declared_resource".to_owned();
         }
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         if let Some(wheel) = &self.wheel {
             wheel.mark_artifacts(artifacts)?;
         }

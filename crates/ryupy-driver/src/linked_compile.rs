@@ -220,7 +220,10 @@ pub(super) fn compile_linked_traced(
     let instance_star =
         legacy_star::instance::validate(sess, &sources, entry_index, aot_locations)?;
     let mut resource_plan = if sess.wheel_resources {
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         {
             Some(resources::wheel::read(
                 resource_request.context("wheel 资源缺请求")?,
@@ -229,8 +232,11 @@ pub(super) fn compile_linked_traced(
                 &sess.include_modules,
             )?)
         }
-        #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
-        anyhow::bail!("wheel 资源首切仅支持 Linux glibc x64");
+        #[cfg(not(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        )))]
+        anyhow::bail!("wheel 资源仅支持 Linux glibc x64 或 macOS arm64");
     } else {
         resource_request
             .map(|path| resources::ResourcePlan::read(path, &sources))

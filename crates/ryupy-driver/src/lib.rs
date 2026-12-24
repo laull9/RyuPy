@@ -528,12 +528,18 @@ pub fn build_with_resources(
             !sess.experimental_native_text_abi,
             "wheel 资源不接受实验性文本ABI"
         );
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         return aot_layout::build_wheel(opts, |inner, owned| {
             build_with_resources_inner(sess, inner, resource_request, Some(owned))
         });
-        #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
-        anyhow::bail!("wheel 资源首切仅支持 Linux glibc x64");
+        #[cfg(not(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        )))]
+        anyhow::bail!("wheel 资源仅支持 Linux glibc x64 或 macOS arm64");
     }
     if opts.aot {
         return aot_layout::build(opts, |inner, owned| {

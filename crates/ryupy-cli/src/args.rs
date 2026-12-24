@@ -196,7 +196,7 @@ pub(super) struct Application {
     /// 显式原生目录发布资源清单（与旧 build --resources 相同）。
     #[arg(long, requires = "native", conflicts_with_all = ["licenses", "help_advanced"])]
     pub resources: Option<PathBuf>,
-    /// 显式同根原wheel库存及精确字节资源schema2（Linux glibc x64）。
+    /// 显式同根原wheel库存及精确字节资源schema2（Linux glibc x64或macOS arm64）。
     #[arg(long, requires = "native", conflicts_with_all = ["resources", "licenses", "help_advanced"])]
     pub wheel_resources: Option<PathBuf>,
 }
@@ -230,12 +230,11 @@ impl Cli {
         let legacy = self.command.is_some();
         if self.application.wheel_resources.is_some() {
             anyhow::ensure!(
-                cfg!(all(
-                    target_os = "linux",
-                    target_arch = "x86_64",
-                    target_env = "gnu"
+                cfg!(any(
+                    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+                    all(target_os = "macos", target_arch = "aarch64")
                 )),
-                "--wheel-resources 仅支持 Linux glibc x64"
+                "--wheel-resources 仅支持 Linux glibc x64 或 macOS arm64"
             );
             anyhow::ensure!(
                 self.cpython_provider.is_none()

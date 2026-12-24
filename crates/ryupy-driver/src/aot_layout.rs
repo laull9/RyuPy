@@ -33,13 +33,22 @@ struct LegacyOwner {
 /// 仅外层排他创建attempt后可构造；调用者不能靠目录名字伪造资格。
 pub(crate) struct OwnedAttempt {
     root: PathBuf,
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     wheel_expected: bool,
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     wheel: std::cell::RefCell<Option<crate::resources::wheel::WheelSeal>>,
 }
 impl OwnedAttempt {
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     pub(crate) fn register_wheel_seal(
         &self,
         seal: Option<crate::resources::wheel::WheelSeal>,
@@ -98,7 +107,10 @@ pub(crate) fn build(
 ) -> Result<Artifacts> {
     build_inner(opts, false, compile)
 }
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 pub(crate) fn build_wheel(
     opts: &BuildOptions,
     compile: impl FnOnce(&BuildOptions, &OwnedAttempt) -> Result<Artifacts>,
@@ -149,13 +161,22 @@ fn build_inner(
     inner.out_dir = attempt.clone();
     let owned = OwnedAttempt {
         root: attempt.clone(),
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         wheel_expected: _wheel_expected,
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         wheel: std::cell::RefCell::new(None),
     };
     let result = compile(&inner, &owned).and_then(|artifacts| {
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         if owned.wheel_expected {
             let slot = owned.wheel.borrow();
             let seal = slot.as_ref().context("wheel 同attempt发布证明缺失")?;
@@ -312,7 +333,10 @@ fn install(
         stem,
         old,
         artifacts,
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         None,
     )
 }
@@ -322,7 +346,11 @@ fn install_inner(
     stem: &str,
     old: &Option<Vec<files::Node>>,
     mut artifacts: Artifacts,
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))] wheel: Option<
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
+    wheel: Option<
         &crate::resources::wheel::WheelSeal,
     >,
 ) -> Result<Artifacts> {
@@ -363,13 +391,19 @@ fn install_inner(
     };
     let candidate = attempt.join("dist-candidate");
     files::verify_manifest(source)?;
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     if let Some(wheel) = wheel {
         wheel.verify(source)?;
     }
     files::copy_tree(source, &candidate)?;
     files::relocate(&candidate, native_name, &name)?;
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     if let Some(wheel) = wheel {
         wheel.verify(&candidate)?;
     }
@@ -383,7 +417,10 @@ fn install_inner(
             "rename后dist内容/权限变化"
         );
         files::verify_manifest(dist)?;
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         if let Some(wheel) = wheel {
             wheel.verify(dist)?;
         }
