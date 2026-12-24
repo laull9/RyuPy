@@ -103,11 +103,13 @@ mod mir;
 mod native_modules;
 pub use native_modules::{NativeInterfacePolicy, NativeModuleRequirements};
 mod closed_graph_plan;
+mod closed_native_registrars;
 mod closed_native_registration;
 pub use closed_graph_plan::{
     ClosedGraphEdge, ClosedGraphNode, ClosedGraphTarget, closed_graph_builtin,
     validate_closed_graph_structure,
 };
+pub use closed_native_registrars::{ClosedRegistrarId, ClosedRegistrarSet};
 pub use closed_native_registration::{
     ClosedNativeRegistrationPlan, ClosedNativeRoots, closed_math_constant, closed_math_function,
     closed_numeric_builtin,

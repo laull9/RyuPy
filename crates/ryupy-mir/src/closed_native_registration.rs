@@ -88,6 +88,16 @@ impl ClosedNativeRegistrationPlan {
         self.roots
     }
 
+    // 当前已证源码域仍只有旧Core/CoreMath；候选集合不能自行签发计划。
+    pub fn registrar_set(&self) -> crate::ClosedRegistrarSet {
+        match self.roots {
+            ClosedNativeRoots::Core => crate::ClosedRegistrarSet::from_required([]),
+            ClosedNativeRoots::CoreMath => {
+                crate::ClosedRegistrarSet::from_required([crate::ClosedRegistrarId::Math])
+            }
+        }
+    }
+
     pub fn validate(&self, program: &LinkedProgram) -> Result<(), String> {
         if let Some(graph) = &self.graph {
             crate::closed_graph_plan::validate_linked_graph_structure(self.roots, graph, program)?;

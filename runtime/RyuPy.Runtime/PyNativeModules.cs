@@ -5,7 +5,7 @@ using System.Collections.Generic;
 namespace RyuPy.Runtime;
 
 /// <summary>原生标准库的显式注册表：只公开已实现API，缺失属性正常抛AttributeError。</summary>
-public static class PyNativeModules
+public static partial class PyNativeModules
 {
     private static bool _registered;
     private static bool baseComplete;

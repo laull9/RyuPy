@@ -43,23 +43,79 @@ pub(crate) fn closed_initializer(
 ) -> MethodIndex {
     let system = res.push_type_reference(type_ref! { RyuPy.Runtime.PySystem in #runtime });
     let system: MethodType = BaseType::class(system).into();
-    let core = res.push_method_reference(
-        method_ref! { static void @system::InitializeClosedNativeCore(string, string[]) },
-    );
-    let finish = res.push_method_reference(
-        method_ref! { static void @system::FinishClosedNativeRegistration() },
-    );
+    use ryupy_mir::ClosedRegistrarId;
+    let registrars = plan.registrar_set();
+    let core = if registrars.grouped() {
+        res.push_method_reference(
+            method_ref! { static void @system::InitializeClosedNativeCorePlan(string, string[]) },
+        )
+    } else {
+        res.push_method_reference(
+            method_ref! { static void @system::InitializeClosedNativeCore(string, string[]) },
+        )
+    };
     let mut instructions = vec![
         Instruction::LoadArgument(0),
         Instruction::LoadArgument(1),
         Instruction::call(core),
     ];
-    if plan.roots() == ryupy_mir::ClosedNativeRoots::CoreMath {
-        let math = res
-            .push_method_reference(method_ref! { static void @system::RegisterClosedNativeMath() });
-        instructions.push(Instruction::call(math));
+    for id in registrars.ordered().skip(1) {
+        let method = match id {
+            ClosedRegistrarId::Core => unreachable!("Core is first"),
+            ClosedRegistrarId::Math if !registrars.grouped() => {
+                res.push_method_reference(
+                    method_ref! { static void @system::RegisterClosedNativeMath() },
+                )
+            }
+            ClosedRegistrarId::Math => res.push_method_reference(
+                method_ref! { static void @system::RegisterClosedNativePlanMath() },
+            ),
+            ClosedRegistrarId::RegexTextWrap => res.push_method_reference(
+                method_ref! { static void @system::RegisterClosedNativePlanRegexTextWrap() },
+            ),
+            ClosedRegistrarId::Collections => res.push_method_reference(
+                method_ref! { static void @system::RegisterClosedNativePlanCollections() },
+            ),
+            ClosedRegistrarId::Types => res.push_method_reference(
+                method_ref! { static void @system::RegisterClosedNativePlanTypes() },
+            ),
+            ClosedRegistrarId::Functools => res.push_method_reference(
+                method_ref! { static void @system::RegisterClosedNativePlanFunctools() },
+            ),
+            ClosedRegistrarId::ContextTyping => res.push_method_reference(
+                method_ref! { static void @system::RegisterClosedNativePlanContextTyping() },
+            ),
+            ClosedRegistrarId::Future => res.push_method_reference(
+                method_ref! { static void @system::RegisterClosedNativePlanFuture() },
+            ),
+            ClosedRegistrarId::DateTime => res.push_method_reference(
+                method_ref! { static void @system::RegisterClosedNativePlanDateTime() },
+            ),
+            ClosedRegistrarId::String => res.push_method_reference(
+                method_ref! { static void @system::RegisterClosedNativePlanString() },
+            ),
+            ClosedRegistrarId::Warnings => res.push_method_reference(
+                method_ref! { static void @system::RegisterClosedNativePlanWarnings() },
+            ),
+            ClosedRegistrarId::Os => res.push_method_reference(
+                method_ref! { static void @system::RegisterClosedNativePlanOs() },
+            ),
+        };
+        instructions.push(Instruction::call(method));
     }
-    instructions.extend([Instruction::call(finish), Instruction::Return]);
+    if registrars.grouped() {
+        let finish = res.push_method_reference(
+            method_ref! { static void @system::FinishClosedNativeRegistrationPlan(int) },
+        );
+        instructions.push(Instruction::LoadConstantInt32(registrars.mask() as i32));
+        instructions.push(Instruction::call(finish));
+    } else {
+        let finish = res.push_method_reference(
+            method_ref! { static void @system::FinishClosedNativeRegistration() },
+        );
+        instructions.push(Instruction::call(finish));
+    }
+    instructions.push(Instruction::Return);
     let mut body = body::Method::new(instructions);
     body.header.maximum_stack_size = 2;
     res.push_method(
