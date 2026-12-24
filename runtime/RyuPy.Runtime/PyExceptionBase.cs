@@ -91,6 +91,11 @@ public partial class PyBaseException : Exception
         }
     }
 
+    // 完整原生文本仅消费真实legacy存储：既有Frames的V1投影不是此私有数组。
+    // 不读/改变trace owner，要求实际非空快照而不是共享空数组。
+    internal bool OwnsLegacyFrameStorage(PyStackFrame[] frames) =>
+        frames.Length != 0 && ReferenceEquals(_legacyFrames, frames);
+
     /// <summary>用户异常类对应的 Python 类对象；内建异常为 <c>null</c>。</summary>
     public PyClass? PythonClass { get; private set; }
 

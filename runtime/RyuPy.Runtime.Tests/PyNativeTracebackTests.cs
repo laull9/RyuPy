@@ -168,6 +168,102 @@ public sealed class PyNativeTracebackTests : IDisposable
     }
 
     [Fact]
+    public void HandledFormatterRendersEachExceptionOnceInOldOrderAndKeepsRenderFailureGuard()
+    {
+        PyTraceback.PushFrame("driver.py", "driver");
+        long receiver = PyTraceback.PushFrameWithOrigin("trace.py", "receiver", Origin("receiver"));
+        var observed = new List<string>();
+        var cause = new CountingMessage("ValueError", "cause", observed, fail: true);
+        PyTraceback.SetLine(11);
+        PyErrors.PrepareExplicitRaise(cause);
+        PyTraceback.ReceiveException(cause, receiver);
+        object? prior = PyErrors.EnterHandler(cause);
+        PyErrors.LeaveHandler(prior);
+
+        var error = new CountingMessage("RuntimeError", "outer", observed, fail: false);
+        error.WithCause(cause);
+        PyTraceback.SetLine(22);
+        PyErrors.PrepareExplicitRaise(error);
+        PyTraceback.ReceiveException(error, receiver);
+        object? token = PyErrors.EnterHandler(error);
+        try
+        {
+            string old = String.Concat(PyTraceback.FormatParts(error, null, true));
+            Assert.Equal(new[] { "cause", "outer" }, observed);
+            Assert.Contains("ValueError: <exception str() failed>", old);
+            observed.Clear();
+            string actual = String.Concat(PyTraceback.FormatHandledParts(error, null, true));
+            Assert.Equal(new[] { "cause", "outer" }, observed);
+            Assert.Contains("line 11, in receiver", actual);
+            Assert.Contains("line 22, in receiver", actual);
+            Assert.DoesNotContain("driver", actual);
+            Assert.Contains("ValueError: <exception str() failed>", actual);
+            Assert.Contains("RuntimeError: outer", actual);
+            Assert.Same(error, PyErrors.Current);
+        }
+        finally { PyErrors.LeaveHandler(token); }
+    }
+
+    private sealed class CountingMessage(string kind, string name, List<string> observed, bool fail)
+        : PyBaseException(kind, "")
+    {
+        public override string PyMessage
+        {
+            get
+            {
+                observed.Add(name);
+                if (fail) throw new PyRuntimeError("render failed");
+                return name;
+            }
+        }
+    }
+
+#if !TRACE_ADAPTER_TEST
+    [Fact]
+    public void OldTraceV1ProjectionCannotBeAdmittedByLaterNativeReceiverOutsideScope()
+    {
+        PyErrors.LeaveHandler(null);
+        PyAtexit.Clear();
+        PySystem.Initialize("traceback-module-test.py", []);
+        var error = new PyValueError("V1 bound");
+        PyTraceProduct.Enter(1);
+        try
+        {
+            long v1 = PyTraceback.PushFrame("v1.py", "v1_receiver");
+            PyTraceback.SetLine(7);
+            PyTraceProduct.Explicit(error);
+            PyTraceProduct.Handle(error, v1);
+            Assert.NotEmpty(error.Frames);
+            Assert.False(error.OwnsLegacyFrameStorage(error.Frames));
+        }
+        finally
+        {
+            if (error.TraceProductBinding?.Owner.Snapshot.PendingCount is not null)
+                PyTraceProduct.Suppress(error);
+            PyTraceback.Reset();
+            PyTraceProduct.Exit();
+        }
+        // 真正已退出的V1绑定仍投影原历史，后续宿主native入口不能授予新文本观察。
+        long receiver = PyTraceback.PushFrameWithOrigin("trace.py", "receiver", Origin("receiver"));
+        PyTraceback.SetLine(12);
+        PyErrors.PrepareExplicitRaise(error);
+        PyTraceback.ReceiveException(error, receiver);
+        object? token = PyErrors.EnterHandler(error);
+        try
+        {
+            Assert.True(error.NativeTraceback!.MatchedReceiver);
+            Assert.False(error.OwnsLegacyFrameStorage(error.Frames));
+            string existing = String.Concat(PyTraceback.FormatParts(error, null, true));
+            string actual = String.Concat(PyTraceback.FormatHandledParts(error, null, true));
+            Assert.Equal(existing, actual);
+            Assert.Contains("v1_receiver", actual);
+            Assert.DoesNotContain("trace.py", actual);
+        }
+        finally { PyErrors.LeaveHandler(token); }
+    }
+#endif
+
+    [Fact]
     public void SameDepthLaterCallGetsNewFrameButSameCompiledCode()
     {
         var origin = Origin();
