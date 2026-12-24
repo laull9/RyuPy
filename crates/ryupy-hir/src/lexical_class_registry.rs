@@ -167,12 +167,21 @@ pub(crate) fn analyze(
         let _ = (definitions, globals);
         FxHashMap::default()
     };
+    // 普通类只增加词法定义scope；原owned/实例能力、布局与构造登记不变。
+    let ordinary = if instance_classes.is_none() && owned.is_empty() {
+        crate::ordinary_class_cell::scopes(&parsed.module.body, definitions, globals)
+    } else {
+        FxHashMap::default()
+    };
     let analysis = crate::closures::analyze_closures(
         parsed,
         functions,
         main,
         instance_classes,
-        &owned,
+        crate::closures::ClassDefinitionScopes {
+            owned: &owned,
+            ordinary: &ordinary,
+        },
         &lexical,
         diagnostics,
     );

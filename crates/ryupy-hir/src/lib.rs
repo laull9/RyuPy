@@ -59,6 +59,7 @@ mod legacy_package_guard;
 pub mod legacy_star;
 mod lexical_class_lower;
 mod lexical_class_registry;
+mod ordinary_class_cell;
 mod lexical_private;
 pub mod lower;
 mod lower_fn;

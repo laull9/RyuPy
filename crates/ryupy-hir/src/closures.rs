@@ -88,6 +88,12 @@ pub(crate) struct ClosureAnalysis {
     pub nested_order: Vec<(FuncId, TextRange)>,
 }
 
+/// 两类真实定义位置共用scope分析；普通cell候选不属于owned-type构造认证。
+pub(crate) struct ClassDefinitionScopes<'a> {
+    pub(crate) owned: &'a FxHashMap<TextRange, ClassId>,
+    pub(crate) ordinary: &'a FxHashMap<TextRange, ClassId>,
+}
+
 /// 对整个模块做闭包作用域分析。
 ///
 /// 必须在「第一遍收集顶层 def / class」之后调用：`functions` 里已经有顶层函数与
@@ -97,10 +103,19 @@ pub(crate) fn analyze_closures(
     functions: &mut Arena<Function>,
     main_id: FuncId,
     instance_classes: Option<&FxHashMap<TextRange, ClassId>>,
-    owned: &FxHashMap<TextRange, ClassId>,
+    definitions: ClassDefinitionScopes<'_>,
     lexical_classes: &FxHashMap<TextRange, ClassId>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> ClosureAnalysis {
+    let ClassDefinitionScopes { owned, ordinary } = definitions;
+    let combined = if ordinary.is_empty() {
+        None
+    } else {
+        let mut all = (*owned).clone();
+        all.extend(ordinary.iter().map(|(&range, &id)| (range, id)));
+        Some(all)
+    };
+    let definition_scopes = combined.as_ref().unwrap_or(owned);
     let mut scopes: Vec<ScopeData> = Vec::new();
     let mut nested_funcs: FxHashMap<TextRange, FuncId> = FxHashMap::default();
     let mut nested_def_names: FxHashMap<TextRange, Name> = FxHashMap::default();
@@ -130,7 +145,7 @@ pub(crate) fn analyze_closures(
         &parsed.module.body,
         main_scope,
         instance_classes.is_some(),
-        owned,
+        definition_scopes,
         functions,
         &mut scopes,
         &mut nested_funcs,
@@ -159,7 +174,7 @@ pub(crate) fn analyze_closures(
             Stmt::ClassDef(cls_def) => {
                 let parent = instance_classes
                     .and_then(|classes| classes.get(&cls_def.range))
-                    .or_else(|| owned.get(&cls_def.range))
+                    .or_else(|| definition_scopes.get(&cls_def.range))
                     .map_or(main_scope, |class| {
                         crate::closures_walk::walk_class_scope(
                             cls_def,
@@ -203,8 +218,29 @@ pub(crate) fn analyze_closures(
                 (!lexical && s.class.is_some() && owned.contains_key(&s.range)).then_some(i)
             })
             .collect();
-        for scope in &mut scopes {
+        // 新普通scope仅从实际显式自由类名读取形成cell；不因原隐式super探测为其它普通方法
+        // 增加此前没有的捕获。原实例/owned/词法类的隐式需求与顺序不变。
+        let ordinary_context = if ordinary.is_empty() {
+            vec![]
+        } else {
+            let mut contexts = Vec::with_capacity(scopes.len());
+            for scope in &scopes {
+                let inside = if scope.class.is_some() {
+                    ordinary.contains_key(&scope.range)
+                } else {
+                    scope
+                        .parent
+                        .and_then(|p| contexts.get(p))
+                        .copied()
+                        .unwrap_or(false)
+                };
+                contexts.push(inside);
+            }
+            contexts
+        };
+        for (index, scope) in scopes.iter_mut().enumerate() {
             if !scope.is_module
+                && !ordinary_context.get(index).copied().unwrap_or(false)
                 && (lexical || scope.parent.is_some_and(|p| signed.contains(&p)))
                 && scope.class.is_none()
                 && let Some((_, range)) = scope
