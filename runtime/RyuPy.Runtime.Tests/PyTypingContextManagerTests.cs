@@ -84,8 +84,8 @@ public sealed class PyTypingContextManagerTests : IDisposable
         var x = Call(cls);
         Assert.Same(x,Call(PyOps.ContextMethod(x,"__enter__")));
         Assert.Same(failure,Assert.Throws<PyValueError>(()=>Call(PyOps.ContextMethod(x,"__exit__"),1L,2L,3L)));
-        Assert.Throws<PyNotImplementedError>(()=>PyObject.TypeOf(A));
-        Assert.Throws<PyNotImplementedError>(()=>Get(cls,"__class__"));
+        Assert.Same(PyAbc.Metaclass, PyObject.TypeOf(A));
+        Assert.Same(PyAbc.Metaclass, Get(cls,"__class__"));
     }
 
     [Fact]
