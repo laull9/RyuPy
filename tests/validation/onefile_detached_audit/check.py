@@ -218,7 +218,7 @@ for ident in selected:
     ref=refs['3.12.13'];print('SIZE_REAL_ORIGINAL_CP',ident,receipt(ref),flush=True)
     audit=case/'audit';audit.mkdir();buildtmp=src/'tmp';buildtmp.mkdir();out=src/'out'
     build_env=dict(env,DOTNET=str(shim),AUDIT_REAL_DOTNET=str(real),AUDIT_CAPTURE=str(audit),TMPDIR=str(buildtmp))
-    args=[cli,'--native','build',target,'--onefile','--onefile-symbols','detached','-o',out,*[x for p in incs for x in ('-I',p)]]
+    args=[cli,'--native',target,'--onefile','--onefile-symbols','detached','-o',out,*[x for p in incs for x in ('-I',p)]]
     built=invoke(args,src,build_env,1200);print('SIZE_REAL_BUILD',ident,receipt(built),flush=True);assert built.returncode==0
     assert not (audit/'observer-errors.jsonl').exists(),(audit/'observer-errors.jsonl').read_text() if (audit/'observer-errors.jsonl').exists() else None
     pack=json.loads((audit/'pack.json').read_bytes());launcher=json.loads((audit/'launcher.json').read_bytes());compressed=audit/'payload.br';assert compressed.is_file()
