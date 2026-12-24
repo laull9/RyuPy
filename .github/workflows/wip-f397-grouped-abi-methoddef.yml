@@ -1,0 +1,53 @@
+name: Exact actual old and grouped MethodDef ABI signatures
+on:
+  push:
+    branches: [wip/main-perf-20261224-f397-grouped-abi-methoddef]
+permissions:
+  contents: read
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f39732a50760f05753292d6e48ab9718300c33ab
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: actual old/new compiled MethodDef metadata, no repeated prior test
+        run: |
+          set -euo pipefail
+          test "$(git -C stock rev-parse HEAD)" = f39732a50760f05753292d6e48ab9718300c33ab
+          test "$(git -C stock rev-parse HEAD^{tree})" = 26f25def813f71f4942dd33b6d893d3eb636d9d2
+          test "$(git -C candidate rev-parse HEAD^)" = e1eba9f3eb7d1d6500cb207ab89448459764e390
+          test "$(git -C candidate rev-parse HEAD~1^{tree})" = 1b17308821ccb7600199f4f630d34d2c829f4f64
+          root="$RUNNER_TEMP/grouped-metadata"
+          mkdir -p "$root/stock" "$root/candidate"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$root"
+          test "$(dotnet --version)" = 10.0.403
+          for arm in stock candidate; do
+            (cd "$arm" && make runtime)
+            cp "$arm/runtime/RyuPy.Runtime/bin/Release/net10.0/RyuPy.Runtime.dll" "$root/$arm/"
+          done
+          cp -a candidate/tests/validation/grouped_abi_red "$root/inspect"
+          dotnet run --project "$root/inspect/Inspect.csproj" -c Release -- "$root/stock/RyuPy.Runtime.dll" "$root/candidate/RyuPy.Runtime.dll" | tee "$root/actual-methoddefs.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-grouped-methoddefs
+          path: ${{ runner.temp }}/grouped-metadata/actual-methoddefs.txt
+          if-no-files-found: ignore
+          retention-days: 7
