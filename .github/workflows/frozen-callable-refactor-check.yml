@@ -1,0 +1,46 @@
+name: Exact mechanical callable preparation
+on:
+  push:
+    branches: [wip/main-frozen-callable-refactor-check-20261224-v2]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {fetch-depth: 3, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with: {toolchain: '1.99.1', components: 'rustfmt,clippy'}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with: {version: '0.13.4', enable-cache: false}
+      - name: Exact old new mechanical source and hosted builds
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = b9948911c50c1b1d22e47ed1122ac9389ff7c93c
+          test "$(git rev-parse HEAD^2 2>/dev/null || true)" != a2d8d1582d8b7b70895221c136cab08f2a0d49ec
+          test "$(git rev-parse HEAD^^)" = a2d8d1582d8b7b70895221c136cab08f2a0d49ec
+          git diff --exit-code HEAD^ HEAD -- crates runtime Cargo.lock
+          git worktree add --detach "$RUNNER_TEMP/old" a2d8d1582d8b7b70895221c136cab08f2a0d49ec
+          git diff --exit-code HEAD^^ HEAD^ -- runtime Cargo.lock
+          for r in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$RUNNER_TEMP/old";do (cd "$r";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          sudo apt-get update -qq;sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          uv python install 3.9.25 3.12.13
+          cargo fmt --all -- --check
+          cargo clippy --locked -p ryupy-driver -p ryupy-mir --all-targets -- -D warnings
+          cargo check --locked -p ryupy-driver --features native-instance-factory
+          (cd "$RUNNER_TEMP/old";cargo build --locked -p ryupy-cli)
+          cargo build --locked -p ryupy-cli
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$RUNNER_TEMP/audit"
+          "$(uv python find --managed-python 3.12.13)" -EBS tests/validation/frozen_callable_refactor/check.py "$PWD" "$RUNNER_TEMP/old" "$RUNNER_TEMP/actual" "$RUNNER_TEMP/audit/PeAudit.dll" "$(uv python find --managed-python 3.9.25)" "$(uv python find --managed-python 3.12.13)"
