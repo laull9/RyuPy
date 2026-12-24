@@ -67,6 +67,12 @@ jobs:
           "CP39=$env:CP39" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           $env:PYTHON=$CP
           $env:RYUPY_FOREACH_PYTHON=$CP
+          & $CP -B -c "from pathlib import Path; p=Path('candidate/tests/validation/closed_native_registration'); [compile(f.read_bytes(),str(f),'exec') for f in p.glob('*.py')]"
+          $pre=Join-Path $env:WORKROOT inspect-preflight
+          New-Item -ItemType Directory -Path $pre | Out-Null
+          Copy-Item candidate/tests/validation/closed_native_registration/Inspect.csproj $pre
+          Copy-Item candidate/tests/validation/closed_native_registration/Program.cs $pre
+          dotnet build (Join-Path $pre Inspect.csproj) -c Release -v minimal
           Push-Location candidate
           make runtime
           cargo build --locked --release -p ryupy-cli
