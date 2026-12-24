@@ -1,0 +1,30 @@
+name: Non-timing fixed public GH Archive hourly data freeze
+on:
+  push:
+    branches: [wip/main-perf-20261224-v24-gharchive-freeze]
+permissions:
+  contents: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Freeze complete predetermined natural hour numeric projection only
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = 72aa23da344f6bd08b9663d7e0ab9a41af8a050b
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 63eae2d82557fdced51babdcb36d82a52eae8639
+          root="$RUNNER_TEMP/ryupy-gharchive-fixed-2024-06-12-12"
+          echo "FREEZE_RECEIPT=$root/receipt" >> "$GITHUB_ENV"
+          GH_ARCHIVE_FREEZE_DIR="$root" python3 -B tests/validation/gharchive_formal/freeze.py
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: natural-gharchive-repo-id-freeze-only
+          path: ${{ env.FREEZE_RECEIPT }}
+          if-no-files-found: error
+          retention-days: 7
