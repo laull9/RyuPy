@@ -13,7 +13,7 @@ work=P(os.environ['WORKROOT']).resolve();work.mkdir(exist_ok=True)
 proof=work/'receipts';proof.mkdir()
 source=work/'inputs';source.mkdir()
 package=source/'markdown';package.mkdir()
-launch=source/'console';launch.mkdir()
+launch=work/'console';launch.mkdir()
 cli=root/'target/release/ryupy';cp=P(sys.executable)
 env={k:v for k,v in os.environ.items() if not k.startswith(('PYTHON','RYUPY_','LD_','DYLD_','VIRTUAL_ENV','CONDA_PREFIX'))}
 env.update(PYTHONUTF8='1',PYTHONIOENCODING='utf-8',PYTHONHASHSEED='0',PYTHONDONTWRITEBYTECODE='1',PYTHON_COLORS='0',TZ='UTC',LC_ALL='C.UTF-8')
@@ -72,10 +72,23 @@ entry=launch/'markdown_py.py';entry.write_bytes(b'from markdown.__main__ import 
 plain_launcher=launch/'markdown_py';plain_launcher.write_bytes(entry.read_bytes())
 sample=launch/'markdown_sample.py';sample.write_bytes((root/'tests/projects/entries/markdown_sample.py').read_bytes())
 snapshot=source_rows(source)
+launcher_snapshot=source_rows(launch)
+assert set(launcher_snapshot)=={'markdown_py.py','markdown_py','markdown_sample.py'}
+def assert_original_and_inventory(label):
+    actual=source_rows(source)
+    assert actual==snapshot,('original source altered',sorted(set(actual)^set(snapshot)),[n for n in actual.keys()&snapshot.keys() if actual[n]!=snapshot[n]])
+    all_launch=source_rows(launch)
+    assert {n:all_launch.get(n) for n in launcher_snapshot}==launcher_snapshot,'original launch bytes altered'
+    generated={n:h for n,h in all_launch.items() if n not in launcher_snapshot}
+    assert all(n.startswith(('__pycache__/markdown_py/','__pycache__/markdown_sample/')) for n in generated),generated
+    assert all(not p.is_symlink() for p in launch.rglob('*'))
+    assert any(n.startswith('__pycache__/markdown_py/') for n in generated) and any(n.startswith('__pycache__/markdown_sample/') for n in generated)
+    dump(label,{'source_hashes':actual,'launcher_hashes':launcher_snapshot,'actual_generated_cache':generated})
+    print('MARKDOWN_CLI_IMMUTABLE_INPUTS',label,'original',len(actual),'launcher',len(launcher_snapshot),'generated',len(generated),flush=True)
 cp_env=dict(env,PYTHONPATH=str(package),PYTHONNOUSERSITE='1')
 assert good([cp,'-SB','-c','import importlib.util,markdown,sys;assert importlib.util.find_spec("yaml") is None;assert markdown.__version__=="3.5.2";print(markdown.__file__)'],work,cp_env).strip().decode()==str(package/'markdown/__init__.py')
 lock_record={'head':base,'tree':tree,'archive_sha256':sha(track),'archive_bytes':track.stat().st_size,'archived_members_verified':len(manifest['files']),'actual_markdown_py_modules':33,
-             'original_sdist_sha256':locked[0][3],'source_hashes':snapshot,'cli_sha256':sha(cli),'CPython':good([cp,'--version'],work).decode().strip(),
+             'original_sdist_sha256':locked[0][3],'source_hashes':snapshot,'launcher_hashes':launcher_snapshot,'cli_sha256':sha(cli),'CPython':good([cp,'--version'],work).decode().strip(),
              'unsupported_3_9_oracle':'original archive requires importlib-metadata>=4.4 on Python<3.10; not locked here, not run',
              'no_optional_yaml':'CPython -S verified absent'}
 dump('source-identity',lock_record)
@@ -140,7 +153,7 @@ for name,args,stdin,files,exitcode,target in CASES:
     reports[label]=dict(report(label,p),file=output_record(label,cwd,target),cp_equal=equal(p,p_ref) and result_file(cwd,target)==b_ref,
                        actual_first_static=next((x for x in p.stderr.decode('utf8','replace').splitlines() if re.search(r'\[E\d{4}\]',x)),None))
 dump('oracle-and-jit',reports)
-assert source_rows(source)==snapshot,'original source changed during CP/JIT'
+assert_original_and_inventory('after-jit-inputs')
 # Exactly one actual directory AOT build of the same compiled upstream console.
 out=work/'aot-build';build_cwd=case_dir('aot-build-cwd',{})
 r=run([cli,'--native',entry,'--mode','standalone','-I',package,'-o',out],build_cwd,env,timeout=1200)
@@ -149,7 +162,7 @@ build['physical_dll']=[str(p.relative_to(out)) for p in out.rglob('*.dll')] if o
 build['actual_ilc_rsp']=[str(p.relative_to(out)) for p in out.rglob('*.ilc.rsp')] if out.exists() else []
 build['first_static']=next((x for x in r.stderr.decode('utf8','replace').splitlines() if re.search(r'\[E\d{4}\]',x)),None)
 dump('aot-build-status',build)
-assert source_rows(source)==snapshot,'source changed during compile'
+assert_original_and_inventory('after-compile-inputs')
 if r.returncode:
     assert not (out/'markdown_py.dist/markdown_py').exists()
     print('MARKDOWN_CLI_FINAL_DIAGNOSTIC',json.dumps({'jit_cp_equal':sum(bool(v.get('cp_equal')) for k,v in reports.items() if k.startswith('jit-') and k!='jit-sample'),'jit_cli_cases':len(CASES),'aot_build_exit':r.returncode,'aot_first_static':build['first_static'],'native_moved_cases':0,'product_accepted':False},ensure_ascii=False),flush=True)
@@ -241,7 +254,7 @@ dump('actual-aot',aot);dump('actual-pe',data)
 shutil.copy2(project,proof/'actual-Host.csproj');shutil.copy2(rsp,proof/'actual.ilc.rsp')
 print('MARKDOWN_CLI_ACTUAL_PE_ILC',json.dumps({'modules':sorted(regs),'required':{k:regs[k]['registration'] for k in expected},'actual_ilc':aot['ILC_rsp_sha256'],'original_license_present':aot['original_license_present_as_exact_bytes']},ensure_ascii=False),flush=True)
 dest=work/'搬迁 Markdown Native';shutil.move(dist,dest)
-shutil.rmtree(out);shutil.rmtree(source);assert not out.exists() and not source.exists()
+shutil.rmtree(out);shutil.rmtree(source);shutil.rmtree(launch);assert not out.exists() and not source.exists() and not launch.exists()
 assert inventory(dest)==(m,inv)
 # The checked-out historical input archive itself is removed from this private exact stock checkout.
 # No source/package tree remains; we do not pass PYTHONPATH or use CP for RyuPy business.

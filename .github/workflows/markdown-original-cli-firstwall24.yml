@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: harness
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
         with:
@@ -45,7 +45,8 @@ jobs:
           set -euxo pipefail
           test "$(git rev-parse HEAD)" = "$BASE"
           test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
-          test "$(git -C ../harness rev-parse HEAD^)" = "$BASE"
+          test "$(git -C ../harness rev-parse HEAD^)" = 1978cfebcdad10b420148adcbd89a902a886a12c
+          test "$(git -C ../harness rev-parse HEAD^^)" = "$BASE"
           test "$(git rev-parse 'HEAD:tests/validation/markdown_closure_inputs.tar.gz')" = b4d45c9bce86558d27829f3001a3c7bcb9caf3c9
           test "$(git rev-parse 'HEAD:tests/projects/lock.tsv')" = ab7ab6b78f952ca41fb2036e971ec9281bff04d4
           test "$(git rev-parse 'HEAD:tests/projects/entries/markdown_sample.py')" = 932939549543c2d5ac62860f881127dc85a73ef0
