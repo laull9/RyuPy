@@ -1,0 +1,73 @@
+name: Package flow receiver technical formatting and actual scoped verification
+on:
+  push:
+    branches: [wip/main-package-flow-technical-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  compiler:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: tests/pinned-python.txt
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - run: |
+          test "$(git rev-parse HEAD^)" = 6f020c512a922424083e2f4d3958622cb3b55188
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 477028ea09e45552998778227e69c4767adf1c69
+          git diff HEAD^ HEAD --exit-code -- crates runtime tests/cases tests/e2e
+      - name: Format technical candidate and emit exact mechanical patch, not acceptance
+        run: |
+          cargo fmt --all
+          git diff --no-ext-diff --binary -- crates > "$RUNNER_TEMP/package-fmt.patch"
+          python - "$RUNNER_TEMP/package-fmt.patch" <<'PY'
+          import base64,subprocess,sys
+          p=open(sys.argv[1],"rb").read()
+          for line in subprocess.check_output(["git","diff","--name-only","--","crates"],text=True).splitlines():
+              print("FMT_FILE",line,subprocess.check_output(["git","hash-object",line],text=True).strip())
+          wire=base64.b64encode(p).decode()
+          print("FMT_BYTES",len(p))
+          for i in range(0,len(wire),2500):print("FMT_CHUNK",wire[i:i+2500])
+          PY
+          cargo fmt --all -- --check
+      - run: cargo test --locked -p ryupy-driver --lib actual_package_slot_site_and_same_physical_source_are_required
+      - run: cargo test --locked -p ryupy-hir --lib legacy_star
+      - run: cargo check --locked -p ryupy-cli
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - run: |
+          test "$(git rev-parse HEAD^)" = 6f020c512a922424083e2f4d3958622cb3b55188
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 477028ea09e45552998778227e69c4767adf1c69
+          git diff HEAD^ HEAD --exit-code -- crates runtime tests/cases tests/e2e
+      - run: dotnet test runtime/RyuPy.Runtime.Tests -nologo -v q --filter 'FullyQualifiedName~PyPackageFlowReceiverTests|FullyQualifiedName~PyLegacyFlowStarTests|FullyQualifiedName~PyHardRelativeFromListTests'
