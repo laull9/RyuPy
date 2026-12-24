@@ -3,6 +3,8 @@
 use crate::hir::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryupy_syntax::ast;
+use ryupy_base::{Ranged, TextRange};
+pub use crate::aot_view_layout::LinkedCachedSite;
 
 #[path = "linked_setter_helpers.rs"]
 mod setter_helpers;
@@ -99,6 +101,58 @@ pub fn linked_cached_aliases(body: &[ast::Stmt]) -> FxHashSet<&str> {
         }
     }
     names
+}
+
+
+#[derive(Debug, Clone)]
+pub struct LinkedCombinedPlan {
+    pub class: String,
+    pub class_range: TextRange,
+    pub cached: Vec<LinkedCachedSite>,
+}
+
+// 同源候选的前序导入识别与普通 eligibility 共用；不将静态缓存标签当真实对象权限。
+fn is_cache_alias(
+    key: &str,
+    cached: &FxHashSet<&str>,
+    aliases: &FxHashMap<String, (String, String)>,
+) -> bool {
+    cached.contains(key) && aliases.get(key)
+        .is_some_and(|(m,n)| m == "functools" && n == "cached_property")
+}
+
+pub fn linked_combined_protocol_sites(
+    package: &str,
+    body: &[ast::Stmt],
+    family: &std::collections::BTreeMap<String,String>,
+) -> Vec<LinkedCombinedPlan> {
+    if has_open_bindings(body) { return vec![]; }
+    let excluded = unstable_bindings(package, body);
+    if excluded.contains(&Name::from("__builtins__")) { return vec![]; }
+    let property = property_updates::plans(package, body);
+    let cached = linked_cached_aliases(body);
+    let mut aliases = FxHashMap::default();
+    let mut result = Vec::new();
+    for stmt in body {
+        if matches!(stmt, ast::Stmt::ImportFrom(_)) {
+            for request in crate::imports::collect_imports(std::slice::from_ref(stmt),package) {
+                if let Some(original) = request.name
+                    && !excluded.contains(&Name::from(request.bind.as_str())) {
+                    aliases.insert(request.bind, (request.module, original));
+                }
+            }
+            continue;
+        }
+        let ast::Stmt::ClassDef(c) = stmt else { continue; };
+        if !family.get(c.name.as_str()).is_some_and(|p| p.starts_with("@linked:@live:"))
+            || !property.contains_key(&c.range()) { continue; }
+        if let Some(sites) = crate::aot_view_layout::combined_cache_sites(c,
+            |key| is_cache_alias(key, &cached, &aliases))
+            && !sites.is_empty() {
+            result.push(LinkedCombinedPlan { class: c.name.to_string(), class_range: c.range(), cached: sites });
+        }
+    }
+    result
 }
 
 /// 只为此前真实唯一的简单绝对模块导入提供属性父边线索。最终对象另核。
@@ -232,10 +286,7 @@ fn candidates(
                                 .is_some_and(|(m, n)| m == "builtins" && is_descriptor(n))
                         {
                             Some(false)
-                        } else if cached.contains(key)
-                            && aliases
-                                .get(key)
-                                .is_some_and(|(m, n)| m == "functools" && n == "cached_property")
+                        } else if is_cache_alias(key, &cached, &aliases)
                         {
                             Some(true)
                         } else {
@@ -474,6 +525,37 @@ mod descriptor_tests {
                 yes,
                 "{source}"
             );
+        }
+    }
+
+    #[test]
+    fn composed_protocol_requires_actual_prior_cache_and_preserves_shadow_boundaries() {
+        let prefix = "class Helper:\n    def __set__(self, obj, value): obj.raw=value\n";
+        let property = "    @property\n    def value(self): return self.raw\n    @value.setter\n    def value(self,x): self.raw=x\n";
+        for (before, extra, after, supported) in [
+            ("from functools import cached_property as memo\n", "    @memo\n    def summary(self): return self.raw\n    field=Helper()\n", "", true),
+            ("from functools import cached_property as memo\n", "    @memo\n    def summary(self): return self.raw\n", "", true),
+            ("", "    field=Helper()\n", "", false),
+            ("from functools import cached_property as memo\n", "    memo=1\n    @memo\n    def summary(self): return self.raw\n", "", false),
+            ("from functools import cached_property as memo\nmemo=staticmethod\n", "    @memo\n    def summary(self): return self.raw\n", "", false),
+            ("", "    @memo\n    def summary(self): return self.raw\n", "from functools import cached_property as memo\n", false),
+            ("from functools import cached_property as memo\n", "    @memo\n    def summary(self): return self.raw\n    alias=summary\n", "", false),
+            ("from functools import cached_property as memo\n", "    @memo\n    def summary(self): return self.raw\n    __slots__=()\n", "", false),
+        ] {
+            let source=format!("{before}{prefix}class Root:\n{property}{extra}{after}class Peer: pass\nclass Both(Root,Peer): pass\n");
+            let mut db=ryupy_base::SourceDb::default();
+            let file=db.add("shapes.py", source.as_str());
+            let (parsed,ds)=ryupy_syntax::parse(file,&source);
+            assert!(ds.is_empty(),"{ds:?}");
+            let candidates=linked_graph_candidates("shapes","",&parsed.module.body);
+            assert_eq!(candidates.iter().any(|(name,_)| name=="Root"),supported,"{source}");
+            let family=std::collections::BTreeMap::from([("Root".to_owned(),"@linked:@live:shapes#Root".to_owned())]);
+            if supported {
+                let combined=linked_combined_protocol_sites("",&parsed.module.body,&family);
+                assert_eq!(combined.len(),1);
+                assert_eq!(combined[0].cached.len(),1);
+                assert_eq!(combined[0].cached[0].alias,"memo");
+            }
         }
     }
 

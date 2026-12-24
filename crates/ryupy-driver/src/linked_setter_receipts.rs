@@ -1,5 +1,6 @@
 //! 在实际普通模块 MIR 中核销 helper 发布、真实导出槽和构造位置。未证不发射。
 use crate::modules::SourceModule;
+use super::combined_receipts::VerifiedNamespaceEvent;
 use ryupy_base::{Ranged, TextRange};
 use ryupy_hir::LinkedSetterSite;
 use ryupy_mir::{
@@ -14,7 +15,7 @@ pub(crate) fn validate(
     program: &Program,
     exports: &[ModuleExport],
     family: &BTreeMap<String, String>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<VerifiedNamespaceEvent>> {
     let sites = ryupy_hir::linked_setter_sites(&source.package, &source.parsed.module.body, family);
     let aliases = aliases(&source.parsed.module.body, &sites);
     validate_receipts(
@@ -29,14 +30,15 @@ pub(crate) fn validate(
 }
 
 #[derive(Debug)]
-struct Alias {
+pub(super) struct Alias {
     class: String,
+    class_range: TextRange,
     key: String,
     target: String,
     range: TextRange,
 }
 
-fn aliases(body: &[ast::Stmt], sites: &[LinkedSetterSite]) -> Vec<Alias> {
+pub(super) fn aliases(body: &[ast::Stmt], sites: &[LinkedSetterSite]) -> Vec<Alias> {
     let mut result = Vec::new();
     for stmt in body {
         let ast::Stmt::ClassDef(c) = stmt else {
@@ -58,6 +60,7 @@ fn aliases(body: &[ast::Stmt], sites: &[LinkedSetterSite]) -> Vec<Alias> {
             {
                 result.push(Alias {
                     class: c.name.to_string(),
+                    class_range: c.range(),
                     key: key.id.to_string(),
                     target: target.id.to_string(),
                     range: a.range(),
@@ -69,7 +72,7 @@ fn aliases(body: &[ast::Stmt], sites: &[LinkedSetterSite]) -> Vec<Alias> {
     result
 }
 
-fn validate_receipts<'a>(
+pub(super) fn validate_receipts<'a>(
     sites: &[LinkedSetterSite],
     aliases: &[Alias],
     entry_id: FnId,
@@ -77,7 +80,7 @@ fn validate_receipts<'a>(
     functions: impl Iterator<Item = (FnId, &'a Function)>,
     exports: &[ModuleExport],
     family: &BTreeMap<String, String>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<VerifiedNamespaceEvent>> {
     let mut receipts = Vec::new();
     for (fid, f) in functions {
         for (bid, block) in f.body.blocks.iter() {
@@ -142,11 +145,12 @@ fn validate_receipts<'a>(
         "setter receipt count mismatch"
     );
     if sites.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut used = BTreeSet::new();
     let mut receivers = BTreeMap::new();
     let mut orders = Vec::new();
+    let mut events = Vec::new();
     // 本切只认发布/读取在同一实际无条件直线块；不猜其他块的支配。
     for (token, binding) in &helpers {
         let matches: Vec<_> = receipts
@@ -229,6 +233,8 @@ fn validate_receipts<'a>(
                 anyhow::ensure!(old == receiver, "inconsistent setter receiver identity");
             }
             orders.push((site.store.start(), receipt.1));
+            let result = receipt.6.ok_or_else(|| anyhow::anyhow!("setter construction has no result"))?;
+            events.push(VerifiedNamespaceEvent { class_range: site.class_range, receiver, range: site.store, begin: receipt.1, store: receipt.1 + 1, target: site.target.clone(), result });
             anyhow::ensure!(
                 entry
                     .blocks
@@ -285,6 +291,8 @@ fn validate_receipts<'a>(
                 anyhow::bail!("setter alias must use actual raw receiver namespace");
             };
             orders.push((alias.range.start(), *read));
+            let Statement::Assign{dest,..} = &statements[*read] else { unreachable!() };
+            events.push(VerifiedNamespaceEvent { class_range: alias.class_range, receiver: *receiver, range: alias.range, begin: *read, store: *read+1, target: alias.target.clone(), result:*dest });
         }
     }
     orders.sort_unstable();
@@ -295,7 +303,7 @@ fn validate_receipts<'a>(
                 .all(|pair| pair[0].0 < pair[1].0 && pair[0].1 < pair[1].1),
         "setter namespace source order mismatch"
     );
-    Ok(())
+    Ok(events)
 }
 
 #[cfg(test)]

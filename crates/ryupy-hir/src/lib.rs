@@ -111,7 +111,8 @@ mod linked_diamond;
 pub use aot_view_layout::candidates as aot_view_layout_candidates;
 mod ordinary_mi;
 pub use linked_diamond::{
-    LinkedPropertyAlias, LinkedPropertyPlan, LinkedPropertyUpdate, LinkedSetterSite,
+    LinkedCachedSite, LinkedCombinedPlan, LinkedPropertyAlias, LinkedPropertyPlan, LinkedPropertyUpdate, LinkedSetterSite,
+    linked_combined_protocol_sites,
     ORDINARY_GRAPH_BASE_LIMIT, declared_slot_candidates, entry_local_graph_candidates,
     linked_cached_aliases, linked_graph_candidates, linked_ordinary_candidates,
     linked_property_sites, linked_qualified_base_sites, linked_setter_sites,
