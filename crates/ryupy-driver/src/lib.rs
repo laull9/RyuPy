@@ -29,6 +29,7 @@ pub fn runtime_licenses() -> &'static str {
 }
 mod dump;
 pub use dump::dump;
+mod closed_native_registration;
 mod default_aot;
 mod default_package_globals;
 mod escaping_initialization;
@@ -41,7 +42,6 @@ mod legacy_star;
 mod linked_compile;
 mod native_locales;
 mod native_module_requirements;
-mod closed_native_registration;
 #[cfg(test)]
 mod native_module_requirements_tests;
 mod reflection_namespaces;
@@ -391,7 +391,10 @@ pub fn build_configured(
         resources.is_none() || opts.aot,
         "--resources 仅可与 --aot 同用"
     );
-    anyhow::ensure!(!sess.experimental_closed_native_registration || binding.is_none(), "静态原生注册根不接受原生绑定");
+    anyhow::ensure!(
+        !sess.experimental_closed_native_registration || binding.is_none(),
+        "静态原生注册根不接受原生绑定"
+    );
     if let Some(path) = binding {
         return if opts.aot {
             aot_layout::build(opts, |inner, owned| {
@@ -415,7 +418,11 @@ pub fn build_with_resources(
         resource_request.is_none() || opts.aot,
         "--resources 仅可与 --aot 同用"
     );
-    anyhow::ensure!(!sess.experimental_closed_native_registration || (opts.aot && !sess.legacy_onefile_layout && resource_request.is_none()), "静态原生注册根仅支持无额外资源声明的直接目录AOT");
+    anyhow::ensure!(
+        !sess.experimental_closed_native_registration
+            || (opts.aot && !sess.legacy_onefile_layout && resource_request.is_none()),
+        "静态原生注册根仅支持无额外资源声明的直接目录AOT"
+    );
     if opts.aot {
         return aot_layout::build(opts, |inner, owned| {
             build_with_resources_inner(sess, inner, resource_request, Some(owned))

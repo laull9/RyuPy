@@ -111,10 +111,11 @@ for name,source in controls.items():
     actual=invoke(args,work,env,180)
     assert actual.returncode!=0 and not (out/'main.dist').exists() and not (out/'main.onefile').exists(),(name,receipt(actual))
     if name=='provider':
-        assert b'--native' in actual.stderr and b'--experimental-closed-native-registration' in actual.stderr,(name,receipt(actual))
+        assert actual.stderr.decode('utf-8','strict').strip()=='error: 静态原生注册根仅支持显式 --native --mode standalone 的单硬源入口',(name,receipt(actual))
     else:
         assert '静态原生注册根' in actual.stderr.decode('utf-8','replace'),(name,receipt(actual))
     negative.append({'control':name,'receipt':receipt(actual)})
+    dump('negative',negative)
 dump('negative',negative);print('CLOSED_NEGATIVE',len(negative),flush=True)
 entries={'sieve':stock/'tests/benchmarks/sieve.py','bigint':stock/'tests/benchmarks/bigint.py',
          'math_control':P(__file__).resolve().parent/'math_control.py'}

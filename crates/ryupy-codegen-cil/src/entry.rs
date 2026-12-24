@@ -36,23 +36,41 @@ pub(crate) fn run_main_method(
 
 /// 只在真实冻结的实验来源域发射显式静态root；普通入口不创建这些引用。
 pub(crate) fn closed_initializer(
-    res: &mut Resolution<'static>, module_class: TypeIndex, runtime: AssemblyRefIndex,
+    res: &mut Resolution<'static>,
+    module_class: TypeIndex,
+    runtime: AssemblyRefIndex,
     plan: ryupy_mir::ClosedNativeRegistrationPlan,
 ) -> MethodIndex {
     let system = res.push_type_reference(type_ref! { RyuPy.Runtime.PySystem in #runtime });
     let system: MethodType = BaseType::class(system).into();
-    let core = res.push_method_reference(method_ref! { static void @system::InitializeClosedNativeCore(string, string[]) });
-    let finish = res.push_method_reference(method_ref! { static void @system::FinishClosedNativeRegistration() });
-    let mut instructions = vec![Instruction::LoadArgument(0), Instruction::LoadArgument(1), Instruction::call(core)];
+    let core = res.push_method_reference(
+        method_ref! { static void @system::InitializeClosedNativeCore(string, string[]) },
+    );
+    let finish = res.push_method_reference(
+        method_ref! { static void @system::FinishClosedNativeRegistration() },
+    );
+    let mut instructions = vec![
+        Instruction::LoadArgument(0),
+        Instruction::LoadArgument(1),
+        Instruction::call(core),
+    ];
     if plan.roots() == ryupy_mir::ClosedNativeRoots::CoreMath {
-        let math = res.push_method_reference(method_ref! { static void @system::RegisterClosedNativeMath() });
+        let math = res
+            .push_method_reference(method_ref! { static void @system::RegisterClosedNativeMath() });
         instructions.push(Instruction::call(math));
     }
     instructions.extend([Instruction::call(finish), Instruction::Return]);
     let mut body = body::Method::new(instructions);
     body.header.maximum_stack_size = 2;
-    res.push_method(module_class, Method::new(Accessibility::Private,
-        msig! { static void (string, string[]) }, "__init_closed_native", Some(body)))
+    res.push_method(
+        module_class,
+        Method::new(
+            Accessibility::Private,
+            msig! { static void (string, string[]) },
+            "__init_closed_native",
+            Some(body),
+        ),
+    )
 }
 
 /// SystemExit 的入口专用 ABI 与其他异常处理共享运行时程序集身份。

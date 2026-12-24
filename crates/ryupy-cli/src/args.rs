@@ -221,8 +221,12 @@ impl Cli {
         let legacy = self.command.is_some();
         if self.experimental_closed_native_registration {
             anyhow::ensure!(
-                !legacy && self.native && (self.application.standalone || matches!(self.application.mode, Some(Mode::Standalone)))
-                    && self.application.search_paths.is_empty() && self.application.include_modules.is_empty(),
+                !legacy
+                    && self.native
+                    && (self.application.standalone
+                        || matches!(self.application.mode, Some(Mode::Standalone)))
+                    && self.application.search_paths.is_empty()
+                    && self.application.include_modules.is_empty(),
                 "静态原生注册根仅支持显式 --native --mode standalone 的单硬源入口"
             );
         }

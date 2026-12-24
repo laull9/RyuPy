@@ -546,7 +546,9 @@ fn build_resolution_core(
         let (py_system_exit_type, system_exit_code) =
             crate::entry::system_exit_refs(&mut res, ryupy_runtime, &traceback_type);
         let static_exec = crate::static_exec_refs::for_program(&mut res, program, ryupy_runtime);
-        let closed = program.native_modules.closed_registration.map(|plan| crate::entry::closed_initializer(&mut res, module_class, ryupy_runtime, plan));
+        let closed = program.native_modules.closed_registration.map(|plan| {
+            crate::entry::closed_initializer(&mut res, module_class, ryupy_runtime, plan)
+        });
         emit_entry_wrapper(
             &mut res,
             wrapper,

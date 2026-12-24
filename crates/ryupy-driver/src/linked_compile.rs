@@ -43,7 +43,15 @@ pub(super) fn compile_linked_traced(
         distribution_payload,
         aot_locations,
     )?;
-    let closed_registration = closed_native_registration::freeze(sess, &sources, entry_index, &roots, search_paths, aot_locations, resource_request)?;
+    let closed_registration = closed_native_registration::freeze(
+        sess,
+        &sources,
+        entry_index,
+        &roots,
+        search_paths,
+        aot_locations,
+        resource_request,
+    )?;
     let checked_imports = cil_import_plan::check(sess, &sources)?;
     stock_module_namespaces::validate(sess, &sources)?;
     stock_thin::validate(sess, &sources)?;
@@ -618,7 +626,8 @@ pub(super) fn compile_linked_traced(
     };
     linked.metadata_unavailable = sess.default_source_state.plan.metadata_unavailable.clone();
     if let Some(proof) = closed_registration {
-        linked.native_modules.closed_registration = Some(proof.finish(&linked, resource_plan.is_none())?);
+        linked.native_modules.closed_registration =
+            Some(proof.finish(&linked, resource_plan.is_none())?);
     }
     trace.mark("end", "link", "-");
     trace.mark("begin", "export-check", "-");
