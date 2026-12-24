@@ -244,9 +244,12 @@ impl Cli {
         let command = self.resolve_command()?;
         if self.experimental_packed_literal_trees {
             anyhow::ensure!(
-                cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))
-                && self.native
-                && matches!(&command, Command::Build {aot:true, onefile:false, macos_app:None, resources:None, native_binding:None, include_modules, ..} if include_modules.is_empty()),
+                cfg!(all(
+                    target_os = "linux",
+                    target_arch = "x86_64",
+                    target_env = "gnu"
+                )) && self.native
+                    && matches!(&command, Command::Build {aot:true, onefile:false, macos_app:None, resources:None, native_binding:None, include_modules, ..} if include_modules.is_empty()),
                 "--experimental-packed-literal-trees 仅支持明确 --native 的 Linux glibc x64 standalone AOT（无绑定/资源或显式附加模块）"
             );
         }

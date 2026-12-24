@@ -102,7 +102,17 @@ pub fn lower_function(
     class_info: &ClassInfoMap,
     site_counter: &Cell<u32>,
 ) -> CompiledBody {
-    lower_function_with_packed(func, all_functions, thunks, runtime_refs, fn_map, class_types, class_info, site_counter, None)
+    lower_function_with_packed(
+        func,
+        all_functions,
+        thunks,
+        runtime_refs,
+        fn_map,
+        class_types,
+        class_info,
+        site_counter,
+        None,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -115,7 +125,10 @@ pub(crate) fn lower_function_with_packed(
     class_types: &ClassTypeMap,
     class_info: &ClassInfoMap,
     site_counter: &Cell<u32>,
-    packed: Option<(&crate::packed_literals::FunctionPacking, &crate::literals::PackedRefs)>,
+    packed: Option<(
+        &crate::packed_literals::FunctionPacking,
+        &crate::literals::PackedRefs,
+    )>,
 ) -> CompiledBody {
     // 区分形参（ldarg）与局部变量（ldloc）
     let mut param_slots = FxHashMap::default();
@@ -140,7 +153,9 @@ pub(crate) fn lower_function_with_packed(
     let mut local_slots: FxHashMap<LocalId, u16> = FxHashMap::default();
     let mut locals = Vec::new();
     for (loc_id, local_decl) in func.body.locals.iter() {
-        if param_slots.contains_key(&loc_id) || packed.is_some_and(|(plan, _)| plan.erased_locals.contains(&loc_id)) {
+        if param_slots.contains_key(&loc_id)
+            || packed.is_some_and(|(plan, _)| plan.erased_locals.contains(&loc_id))
+        {
             continue;
         }
         if let Some(var) = crate::types::mir_type_to_local_var(&local_decl.ty, class_types) {
@@ -246,11 +261,22 @@ pub(crate) fn lower_function_with_packed(
         block_starts.insert(block_id, instructions.len());
 
         for (statement_index, stmt) in block.stmts.iter().enumerate() {
-            if packed.is_some_and(|(plan, _)| plan.erased_sites.contains(&(block_id, statement_index))) { continue; }
+            if packed
+                .is_some_and(|(plan, _)| plan.erased_sites.contains(&(block_id, statement_index)))
+            {
+                continue;
+            }
             match stmt {
                 Statement::Assign { dest, value } => {
-                    if let Some((data, refs)) = packed.and_then(|(plan, refs)| plan.roots.get(&(block_id, statement_index)).map(|data| (data, refs))) {
-                        instructions.push(Instruction::LoadStaticField { volatile: false, param0: FieldSource::Definition(refs.pool) });
+                    if let Some((data, refs)) = packed.and_then(|(plan, refs)| {
+                        plan.roots
+                            .get(&(block_id, statement_index))
+                            .map(|data| (data, refs))
+                    }) {
+                        instructions.push(Instruction::LoadStaticField {
+                            volatile: false,
+                            param0: FieldSource::Definition(refs.pool),
+                        });
                         instructions.push(Instruction::LoadString(data.clone()));
                         instructions.push(Instruction::call(refs.materialize));
                     } else {

@@ -45,12 +45,12 @@ mod lexical_super;
 #[cfg(test)]
 mod lexical_super_tests;
 mod literals;
-mod packed_literals;
 mod locals_refs;
 mod modules;
 mod native_fromlist_refs;
 mod origin_refs;
 mod owned_function_refs;
+mod packed_literals;
 mod provider_refs;
 mod refs;
 mod refs_text;
@@ -135,7 +135,6 @@ pub fn emit_source_assembly_with_report(
     emit_assembly_with_report(program, opts)
 }
 
-
 /// Explicit source-only packed literal experiment. The ordinary pipeline remains unchanged
 /// for every unproved tree and for programs outside the bounded profile.
 pub fn emit_source_assembly_with_packed_report(
@@ -150,9 +149,11 @@ pub fn emit_source_assembly_with_packed_report(
             0,
         )),
         crate::packed_literals::Selection::Apply(plan) => {
-            ryupy_mir::generator_product::validate_emission(program).map_err(CodegenError::Unsupported)?;
+            ryupy_mir::generator_product::validate_emission(program)
+                .map_err(CodegenError::Unsupported)?;
             crate::source_provenance::validate(program)?;
-            let (res, _, report) = assembly::build_resolution_with_packed_report(program, opts, &plan);
+            let (res, _, report) =
+                assembly::build_resolution_with_packed_report(program, opts, &plan);
             crate::distribution_metadata::validate_heap(program, &res)?;
             let bytes = res
                 .write(dotnetdll::prelude::WriteOptions {
@@ -160,7 +161,11 @@ pub fn emit_source_assembly_with_packed_report(
                     is_executable: false,
                 })
                 .map_err(|error| CodegenError::Write(error.to_string()))?;
-            Ok((EmissionArtifact { bytes, report }, plan.receipt, plan.root_count))
+            Ok((
+                EmissionArtifact { bytes, report },
+                plan.receipt,
+                plan.root_count,
+            ))
         }
     }
 }

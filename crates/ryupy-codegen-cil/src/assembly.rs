@@ -44,8 +44,13 @@ pub(crate) fn build_resolution_with_packed_report(
     opts: &EmitOptions,
     plan: &crate::packed_literals::PackedPlan,
 ) -> (Resolution<'static>, TypeIndex, crate::EmissionReport) {
-    let (res, module, report, _) = build_resolution_core(program, opts, true, &[], None, Some(plan));
-    (res, module, report.expect("requested packed literal emission report"))
+    let (res, module, report, _) =
+        build_resolution_core(program, opts, true, &[], None, Some(plan));
+    (
+        res,
+        module,
+        report.expect("requested packed literal emission report"),
+    )
 }
 /// 调用者必须先验证sidecar；普通发射仍传空集合且不建立固定绑定引用。
 pub(crate) fn build_resolution_with_bindings(
@@ -166,14 +171,26 @@ fn build_resolution_core(
     let packed_refs;
     let (literal_fields, init_literals) = if let Some(plan) = packed {
         let (fields, init, refs) = crate::literals::emit_packed_literal_init(
-            &mut res, module_class, &literal_inits, &object_member, &runtime_refs, ryupy_runtime, plan,
+            &mut res,
+            module_class,
+            &literal_inits,
+            &object_member,
+            &runtime_refs,
+            ryupy_runtime,
+            plan,
         );
         packed_refs = Some(refs);
         runtime_refs.packed_only_literals = plan.packed_only.clone();
         (fields, init)
     } else {
         packed_refs = None;
-        emit_literal_init(&mut res, module_class, &literal_inits, &object_member, &runtime_refs)
+        emit_literal_init(
+            &mut res,
+            module_class,
+            &literal_inits,
+            &object_member,
+            &runtime_refs,
+        )
     };
     runtime_refs.literal_fields = literal_fields;
 
@@ -536,13 +553,26 @@ fn build_resolution_core(
             .zip(packed_refs.as_ref())
         {
             crate::stackify::lower_function_with_packed(
-                func, &program.functions, &thunks, &runtime_refs, &fn_indices,
-                &class_types, &class_info, &site_counter, Some((function_packing, references)),
+                func,
+                &program.functions,
+                &thunks,
+                &runtime_refs,
+                &fn_indices,
+                &class_types,
+                &class_info,
+                &site_counter,
+                Some((function_packing, references)),
             )
         } else {
             lower_function(
-                func, &program.functions, &thunks, &runtime_refs, &fn_indices,
-                &class_types, &class_info, &site_counter,
+                func,
+                &program.functions,
+                &thunks,
+                &runtime_refs,
+                &fn_indices,
+                &class_types,
+                &class_info,
+                &site_counter,
             )
         };
         let mut method_body = body::Method::with_locals(compiled.locals, compiled.instructions);

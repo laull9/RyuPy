@@ -469,7 +469,10 @@ fn publish_owned(
             if let AotManifest::Ordinary(c) = context
                 && c.options.get("experimental_packed_literal_trees").is_some()
             {
-                anyhow::ensure!(sdk_version == "10.0.403", "packed literal trees 尚未验证此实际 SDK 版本：{sdk_version}");
+                anyhow::ensure!(
+                    sdk_version == "10.0.403",
+                    "packed literal trees 尚未验证此实际 SDK 版本：{sdk_version}"
+                );
             }
             let inputs = crate::manifest::input_digests(dll, runtime)?;
             anyhow::ensure!(

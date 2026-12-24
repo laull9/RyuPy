@@ -3,13 +3,13 @@
 //! ordinary module entry block. Unknown origin, EH, callbacks, or another use preserve the
 //! ordinary emitter. See docs/experiments/packed-literal-trees.md.
 
-use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryupy_mir::{
     BlockId, Constant, FnId, Function, FunctionCore, LinkedProgram, LocalId, MirType,
     ModuleExecutionKind, Operand, RuntimeFn, Rvalue, Statement, Terminator,
 };
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 const MAX_POOL: usize = 8192;
 const MAX_SHARED: usize = 4096;
@@ -70,7 +70,9 @@ fn optional(item: &Option<Operand>, usage: &mut UseSummary) {
 
 fn rvalue(value: &Rvalue, u: &mut UseSummary) {
     match value {
-        Rvalue::MakeStateGenerator { payload, origin, .. } => {
+        Rvalue::MakeStateGenerator {
+            payload, origin, ..
+        } => {
             operand(payload, u);
             optional(origin, u);
         }
@@ -92,7 +94,9 @@ fn rvalue(value: &Rvalue, u: &mut UseSummary) {
         | Rvalue::UnboxExactI64 { value: a }
         | Rvalue::DynUnary { operand: a, .. }
         | Rvalue::DynTruthy { value: a }
-        | Rvalue::MakeStockThinFunction { module_context: a, .. } => operand(a, u),
+        | Rvalue::MakeStockThinFunction {
+            module_context: a, ..
+        } => operand(a, u),
         Rvalue::Binary { lhs: a, rhs: b, .. }
         | Rvalue::VectorBinaryF64 { lhs: a, rhs: b, .. }
         | Rvalue::DynBinary { lhs: a, rhs: b, .. }
@@ -110,12 +114,22 @@ fn rvalue(value: &Rvalue, u: &mut UseSummary) {
             operand(callee, u);
             operands(args, u);
         }
-        Rvalue::DynCallMethod { captured, obj, args, .. } => {
+        Rvalue::DynCallMethod {
+            captured,
+            obj,
+            args,
+            ..
+        } => {
             optional(captured, u);
             operand(obj, u);
             operands(args, u);
         }
-        Rvalue::MakeFunction { instance_context, env, defaults, .. } => {
+        Rvalue::MakeFunction {
+            instance_context,
+            env,
+            defaults,
+            ..
+        } => {
             optional(instance_context, u);
             operands(env, u);
             operands(defaults, u);
@@ -194,7 +208,10 @@ impl LocalUses {
             && f.env != Some(id)
             && f.module_state != Some(id)
             && self.defs.get(&id) == Some(&1)
-            && self.reads.get(&id).is_some_and(|sites| sites.as_slice() == [parent])
+            && self
+                .reads
+                .get(&id)
+                .is_some_and(|sites| sites.as_slice() == [parent])
     }
 }
 
@@ -253,7 +270,10 @@ impl Walk<'_> {
         }
         tree.first = tree.first.min(node.site);
         if let Some(parent) = parent {
-            if !self.uses.private_once(self.f, node.dest, (self.block, parent)) {
+            if !self
+                .uses
+                .private_once(self.f, node.dest, (self.block, parent))
+            {
                 return Err(WalkError::Unknown);
             }
             tree.erased_sites.insert((self.block, node.site));
@@ -306,7 +326,10 @@ fn module_roots(program: &LinkedProgram, module: usize, fid: FnId) -> Result<Vec
         || f.module_state.is_some()
         || f.dynamic_origin.is_some()
         || !f.body.regions.is_empty()
-        || !program.source_fn_ranges.get(module).is_some_and(|r| r.contains(&(fid.into_raw().into_u32() as usize)))
+        || !program
+            .source_fn_ranges
+            .get(module)
+            .is_some_and(|r| r.contains(&(fid.into_raw().into_u32() as usize)))
     {
         return Ok(Vec::new());
     }
@@ -319,54 +342,89 @@ fn module_roots(program: &LinkedProgram, module: usize, fid: FnId) -> Result<Vec
     let mut nodes = Vec::<Node>::new();
     let mut has_parent = FxHashSet::<usize>::default();
     for (site, st) in f.body.blocks[block].stmts.iter().enumerate() {
-        let Statement::Assign { dest, value } = st else { continue; };
+        let Statement::Assign { dest, value } = st else {
+            continue;
+        };
         current.remove(dest);
         let kind = match value {
-            Rvalue::Box { value: Operand::Const(Constant::I64(v)), from: MirType::I64 } => NodeKind::Leaf(*v),
-            Rvalue::CallWithArgs { callee: RuntimeFn::MakeTuple, prefix, args }
-                if prefix.is_empty() && !args.is_empty() =>
-            {
-                let children: Option<Vec<_>> = args.iter().map(|a| match a {
-                    Operand::Local(id) => current.get(id).copied(),
-                    _ => None,
-                }).collect();
-                let Some(children) = children else { continue; };
+            Rvalue::Box {
+                value: Operand::Const(Constant::I64(v)),
+                from: MirType::I64,
+            } => NodeKind::Leaf(*v),
+            Rvalue::CallWithArgs {
+                callee: RuntimeFn::MakeTuple,
+                prefix,
+                args,
+            } if prefix.is_empty() && !args.is_empty() => {
+                let children: Option<Vec<_>> = args
+                    .iter()
+                    .map(|a| match a {
+                        Operand::Local(id) => current.get(id).copied(),
+                        _ => None,
+                    })
+                    .collect();
+                let Some(children) = children else {
+                    continue;
+                };
                 has_parent.extend(children.iter().copied());
                 NodeKind::Tuple(children)
             }
             _ => continue,
         };
         let id = nodes.len();
-        nodes.push(Node {site, dest: *dest, kind});
-        current.insert(*dest,id);
+        nodes.push(Node {
+            site,
+            dest: *dest,
+            kind,
+        });
+        current.insert(*dest, id);
     }
 
-    let walk = Walk { f, nodes: &nodes, uses: &uses, block };
+    let walk = Walk {
+        f,
+        nodes: &nodes,
+        uses: &uses,
+        block,
+    };
     let mut result = Vec::new();
-    for (id,node) in nodes.iter().enumerate() {
-        if has_parent.contains(&id) || !matches!(&node.kind,NodeKind::Tuple(_))
-            || f.body.locals[node.dest].ty!=MirType::Dynamic {
+    for (id, node) in nodes.iter().enumerate() {
+        if has_parent.contains(&id)
+            || !matches!(&node.kind, NodeKind::Tuple(_))
+            || f.body.locals[node.dest].ty != MirType::Dynamic
+        {
             continue;
         }
-        let mut tree = Tree { first: usize::MAX, ..Tree::default() };
+        let mut tree = Tree {
+            first: usize::MAX,
+            ..Tree::default()
+        };
         match walk.visit(id, None, 1, &mut tree) {
-            Ok(())=>{},
-            Err(WalkError::Unknown)=>continue,
-            Err(WalkError::Budget)=>return Err(WalkError::Budget),
+            Ok(()) => {}
+            Err(WalkError::Unknown) => continue,
+            Err(WalkError::Budget) => return Err(WalkError::Budget),
         }
         // No other statement (even a Line event) may be interleaved with the actual private tree.
-        if tree.leaves<MIN_LEAVES || node.site-tree.first+1 != tree.visited.len() {
+        if tree.leaves < MIN_LEAVES || node.site - tree.first + 1 != tree.visited.len() {
             continue;
         }
-        result.push(Root {function:fid,module,block,site:node.site,tree});
+        result.push(Root {
+            function: fid,
+            module,
+            block,
+            site: node.site,
+            tree,
+        });
     }
     Ok(result)
 }
 
 fn literal_key(v: &Rvalue) -> Option<i64> {
     match v {
-        Rvalue::Box {value:Operand::Const(Constant::I64(n)),from:MirType::I64}=>Some(*n),
-        _=>None,
+        Rvalue::Box {
+            value: Operand::Const(Constant::I64(n)),
+            from: MirType::I64,
+        } => Some(*n),
+        _ => None,
     }
 }
 
@@ -374,81 +432,139 @@ pub(crate) fn select(program: &LinkedProgram) -> Selection {
     // Every active compilation path is native source-only, with no generated CLR field
     // export/reflection/binding/provider authority. Python module getters only access GlobalId
     // slots. Private literal fields are never members of the module's public export map.
-    if program.external_provider.is_some() || program.native_modules.inspect || program.trace_product.is_some()
-        || program.modules.iter().any(|(_,m)|m.execution!=ModuleExecutionKind::LegacySingleton)
+    if program.external_provider.is_some()
+        || program.native_modules.inspect
+        || program.trace_product.is_some()
+        || program
+            .modules
+            .iter()
+            .any(|(_, m)| m.execution != ModuleExecutionKind::LegacySingleton)
     {
         return Selection::Ordinary("profile-source-or-reflection-unknown");
     }
-    let mut roots=Vec::new();
-    for (mid,m) in program.modules.iter() {
-        match module_roots(program,mid.into_raw().into_u32() as usize,m.init) {
-            Ok(mut r)=>roots.append(&mut r),
-            Err(_)=>return Selection::Ordinary("root-budget"),
+    let mut roots = Vec::new();
+    for (mid, m) in program.modules.iter() {
+        match module_roots(program, mid.into_raw().into_u32() as usize, m.init) {
+            Ok(mut r) => roots.append(&mut r),
+            Err(_) => return Selection::Ordinary("root-budget"),
         }
     }
-    if roots.is_empty() { return Selection::Ordinary("no-proven-root"); }
+    if roots.is_empty() {
+        return Selection::Ordinary("no-proven-root");
+    }
 
     // Include *all* literal Box uses, including Eval and unselected/unreachable bodies. The
     // original literal_fields map is used only by lower_rvalue's Box case. Never delete a key
     // if any ordinary Box of it was not among these exact erased assignments.
-    let mut counts=BTreeMap::<i64,usize>::new();
-    for (_,f) in program.functions.iter() {
-        for (_,b) in f.body.blocks.iter() {
+    let mut counts = BTreeMap::<i64, usize>::new();
+    for (_, f) in program.functions.iter() {
+        for (_, b) in f.body.blocks.iter() {
             for st in &b.stmts {
-                let v=match st {
-                    Statement::Assign{value,..}|Statement::Eval(value)=>value,
-                    _=>continue,
+                let v = match st {
+                    Statement::Assign { value, .. } | Statement::Eval(value) => value,
+                    _ => continue,
                 };
-                if let Some(n)=literal_key(v) { *counts.entry(n).or_default()+=1; }
+                if let Some(n) = literal_key(v) {
+                    *counts.entry(n).or_default() += 1;
+                }
             }
         }
     }
-    let mut selected=BTreeMap::<i64,usize>::new();
+    let mut selected = BTreeMap::<i64, usize>::new();
     for root in &roots {
         for token in &root.tree.tokens {
-            if let Token::Value(v)=token {*selected.entry(*v).or_default()+=1;}
-        }
-    }
-    if selected.len()>MAX_POOL {return Selection::Ordinary("pool-budget");}
-    let packed_only:FxHashSet<i64>=selected.iter().filter_map(|(v,n)|(counts.get(v)==Some(n)).then_some(*v)).collect();
-    let shared=selected.len()-packed_only.len();
-    if shared>MAX_SHARED {return Selection::Ordinary("shared-budget");}
-    let values:BTreeMap<i64,usize>=selected.keys().enumerate().map(|(i,v)|(*v,i)).collect();
-
-    let mut functions=FxHashMap::<FnId,FunctionPacking>::default();
-    let mut encoded_bytes=0usize;
-    let mut receipt=String::new();
-    writeln!(receipt,"schema=1 status=applied roots={} pool={} packed_only={} shared={}",roots.len(),values.len(),packed_only.len(),shared).unwrap();
-    for (value,index) in &values {
-        writeln!(receipt,"KEY {index} {value} {}",if packed_only.contains(value) {"packed-only"} else {"shared"}).unwrap();
-    }
-    let root_count=roots.len();
-    for root in roots {
-        let Root {function,module,block,site,tree}=root;
-        let mut encoded=vec![MAGIC,VERSION,tree.leaves as u16,tree.tuples as u16,tree.depth as u16];
-        for token in tree.tokens {
-            match token {
-                Token::Value(n)=>encoded.push((values[&n]+1) as u16),
-                Token::Tuple(arity)=>encoded.extend([0,arity]),
+            if let Token::Value(v) = token {
+                *selected.entry(*v).or_default() += 1;
             }
         }
-        let Some(total)=encoded_bytes.checked_add(2*encoded.len()) else {
+    }
+    if selected.len() > MAX_POOL {
+        return Selection::Ordinary("pool-budget");
+    }
+    let packed_only: FxHashSet<i64> = selected
+        .iter()
+        .filter_map(|(v, n)| (counts.get(v) == Some(n)).then_some(*v))
+        .collect();
+    let shared = selected.len() - packed_only.len();
+    if shared > MAX_SHARED {
+        return Selection::Ordinary("shared-budget");
+    }
+    let values: BTreeMap<i64, usize> = selected.keys().enumerate().map(|(i, v)| (*v, i)).collect();
+
+    let mut functions = FxHashMap::<FnId, FunctionPacking>::default();
+    let mut encoded_bytes = 0usize;
+    let mut receipt = String::new();
+    writeln!(
+        receipt,
+        "schema=1 status=applied roots={} pool={} packed_only={} shared={}",
+        roots.len(),
+        values.len(),
+        packed_only.len(),
+        shared
+    )
+    .unwrap();
+    for (value, index) in &values {
+        writeln!(
+            receipt,
+            "KEY {index} {value} {}",
+            if packed_only.contains(value) {
+                "packed-only"
+            } else {
+                "shared"
+            }
+        )
+        .unwrap();
+    }
+    let root_count = roots.len();
+    for root in roots {
+        let Root {
+            function,
+            module,
+            block,
+            site,
+            tree,
+        } = root;
+        let mut encoded = vec![
+            MAGIC,
+            VERSION,
+            tree.leaves as u16,
+            tree.tuples as u16,
+            tree.depth as u16,
+        ];
+        for token in tree.tokens {
+            match token {
+                Token::Value(n) => encoded.push((values[&n] + 1) as u16),
+                Token::Tuple(arity) => encoded.extend([0, arity]),
+            }
+        }
+        let Some(total) = encoded_bytes.checked_add(2 * encoded.len()) else {
             return Selection::Ordinary("encoded-budget");
         };
-        if total>MAX_ENCODED_BYTES {return Selection::Ordinary("encoded-budget");}
-        encoded_bytes=total;
-        let f=functions.entry(function).or_default();
-        if f.erased_sites.iter().any(|s|tree.erased_sites.contains(s))
-            || f.erased_locals.iter().any(|v|tree.erased_locals.contains(v))
-            || f.roots.contains_key(&(block,site)) {
+        if total > MAX_ENCODED_BYTES {
+            return Selection::Ordinary("encoded-budget");
+        }
+        encoded_bytes = total;
+        let f = functions.entry(function).or_default();
+        if f.erased_sites.iter().any(|s| tree.erased_sites.contains(s))
+            || f.erased_locals
+                .iter()
+                .any(|v| tree.erased_locals.contains(v))
+            || f.roots.contains_key(&(block, site))
+        {
             return Selection::Ordinary("overlapping-tree");
         }
         f.erased_sites.extend(tree.erased_sites);
         f.erased_locals.extend(tree.erased_locals);
         writeln!(receipt,"ROOT module={module} function={} block={} site={site} codegen={} leaves={} tuples={} depth={} data={:?}",
             function.into_raw().into_u32(),block.into_raw().into_u32(),program.functions[function].codegen_name,tree.leaves,tree.tuples,tree.depth,encoded).unwrap();
-        f.roots.insert((block,site),encoded);
+        f.roots.insert((block, site), encoded);
     }
-    writeln!(receipt,"encoded_utf16_bytes={encoded_bytes}").unwrap();
-    Selection::Apply(PackedPlan{values,packed_only,functions,root_count,receipt})
+    writeln!(receipt, "encoded_utf16_bytes={encoded_bytes}").unwrap();
+    Selection::Apply(PackedPlan {
+        values,
+        packed_only,
+        functions,
+        root_count,
+        receipt,
+    })
 }
