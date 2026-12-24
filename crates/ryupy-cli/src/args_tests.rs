@@ -569,8 +569,10 @@ fn explicit_owned_closure_requires_native_run_or_anchored_aot() {
     ] {
         if let Ok(mut cli) = Cli::try_parse_from(args.iter().copied()) {
             assert!(
-                cli.take_checked_command(args.iter().skip(1).copied().map(std::ffi::OsString::from))
-                    .is_err()
+                cli.take_checked_command(
+                    args.iter().skip(1).copied().map(std::ffi::OsString::from)
+                )
+                .is_err()
             );
         }
     }
