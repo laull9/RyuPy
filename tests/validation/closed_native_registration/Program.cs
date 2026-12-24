@@ -16,8 +16,8 @@ var md = pe.GetMetadataReader();
 if (matcherOnly)
 {
     var type = md.TypeDefinitions.Select(h => md.GetTypeDefinition(h)).Single(t => md.GetString(t.Name) == "PyExceptionMatch");
-    var initializer = type.GetMethods().Select(md.GetMethodDefinition).Single(m => md.GetString(m.Name) == ".cctor");
-    var bytes = pe.GetMethodBody(initializer.RelativeVirtualAddress).GetILBytes()!;
+    var matcherInitializer = type.GetMethods().Select(md.GetMethodDefinition).Single(m => md.GetString(m.Name) == ".cctor");
+    var bytes = pe.GetMethodBody(matcherInitializer.RelativeVirtualAddress).GetILBytes()!;
     var opcodes = typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static)
         .Where(f => f.FieldType == typeof(OpCode)).Select(f => (OpCode)f.GetValue(null)!)
         .GroupBy(op => unchecked((ushort)op.Value)).ToDictionary(g => g.Key, g => g.First());
