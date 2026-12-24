@@ -40,6 +40,9 @@ internal sealed class PyCachedProperty : PyNativeObject, IPyNativeDescriptor
         _doc = value;
     }
 
+    // 冷类布局凭据只消费已经命名的真实规范描述符与普通方法实物。
+    internal bool IsNamedOrdinaryMethod(string name) => _name == name && _function is PyFunction;
+
     internal void SetName(string name)
     {
         if (_name is not null && _name != name)
@@ -57,6 +60,8 @@ internal sealed class PyCachedProperty : PyNativeObject, IPyNativeDescriptor
             throw new PyTypeError($"No '__dict__' attribute on '{PyRepr.TypeName(self)}' instance to cache '{name}' property.");
         if (!instance.Class.HasSlotLayout || !instance.Class.HasOrdinaryLexicalLayout)
             throw new PyNotImplementedError("cached_property requires an ordinary class with a materialized instance dictionary");
+        // 保存的规范描述符直接调用 __get__ 也必须检查本次真实链接接收者。
+        instance.Class.RequireLinkedCachedDictionaryReady();
         // 直接调用 __get__ 和 super 查找也可能命中。用户代码可替换字典，仍写入调用前捕获的原字典。
         PyDict cache = instance.SlotDictionary;
         if (cache.TryGet(name, out object? result)) return result;

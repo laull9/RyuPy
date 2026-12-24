@@ -119,6 +119,7 @@ public sealed partial class PyClass
         }
         _slotLayoutReady = true;
         FreezeReflectedDictionaryOnlyLayout(parents, own, cached, setter);
+        FreezeLinkedCachedDictionaryOnlyLayout(parents, own, cached, setter);
         return setter;
     }
 
@@ -137,6 +138,10 @@ public sealed partial class PyClass
         if (_linkedReflectedDictionaryProtected && (BreaksReflectedDictionaryProtocol(name)
             || replacement is IPyNativeDescriptor || PySetterDescriptor.Supports(replacement)))
             throw new PyNotImplementedError("linked reflected dictionary layout protocol mutation is not supported");
+        if (_linkedCachedDictionaryProtected && (BreaksReflectedDictionaryProtocol(name)
+            || replacement is IPyNativeDescriptor && !OwnsFrozenCachedProperty(name, replacement)
+            || PySetterDescriptor.Supports(replacement)))
+            throw new PyNotImplementedError("linked cached dictionary layout protocol mutation is not supported");
         if (MaterializeTypeDictionary && UnsupportedDataclassHook(name))
             throw new PyNotImplementedError("dynamic type protocol mutation is not supported");
         if ((DataclassSlotsReplacement || InheritsSlotDataclass) && UnsupportedDataclassHook(name))
