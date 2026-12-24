@@ -1,0 +1,69 @@
+name: Actual old and new unchanged Runtime sum allocation bound diagnosis
+on:
+  push:
+    branches: [wip/main-legacy-dynamic-runtime-allocation-diagnostic-20261224]
+permissions: {contents: read}
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  UseSharedCompilation: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {fetch-depth: 5, persist-credentials: false}
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with: {dotnet-version: '10.0.403'}
+      - name: Same actual Debug Runtime test build, one full each, three target processes each
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 399a0f450148f0f881750ad80d57163b6981c10b
+          test "$(git rev-parse HEAD^^{tree})" = 27dc400e5b3e2720a5b4c6304cdfa81bef269c06
+          git worktree add --detach "$RUNNER_TEMP/old" c1e8d85892e79cfb02b8fee825aa9915e8143b66
+          git diff --exit-code c1e8d85892e79cfb02b8fee825aa9915e8143b66 399a0f450148f0f881750ad80d57163b6981c10b -- runtime
+          for r in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$RUNNER_TEMP/old";do (cd "$r";dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable);done
+          mkdir -p "$RUNNER_TEMP/sum-allocation-evidence"
+          echo "ACTUAL_UNCHANGED_RUNTIME_TREE $(git rev-parse HEAD:runtime)"
+          for role in old new; do
+            if test "$role" = old; then cd "$RUNNER_TEMP/old"; else cd "$GITHUB_WORKSPACE"; fi
+            make runtime
+            dotnet build runtime/RyuPy.Runtime.Tests -nologo -v q
+            sha256sum runtime/RyuPy.Runtime.Tests/bin/Debug/net10.0/RyuPy.Runtime.dll
+            set +e
+            dotnet test runtime/RyuPy.Runtime.Tests --no-build -nologo -v q --logger "trx;LogFileName=$role-full.trx" --results-directory "$RUNNER_TEMP/sum-allocation-evidence"
+            rc=$?
+            set -e
+            echo "ACTUAL_RUNTIME_FULL_STATUS $role $rc"
+          done
+          for n in 1 2 3; do
+            for role in old new; do
+              if test "$role" = old; then cd "$RUNNER_TEMP/old"; else cd "$GITHUB_WORKSPACE"; fi
+              set +e
+              dotnet test runtime/RyuPy.Runtime.Tests --no-build -nologo -v q --filter 'FullyQualifiedName=RyuPy.Runtime.Tests.PySumIntegerAccumulatorTests.AllocationUpperBoundOnLongStreak' --logger "trx;LogFileName=$role-target$n.trx" --results-directory "$RUNNER_TEMP/sum-allocation-evidence"
+              rc=$?
+              set -e
+              echo "ACTUAL_RUNTIME_TARGET_STATUS $role $n $rc"
+            done
+          done
+          python3 - <<'PY'
+          import pathlib,os,xml.etree.ElementTree as E
+          root=pathlib.Path(os.environ["RUNNER_TEMP"],"sum-allocation-evidence")
+          files=sorted(root.glob("*.trx"));assert len(files)==8
+          for p in files:
+              tree=E.parse(p)
+              rows=[e for e in tree.iter() if e.tag.endswith("UnitTestResult") and "AllocationUpperBoundOnLongStreak" in e.attrib.get("testName","")]
+              assert len(rows)==1,(p,rows)
+              row=rows[0]
+              print("ACTUAL_ORIGINAL_ALLOCATION_ASSERTION",p.name,row.attrib.get("outcome"),[(e.tag,e.text) for e in row.iter() if e.tag.endswith("Message")],flush=True)
+          PY
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: original-sum-allocation-bound-receipts
+          path: ${{ runner.temp }}/sum-allocation-evidence
+          if-no-files-found: warn
