@@ -83,7 +83,7 @@ fn ordinary_module_cell_pipeline_keeps_original_and_public_binding() {
 
 #[test]
 fn ordinary_module_cell_rejects_wrong_slot_owner_constructor_and_env() {
-    for mutation in 0..6 {
+    for mutation in 0..8 {
         let (mut program, _) = unit("actual", DECORATED);
         let (id, cell) = plan(&program);
         let owner = &mut program.functions[cell.owner];
@@ -142,6 +142,32 @@ fn ordinary_module_cell_rejects_wrong_slot_owner_constructor_and_env() {
                     }
                 }
             }
+            6 => {
+                let block = &mut owner.body.blocks[cell.completion];
+                let before = block
+                    .stmts
+                    .iter()
+                    .position(|stmt| {
+                        matches!(stmt, Statement::Eval(Rvalue::Call {
+                            callee: Callee::Runtime(RuntimeFn::CellSet), args
+                        }) if matches!(args.first(), Some(Operand::Local(raw)) if *raw == cell.cell))
+                    })
+                    .unwrap();
+                block.stmts.insert(
+                    before,
+                    Statement::SetGlobal {
+                        dest: cell.ordinary.unwrap().public,
+                        value: Operand::Local(cell.original_class),
+                    },
+                );
+            }
+            7 => {
+                let f = &mut program.functions[cell.captures[0].function];
+                f.body.blocks[f.body.entry].stmts.push(Statement::SetGlobal {
+                    dest: cell.ordinary.unwrap().internal,
+                    value: Operand::Const(Constant::Null),
+                });
+            }
             _ => {
                 let block = &mut owner.body.blocks[cell.completion];
                 let index = block
@@ -162,7 +188,13 @@ fn ordinary_module_cell_rejects_wrong_slot_owner_constructor_and_env() {
                 block.stmts.insert(before, store);
             }
         }
-        assert!(validate::validate(&program).is_err(), "mutation {mutation}");
+        let errors = validate::validate(&program).expect_err("真实来源损坏必须拒绝");
+        if mutation == 6 {
+            assert!(errors.iter().any(|error| error.contains("填充前不得写真实公开绑定")));
+        }
+        if mutation == 7 {
+            assert!(errors.iter().any(|error| error.contains("定义 cell/原类/实例入口来源非法")));
+        }
     }
 }
 

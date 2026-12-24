@@ -30,6 +30,7 @@ pub(crate) fn validate(program: &Program, errors: &mut Vec<String>) {
             (true, None) => true,
             (false, Some(plan)) => {
                 ordinary_slots.insert(plan.internal)
+                    && crate::ordinary_class_cells::exclusive_internal(&program.functions, cell)
                     && crate::ordinary_class_cells::valid_origin(
                         &program.globals,
                         program.entry,
@@ -219,7 +220,7 @@ pub(crate) fn environment(function: &Function, capture: &ClassCellCapture) -> Op
     }
 }
 
-fn validate_definition(
+pub(crate) fn validate_definition(
     function: &Function,
     cell: &ClassCellDefinition,
     name: &str,
@@ -314,7 +315,7 @@ fn validate_definition(
 
 /// 追踪本次定义的空/已填状态；循环重新执行 CellNew 会开始新一代，不能沿回边混用。
 /// 异常边保留每个可能的旧状态，因此早填也不能借普通 CFG 分块躲过相位验证。
-fn validate_definition_flow(
+pub(crate) fn validate_definition_flow(
     function: &Function,
     cell: &ClassCellDefinition,
     name: &str,
@@ -352,6 +353,9 @@ fn validate_definition_flow(
                 && state != 2
             {
                 errors.push("类 cell 在class decorator或正常发布之前必须完成填充".into());
+            }
+            if state == 1 && crate::ordinary_class_cells::is_public_store(statement, cell) {
+                errors.push("普通类 cell 填充前不得写真实公开绑定".into());
             }
             pending.extend(handlers.iter().map(|handler| (*handler, state)));
             match statement {

@@ -22,11 +22,30 @@ pub(crate) fn is_internal_store(statement: &Statement, cell: &ClassCellDefinitio
     )
 }
 
+pub(crate) fn is_public_store(statement: &Statement, cell: &ClassCellDefinition) -> bool {
+    cell.ordinary.is_some_and(
+        |plan| matches!(statement, Statement::SetGlobal { dest, .. } if *dest == plan.public),
+    )
+}
+
 pub(crate) fn is_publication(statement: &Statement, cell: &ClassCellDefinition) -> bool {
     cell.ordinary.is_some_and(|plan| {
         matches!(statement,
         Statement::SetGlobal { dest, value: Operand::Local(value) }
         if *dest == plan.public && *value == cell.published_class)
+    })
+}
+
+pub(crate) fn exclusive_internal(
+    functions: &Arena<Function>,
+    cell: &ClassCellDefinition,
+) -> bool {
+    functions.iter().all(|(id, f)| {
+        id == cell.owner
+            || f.body
+                .blocks
+                .iter()
+                .all(|(_, b)| b.stmts.iter().all(|s| !is_internal_store(s, cell)))
     })
 }
 
@@ -113,6 +132,10 @@ pub(crate) fn valid_environment(
 ) -> bool {
     ordinary_function(target)
         && target.definition.is_some()
+        && target.env.is_some_and(|env| {
+            target.params.iter().filter(|p| **p == env).count() == 1
+                && assignments(target, env).is_empty()
+        })
         && crate::source_provenance::for_function(globals, cell.owner)
             .is_some_and(|owner| crate::source_provenance::for_function(globals, id) == Some(owner))
 }
@@ -137,6 +160,7 @@ pub(crate) fn validate_linked(program: &LinkedProgram, errors: &mut Vec<String>)
             .filter(|(_, m)| m.init == cell.owner)
             .collect();
         let valid = slots.insert(plan.internal)
+            && exclusive_internal(&program.functions, cell)
             && owner.is_some_and(|f| {
                 valid_origin(&program.globals, cell.owner, class, f, cell)
                     && valid_source(f, cell, &class.name)
@@ -151,6 +175,9 @@ pub(crate) fn validate_linked(program: &LinkedProgram, errors: &mut Vec<String>)
             });
         if !valid {
             errors.push("普通模块类 cell 的链接入口/真实槽/Env 来源不一致".into());
+        } else if let Some(owner) = owner {
+            crate::validate_class_cells::validate_definition(owner, cell, &class.name, errors);
+            crate::validate_class_cells::validate_definition_flow(owner, cell, &class.name, errors);
         }
     }
 }
