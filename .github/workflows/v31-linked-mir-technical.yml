@@ -1,0 +1,93 @@
+name: Full linked MIR diagnostic technical isolated gate
+on:
+  push:
+    branches: [wip/main-perf-20261224-v31-linked-mir-technical]
+permissions:
+  contents: read
+jobs:
+  technical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 463e89cc0358ed456f933da7a1d56d87eb8650e7
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact source, toolchain and checker
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = 463e89cc0358ed456f933da7a1d56d87eb8650e7
+          test "$(git -C candidate rev-parse 'HEAD^{tree}')" = af22b28e5895f3ecb9b003f07f5dcae0043760cf
+          test "$(git -C harness rev-parse HEAD^)" = 463e89cc0358ed456f933da7a1d56d87eb8650e7
+          work="$(mktemp -d /tmp/ryu-linked-mir-technical.XXXXXX)"
+          echo "WORKROOT=$work" >> "$GITHUB_ENV"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          uv venv --managed-python --python 3.12.13 "$work/cp"
+          echo "CP=$work/cp/bin/python" >> "$GITHUB_ENV"
+          echo "PYTHON=$work/cp/bin/python" >> "$GITHUB_ENV"
+          "$work/cp/bin/python" -B -c 'import pathlib; p=pathlib.Path("harness/tests/validation/linked_mir_diagnostic/technical.py"); compile(p.read_bytes(),str(p),"exec")'
+      - name: Exact formatting observation (do not substitute formatted source)
+        run: |
+          set -euo pipefail
+          cd candidate
+          if cargo fmt --all -- --check > "$WORKROOT/fmt.log" 2>&1; then
+            echo 0 > "$WORKROOT/fmt-status"
+          else
+            echo 1 > "$WORKROOT/fmt-status"
+            cargo fmt --all
+            "$CP" -B - <<'PY'
+          import base64,pathlib,subprocess,hashlib
+          paths=subprocess.check_output(["git","diff","--name-only"]).decode().splitlines()
+          for p in paths:
+              assert p.startswith(("crates/ryupy-driver/src/","crates/ryupy-cli/src/")),p
+              data=pathlib.Path(p).read_bytes()
+              b64=base64.b64encode(data).decode()
+              for i in range(0,len(b64),4096):
+                  print("LINKED_MIR_FORMATTED_FILE",p,hashlib.sha256(data).hexdigest(),i,len(b64),b64[i:i+4096],flush=True)
+          PY
+            git restore --worktree -- .
+          fi
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - name: Actual candidate compile and isolated unit checks
+        run: |
+          set -euo pipefail
+          cd candidate
+          test "$(dotnet --version)" = 10.0.404
+          make runtime
+          cargo test --locked -p ryupy-driver --lib diagnostic_ -- --test-threads=1
+          cargo build --locked --release -p ryupy-cli
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - name: Actual CLI new report, failed path controls, source-free relocated JIT
+        run: |
+          set -euo pipefail
+          "$CP" -B harness/tests/validation/linked_mir_diagnostic/technical.py
+      - name: Report existing exact formatting disposition
+        if: always()
+        run: |
+          test -f "$WORKROOT/fmt-status"
+          echo "Exact candidate formatting status $(cat "$WORKROOT/fmt-status")"
+          test "$(cat "$WORKROOT/fmt-status")" = 0
