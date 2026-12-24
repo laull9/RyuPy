@@ -1,0 +1,87 @@
+name: Supplemental Windows actual Rust rename/share semantics, no wheel or product rebuild
+on:
+  push:
+    branches: [wip/main-wheel-win-rename-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    env:
+      BASE: 8594af279030a76dbfd9000509df6734b2f4427f
+      PRODUCT: 8594af279030a76dbfd9000509df6734b2f4427f
+      TREE: 2b281ae74768cc3b4c8a2eb787dcc690fb6ba615
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+    steps:
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          "CARGO_HOME=D:\c" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 8594af279030a76dbfd9000509df6734b2f4427f
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact v31 source and independent actual Rust rename/share and handle capability
+        working-directory: stock
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if ((git rev-parse HEAD) -ne $env:PRODUCT) { throw 'product mismatch' }
+          if ((git rev-parse 'HEAD^{tree}') -ne $env:TREE) { throw 'tree mismatch' }
+          if ((git -C ../harness rev-parse 'HEAD^1') -ne $env:PRODUCT) { throw 'carrier parent mismatch' }
+          $parent=if($IsWindows){'D:\'}else{'/private/tmp'}
+          $env:WORKROOT=Join-Path $parent ("bd"+[Guid]::NewGuid().ToString('N').Substring(0,7))
+          New-Item -ItemType Directory -Path $env:WORKROOT | Out-Null
+          $env:TMPDIR=Join-Path $env:WORKROOT t
+          New-Item -ItemType Directory -Path $env:TMPDIR | Out-Null
+          "RECEIPTS=$(Join-Path $env:WORKROOT receipts)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          if($IsWindows){
+            $linker=(Get-Command link.exe -ErrorAction Stop).Source
+            if ($linker -notmatch 'VC\\Tools\\MSVC') { throw "wrong linker: $linker" }
+            $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker
+            $env:TEMP=$env:TMPDIR; $env:TMP=$env:TMPDIR
+          }
+          uv venv --managed-python --python 3.12.13 (Join-Path $env:WORKROOT c3)
+          $bin=if($IsWindows){'Scripts/python.exe'}else{'bin/python'}
+          $CP=Join-Path (Join-Path $env:WORKROOT c3) $bin
+          $env:PYTHON=$CP
+          $env:RYUPY_FOREACH_PYTHON=$CP
+          & $CP -B -c "import pathlib; p=pathlib.Path('../harness/tools/wheel-win-rename24/check.py'); compile(p.read_bytes(),str(p),'exec')"
+          if ((Get-FileHash Cargo.lock -Algorithm SHA256).Hash.ToLowerInvariant() -ne '1894def6b62e570bbb67f591c2555ae03da8ff21a5a391454177d704d94c6ca4') { throw 'lock mismatch' }
+          if ((git rev-parse 'HEAD:Cargo.toml') -ne '8c369e4f925486b4e1a453b51943a07d471fb345') { throw 'workspace lint source mismatch' }
+          if ((git status --porcelain --untracked-files=no)) { throw 'tracked source changed' }
+          & $CP -B ../harness/tools/wheel-win-rename24/check.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: wheel-win-rename-reference
+          path: ${{ env.RECEIPTS }}
+          if-no-files-found: ignore
+          retention-days: 5
