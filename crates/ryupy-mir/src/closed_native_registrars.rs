@@ -144,7 +144,11 @@ mod tests {
             .flat_map(ClosedRegistrarId::modules)
             .collect::<Vec<_>>();
         assert_eq!(
-            names.iter().copied().collect::<std::collections::BTreeSet<_>>().len(),
+            names
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
             names.len()
         );
         assert!(!ClosedRegistrarSet::from_required([ClosedRegistrarId::Math]).grouped());

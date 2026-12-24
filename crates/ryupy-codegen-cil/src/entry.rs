@@ -62,11 +62,9 @@ pub(crate) fn closed_initializer(
     for id in registrars.ordered().skip(1) {
         let method = match id {
             ClosedRegistrarId::Core => unreachable!("Core is first"),
-            ClosedRegistrarId::Math if !registrars.grouped() => {
-                res.push_method_reference(
-                    method_ref! { static void @system::RegisterClosedNativeMath() },
-                )
-            }
+            ClosedRegistrarId::Math if !registrars.grouped() => res.push_method_reference(
+                method_ref! { static void @system::RegisterClosedNativeMath() },
+            ),
             ClosedRegistrarId::Math => res.push_method_reference(
                 method_ref! { static void @system::RegisterClosedNativePlanMath() },
             ),
