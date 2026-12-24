@@ -299,13 +299,19 @@ fn inventory(root: &Path) -> Result<BTreeSet<String>> {
             .file_name()
             .into_string()
             .map_err(|_| anyhow::anyhow!("wheel 根名非UTF8"))?;
+        // 仅拒绝同类非规范metadata后缀；不能以fold授予实际来源身份。
+        let folded = name.to_ascii_lowercase();
         ensure!(
             ![".egg-info", ".egg", ".pth", ".zip"]
                 .iter()
-                .any(|ext| name.ends_with(ext)),
+                .any(|ext| folded.ends_with(ext)),
             "wheel 显式根含无法证明归属的安装元数据"
         );
-        if name.ends_with(".dist-info") {
+        if folded.ends_with(".dist-info") {
+            ensure!(
+                name.ends_with(".dist-info"),
+                "wheel 拒绝非规范大小写的dist-info目录"
+            );
             paths::portable(&name)?;
             ensure!(names.len() < 256, "wheel 显式根发行数超限");
             ensure!(
@@ -602,5 +608,30 @@ mod tests {
                 .contains("wheel")
         );
         assert!(!opts.out_dir.exists());
+    }
+
+    #[test]
+    fn actual_casefolded_metadata_suffix_never_grants_ownership() {
+        let root = crate::test_temp::Root::new("wheel-case-metadata");
+        std::fs::create_dir(root.join("ordinary")).unwrap();
+        std::fs::create_dir(root.join("known.dist-info")).unwrap();
+        assert_eq!(
+            inventory(&root).unwrap(),
+            BTreeSet::from(["known.dist-info".to_owned()])
+        );
+        std::fs::rename(root.join("known.dist-info"), root.join("known.DIST-INFO")).unwrap();
+        assert!(inventory(&root).is_err());
+        std::fs::remove_dir(root.join("known.DIST-INFO")).unwrap();
+        for name in [
+            "unsupported.PTH",
+            "unsupported.EGG",
+            "unsupported.EGG-INFO",
+            "unsupported.ZIP",
+        ] {
+            std::fs::write(root.join(name), b"inert metadata").unwrap();
+            assert!(inventory(&root).is_err());
+            std::fs::remove_file(root.join(name)).unwrap();
+        }
+        assert!(inventory(&root).unwrap().is_empty());
     }
 }

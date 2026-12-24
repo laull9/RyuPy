@@ -161,18 +161,25 @@ fn metadata(
     }
     if let Some(values) = meta.get("license-file") {
         let mut declared = BTreeSet::new();
+        let mut resolved = BTreeSet::new();
         for item in values {
             paths::portable(item)?;
             ensure!(declared.insert(item), "wheel License-File 头重复");
-            let modern = format!("{dist}/licenses/{item}");
-            let legacy = format!("{dist}/{item}");
-            let candidates = [modern, legacy];
-            let mut found = candidates
-                .iter()
-                .take(if meta_version == "2.4" { 1 } else { 2 })
-                .filter(|p| members.contains_key(*p));
+            let mut candidates = BTreeSet::from([format!("{dist}/licenses/{item}")]);
+            if meta_version != "2.4" {
+                // PEP639 之前的 wheel/setuptools 曾把许可平铺到 dist-info；
+                // 只能从实际原档精确候选选择唯一文件，不允许两项声明共一文件。
+                let basename = item.rsplit('/').next().context("wheel 许可声明缺文件名")?;
+                candidates.insert(format!("{dist}/{item}"));
+                candidates.insert(format!("{dist}/{basename}"));
+            }
+            let mut found = candidates.iter().filter(|p| members.contains_key(*p));
             let path = found.next().context("wheel 声明的真实许可文件缺失")?;
             ensure!(found.next().is_none(), "wheel 声明许可位置歧义");
+            ensure!(
+                resolved.insert(path.clone()),
+                "wheel 不同许可声明指向同一实际文件"
+            );
             licenses.insert(path.clone());
         }
     }
@@ -241,10 +248,10 @@ pub(super) fn read(raw: &[u8], filename: &str, dist: &str) -> Result<Archive> {
             !row.is_symlink() && !row.encrypted(),
             "wheel ZIP 特殊链接或加密项"
         );
+        let top = safe.split('/').next().context("wheel ZIP 路径缺顶层")?;
+        let folded = top.to_ascii_lowercase();
         ensure!(
-            !safe.split('/').next().unwrap_or("").ends_with(".data")
-                && (!safe.split('/').next().unwrap_or("").ends_with(".dist-info")
-                    || safe.split('/').next() == Some(dist)),
+            !folded.ends_with(".data") && (!folded.ends_with(".dist-info") || top == dist),
             "wheel 不允许 relocated scheme 或其它dist-info"
         );
         if row.is_dir() {
@@ -316,4 +323,54 @@ pub(super) fn read(raw: &[u8], filename: &str, dist: &str) -> Result<Archive> {
         version,
         tags,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn license_paths(version: &str, declared: &[&str], files: &[&str]) -> Result<Vec<String>> {
+        let dist = "proof-1.dist-info";
+        let mut metadata_text = format!("Metadata-Version: {version}\nName: proof\nVersion: 1\n");
+        for path in declared {
+            metadata_text.push_str(&format!("License-File: {path}\n"));
+        }
+        let mut members = BTreeMap::new();
+        let mut add = |path: &str, bytes: Vec<u8>| {
+            members.insert(
+                format!("{dist}/{path}"),
+                Member {
+                    bytes,
+                    mode: Some(0o100644),
+                },
+            );
+        };
+        add("METADATA", metadata_text.into_bytes());
+        add(
+            "WHEEL",
+            b"Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n".to_vec(),
+        );
+        for file in files {
+            add(file, b"actual text notice".to_vec());
+        }
+        Ok(metadata("proof-1-py3-none-any.whl", dist, &members)?.3)
+    }
+
+    #[test]
+    fn legacy_layout_resolves_actual_unique_distinct_files_only() {
+        assert_eq!(
+            license_paths("2.1", &["LICENSE", "legal/COPYING"], &["LICENSE", "COPYING"])
+                .unwrap(),
+            vec!["proof-1.dist-info/COPYING", "proof-1.dist-info/LICENSE"]
+        );
+        assert!(license_paths("2.2", &["a/LICENSE", "b/LICENSE"], &["LICENSE"]).is_err());
+        assert!(
+            license_paths("2.2", &["a/LICENSE"], &["LICENSE", "licenses/a/LICENSE"]).is_err()
+        );
+        assert!(license_paths("2.4", &["a/LICENSE"], &["LICENSE"]).is_err());
+        assert_eq!(
+            license_paths("2.4", &["a/LICENSE"], &["licenses/a/LICENSE"]).unwrap(),
+            vec!["proof-1.dist-info/licenses/a/LICENSE"]
+        );
+    }
 }

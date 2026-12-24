@@ -31,6 +31,18 @@ pub(super) fn verify_resolution(
     Ok(())
 }
 
+fn license_text(bytes: &[u8]) -> Result<()> {
+    let text = std::str::from_utf8(bytes).context("wheel 自动附带许可不是UTF8普通文本")?;
+    ensure!(
+        text.chars().any(|c| !c.is_whitespace())
+            && text
+                .chars()
+                .all(|c| !c.is_control() || matches!(c, '\t' | '\r' | '\n')),
+        "wheel 自动附带许可不是非空普通文本"
+    );
+    Ok(())
+}
+
 fn installer_extra(
     path: &str,
     bytes: &[u8],
@@ -349,6 +361,9 @@ pub(crate) fn read(
             .get(path)
             .context("wheel 许可/元数据缺安装成员")?;
         byte_data(path, &member.bytes, member.mode, actual.mode)?;
+        if role == "wheel_license" {
+            license_text(&member.bytes)?;
+        }
         let tail = path
             .strip_prefix(&format!("{dist_info}/"))
             .context("wheel 许可/元数据未属原发行")?;
@@ -374,4 +389,23 @@ pub(crate) fn read(
     )?;
     plan.wheel = Some(proof);
     Ok(plan)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automatic_license_requires_text_not_explicit_opaque_data() {
+        license_text("License\n\t许可\r\n".as_bytes()).unwrap();
+        for bytes in [
+            &b""[..],
+            &b" \r\n\t"[..],
+            &b"opaque\x00text"[..],
+            &b"\xff\x01"[..],
+        ] {
+            assert!(license_text(bytes).is_err());
+        }
+        byte_data("selected", b"\xff\x01", Some(0o644), 0o644).unwrap();
+    }
 }
