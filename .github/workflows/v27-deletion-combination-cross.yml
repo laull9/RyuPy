@@ -1,0 +1,117 @@
+name: Exact v27 deletion, package, entry and owner physical cross
+on:
+  push:
+    branches: [wip/main-v27-deletion-combination-cross-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  actual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      BASE: 41731325e1ef4144bca2e94cd25112389d7e275e
+      TREE: a6e91ef195366a12719e826f6914e49b50e29ca8
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/v27-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact product and immutable original checkers
+        run: |
+          set -euxo pipefail
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          test "$(dotnet --version)" = 10.0.404
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git rev-parse HEAD:tests/validation/package_flow_receiver_gate/fixtures.py)" = '3e9dc14bce6fad47adb9d7120b1b4c6e6bdeded2'
+          test "$(git rev-parse HEAD:tests/validation/package_flow_receiver_gate/hard_pe.py)" = 'b65a9464da18a5df22d09b9ae406b07bb9cc2445'
+          test "$(git rev-parse HEAD:tests/validation/package_flow_receiver_gate/package_pe.py)" = 'a64ac12dcbeaaea03ceb3fcd7bff4740f890ac34'
+          test "$(git rev-parse HEAD:tests/validation/package_flow_receiver_gate/slot_pe.py)" = 'c590e8491864fe011e1701f5ac0fadf8364b7865'
+          test "$(git rev-parse HEAD:tests/validation/package_flow_receiver_gate/probe.py)" = '19a42ee2ff7a5eef83405ca1762ff62c5a04f163'
+          test "$(git rev-parse HEAD:tests/validation/package_flow_receiver_gate/pe/Inspect.csproj)" = '5c7eaaaad559c5ca575c09fa28f1a41f61a9b9b1'
+          test "$(git rev-parse HEAD:tests/validation/package_flow_receiver_gate/pe/inspect.cs)" = '6dc951278babdd146acfdcd2d59780ba53dccb0c'
+          test "$(git rev-parse HEAD:tools/discover-owned-physical24/check.py)" = '04ce34600c1fcdbd893ba4a499bb6fb2be6624a5'
+          test "$(git rev-parse HEAD:tools/discover-owned-physical24/cross.py)" = '7e5e5cf25f1591587a833d063d1bd2c899f17d99'
+          test "$(git rev-parse HEAD:tools/discover-owned-physical24/old_boundaries.py)" = '2769cf4449553b3c71e0fbabdc65a7ebd77a1ba4'
+          test "$(git rev-parse HEAD:tools/discover-owned-physical24/owned_pe.py)" = '3b4cb095d1a412e3b996b772c3c593e523a5983b'
+          test "$(git rev-parse HEAD:tools/v16-static-globals24/check.py)" = '7f852059a0925ead4672d05fa8b5fea16b8981a5'
+          test "$(git rev-parse HEAD:tools/v25-package-owner-cross/check.py)" = 'db57fc31960b642bd61e88c383c9e16ad7013f0e'
+          test "$(git rev-parse HEAD:tests/validation/deletion_flow_physical/check.py)" = '66a9e960262e890e6147ccfbe65b7db12de5ea73'
+          test "$(git rev-parse HEAD:tests/validation/deletion_flow_physical/hard_pe.py)" = 'b65a9464da18a5df22d09b9ae406b07bb9cc2445'
+          test "$(git rev-parse HEAD:tools/v26-entry-combination/check.py)" = '05f1cb8945587747738f15b26a60b298e661b1a4'
+          test "$(git rev-parse HEAD:tools/v26-entry-combination/common.py)" = '002bee9a0b18b10546bd2042e40057c04bd2c8c5'
+          test "$(git rev-parse HEAD:tools/v26-entry-combination/cases.json)" = '39b8b0ba74b74535dca6f692b9133dde3fb92d89'
+          test "$(git rev-parse HEAD:tools/v27-deletion-combination/check.py)" = '4851b77f460a7ab5ad7109761554bae41f54edc4'
+          test "$(git rev-parse "$BASE:tests/fixtures/native_discovered_owner_flow/success.py")" = 'c2ad6e613d3898ac7dd41c1528d13b5864c49108'
+          test "$(git rev-parse "$BASE:tests/fixtures/native_discovered_owner_flow/origin.py")" = 'ecf809cb5932e3e11a9082d7222d5c77ea3b5dc6'
+          test "$(git rev-parse "$BASE:tests/fixtures/native_discovered_owner_flow/annotation_hidden.py")" = '959a0860c732a49d83ba0cdefabd64a387398027'
+          test "$(git rev-parse "$BASE:tests/cases/flow_alias/ordinary_flow_alias/entry.py")" = '448da1694ae97c61159af0f1cff22c33c45cb362'
+          test "$(git rev-parse "$BASE:tests/e2e/phase3/m3_11_ordinary_mi_entry_deep.py")" = 'f36efd19969e3ae537f89981c29f5369de9c4431'
+          test "$(git rev-parse "$BASE:tests/cases/ordinary_deletion_flow/straight_reinsert/leaf.py")" = '64f849cd4d1be2f63a6cb01f6d3adeaaec76ad3e'
+          test "$(git rev-parse "$BASE:tests/cases/ordinary_deletion_flow/cold_retry/leaf.py")" = '9ea5f7651d2a6ef73ba01d9f259478127d0edd33'
+          printf '%s\n' .github/workflows/v27-deletion-combination-cross.yml tests/validation/deletion_flow_physical/check.py tests/validation/deletion_flow_physical/hard_pe.py tests/validation/package_flow_receiver_gate/fixtures.py tests/validation/package_flow_receiver_gate/hard_pe.py tests/validation/package_flow_receiver_gate/package_pe.py tests/validation/package_flow_receiver_gate/pe/Inspect.csproj tests/validation/package_flow_receiver_gate/pe/inspect.cs tests/validation/package_flow_receiver_gate/probe.py tests/validation/package_flow_receiver_gate/slot_pe.py tools/discover-owned-physical24/check.py tools/discover-owned-physical24/cross.py tools/discover-owned-physical24/old_boundaries.py tools/discover-owned-physical24/owned_pe.py tools/v16-static-globals24/check.py tools/v25-package-owner-cross/check.py tools/v26-entry-combination/cases.json tools/v26-entry-combination/check.py tools/v26-entry-combination/common.py tools/v27-deletion-combination/check.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/oracle"
+          uv venv --managed-python --python 3.9.25 "$RUNNER_TEMP/oracle39"
+          "$RUNNER_TEMP/oracle/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,12,13)'
+          "$RUNNER_TEMP/oracle39/bin/python" -IBS -c 'import sys; assert sys.version_info[:3] == (3,9,25)'
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact CLI, default feature resolution and staged runtime
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"; out="$t/v27-proof"; mkdir "$out"
+          py="$t/oracle/bin/python"
+          "$py" -B -m py_compile tools/v27-deletion-combination/check.py tests/validation/deletion_flow_physical/check.py tools/v26-entry-combination/check.py tools/v25-package-owner-cross/check.py tools/discover-owned-physical24/{check,cross,old_boundaries,owned_pe}.py tests/validation/package_flow_receiver_gate/{probe,fixtures,hard_pe,package_pe,slot_pe}.py
+          git worktree add --detach "$t/product" "$BASE"
+          (
+            cd "$t/product"
+            test "$(dotnet --version)" = 10.0.404
+            test "$(git rev-parse HEAD^{tree})" = "$TREE"
+            test -z "$(git status --porcelain)"
+            export PYTHON="$py"
+            CARGO_TARGET_DIR="$t/target-product" cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$out/build.jsonl"
+            "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$out/build.jsonl"
+            export IO_FEED="$t/feed"
+            "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          )
+          find "$t/target-product/release/build" -path '*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll' -exec sha256sum {} + | cut -d' ' -f1 | sort -u > "$out/runtime.sha256"
+          test "$(wc -l < "$out/runtime.sha256")" = 1
+          sha256sum "$t/target-product/release/ryupy" | tee "$out/cli.sha256"
+          dotnet build tests/validation/package_flow_receiver_gate/pe/Inspect.csproj -c Release -o "$t/receiver-pe"
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$t/actual-pe"
+      - name: Real disjoint deletion, package, entry and owner cross
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP"; out="$t/v27-proof"
+          unset RYUPY_RUNTIME_DIR
+          export RestoreSources="$t/feed" NuGetAudit=false CppCompilerAndLinker=gcc
+          "$t/oracle/bin/python" -IBS tools/v27-deletion-combination/check.py "$t/target-product/release/ryupy" "$t/oracle39/bin/python" "$t/receiver-pe/Inspect.dll" "$t/actual-pe/PeAudit.dll" "$out/cross" "$(cat "$out/runtime.sha256")" 2>&1 | tee "$out/actual.log"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v27-deletion-combination-proof
+          path: ${{ runner.temp }}/v27-proof
+          retention-days: 5
+          if-no-files-found: warn
