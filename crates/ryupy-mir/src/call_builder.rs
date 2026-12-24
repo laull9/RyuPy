@@ -21,6 +21,9 @@ use crate::build::ty_to_mir;
 use crate::expr_builder::ExprBuilder;
 use crate::mir::{Callee, Constant, MirType, Operand, RuntimeFn, Rvalue, Statement};
 
+#[path = "call_public_dynamic.rs"]
+mod public_dynamic;
+
 /// 一个实参在绑定计划中的去向。
 #[derive(Clone, Copy, Debug)]
 enum ArgSlot {
@@ -93,6 +96,9 @@ impl ExprBuilder<'_> {
             return self.call_defaults_or_published(fn_id, args, call_ty);
         };
         // 冻结的是实际函数引用；参数副作用之后仍从此对象取defaults和Module。
+        if let Some(result) = self.call_public_dynamic(fn_id, args, &plan, call_ty) {
+            return result;
+        }
         let origin = self.capture_direct_origin(fn_id);
         let mut call_args = self.build_static_arguments(fn_id, args, &plan, origin.as_ref());
         if let Some(origin) = origin {
@@ -213,6 +219,17 @@ impl ExprBuilder<'_> {
             values.push((op, ty));
         }
 
+        self.bind_static_arguments(fn_id, args, plan, origin, &values)
+    }
+
+    fn bind_static_arguments(
+        &mut self,
+        fn_id: FuncId,
+        args: &[CallArg],
+        plan: &BindPlan,
+        origin: Option<&Operand>,
+        values: &[(Operand, Ty)],
+    ) -> Vec<Operand> {
         let func = &self.hir.functions[fn_id];
         let mut extra_positional: Vec<Operand> = Vec::new();
         let mut extra_keyword: Vec<(String, Operand)> = Vec::new();
