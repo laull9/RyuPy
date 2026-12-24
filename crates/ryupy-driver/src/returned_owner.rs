@@ -1143,7 +1143,13 @@ mod tests {
             .join("../../tests/fixtures/native_discovered_owner_flow");
         let entry = root.join("entry.py");
         std::fs::copy(fixture.join("annotation_hidden_consumer.py"), &entry).unwrap();
-        for name in ["origin.py", "relay.py", "ledger.py", "typed.py", "annotation_hidden.py"] {
+        for name in [
+            "origin.py",
+            "relay.py",
+            "ledger.py",
+            "typed.py",
+            "annotation_hidden.py",
+        ] {
             std::fs::copy(fixture.join(name), root.join(name)).unwrap();
         }
         let mut sess = Session::default();
@@ -1214,8 +1220,10 @@ mod tests {
         };
         assert_ne!(owner.module, index);
         assert_eq!(sources[owner.module].name, "origin");
-        assert!(ryupy_hir::validate_instance_aot_owned_closures(&sources[owner.module].parsed)
-            .is_empty());
+        assert!(
+            ryupy_hir::validate_instance_aot_owned_closures(&sources[owner.module].parsed)
+                .is_empty()
+        );
         assert!(graph_safe(&graph, owner.module, index, &mut solver));
         assert!(witness(&graph, &owner, &mut solver).is_some());
         assert!(discover(&sess, &sources, index).is_none());
@@ -1229,7 +1237,13 @@ mod tests {
         assert!(!fixture("closure_only.py", &common, None));
         assert!(!fixture(
             "annotation_consumer.py",
-            &["origin.py", "relay.py", "ledger.py", "typed.py", "annotation_side.py"],
+            &[
+                "origin.py",
+                "relay.py",
+                "ledger.py",
+                "typed.py",
+                "annotation_side.py"
+            ],
             None
         ));
         assert!(!fixture(
