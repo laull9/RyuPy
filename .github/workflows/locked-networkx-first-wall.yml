@@ -1,0 +1,66 @@
+name: 原锁NetworkX单项目NativeAOT首错误与实际源码
+on:
+  push:
+    branches: [wip/main-locked-networkx-first-wall-20261224]
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      INSTA_UPDATE: 'no'
+      PYTHONDONTWRITEBYTECODE: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact clean product, only original locked AOT gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'cf75ad50fbd187e4ee0bf47ab06658dea5974fd1'
+          w="$RUNNER_TEMP/locked-nx"
+          mkdir -p "$w/tmp"
+          export TMPDIR="$w/tmp" CARGO_TARGET_DIR="$w/target"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$w"
+          uv venv --managed-python --python 3.12.13 "$w/cp"
+          export PYTHON="$w/cp/bin/python"
+          test "$("$PYTHON" -V)" = 'Python 3.12.13'
+          git worktree add --detach "$w/product" 'cf75ad50fbd187e4ee0bf47ab06658dea5974fd1'
+          cd "$w/product"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(git rev-parse HEAD^{tree})" = '8cd563fb269d1d89882e3eccb45007a6efd999df'
+          test -z "$(git status --porcelain)"
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$w/default.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$w/default.jsonl"
+          embedded=("$CARGO_TARGET_DIR"/debug/build/*/out/dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll)
+          test "${#embedded[@]}" = 1
+          sha256sum "$CARGO_TARGET_DIR/debug/ryupy" "${embedded[0]}"
+          "$PYTHON" -IBS "$GITHUB_WORKSPACE/tools/locked-networkx-first-wall/check.py" "$w/product" "$CARGO_TARGET_DIR/debug/ryupy" "$w/receipt"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: locked-networkx-first-wall
+          path: |
+            ${{ runner.temp }}/locked-nx/receipt/diagnosis.json
+            ${{ runner.temp }}/locked-nx/receipt/original-networkx/evidence/*
+          retention-days: 5
+          if-no-files-found: warn
