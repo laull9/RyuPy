@@ -79,6 +79,7 @@ public class PyPackageFlowReceiverTests
     [InlineData("wrong-getter")]
     [InlineData("wrong-site")]
     [InlineData("stale-source")]
+    [InlineData("source-re-register-during")]
     [InlineData("wrong-mode")]
     [InlineData("wrong-keys")]
     [InlineData("owner-reentry")]
@@ -86,6 +87,7 @@ public class PyPackageFlowReceiverTests
     {
         using var s=new Scope();
         int runs=0, replacements=0;
+        PyModule? oldSource=null;
         var child=s.Add(s.Leaf,false,fields=>{
             runs++;
             if (change=="wrong-mode") PyModules.OpenFlowStar(s.Leaf);
@@ -93,6 +95,11 @@ public class PyPackageFlowReceiverTests
             if (change=="owner-reentry") PyModules.Import(s.Root);
             fields["key"]=17L;
             PyModules.RecordFlowStar(s.Leaf,"key");
+            if (change=="source-re-register-during")
+            {
+                Assert.True(PyModules.TryCached(s.Leaf,out oldSource));
+                s.Add(s.Leaf,false,_=>replacements++);
+            }
         });
         Scope.Unit? owner=null;
         owner=s.Add(s.Root,true,fields=>{
@@ -108,10 +115,16 @@ public class PyPackageFlowReceiverTests
         }
         else PyModules.SealPackageFlowSite(s.Root,owner.Init,10,s.Leaf,child.Init,3);
         if (change=="stale-source") s.Add(s.Leaf,false,_=>replacements++);
-        Assert.Throws<PyNotImplementedError>(()=>PyModules.Import(s.Root));
+        var error=Assert.Throws<PyNotImplementedError>(()=>PyModules.Import(s.Root));
+        if (change=="source-re-register-during")
+        {
+            Assert.Contains("package flow source or receiver changed",error.Message);
+            Assert.True(PyModules.TryCached(s.Leaf,out var stillCached));
+            Assert.Same(oldSource,stillCached);
+        }
         Assert.Equal("initial",owner.Fields["key"]);
         Assert.False(PyModules.TryCached(s.Root,out _));
-        Assert.Equal(change is "wrong-mode" or "wrong-keys" or "owner-reentry"?1:0,runs);
+        Assert.Equal(change is "wrong-mode" or "wrong-keys" or "owner-reentry" or "source-re-register-during"?1:0,runs);
         Assert.Equal(0,replacements);
     }
 }
