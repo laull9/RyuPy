@@ -1,0 +1,59 @@
+name: v32 original explicit receiver scope and default controls
+on:
+  push:
+    branches: [wip/main-integrated-v32-receiver-physical-20261224]
+permissions:
+  contents: read
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9.25'
+      - run: echo "CP39=$(which python)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: tests/pinned-python.txt
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact product plus test-only diagnostic carrier
+        run: |
+          set -euxo pipefail
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          test "$(git rev-parse HEAD^)" = d2122c28a8c6b0e78c9375a5817e1086a6dffea3
+          test "$(git rev-parse 'HEAD^1^{tree}')" = ec125571fa02f39453602aa64bf05f0ff201eef4
+          git diff HEAD^ HEAD --exit-code -- crates runtime tests/cases tests/projects
+          test "$(dotnet --version)" = '10.0.403'
+          test "$("$CP39" -V)" = 'Python 3.9.25'
+          test "$(python -V)" = 'Python 3.12.13'
+      - run: cargo fmt --all -- --check
+      - name: Unchanged CLI and independent test-only observer
+        run: |
+          cargo build --locked -p ryupy-cli
+          mkdir -p crates/ryupy-driver/examples
+          test ! -e crates/ryupy-driver/examples/hybrid_observer.rs
+          cp tests/validation/hybrid_native_receiver/observer.rs crates/ryupy-driver/examples/hybrid_observer.rs
+          cargo build --locked -p ryupy-driver --example hybrid_observer
+          rm crates/ryupy-driver/examples/hybrid_observer.rs
+          git diff HEAD --exit-code -- crates runtime
+      - run: dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$RUNNER_TEMP/reader"
+      - run: python -B tests/validation/hybrid_native_receiver/check.py target/debug/ryupy "$CP39" "$(which python)" "$RUNNER_TEMP/reader/PeAudit.dll" target/debug/examples/hybrid_observer
