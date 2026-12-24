@@ -305,3 +305,59 @@ binding and invocation/error/metadata semantics independently before
 admitting lru_cache or arbitrary callbacks. Preserve ordinary default roots,
 provider/resource guards and all SDK/third-party assets. This future scope
 is independent of the still-pending flat graph full physical gate.
+
+### Actual ordinary native import and callable controls (not strict admission)
+
+On exact narrow baseline `92dbd593...`, independent test-only compiler/CLI
+observations `440eee11...` / [51515230737](https://github.com/laull9/RyuPy/actions/runs/51515230737)
+job 159205872272 retain actual source owner, linked MIR ImportAttr and
+exception paths, all original CP3.9.25/3.12.13 stdout/stderr, JIT and relocated
+directory NativeAOT loader evidence. Six equal controls:
+
+* actual native math export (13 B), native math absent export and actual
+  ImportError fallback (16 B), actual native functools decorator/default/
+  cache consumer (41 B);
+* real local functools shadow with missing export executes source fallback (74 B);
+* real native math and functools attribute rebinding followed by from-import
+  (8 and 24 B) returns replacement identity, not original registrar identity.
+
+Two initial local math cases selected the pinned CP native builtin (13 B)
+while RyuPy selected the local hard source (41/39 B). Keep this discrepancy
+raw and **not an equal-owner exception oracle**. Independent pinned CP source
+identity `75c3093a...` / [51516485892](https://github.com/laull9/RyuPy/actions/runs/51516485892)
+job 159209921798 actually shows on both releases: math not cached before import,
+present in sys.builtin_module_names, local script path correct, actual origin
+built-in/no __file__/no local marker. functools is neither cached nor builtin
+and the same control selects the local source. Corrected independent actual
+local functools ValueError during initialization propagates through the
+inner ImportError handler to the outer ValueError handler; cache/fallback
+not executed. Actual dual CP/JIT/moved AOT all 44 B SHA
+`0d2c5b77297a931798859d2aeba56ca317f2fc346c6105e7305f1849b64a66bc`.
+CP math distribution-specific builtin precedence is separate from RyuPy
+ordinary source resolver semantics. The remaining cache-alias control
+(`sys.modules['math']` replacement) is explicitly refused by current
+RyuPy with registered-module alias NotImplementedError, not equivalent to
+the CP run.
+
+Independent wrapper effects `3ab28ba1...` /
+[51515725644](https://github.com/laull9/RyuPy/actions/runs/51515725644)
+job 159207459031 and own raw receipt inspection
+[51516900909](https://github.com/laull9/RyuPy/actions/runs/51516900909)
+job 159211265759: real `memo.__wrapped__` reassignment leaves private
+invocation target and cache intact in both CP releases and ordinary
+RyuPy JIT/moved AOT (45 B; raw function called with 3 and 4, hits1 misses2).
+Actual `PyLruCache` readonly `_function` is distinct from public mutable
+metadata. Do not authenticate a callable by public __wrapped__.
+
+With user-defined colliding hash/equality key, same returns 1,1,2 but pinned
+dual CP observes 9 events (including final extra eq(1,2)) versus 8 in
+ordinary RyuPy JIT/moved AOT; 128 versus 114 B. Official CP
+`v3.9.25` and `v3.12.13` bounded lru_cache code (Modules/_functoolsmodule.c
+lines 991/1011/1053 and 1007/1027/1069 respectively) does known-hash
+lookup, wrapped call, lookup again, then known-hash dict insertion;
+actual RyuPy Invoke performs Find, call, Find then hash-bucket Add.
+This supports the inference of an insertion lookup difference, not a
+language guarantee about exact callback counts. Do not insert fake equality
+calls or optimize based on this small fixture. Unknown custom key hash/
+equality/callback effects remain disqualifying for a future closed graph
+with known native wrapper.
