@@ -1,0 +1,82 @@
+name: v18三原math精确整数+旧标量真实组合门
+on:
+  push:
+    branches: [wip/main-v18-native-math-cross-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: a2d8d1582d8b7b70895221c136cab08f2a0d49ec
+          path: old-product
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/v18-math-cross-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: 锁定实际v17/v18、原math8 blob与真实物理执行
+        run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP
+          test "$(git rev-parse HEAD^)" = 61be499890d3bf5cc5534ebe6e46671e3ad542b9
+          test "$(git rev-parse 'HEAD^^{tree}')" = c81b1096c46da554cd3e07dc41e14dc020efef67
+          test "$(git -C old-product rev-parse HEAD)" = a2d8d1582d8b7b70895221c136cab08f2a0d49ec
+          test "$(git -C old-product rev-parse 'HEAD^{tree}')" = df47e4c178cf658847b89c4adac596459f5cbf41
+          test "$(git hash-object 'docs/stdlib-numeric.md')" = '9541a4e6d3991e1c01495e6a43cc556c3723852b'
+          test "$(git hash-object 'runtime/RyuPy.Runtime/PyMathExactIntegers.cs')" = '439b66ae9d43e217e8b03708f6389e33c20c651a'
+          test "$(git hash-object 'runtime/RyuPy.Runtime/PyMathModule.cs')" = '076b4b2fde20fbad15016b279c6b1e4868163088'
+          test "$(git hash-object 'runtime/RyuPy.Runtime.Tests/PyMathExactIntegersTests.cs')" = '7921c005c2c910e45f7ca1a2301953d7f429fbcb'
+          test "$(git hash-object 'runtime/RyuPy.Runtime.Tests/PyMathModuleTests.cs')" = '6055d968a7f24c8a4f3549d5b676a6b12f32dc3e'
+          test "$(git hash-object 'tests/e2e/phase3/m3_5_math_exact_values.py')" = 'c0a5ee413f77157583df886de16de553ae6e481f'
+          test "$(git hash-object 'tests/e2e/phase3/m3_5_math_exact_callbacks.py')" = 'c6768f7cecec95a47cb06b6658297a9d12d6825b'
+          test "$(git hash-object 'tests/e2e/phase3/m3_5_math_exact_warnings.py')" = '48aea72330e9f2caef17045137b9ff05fe516f34'
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          test "$(dotnet --version)" = 10.0.403
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          mkdir -p "$t/receipts"
+          (cd old-product && CARGO_TARGET_DIR="$t/old-target" cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$t/receipts/old.jsonl")
+          CARGO_TARGET_DIR="$t/new-target" cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$t/receipts/new.jsonl"
+          "$PYTHON" -IBS -c 'import json,sys; assert all([r["features"] for r in map(json.loads,open(p)) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]] for p in sys.argv[1:])' "$t/receipts/old.jsonl" "$t/receipts/new.jsonl"
+          for arm in old new; do
+            runtime="$("$PYTHON" -IBS -c 'import json,sys; from pathlib import Path; rows=[x for x in map(json.loads,open(sys.argv[1])) if x["reason"]=="build-script-executed" and "/crates/ryupy-driver#" in x["package_id"]]; assert len(rows)==1,rows; p=Path(rows[0]["out_dir"])/"dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"; assert p.is_file() and Path(sys.argv[2]).resolve() in p.resolve().parents; print(p)' "$t/receipts/$arm.jsonl" "$t/$arm-target")"
+            sha256sum "$runtime" "$t/$arm-target/release/ryupy" | tee "$t/receipts/$arm.sha256"
+          done
+          "$PYTHON" -IBS tests/aot/v18_math_cross/gate.py "$t/old-target/release/ryupy" "$t/new-target/release/ryupy" "$t/3.9.25/bin/python" "$t/receipts" | tee "$t/receipts/math.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v18-math-cross-receipts
+          path: |
+            ${{ runner.temp }}/receipts/*.log
+            ${{ runner.temp }}/receipts/*.sha256
+            ${{ runner.temp }}/receipts/**/evidence/*.*
+          retention-days: 5
