@@ -90,6 +90,11 @@ pub struct Session {
     pub fixed_binding_build: bool,
     /// 显式输出普通构建的编译阶段标记；默认关闭，不改变运行时 ABI。
     pub diagnostic_stages: bool,
+    /// 显式本地完整链接MIR观察，不授予运行能力。
+    pub diagnostic_linked_mir: Option<PathBuf>,
+    /// 本次真实编译文本摘要；仅诊断，不属于部署元数据。
+    #[doc(hidden)]
+    pub diagnostic_linked_mir_sources: Vec<String>,
     /// 本次编译显式包含的源码模块；只加入依赖图，仍在import时初始化。
     pub include_modules: Vec<String>,
     pub sources: SourceDb,

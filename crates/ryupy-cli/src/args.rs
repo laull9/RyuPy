@@ -140,6 +140,9 @@ pub(super) struct Cli {
     /// 强制使用纯 RyuPy 执行域
     #[arg(long, global = true, conflicts_with = "cpython_provider")]
     pub(super) native: bool,
+    /// Linux glibc x64：原生build时输出完整链接MIR脱敏本地报告（私有绝对新路径）。
+    #[arg(long, global = true, requires = "native", conflicts_with_all = ["licenses", "help_advanced"])]
+    pub(super) diagnostic_linked_mir: Option<PathBuf>,
     /// 显式将本地整模块/包委派给随包 CPython 解释执行（可重复，禁止静默回退）
     #[arg(long = "cpython-module", global = true, conflicts_with = "native")]
     pub(super) cpython_modules: Vec<String>,

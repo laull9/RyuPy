@@ -72,6 +72,9 @@ pub mod python_selection;
 mod resources;
 pub mod runtime;
 mod stage_trace;
+mod diagnostic_report;
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod diagnostic_linked_mir;
 mod trace_product;
 pub use trace_product::TraceEntry;
 
@@ -472,6 +475,7 @@ pub fn build_configured(
         "wheel 资源不支持原生绑定"
     );
     if let Some(path) = binding {
+        anyhow::ensure!(sess.diagnostic_linked_mir.is_none(), "linked MIR diagnostic excludes native binding");
         return if opts.aot {
             aot_layout::build(opts, |inner, owned| {
                 binding_build::build_in_attempt(sess, inner, path, resources, owned)
@@ -494,6 +498,16 @@ pub fn build_with_resources(
         resource_request.is_none() || opts.aot,
         "--resources 仅可与 --aot 同用"
     );
+    if let Some(mut diagnostic) = diagnostic_report::Target::prepare(sess, opts, resource_request)? {
+        // 既有发布事务保持权威；仅事务成功后提交私有诊断，不进入产物树。
+        let artifacts = if opts.aot {
+            aot_layout::build(opts, |inner, owned| build_with_resources_inner(sess, inner, resource_request, Some(owned), Some(&mut diagnostic)))?
+        } else {
+            cpython_jit::build(opts, |inner| build_with_resources_inner(sess, inner, resource_request, None, Some(&mut diagnostic)))?
+        };
+        diagnostic.finish();
+        return Ok(artifacts);
+    }
     if sess.wheel_resources {
         anyhow::ensure!(
             opts.aot
@@ -550,7 +564,7 @@ pub fn build_with_resources(
             all(target_os = "macos", target_arch = "aarch64")
         ))]
         return aot_layout::build_wheel(opts, |inner, owned| {
-            build_with_resources_inner(sess, inner, resource_request, Some(owned))
+            build_with_resources_inner(sess, inner, resource_request, Some(owned), None)
         });
         #[cfg(not(any(
             all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
@@ -560,11 +574,11 @@ pub fn build_with_resources(
     }
     if opts.aot {
         return aot_layout::build(opts, |inner, owned| {
-            build_with_resources_inner(sess, inner, resource_request, Some(owned))
+            build_with_resources_inner(sess, inner, resource_request, Some(owned), None)
         });
     }
     cpython_jit::build(opts, |inner| {
-        build_with_resources_inner(sess, inner, resource_request, None)
+        build_with_resources_inner(sess, inner, resource_request, None, None)
     })
 }
 
@@ -573,6 +587,7 @@ fn build_with_resources_inner(
     opts: &BuildOptions,
     resource_request: Option<&Path>,
     owned: Option<&aot_layout::OwnedAttempt>,
+    mut diagnostic: Option<&mut diagnostic_report::Target>,
 ) -> Result<Artifacts> {
     let trace = stage_trace::StageTrace::new(sess.diagnostic_stages);
     aot::validate_before_build(&opts.input, opts.aot)?;
@@ -634,6 +649,9 @@ fn build_with_resources_inner(
     trace.mark("begin", "emit", "-");
     let (bytes, context) = if opts.aot {
         let emitted = ryupy_codegen_cil::emit_source_assembly_with_report(&linked, &emit_opts)?;
+        if let Some(target)=diagnostic.as_deref_mut() {
+            target.capture(&linked,&sess.diagnostic_linked_mir_sources,&emitted.report,&emitted.bytes,true);
+        }
         let context = manifest::ManifestContext::new(
             emitted.report,
             sources,
@@ -642,6 +660,11 @@ fn build_with_resources_inner(
             sess,
         )?;
         (emitted.bytes, Some(context))
+    } else if let Some(target)=diagnostic {
+        // 同一次Resolution与真实PE，不二次编译或另建模块图。
+        let emitted = ryupy_codegen_cil::emit_source_assembly_with_report(&linked,&emit_opts)?;
+        target.capture(&linked,&sess.diagnostic_linked_mir_sources,&emitted.report,&emitted.bytes,false);
+        (emitted.bytes,None)
     } else {
         let bytes = ryupy_codegen_cil::emit_source_assembly(&linked, &emit_opts)?;
         (bytes, None)

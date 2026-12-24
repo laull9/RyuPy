@@ -41,7 +41,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if cli.diagnostic_linked_mir.is_some()
+        && (!cli.native || !matches!(&command, Command::Build { onefile: false, macos_app: None, resources: None, native_binding: None, .. }))
+    {
+        eprintln!("error: --diagnostic-linked-mir requires ordinary explicit --native build JIT/standalone");
+        return ExitCode::FAILURE;
+    }
     let mut sess = Session {
+        diagnostic_linked_mir: cli.diagnostic_linked_mir,
         wheel_resources,
         #[cfg(feature = "native-text-abi")]
         experimental_native_text_abi: cli.experimental_native_text_abi,

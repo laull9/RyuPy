@@ -15,6 +15,9 @@ pub(super) fn compile_linked_traced(
     Option<resources::ResourcePlan>,
 )> {
     accumulator_options::validate(sess)?;
+    if sess.diagnostic_linked_mir.is_some() {
+        sess.diagnostic_linked_mir_sources.clear();
+    }
     let distribution_payload = distribution_metadata::prepare(sess)?;
     sess.module_environment_report.clear();
     trace.mark("begin", "graph-load", "-");
@@ -629,6 +632,10 @@ pub(super) fn compile_linked_traced(
             stop_if_errors(sess)?;
         }
         mapping[index] = Some(u32::try_from(units.len())?);
+        if sess.diagnostic_linked_mir.is_some() {
+            anyhow::ensure!(sess.diagnostic_linked_mir_sources.len()==units.len(), "linked MIR diagnostic source identity");
+            sess.diagnostic_linked_mir_sources.push(diagnostic_report::digest(module.text.as_bytes()));
+        }
         if collect_manifest && automatic {
             summaries.push(manifest::SourceSummary::new(
                 u32::try_from(units.len())?,
