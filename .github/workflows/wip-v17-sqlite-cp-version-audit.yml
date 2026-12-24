@@ -1,0 +1,44 @@
+name: Exact v17 original SQLite DBAPI dual CP version audit
+on:
+  push:
+    branches: [wip/main-perf-20261224-v17-sqlite-cp-version-audit]
+permissions:
+  contents: read
+jobs:
+  oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a2d8d1582d8b7b70895221c136cab08f2a0d49ec
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Two exact original CPython oracles, no RyuPy compilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = a2d8d1582d8b7b70895221c136cab08f2a0d49ec
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, tempfile, subprocess, hashlib, difflib, json
+          root=Path(tempfile.mkdtemp(prefix='sqlite-cp-audit-',dir=os.environ['RUNNER_TEMP']))
+          src=Path.cwd()/'tests/e2e/phase3/m3_sqlite3_dbapi.py';entry=root/'original.py';entry.write_bytes(src.read_bytes())
+          print('SQLITE_CP_SOURCE_SHA',hashlib.sha256(entry.read_bytes()).hexdigest())
+          outputs={}
+          for version in ('3.9.25','3.12.13'):
+              venv=root/('venv-'+version);subprocess.run(['uv','venv','--managed-python','--python',version,venv],check=True)
+              py=venv/'bin/python';cwd=root/('run-'+version);cwd.mkdir()
+              env={**os.environ,'PYTHONUTF8':'1','PYTHONIOENCODING':'utf-8','PYTHONDONTWRITEBYTECODE':'1','PYTHONHASHSEED':'0'}
+              identity=subprocess.check_output([py,'-IS','-c','import platform,sys,sqlite3; print(sys.implementation.name,platform.python_version(),sqlite3.sqlite_version)'],cwd=cwd,env=env).decode().strip()
+              assert identity.startswith('cpython '+version+' ')
+              result=subprocess.run([py,'-SB',entry],cwd=cwd,env=env,capture_output=True,timeout=60)
+              assert result.returncode==0 and not result.stderr
+              outputs[version]=result.stdout
+              print('SQLITE_CP_ORIGINAL',identity,json.dumps({'exit':result.returncode,'stdout_B':len(result.stdout),'stdout_sha256':hashlib.sha256(result.stdout).hexdigest(),'stdout_lines':result.stdout.decode('utf-8').splitlines(),'stderr_B':len(result.stderr)},ensure_ascii=False))
+          delta=list(difflib.unified_diff(outputs['3.9.25'].decode().splitlines(),outputs['3.12.13'].decode().splitlines(),fromfile='CP3.9.25',tofile='CP3.12.13',lineterm=''))
+          print('SQLITE_CP_EXACT_DIFF',json.dumps(delta,ensure_ascii=False));assert delta,'original version divergence not reproduced'
+          PY
