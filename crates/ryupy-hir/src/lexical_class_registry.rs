@@ -152,6 +152,7 @@ pub(crate) fn analyze(
     instance_classes: Option<&FxHashMap<TextRange, ClassId>>,
     definitions: &FxHashMap<TextRange, ClassId>,
     globals: &crate::scope::GlobalScope,
+    ordinary_cell_exclusions: &[TextRange],
     lines: &[usize],
     diagnostics: &mut Vec<ryupy_base::Diagnostic>,
 ) -> crate::closures::ClosureAnalysis {
@@ -169,7 +170,12 @@ pub(crate) fn analyze(
     };
     // 普通类只增加词法定义scope；原owned/实例能力、布局与构造登记不变。
     let ordinary = if instance_classes.is_none() && owned.is_empty() {
-        crate::ordinary_class_cell::scopes(&parsed.module.body, definitions, globals)
+        crate::ordinary_class_cell::scopes(
+            &parsed.module.body,
+            definitions,
+            globals,
+            ordinary_cell_exclusions,
+        )
     } else {
         FxHashMap::default()
     };

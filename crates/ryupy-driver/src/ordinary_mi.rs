@@ -2,6 +2,39 @@
 use ryupy_base::{Diagnostic, Ranged, Span};
 use ryupy_mir::{Callee, RuntimeFn, Rvalue, Statement};
 
+/// 旧linked及sibling路在MIR后会更换构造器，不能让新普通cell利用其原MakeClass证明。
+/// 这里仅从本次具体源码的原有family预留实际直属定义范围，不授予任何构造能力。
+/// sibling仍需后置MIR证据；预留过多只保留此类旧语义，绝不扩大既有拒绝/签发。
+pub(crate) fn class_cell_route_exclusions(
+    source: &crate::modules::SourceModule,
+    linked: Option<&std::collections::BTreeMap<String, String>>,
+    sibling_aot: bool,
+) -> Vec<ryupy_base::TextRange> {
+    use ryupy_syntax::ast;
+    let body = &source.parsed.module.body;
+    let siblings = (sibling_aot
+        && body.iter().any(|stmt| {
+            matches!(stmt, ast::Stmt::ClassDef(c) if c.arguments.as_ref().is_some_and(|a| a.args.len() >= 2))
+        }))
+    .then(|| ryupy_hir::aot_sibling_candidates(body));
+    if linked.is_none_or(|plan| plan.is_empty())
+        && siblings.as_ref().is_none_or(|plan| plan.is_empty())
+    {
+        return Vec::new();
+    }
+    body.iter()
+        .filter_map(|stmt| {
+            let ast::Stmt::ClassDef(class) = stmt else {
+                return None;
+            };
+            let name = class.name.as_str();
+            (linked.is_some_and(|plan| plan.contains_key(name))
+                || siblings.as_ref().is_some_and(|plan| plan.contains_key(name)))
+                .then_some(class.range())
+        })
+        .collect()
+}
+
 /// 仅重定向原构造调用；原冻结表达式、类体、类 cell 和延迟发布不变。
 /// 任何成员缺失、签名不符或重复均整图放弃，沿用原 MI 拒绝。
 pub(crate) fn select_sibling_classes(

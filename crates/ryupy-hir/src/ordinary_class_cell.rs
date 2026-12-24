@@ -103,6 +103,7 @@ pub(crate) fn scopes(
     body: &[ast::Stmt],
     definitions: &FxHashMap<TextRange, ClassId>,
     globals: &GlobalScope,
+    exclusions: &[TextRange],
 ) -> FxHashMap<TextRange, ClassId> {
     if globals.instance_globals || globals.foreign_class_construction || globals.provider_namespace
     {
@@ -121,7 +122,9 @@ pub(crate) fn scopes(
                 return None;
             };
             let id = *definitions.get(&class.range())?;
-            if class.type_params.is_some()
+            // 只在所属源码的真实ClassId/定义范围被旧构造路预留时，保其原词法行为。
+            if exclusions.contains(&class.range())
+                || class.type_params.is_some()
                 || class
                     .arguments
                     .as_ref()
@@ -199,4 +202,47 @@ pub(crate) fn scopes(
             Some((class.range(), id))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn route_exclusion_is_the_exact_top_level_definition_not_a_name_or_module() {
+        let source = "class Root:\n    def defining(self): return __class__\nclass Fresh:\n    def defining(self): return __class__\ndef make():\n    class Root:\n        def defining(self): return __class__\n    return Root\n";
+        let mut db = ryupy_base::SourceDb::default();
+        let file = db.add("routes.py", source);
+        let (parsed, errors) = ryupy_syntax::parse(file, source);
+        assert!(errors.is_empty(), "{errors:?}");
+        let ast::Stmt::ClassDef(root) = &parsed.module.body[0] else {
+            unreachable!();
+        };
+        let selected = root.range();
+        let ast::Stmt::FunctionDef(method) = &root.body[0] else {
+            unreachable!();
+        };
+        for (range, suppressed) in [(selected, true), (method.range(), false)] {
+            let (hir, errors) = crate::lower::lower_with_file_role_and_class_routes(
+                None,
+                #[cfg(feature = "native-forward")]
+                None,
+                &parsed,
+                &crate::ModuleInfo::default(),
+                source,
+                &[],
+                &Default::default(),
+                false,
+                false,
+                false,
+                false,
+                &[range],
+            );
+            assert!(errors.is_empty(), "{errors:?}");
+            let actual = hir.classes.iter().find(|(_, c)| c.range == selected).unwrap().1;
+            assert_eq!(actual.has_class_cell, !suppressed);
+            assert!(hir.classes.iter().any(|(_, c)| c.name.as_str() == "Fresh" && c.has_class_cell));
+            assert!(hir.classes.iter().any(|(_, c)| c.name.as_str() == "Root" && c.lexical.is_some() && c.has_class_cell));
+        }
+    }
 }

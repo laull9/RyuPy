@@ -83,6 +83,40 @@ pub fn lower_with_file_role(
     ordinary_module_annotations: bool,
     ordinary_flow_alias_role: bool,
 ) -> (Module, Vec<Diagnostic>) {
+    lower_with_file_role_and_class_routes(
+        direct,
+        #[cfg(feature = "native-forward")]
+        forward_sites,
+        parsed,
+        info,
+        source,
+        native_exceptions,
+        leaves,
+        package_key_guards,
+        native_script,
+        ordinary_module_annotations,
+        ordinary_flow_alias_role,
+        &[],
+    )
+}
+
+/// 旧AOT构造候选的实际直属源码范围只排除新普通cell，绝不签发构造或布局能力。
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn lower_with_file_role_and_class_routes(
+    direct: Option<crate::instance_factory::Site<'_>>,
+    #[cfg(feature = "native-forward")] forward_sites: Option<ForwardSites>,
+    parsed: &ParsedModule,
+    info: &ModuleInfo,
+    source: &str,
+    native_exceptions: &[&str],
+    leaves: &crate::legacy_star::Leaves,
+    package_key_guards: bool,
+    native_script: bool,
+    ordinary_module_annotations: bool,
+    ordinary_flow_alias_role: bool,
+    ordinary_cell_exclusions: &[ryupy_base::TextRange],
+) -> (Module, Vec<Diagnostic>) {
     let script_package = native_script
         && !info.instance_globals
         && !info.foreign_class_construction
@@ -414,6 +448,7 @@ pub fn lower_with_file_role(
         info.instance_globals.then_some(&definition_classes),
         &definition_classes,
         &global_scope,
+        ordinary_cell_exclusions,
         &line_starts,
         &mut diagnostics,
     );

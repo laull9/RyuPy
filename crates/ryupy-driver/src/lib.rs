@@ -159,6 +159,7 @@ type CompileModuleInputs<'a> = (
     Option<&'a ordinary_mi::linked_diamond::functions::FunctionSites>,
     Option<&'a ordinary_mi::linked_diamond::transits::Sites>,
     Option<&'a hard_named_sites::Sites>,
+    bool,
 );
 
 /// 运行前端 + 中端，返回 MIR。任何阶段出错都在阶段边界停止。
@@ -167,7 +168,7 @@ fn compile_module(
     sess: &mut Session,
     module: &modules::SourceModule,
     native_exceptions: &[&str],
-    (plan, leaves, package_key_guards, direct, linked, functions, package_captures, named_sites): CompileModuleInputs<'_>,
+    (plan, leaves, package_key_guards, direct, linked, functions, package_captures, named_sites, aot_locations): CompileModuleInputs<'_>,
     trace: &stage_trace::StageTrace,
     trace_request: trace_product::Request,
     (generic_defaults, fromlist): (bool, &ryupy_hir::NativeFromListTargets),
@@ -203,7 +204,15 @@ fn compile_module(
         ryupy_hir::legacy_star::has_flow_alias_conflicts(&module.parsed, &module.package, leaves)
             && ordinary_source::eligible(sess, module)
             && ordinary_source::physical(module);
-    let (mut hir, diags) = ryupy_hir::lower::lower_with_file_role(
+    let ordinary_cell_exclusions = ordinary_mi::class_cell_route_exclusions(
+        module,
+        linked,
+        aot_locations
+            && !plan.instance_globals()
+            && sess.cpython_provider.is_none()
+            && sess.cpython_provider_state.plan.is_none(),
+    );
+    let (mut hir, diags) = ryupy_hir::lower::lower_with_file_role_and_class_routes(
         direct,
         #[cfg(feature = "native-forward")]
         sites,
@@ -216,6 +225,7 @@ fn compile_module(
         native_script,
         ordinary_annotations::source_role(sess, module),
         flow_alias_role,
+        &ordinary_cell_exclusions,
     );
     hir.native_fromlist_targets = fromlist.clone();
     if !hir.legacy_facade
