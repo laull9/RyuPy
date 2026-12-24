@@ -870,7 +870,11 @@ fn exact_wheel_resources_only_accepts_direct_ordinary_native_directory() {
     assert_eq!(
         accepted(base.to_vec()),
         cfg!(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ),
             all(target_os = "macos", target_arch = "aarch64")
         ))
     );

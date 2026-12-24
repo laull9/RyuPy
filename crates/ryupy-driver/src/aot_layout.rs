@@ -350,9 +350,7 @@ fn install_inner(
         all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
         all(target_os = "macos", target_arch = "aarch64")
     ))]
-    wheel: Option<
-        &crate::resources::wheel::WheelSeal,
-    >,
+    wheel: Option<&crate::resources::wheel::WheelSeal>,
 ) -> Result<Artifacts> {
     let native = artifacts
         .native_exe

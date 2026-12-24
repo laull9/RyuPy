@@ -507,7 +507,10 @@ impl WheelProof {
     pub(super) fn recheck(&self) -> Result<()> {
         #[cfg(target_os = "macos")]
         {
-            ensure!(self.roots.len() == self.root_ids.len(), "wheel macOS 根证明数量变化");
+            ensure!(
+                self.roots.len() == self.root_ids.len(),
+                "wheel macOS 根证明数量变化"
+            );
             for (root, expected) in self.roots.iter().zip(&self.root_ids) {
                 ensure!(
                     root_identity(root)? == *expected,
