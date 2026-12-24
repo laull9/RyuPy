@@ -363,7 +363,8 @@ fn mi_in_parse_rejected_soft_source_stays_deferred() {
 }
 
 #[test]
-fn compiled_non_root_mixed_ancestry_aot_is_explicitly_rejected() {
+fn compiled_non_root_mixed_ancestry_aot_uses_exact_live_entry_graph() {
+    use ryupy_mir::{Callee, Constant, Operand, RuntimeFn, Rvalue, Statement};
     let root = root();
     std::fs::write(
         root.join("entry.py"),
@@ -371,22 +372,65 @@ fn compiled_non_root_mixed_ancestry_aot_is_explicitly_rejected() {
     )
     .unwrap();
     let mut session = Session::default();
-    assert!(
-        crate::compile_linked_locations(
-            &mut session,
-            &root.join("entry.py"),
-            &[],
-            true,
-            None,
-            true
-        )
-        .is_err()
-    );
-    assert!(
-        session
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("多继承C3"))
+    let (linked, _, _) = crate::compile_linked_locations(
+        &mut session,
+        &root.join("entry.py"),
+        &[],
+        true,
+        None,
+        true,
+    )
+    .unwrap_or_else(|error| panic!("{error:?}: {:?}", session.diagnostics));
+    assert!(session.diagnostics.is_empty());
+    let mut actual = std::collections::BTreeMap::new();
+    for (_, function) in linked.functions.iter() {
+        for (_, block) in function.body.blocks.iter() {
+            for statement in &block.stmts {
+                let Statement::Assign {
+                    value:
+                        Rvalue::Call {
+                            callee: Callee::Runtime(op),
+                            args,
+                        },
+                    ..
+                } = statement
+                else {
+                    continue;
+                };
+                assert_ne!(*op, RuntimeFn::PrepareOrdinaryMiClass);
+                if *op != RuntimeFn::PrepareSiblingClass {
+                    continue;
+                }
+                let [
+                    Operand::Const(Constant::Str(name)),
+                    Operand::Array(bases),
+                    Operand::Const(Constant::Str(proof)),
+                ] = args.as_slice()
+                else {
+                    panic!("wrong entry graph ABI {args:?}");
+                };
+                assert_eq!(
+                    bases.len() + 1,
+                    proof
+                        .strip_prefix("@linked:@live:")
+                        .unwrap()
+                        .split(',')
+                        .count()
+                );
+                assert!(actual.insert(name.as_str(), proof.as_str()).is_none());
+            }
+        }
+    }
+    assert_eq!(
+        actual,
+        [
+            ("A", "@linked:@live:__main__#A"),
+            ("Base", "@linked:@live:__main__#Base"),
+            ("B", "@linked:@live:__main__#B,__main__#Base"),
+            ("D", "@linked:@live:__main__#D,__main__#A,__main__#B"),
+        ]
+        .into_iter()
+        .collect()
     );
 }
 

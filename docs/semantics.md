@@ -2316,3 +2316,7 @@ method/property/classmethod/staticmethod 与已支持的零参数 super 调用�
 父顺序和类体证明仍必须成立；不新增运行时或 ABI，不授予外部/动态类体值、别名父、固定槽、
 装饰类、自定义构造/元类、直接词法 `__class__` 值读、重复/冗余直接祖先或两已 MI 分支合流权限。
 原硬导入模块的普通 DAG 不变。四份实际普通入口回归见 `tests/e2e/phase3/m3_11_ordinary_mi_entry_*.py`。
+
+独立根与普通单基派生分支组成的同源混合祖先亦按上述真实有序父图验证，见
+`m3_11_ordinary_mi_entry_mixed_ancestry.py`。原 `print(D())` 输入已实际成功构建并运行，
+但普通对象默认repr的模块限定名与进程地址仍为旧差异；不把地址归一化后的输出计作CP字节等价。
