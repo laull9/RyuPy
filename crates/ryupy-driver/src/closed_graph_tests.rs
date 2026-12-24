@@ -145,3 +145,64 @@ fn closed_graph_rejects_duplicate_publication(){
     }
     assert!(changed);reject(&p);
 }
+
+#[test]
+fn observe_actual_publication_self_copy(){
+    let mut p=compile();let m=&p.modules[p.entry];let init=m.init;
+    let slot=m.exports.iter().find(|e|e.name=="left").unwrap().value;
+    let mut changed=false;
+    for (_,b) in p.functions[init].body.blocks.iter_mut(){
+        for stmt in &mut b.stmts{
+            if let Statement::SetGlobal{dest,value}=stmt{
+                if *dest==slot && matches!(value,Operand::Local(_)){
+                    *value=Operand::Global(slot);changed=true;
+                }
+            }
+        }
+    }
+    assert!(changed);
+    let result=p.native_modules.closed_registration.as_ref().unwrap().validate(&p);
+    println!("OBSERVED_IMPORT_SELF_COPY_ACCEPTED {}",result.is_ok());
+    assert!(result.is_ok(),"actual old validation already refused: {result:?}");
+}
+#[test]
+fn observe_actual_function_self_copy(){
+    let mut p=compile();let (_,m)=p.modules.iter().find(|(_,m)|m.name=="left").unwrap();let init=m.init;
+    let slot=m.exports.iter().find(|e|e.name=="f").unwrap().value;
+    let mut changed=false;
+    for (_,b) in p.functions[init].body.blocks.iter_mut(){
+        for stmt in &mut b.stmts{
+            if let Statement::SetGlobal{dest,value}=stmt{
+                if *dest==slot && matches!(value,Operand::Local(_)){
+                    *value=Operand::Global(slot);changed=true;
+                }
+            }
+        }
+    }
+    assert!(changed);
+    let result=p.native_modules.closed_registration.as_ref().unwrap().validate(&p);
+    println!("OBSERVED_FUNCTION_SELF_COPY_ACCEPTED {}",result.is_ok());
+    assert!(result.is_ok(),"actual old validation already refused: {result:?}");
+}
+#[test]
+fn observe_actual_duplicate_function_definition(){
+    let mut p=compile();let (_,m)=p.modules.iter().find(|(_,m)|m.name=="left").unwrap();let init=m.init;
+    let public=m.exports.iter().find(|e|e.name=="f").unwrap().value;
+    let (target,f)=p.functions.iter().find(|(_,f)|f.source_file=="left.py"&&f.name=="f").unwrap();
+    let private=f.dynamic_origin.as_ref().unwrap().source_global.unwrap();
+    assert_ne!(public,private);
+    let mut changed=false;
+    for (_,b) in p.functions[init].body.blocks.iter_mut(){
+        let first=b.stmts.iter().position(|s|matches!(s,Statement::Assign{value:Rvalue::MakeFunction{func,..},..} if *func==target));
+        let pubsite=b.stmts.iter().position(|s|matches!(s,Statement::SetGlobal{dest,..} if *dest==public));
+        let privsite=b.stmts.iter().position(|s|matches!(s,Statement::SetGlobal{dest,..} if *dest==private));
+        if let (Some(a),Some(bi),Some(c))=(first,pubsite,privsite){
+            assert!(a<c&&c<bi);
+            let duplicate=b.stmts[a].clone();b.stmts.insert(bi,duplicate);changed=true;break;
+        }
+    }
+    assert!(changed);
+    let result=p.native_modules.closed_registration.as_ref().unwrap().validate(&p);
+    println!("OBSERVED_SPLIT_FUNCTION_OBJECT_PUBLICATION_ACCEPTED {}",result.is_ok());
+    assert!(result.is_ok(),"actual old validation already refused: {result:?}");
+}
