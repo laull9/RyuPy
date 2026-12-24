@@ -3,7 +3,7 @@ use crate::{
     Session,
     modules::{self, SourceKind, SourceModule},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use ryupy_mir::{
     ClosedGraphEdge, ClosedGraphNode, ClosedGraphTarget, ClosedNativeRegistrationPlan,
     ClosedNativeRoots,
@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 pub(crate) enum Proof {
     Single(ClosedNativeRoots),
     Graph(ClosedNativeRoots, Vec<ClosedGraphNode>),
+    Package(PackageSourceProof),
 }
 impl Proof {
     pub(crate) fn finish(
@@ -29,6 +30,7 @@ impl Proof {
     ) -> Result<ClosedNativeRegistrationPlan> {
         ensure!(resources_absent, "静态原生注册根：实际资源计划不为空");
         match self {
+            Self::Package(proof)=>return proof.finish(linked,sources),
             Self::Single(roots) => ClosedNativeRegistrationPlan::check_linked_source(roots, linked),
             Self::Graph(roots, nodes) => {
                 ensure!(
@@ -58,7 +60,7 @@ pub(crate) fn freeze(
     aot: bool,
     resource_request: Option<&Path>,
 ) -> Result<Option<Proof>> {
-    if !sess.experimental_closed_native_registration {
+    if !sess.experimental_closed_native_registration && !sess.experimental_closed_native_package_registration {
         return Ok(None);
     }
     #[cfg(feature = "native-forward")]
@@ -108,6 +110,11 @@ pub(crate) fn freeze(
             && !sess.experimental_packed_slp,
         "静态原生注册根：仅支持无provider/绑定/资源/并行实验的单硬源直接目录AOT"
     );
+    if sess.experimental_closed_native_package_registration {
+        ensure!(!sess.experimental_closed_native_registration && sess.module_environment_policy==crate::ModuleEnvironmentPolicy::ExplicitOnly,
+            "显式包静态注册根：不接受旧profile或自动module authority");
+        return PackageSourceProof::freeze(sources,entry,roots).map(|p|Some(Proof::Package(p)));
+    }
     if sources.len() > 1 {
         return freeze_graph(sources, entry, roots).map(Some);
     }
@@ -515,3 +522,106 @@ impl<'a> Visitor<'a> for Scan<'_> {
 #[cfg(test)]
 #[path = "closed_graph_tests.rs"]
 mod closed_graph_tests;
+
+
+// Source half: exact hard owner, real parser requests and resolver absence.
+// Linked effect and publication proof is independently re-run by MIR/codegen.
+type ImportRequest=(String,Option<String>,bool);
+pub(crate) struct PackageSourceProof{
+    owners:Vec<ryupy_mir::ClosedPackageOwner>,
+    requests:Vec<Vec<ImportRequest>>,
+    absent:BTreeSet<String>,
+    runtime_sha256:String,
+}
+fn package_name_ok(name:&str)->bool{
+    !name.is_empty()&&name.split('.').all(|p|!p.is_empty()&&p.bytes().enumerate().all(|(i,b)|if i==0{b.is_ascii_alphabetic()||b==b'_'}else{b.is_ascii_alphanumeric()||b==b'_'}))
+}
+fn summary(source:&SourceModule)->ryupy_mir::ClosedPackageOwner{
+    ryupy_mir::ClosedPackageOwner{
+        name:source.name.clone(),file:source.file.clone(),package:source.package.clone(),
+        is_package:source.kind==SourceKind::Package,logical_source:source.logical_source.clone(),
+        source_sha256:format!("{:x}",Sha256::digest(source.text.as_bytes())),
+    }
+}
+impl PackageSourceProof{
+    fn freeze(sources:&[SourceModule],entry:usize,roots:&[PathBuf])->Result<Self>{
+        let cert=crate::closed_registry_certificate::require()?;
+        ensure!(entry==0&&(2..=256).contains(&sources.len())&&roots.len()==1,"显式包静态注册根：硬源入口或预算不符");
+        let cwd=std::env::current_dir()?;
+        let mut names=BTreeMap::new();let mut owners=Vec::new();let mut requests=Vec::new();
+        for (i,src) in sources.iter().enumerate(){
+            ensure!(src.hard&&!src.candidate&&src.catalog.is_none()&&src.resource_discovery.is_none()&&src.parse_diagnostics.is_empty()
+                &&package_name_ok(&src.name)&&src.logical_source==modules::logical_source(&src.name,&src.file,src.kind),
+                "显式包静态注册根：未认证硬源码来源 {}",src.name);
+            if i==entry{ensure!(src.kind==SourceKind::Entry&&src.name=="__main__"&&src.package.is_empty(),"显式包静态注册根：实际入口错误");}
+            else{
+                ensure!(src.kind!=SourceKind::Entry&&!crate::source_probe::runtime_registered_name(&src.name)&&!ryupy_mir::CLOSED_PACKAGE_NATIVE_NAMES.contains(&src.name.as_str())
+                    &&modules::resolve_in(roots,&src.name).is_some_and(|(path,kind)|(if path.is_absolute(){path}else{cwd.join(path)})==src.resolved_source_path&&kind==src.kind),
+                    "显式包静态注册根：实际源码遮蔽或resolver身份不符 {}",src.name);
+            }
+            ensure!(names.insert(src.name.clone(),i).is_none(),"显式包静态注册根：重复源码名字");
+            owners.push(summary(src));
+            requests.push(ryupy_hir::imports::collect_all_imports(&src.parsed.module.body,&src.package).into_iter()
+                .map(|r|(r.module,r.name,r.bind_root)).collect::<Vec<_>>());
+        }
+        let mut absent=BTreeSet::new();
+        let is_native=|n:&str|ryupy_mir::CLOSED_PACKAGE_NATIVE_NAMES.contains(&n);
+        for reqs in &requests{
+            for (module,member,_) in reqs{
+                ensure!(package_name_ok(module)&&member.as_ref().is_none_or(|n|package_name_ok(n)&&!n.contains('.')),"显式包静态注册根：未知Python导入身份");
+                let mut objects=vec![module.clone()];
+                for (i,_) in module.match_indices('.') {objects.push(module[..i].to_owned());}
+                if let Some(n)=member{
+                    let child=format!("{module}.{n}");
+                    if modules::resolve_in(roots,&child).is_some()||names.contains_key(&child)||is_native(&child){objects.push(child);}
+                }
+                for n in objects{
+                    if let Some((path,kind))=modules::resolve_in(roots,&n){
+                        let i=*names.get(&n).ok_or_else(||anyhow::anyhow!("显式包静态注册根：resolver可见但未编译的源码 {n}"))?;
+                        ensure!((if path.is_absolute(){path}else{cwd.join(path)})==sources[i].resolved_source_path&&kind==sources[i].kind,
+                            "显式包静态注册根：实际resolver身份变化 {n}");
+                    }else if !names.contains_key(&n)&&!is_native(&n){
+                        let root=n.split('.').next().context("空导入根")?;
+                        // A registered native root/unknown child is never
+                        // asserted absent; MIR conservatively refuses it.
+                        if !names.contains_key(root)&&!ryupy_mir::CLOSED_PACKAGE_NATIVE_NAMES.iter().any(|x|*x==root||x.starts_with(&format!("{root}.")))&&modules::resolve_in(roots,root).is_none(){
+                            absent.insert(root.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Self{owners,requests,absent,runtime_sha256:cert.runtime_sha256})
+    }
+    fn finish(self,p:&ryupy_mir::LinkedProgram,sources:&[SourceModule])->Result<ClosedNativeRegistrationPlan>{
+        ensure!(self.owners.len()==sources.len()&&sources.iter().map(summary).eq(self.owners.iter().cloned()),"显式包静态注册根：实际源码字节或身份变化");
+        let cert=crate::closed_registry_certificate::require()?;
+        ensure!(cert.runtime_sha256==self.runtime_sha256,"显式包静态注册根：编译期间证书身份变化");
+        ensure!(self.requests.len()==p.source_fn_ranges.len(),"显式包静态注册根：真实源码函数分区变化");
+        let mut seen=self.requests.iter().map(|r|vec![false;r.len()]).collect::<Vec<_>>();
+        use ryupy_mir::{Callee,Constant,Operand,RuntimeFn,Rvalue,Statement};
+        for (fid,f) in p.functions.iter(){
+            let owner=p.source_fn_ranges.iter().position(|r|r.contains(&(fid.into_raw().into_u32() as usize))).context("未映射实际源码函数")?;
+            for (_,block) in f.body.blocks.iter(){
+                for s in &block.stmts{
+                    let r=match s{Statement::Assign{value,..}|Statement::Eval(value)=>value,_=>continue};
+                    let (module,member)=match r{
+                        Rvalue::Call{callee:Callee::Runtime(RuntimeFn::ImportModule),args}=>match args.as_slice(){[Operand::Const(Constant::Str(n))]=>(n.as_str(),None),_=>anyhow::bail!("实际非字面导入")},
+                        Rvalue::Call{callee:Callee::Runtime(RuntimeFn::ImportAttr),args}=>match args.as_slice(){[Operand::Const(Constant::Str(n)),Operand::Const(Constant::Str(a))]=>(n.as_str(),Some(a.as_str())),_=>anyhow::bail!("实际非字面导入属性")},
+                        Rvalue::CallWithArgs{callee:RuntimeFn::ImportModule|RuntimeFn::ImportAttr,..}=>anyhow::bail!("实际非字面导入ABI"),
+                        _=>continue,
+                    };
+                    let mut matching=false;
+                    for (i,(name,attr,bind_root)) in self.requests[owner].iter().enumerate(){
+                        if name==module&&attr.as_deref()==member {seen[owner][i]=true;matching=true;}
+                        else if member.is_none()&&*bind_root&&name.split('.').next()==Some(module){matching=true;}
+                    }
+                    ensure!(matching,"显式包静态注册根：真实导入无对应源码请求 {module}");
+                }
+            }
+        }
+        ensure!(seen.iter().all(|x|x.iter().all(|v|*v)),"显式包静态注册根：源码请求与真实导入未一一覆盖");
+        let plan=ryupy_mir::ClosedNativePackagePlan::check_linked(self.owners,self.absent,self.runtime_sha256,p).map_err(anyhow::Error::msg)?;
+        ClosedNativeRegistrationPlan::check_linked_package(plan,p).map_err(anyhow::Error::msg)
+    }
+}

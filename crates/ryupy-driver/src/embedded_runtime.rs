@@ -84,3 +84,22 @@ pub(crate) fn licenses() -> &'static str {
         .1;
     std::str::from_utf8(bytes).expect("内嵌许可证必须为UTF-8")
 }
+
+pub(crate) fn runtime_dll_bytes()->&'static [u8]{
+    FILES.iter().find(|(name,_)|*name==crate::runtime_assets::RUNTIME_DLL).unwrap().1
+}
+
+// 只用于新显式profile的独占私有attempt，不经过只核长度的共享cache。
+pub(crate) fn copy_certified(out:&Path)->Result<()>{
+    use std::io::Write;
+    let cert=crate::closed_registry_certificate::require()?;
+    for (name,bytes) in FILES{
+        if *name==crate::runtime_assets::BRIDGE_DLL{continue;}
+        let basename=Path::new(name).file_name().context("证书Runtime资产缺少文件名")?;
+        let path=out.join(basename);
+        let mut file=std::fs::OpenOptions::new().create_new(true).write(true).open(&path)?;
+        file.write_all(bytes)?;file.sync_all()?;
+        crate::closed_registry_certificate::require_exact_file(&path,&crate::closed_registry_certificate::hash_bytes(bytes))?;
+    }
+    crate::closed_registry_certificate::require_exact_file(&out.join(crate::runtime_assets::RUNTIME_DLL),&cert.runtime_sha256)
+}

@@ -210,6 +210,8 @@ enum AotManifest<'a> {
     ),
 }
 impl AotManifest<'_> {
+    fn closed_package(&self)->Option<&serde_json::Value>{match self{Self::Ordinary(c)=>c.options.get("closed_native_package_registration"),Self::Binding(..)=>None}}
+
     fn verify_managed_input(self, input: &crate::manifest_files::FileDigest) -> Result<()> {
         match self {
             Self::Ordinary(c) => c.verify_managed_input(input),
@@ -281,6 +283,9 @@ fn publish_internal(
     validate_before_build(dll, true)?;
     let dll = dll.canonicalize().context("AOT 输入 DLL 不存在")?;
     let out = out.canonicalize().context("AOT 输出目录不存在")?;
+    if context.as_ref().and_then(AotManifest::closed_package).is_some(){
+        anyhow::ensure!(owned.is_some()&&canonical&&resources.is_none(),"显式包静态注册根：必须本轮私有直接目录AOT");
+    }
     let runtime = out
         .join("RyuPy.Runtime.dll")
         .canonicalize()
@@ -356,6 +361,8 @@ fn publish_owned(
     } else {
         None
     };
+    let closed=context.as_ref().and_then(AotManifest::closed_package);
+    if let Some(cert)=closed{verify_closed_inputs(cert,dll,runtime)?;}
     let sdk_dll = sdk_paths::sdk_path(dll)?;
     let sdk_runtime = sdk_paths::sdk_path(runtime)?;
     let mut project_text = project(
@@ -466,6 +473,11 @@ fn publish_owned(
         let manifest = if let Some(context) = context {
             platform.validate_manifest_image(&executable)?;
             let sdk_version = crate::manifest_sdk::read_version(&sdk_record)?;
+            if let Some(cert)=closed{
+                anyhow::ensure!(sdk_version==ryupy_mir::CLOSED_PACKAGE_SDK,"显式包静态注册根：实际ILC SDK不属审计");
+                verify_closed_inputs(cert,dll,runtime)?;
+                verify_closed_ilc(cert,&source,dll,runtime)?;
+            }
             let inputs = crate::manifest::input_digests(dll, runtime)?;
             anyhow::ensure!(
                 input_digests.as_ref() == Some(&inputs),
@@ -546,3 +558,53 @@ mod tests;
 
 /// NativeAOT 宿主入口，调试套件只接受此固定生成源码。
 pub(crate) const HOST_PROGRAM: &str = "internal static class Program { private static int Main(string[] args) => global::RyuPy.Generated.Module.Main(args); }\n";
+
+
+fn verify_closed_inputs(cert:&serde_json::Value,dll:&Path,runtime:&Path)->Result<()>{
+    let verified=crate::closed_registry_certificate::require()?;
+    anyhow::ensure!(cert["runtime_sha256"].as_str()==Some(verified.runtime_sha256.as_str()),"显式包静态注册根：实际Runtime证书不一致");
+    crate::closed_registry_certificate::require_exact_file(runtime,&verified.runtime_sha256)?;
+    crate::closed_registry_certificate::require_exact_file(dll,cert["managed_sha256"].as_str().context("显式包静态注册根：缺本次托管PE身份")?)?;
+    Ok(())
+}
+
+// 此profile固定审计SDK与owned attempt；实际ILC响应文件必须恰引用
+// 已证本次PE/Runtime字节。普通AOT不扫描、不改变旧清单成本。
+fn verify_closed_ilc(cert:&serde_json::Value,source:&Path,dll:&Path,runtime:&Path)->Result<()>{
+    fn scan(dir:&Path,depth:usize,count:&mut usize,rsp:&mut Vec<PathBuf>)->Result<()>{
+        anyhow::ensure!(depth<=32&&crate::manifest_files::plain_metadata(dir)?.is_dir(),"显式包静态注册根：SDK工作树越界");
+        for entry in std::fs::read_dir(dir)?{
+            let path=entry?.path();*count+=1;anyhow::ensure!(*count<=100_000,"显式包静态注册根：SDK工作树超预算");
+            let meta=crate::manifest_files::plain_metadata(&path)?;
+            if meta.is_dir(){scan(&path,depth+1,count,rsp)?;}
+            else if path.file_name().and_then(|n|n.to_str()).is_some_and(|n|n.ends_with(".ilc.rsp")){rsp.push(path);}
+        }
+        Ok(())
+    }
+    let mut files=Vec::new();let mut count=0;scan(source,0,&mut count,&mut files)?;
+    anyhow::ensure!(files.len()==1,"显式包静态注册根：实际ILC响应文件不唯一");
+    let file=&files[0];anyhow::ensure!(std::fs::metadata(file)?.len()<=16*1024*1024,"显式包静态注册根：ILC响应文件超预算");
+    let text=std::fs::read_to_string(file)?;
+    let runtime_name=runtime.file_name().context("证书Runtime无名称")?;
+    let dll_name=dll.file_name().context("证书PE无名称")?;
+    let root=runtime.parent().context("证书Runtime缺owned attempt")?;
+    let mut runtime_refs=0;let mut managed_refs=0;
+    for line in text.lines(){
+        let l=line.trim().trim_start_matches('\u{feff}');
+        let Some(reference)=l.strip_prefix("-r:")else{continue;};
+        let reference=Path::new(reference.trim_matches('"'));
+        if reference.file_name()!=Some(runtime_name)&&reference.file_name()!=Some(dll_name){continue;}
+        let path=if reference.is_absolute(){reference.to_owned()}else{source.join(reference)};
+        let canonical=path.canonicalize()?;
+        anyhow::ensure!(canonical.starts_with(root)&&crate::manifest_files::plain_metadata(&path)?.is_file(),"显式包静态注册根：实际ILC输入不属私有attempt");
+        if canonical.file_name()==Some(runtime_name){
+            crate::closed_registry_certificate::require_exact_file(&path,cert["runtime_sha256"].as_str().context("缺证书Runtime SHA")?)?;
+            runtime_refs+=1;
+        }else{
+            crate::closed_registry_certificate::require_exact_file(&path,cert["managed_sha256"].as_str().context("缺本次PE SHA")?)?;
+            managed_refs+=1;
+        }
+    }
+    anyhow::ensure!(runtime_refs==1&&managed_refs==1,"显式包静态注册根：实际ILC输入引用不唯一或缺失");
+    Ok(())
+}

@@ -93,6 +93,9 @@ pub(super) struct Cli {
     /// 独立静态原生注册根试点；只接受可证明的有限硬源数值图。
     #[arg(long, global = true, hide = true, requires = "native", conflicts_with_all = ["licenses", "help_advanced"])]
     pub(super) experimental_closed_native_registration: bool,
+    /// 显式硬源包静态注册根 v1；真实Runtime证书与源能力闭包必须通过，不改变默认。
+    #[arg(long, global = true, hide = true, requires = "native", conflicts_with_all = ["licenses", "help_advanced", "experimental_closed_native_registration"])]
+    pub(super) experimental_closed_native_package_registration: bool,
     /// 实验：将受守卫循环累加展开成直接 CIL（不保证更快；默认使用 holder）
     #[arg(long, global = true, hide = true)]
     pub(super) experimental_direct_accumulator: bool,
@@ -219,7 +222,7 @@ impl Cli {
         argv: impl IntoIterator<Item = std::ffi::OsString>,
     ) -> Result<Command> {
         let legacy = self.command.is_some();
-        if self.experimental_closed_native_registration {
+        if self.experimental_closed_native_registration || self.experimental_closed_native_package_registration {
             anyhow::ensure!(
                 !legacy
                     && self.native

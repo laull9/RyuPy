@@ -30,6 +30,7 @@ pub fn runtime_licenses() -> &'static str {
 mod dump;
 pub use dump::dump;
 mod closed_native_registration;
+mod closed_registry_certificate;
 mod default_aot;
 mod default_package_globals;
 mod escaping_initialization;
@@ -392,7 +393,7 @@ pub fn build_configured(
         "--resources 仅可与 --aot 同用"
     );
     anyhow::ensure!(
-        !sess.experimental_closed_native_registration || binding.is_none(),
+        !(sess.experimental_closed_native_registration || sess.experimental_closed_native_package_registration) || binding.is_none(),
         "静态原生注册根不接受原生绑定"
     );
     if let Some(path) = binding {
@@ -419,7 +420,7 @@ pub fn build_with_resources(
         "--resources 仅可与 --aot 同用"
     );
     anyhow::ensure!(
-        !sess.experimental_closed_native_registration
+        !(sess.experimental_closed_native_registration || sess.experimental_closed_native_package_registration)
             || (opts.aot && !sess.legacy_onefile_layout && resource_request.is_none()),
         "静态原生注册根仅支持无额外资源声明的直接目录AOT"
     );
@@ -441,6 +442,9 @@ fn build_with_resources_inner(
 ) -> Result<Artifacts> {
     let trace = stage_trace::StageTrace::new(sess.diagnostic_stages);
     aot::validate_before_build(&opts.input, opts.aot)?;
+    if sess.experimental_closed_native_package_registration {
+        owned.context("显式包静态注册根缺少独占AOT attempt")?.make_private(&opts.out_dir)?;
+    }
     cpython_provider::prepare(sess, opts)?;
     // 每次请求显式重置，不从前次成功/失败会话继承默认AOT权限。
     sess.default_source_state.aot_request =
@@ -507,6 +511,20 @@ fn build_with_resources_inner(
             sess,
         )?;
         if let Some(plan) = &linked.native_modules.closed_registration {
+            if let Some(package)=plan.package(){
+                let rows=package.owners().iter().enumerate().map(|(i,owner)| {
+                    let range=&linked.source_fn_ranges[i];
+                    serde_json::json!({"module_id":i,"name":owner.name,"logical_source":owner.logical_source,"source_sha256":owner.source_sha256,
+                        "function_range":[range.start,range.end]})
+                }).collect::<Vec<_>>();
+                context.options["closed_native_package_registration"]=serde_json::json!({
+                    "schema_version":1,"source_domain":"hard-package-plain-authority-v1","runtime_sha256":package.runtime_sha256(),
+                    "managed_sha256":crate::closed_registry_certificate::hash_bytes(&emitted.bytes),
+                    "audit_source_sha256":ryupy_mir::CLOSED_PACKAGE_RUNTIME_SOURCE_SHA256,
+                    "registrar_mask":package.registrars().mask(),"native_registry_names":package.registrars().ordered().flat_map(|id|id.modules().iter().copied()).collect::<Vec<_>>(),"literal_absent_roots":package.absent(),
+                    "source_graph":rows,"runtime_dependency_closure_proven":false
+                });
+            } else {
             context.options["closed_native_registration"] = if let Some(graph) = plan.graph() {
                 let rows=graph.iter().enumerate().map(|(i,node)| {
                     let imports=node.imports.iter().map(|edge| match edge.target {
@@ -527,6 +545,7 @@ fn build_with_resources_inner(
                     "runtime_dependency_closure_proven": false
                 })
             };
+            }
         }
         (emitted.bytes, Some(context))
     } else {
@@ -552,7 +571,8 @@ fn build_with_resources_inner(
     }
     distribution_metadata::write_report(sess, &opts.out_dir)?;
     optional_sources::write_report(sess, &opts.out_dir)?;
-    cpython_provider::copy_runtime_to(sess, &opts.out_dir)?;
+    if sess.experimental_closed_native_package_registration { crate::embedded_runtime::copy_certified(&opts.out_dir)?; }
+    else { cpython_provider::copy_runtime_to(sess, &opts.out_dir)?; }
     cpython_provider::stage(sess, &opts.out_dir)?;
     trace.mark("end", "output-write", "-");
 

@@ -1,5 +1,6 @@
 //! 从随产品编译的 C# 源码生成字面模块注册事实，供探测报告使用，不执行运行时或用户源码。
 mod runtime_bundle_build;
+mod closed_registry_certificate_build;
 mod runtime_registry_scan;
 use std::{env, fs, io, path::PathBuf};
 fn main() -> io::Result<()> {

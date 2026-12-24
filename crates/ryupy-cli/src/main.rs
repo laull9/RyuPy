@@ -46,6 +46,7 @@ fn main() -> ExitCode {
         onefile_compression: cli.compression(),
         detached_onefile: cli.onefile_symbols.is_some(),
         experimental_closed_native_registration: cli.experimental_closed_native_registration,
+        experimental_closed_native_package_registration: cli.experimental_closed_native_package_registration,
         native_locales: cli.native_locales,
         distribution_metadata: cli.distribution_metadata,
         #[cfg(feature = "native-forward")]
@@ -99,6 +100,9 @@ fn main() -> ExitCode {
     };
     if cli.native_aot_package {
         sess.native_aot_package = true;
+        sess.module_environment_policy = ryupy_driver::ModuleEnvironmentPolicy::ExplicitOnly;
+    }
+    if cli.experimental_closed_native_package_registration {
         sess.module_environment_policy = ryupy_driver::ModuleEnvironmentPolicy::ExplicitOnly;
     }
     let result = run(command, &mut sess);

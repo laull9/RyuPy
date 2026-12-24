@@ -56,7 +56,7 @@ pub(crate) fn build() {
     } else {
         "-p:RyuPyLocalReductionProbe=false"
     };
-    let result = Command::new(dotnet)
+    let result = Command::new(&dotnet)
         .arg("build")
         .arg(if cfg!(feature = "native-module-subclass") {
             "-p:NativeModuleSubclass=true"
@@ -181,4 +181,5 @@ pub(crate) fn build() {
     ));
     std::fs::write(output.join("runtime_payload.rs"), declarations)
         .expect("写入内嵌运行时索引失败");
+    crate::closed_registry_certificate_build::build(&workspace,&output,&source,&dotnet);
 }

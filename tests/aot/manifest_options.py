@@ -13,7 +13,7 @@ POLICIES = frozenset(('explicit-only', 'catalog-only', 'ordinary-dynamic-module-
 
 def validate_options(options):
     if (not isinstance(options, dict) or not OPTION_KEYS <= set(options)
-            or set(options) - OPTION_KEYS - OPTIONAL_BOOL_OPTIONS - {'distribution_metadata', 'closed_native_registration'}):
+            or set(options) - OPTION_KEYS - OPTIONAL_BOOL_OPTIONS - {'distribution_metadata', 'closed_native_registration', 'closed_native_package_registration'}):
         raise ManifestError('compiler.options缺少必需字段或包含未登记扩展')
     if any(type(options[key]) is not bool
            for key in BOOL_OPTIONS | (OPTIONAL_BOOL_OPTIONS & set(options))):
@@ -38,6 +38,10 @@ def validate_options(options):
             validate_closed_graph(plan['source_graph'], plan['registrars'])
         else:
             raise ManifestError('未知静态原生注册根审计schema')
+    if 'closed_native_package_registration' in options:
+        if 'closed_native_registration' in options:
+            raise ManifestError('互斥静态注册根profile')
+        validate_closed_package(options['closed_native_package_registration'])
     modules = options['instance_modules']
     # Session允许重复的显式选择；这里只验真实序列/字符串，不凭空去重或扩大选择能力。
     if type(modules) is not list or any(type(name) is not str or not name for name in modules):
@@ -113,4 +117,57 @@ def validate_closed_graph(rows, registrars):
         state[i] = 2
     visit(0)
     if state != [2] * len(rows):
+        bad()
+
+
+def validate_closed_package(plan):
+    """Explicit package authority receipt shape, not runtime or asset authorization."""
+    import re
+    common = {'schema_version','source_domain','runtime_sha256','managed_sha256','audit_source_sha256',
+              'registrar_mask','native_registry_names','literal_absent_roots','source_graph','runtime_dependency_closure_proven'}
+    def bad():
+        raise ManifestError('硬源包静态注册根审计记录不符')
+    if (type(plan) is not dict or set(plan) != common or type(plan['schema_version']) is not int
+            or plan['schema_version'] != 1 or plan['source_domain'] != 'hard-package-plain-authority-v1'
+            or plan['runtime_dependency_closure_proven'] is not False):
+        bad()
+    if any(type(plan[key]) is not str or not re.fullmatch(r'[0-9a-f]{64}',plan[key])
+           for key in ('runtime_sha256','managed_sha256','audit_source_sha256')):
+        bad()
+    mask = plan['registrar_mask']
+    groups = [(1,['sys','builtins']),(32,['functools']),(128,['__future__']),(1024,['warnings']),(2048,['os','os.path'])]
+    if type(mask) is not int or not (mask & 1) or mask == 1 or mask & ~sum(x[0] for x in groups):
+        bad()
+    names = [n for bit,group in groups if mask & bit for n in group]
+    if plan['native_registry_names'] != names:
+        bad()
+    absent = plan['literal_absent_roots']
+    if (type(absent) is not list or any(type(n) is not str or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',n) for n in absent)
+            or absent != sorted(set(absent)) or set(absent)&set(names)):
+        bad()
+    rows=plan['source_graph']
+    if type(rows) is not list or not 2<=len(rows)<=256:
+        bad()
+    seen=set()
+    end=0
+    for i,row in enumerate(rows):
+        if (type(row) is not dict or set(row)!={'module_id','name','logical_source','source_sha256','function_range'}
+                or type(row['module_id']) is not int or row['module_id']!=i
+                or type(row['name']) is not str or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*',row['name'])
+                or row['name'] in seen or (i==0)!=(row['name']=='__main__')
+                or type(row['source_sha256']) is not str or not re.fullmatch(r'[0-9a-f]{64}',row['source_sha256'])
+                or type(row['function_range']) is not list or len(row['function_range'])!=2
+                or any(type(x) is not int for x in row['function_range']) or row['function_range'][0]!=end
+                or row['function_range'][1]<=end or type(row['logical_source']) is not str):
+            bad()
+        logical=row['logical_source']
+        if i==0:
+            if not logical.startswith('entry/') or not logical[6:] or '/' in logical[6:] or '\\' in logical[6:]:
+                bad()
+        else:
+            root='modules/'+row['name'].replace('.','/')
+            if logical not in (root+'.py',root+'/__init__.py'):
+                bad()
+        end=row['function_range'][1];seen.add(row['name'])
+    if seen&set(names) or seen&set(absent):
         bad()
