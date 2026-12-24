@@ -1,0 +1,89 @@
+name: Packed candidate actual embedded runtime identity preflight (no business)
+on:
+  push:
+    branches: [wip/main-perf-20261224-v24-packed-runtime-identity]
+permissions:
+  contents: read
+jobs:
+  identity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PRODUCT: f831537276c913d2a46e1fdbf5227cc99768c3dd
+      PRODUCT_TREE: 133b969518a6a3d4113307c85152863bd71c013f
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 72aa23da344f6bd08b9663d7e0ab9a41af8a050b
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: f831537276c913d2a46e1fdbf5227cc99768c3dd
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Reproduce prior exact known stock build route, actual same candidate recipe identity only
+        working-directory: stock
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if ((git rev-parse HEAD) -ne '72aa23da344f6bd08b9663d7e0ab9a41af8a050b') { throw 'stock mismatch' }
+          if ((git -C ../candidate rev-parse HEAD) -ne $env:PRODUCT) { throw 'candidate mismatch' }
+          if ((git -C ../harness rev-parse 'HEAD^1') -ne $env:PRODUCT) { throw 'carrier parent mismatch' }
+          $env:STOCK_ROOT=(Get-Location).Path
+          $env:CANDIDATE_ROOT=(Resolve-Path ../candidate).Path
+          $env:WORKROOT=Join-Path '/tmp' ("bd"+[Guid]::NewGuid().ToString('N').Substring(0,7))
+          New-Item -ItemType Directory -Path $env:WORKROOT | Out-Null
+          $env:TMPDIR=Join-Path $env:WORKROOT t
+          New-Item -ItemType Directory -Path $env:TMPDIR | Out-Null
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o $env:GITHUB_WORKSPACE
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o $env:WORKROOT
+          if ((dotnet --version) -ne '10.0.403') { throw 'SDK mismatch' }
+          uv venv --managed-python --python 3.12.13 (Join-Path $env:WORKROOT c3)
+          uv venv --managed-python --python 3.9.25 (Join-Path $env:WORKROOT c9)
+          $CP=Join-Path (Join-Path $env:WORKROOT c3) 'bin/python'
+          $env:CP39=Join-Path (Join-Path $env:WORKROOT c9) 'bin/python'
+          $env:PYTHON=$CP
+          $env:RYUPY_FOREACH_PYTHON=$CP
+          "RECEIPTS=$env:WORKROOT/receipts" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          make runtime
+          cargo build --locked --release -p ryupy-cli
+          Push-Location ../candidate
+          try {
+            make runtime
+            cargo build --locked --release -p ryupy-cli
+          } finally { Pop-Location }
+          & $CP -B ../harness/tests/validation/packed_runtime_identity/check.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: packed-runtime-identity-preflight
+          path: ${{ env.RECEIPTS }}
+          if-no-files-found: ignore
+          retention-days: 7
