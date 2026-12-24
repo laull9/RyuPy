@@ -246,4 +246,32 @@ mod tests {
         assert!(compile_linked_locations(&mut s, &entry, &[], true, None, false).is_err());
         assert!(s.render_diagnostics(false).contains("闭合值/效果"));
     }
+    #[test]
+    fn actual_linked_effect_negative_cases_are_not_published() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/qualified_exception_effect_guards");
+        // 逐项真实闭合 MIR 失败；不把一般导入失败伪装成此证书的拒绝。
+        for (name, reason) in [
+            ("warm_spec_star", "未证不透明方法调用"),
+            ("getter_setter_star", "尚无非普通入口函数效果证明"),
+            ("module_escape_list", "对象逃入容器"),
+            ("module_export_escape", "公开发布对象外逃"),
+            ("unknown_attr_fallback", "属性无实际导出槽或子模块"),
+            ("parent_live_path_empty", "非初始模块协议写"),
+            ("parent_cache_alias", "SetItem"),
+            ("other_module_none", "非初始模块协议写"),
+        ] {
+            let entry = root.join(name).join("entry.py").canonicalize().unwrap();
+            let mut sess = Session::default();
+            assert!(
+                compile_linked_locations(&mut sess, &entry, &[], true, None, false).is_err(),
+                "{name}"
+            );
+            let diagnostics = sess.render_diagnostics(false);
+            assert!(
+                diagnostics.contains("闭合值/效果") && diagnostics.contains(reason),
+                "{name}: {diagnostics}"
+            );
+        }
+    }
 }
