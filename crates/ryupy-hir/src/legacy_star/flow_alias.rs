@@ -47,28 +47,51 @@ pub fn package_flow_edges(
     leaves: &Leaves,
 ) -> Vec<PackageFlowEdge> {
     let imports = crate::imports::collect_imports(&parsed.module.body, package);
-    parsed.module.body.iter().filter_map(|stmt| {
-        let ast::Stmt::ImportFrom(from) = stmt else { return None };
-        if from.level != 1 || !matches!(&from.names[..], [a] if a.name.as_str()=="*") {
-            return None;
-        }
-        let raw=from.module.as_ref()?.as_str();
-        if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_alphanumeric() || b==b'_') {
-            return None;
-        }
-        let source=format!("{package}.{raw}");
-        let plan=leaves.get(&source)?;
-        if !plan.flow || plan.facade || plan.explicit || plan.instance.is_some() {
-            return None;
-        }
-        let aliases: Vec<_>=plan.names.iter().filter(|n| imports.iter().any(|i| i.bind.as_str() == n.as_str())).cloned().collect();
-        if aliases.is_empty(){return None;}
-        Some(PackageFlowEdge {
-            range:from.range, raw:raw.to_owned(), source,
-            mode:if plan.annotation_flow {3} else if plan.hidden_flow {2} else {1},
-            keys:plan.names.clone(), aliases,
+    parsed
+        .module
+        .body
+        .iter()
+        .filter_map(|stmt| {
+            let ast::Stmt::ImportFrom(from) = stmt else {
+                return None;
+            };
+            if from.level != 1 || !matches!(&from.names[..], [a] if a.name.as_str()=="*") {
+                return None;
+            }
+            let raw = from.module.as_ref()?.as_str();
+            if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                return None;
+            }
+            let source = format!("{package}.{raw}");
+            let plan = leaves.get(&source)?;
+            if !plan.flow || plan.facade || plan.explicit || plan.instance.is_some() {
+                return None;
+            }
+            let aliases: Vec<_> = plan
+                .names
+                .iter()
+                .filter(|n| imports.iter().any(|i| i.bind.as_str() == n.as_str()))
+                .cloned()
+                .collect();
+            if aliases.is_empty() {
+                return None;
+            }
+            Some(PackageFlowEdge {
+                range: from.range,
+                raw: raw.to_owned(),
+                source,
+                mode: if plan.annotation_flow {
+                    3
+                } else if plan.hidden_flow {
+                    2
+                } else {
+                    1
+                },
+                keys: plan.names.clone(),
+                aliases,
+            })
         })
-    }).collect()
+        .collect()
 }
 
 #[derive(Default)]

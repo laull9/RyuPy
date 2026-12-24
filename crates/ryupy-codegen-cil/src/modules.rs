@@ -218,12 +218,14 @@ pub(crate) fn append_module_registration(
         )
     });
     let package_flow = (!program.package_flow_sites.is_empty()).then(|| {
-        let runtime=deployment_owner.2;
-        let m=res.push_type_reference(type_ref! {RyuPy.Runtime.PyModules in #runtime});
-        let m:MethodType=BaseType::class(m).into();
-        let init=res.push_type_reference(type_ref! {RyuPy.Runtime.PyModuleInit in #runtime});
-        let init:MethodType=BaseType::class(init).into();
-        res.push_method_reference(method_ref! {static void @m::SealPackageFlowSite(string,@init,long,string,@init,long)})
+        let runtime = deployment_owner.2;
+        let m = res.push_type_reference(type_ref! {RyuPy.Runtime.PyModules in #runtime});
+        let m: MethodType = BaseType::class(m).into();
+        let init = res.push_type_reference(type_ref! {RyuPy.Runtime.PyModuleInit in #runtime});
+        let init: MethodType = BaseType::class(init).into();
+        res.push_method_reference(
+            method_ref! {static void @m::SealPackageFlowSite(string,@init,long,string,@init,long)},
+        )
     });
     let candidates = program
         .optional_sources
@@ -389,17 +391,19 @@ pub(crate) fn append_module_registration(
             instructions.push(Instruction::call(seal));
         }
     }
-    if let Some(seal)=package_flow {
+    if let Some(seal) = package_flow {
         for site in &program.package_flow_sites {
-            let owner=&program.modules[site.owner];
-            let source=&program.modules[site.source];
-            for (module,value) in [(owner,site.site),(source,site.mode)] {
+            let owner = &program.modules[site.owner];
+            let source = &program.modules[site.source];
+            for (module, value) in [(owner, site.site), (source, site.mode)] {
                 instructions.push(Instruction::load_string(module.name.clone()));
                 instructions.push(Instruction::LoadNull);
                 instructions.push(Instruction::LoadMethodPointer(MethodSource::User(
-                    UserMethod::Definition(fn_indices[&module.init])
+                    UserMethod::Definition(fn_indices[&module.init]),
                 )));
-                instructions.push(Instruction::NewObject(UserMethod::Reference(refs.module_init_ctor)));
+                instructions.push(Instruction::NewObject(UserMethod::Reference(
+                    refs.module_init_ctor,
+                )));
                 instructions.push(Instruction::LoadConstantInt64(value));
             }
             instructions.push(Instruction::call(seal));

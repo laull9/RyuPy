@@ -629,11 +629,14 @@ pub(crate) fn hard_named_refs(
 
 /// 仅实际普通包流接收站点才建立所需引用。
 pub(crate) fn package_flow_import_ref(
-    res:&mut Resolution<'static>, runtime:AssemblyRefIndex,
-)->MethodRefIndex {
-    let get=res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleGet in #runtime });
-    let get:MethodType=BaseType::class(get).into();
-    let m=res.push_type_reference(type_ref! { RyuPy.Runtime.PyModules in #runtime });
-    let m:MethodType=BaseType::class(m).into();
-    res.push_method_reference(method_ref! {static void @m::ImportPackageFlowStar(string,long,string,long,object[],@get)})
+    res: &mut Resolution<'static>,
+    runtime: AssemblyRefIndex,
+) -> MethodRefIndex {
+    let get = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModuleGet in #runtime });
+    let get: MethodType = BaseType::class(get).into();
+    let m = res.push_type_reference(type_ref! { RyuPy.Runtime.PyModules in #runtime });
+    let m: MethodType = BaseType::class(m).into();
+    res.push_method_reference(
+        method_ref! {static void @m::ImportPackageFlowStar(string,long,string,long,object[],@get)},
+    )
 }

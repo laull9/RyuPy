@@ -85,7 +85,10 @@ fn build_resolution_core(
             Some(crate::refs::hard_named_refs(&mut res, extras.ryupy_runtime));
     }
     if !program.package_flow_sites.is_empty() {
-        runtime_refs.package_flow_import=Some(crate::refs::package_flow_import_ref(&mut res,extras.ryupy_runtime));
+        runtime_refs.package_flow_import = Some(crate::refs::package_flow_import_ref(
+            &mut res,
+            extras.ryupy_runtime,
+        ));
     }
     crate::program_refs::initialize(&mut res, program, extras.ryupy_runtime, &mut runtime_refs);
     let RefExtras {
@@ -443,9 +446,12 @@ fn build_resolution_core(
         }
     }
     for site in &program.package_flow_sites {
-        let m=&program.modules[site.owner];
-        let index=u32::from(site.owner.into_raw()) as usize;
-        runtime_refs.package_flow_getters.insert(m.name.clone(),accessors.getters[index].expect("verified package flow getter"));
+        let m = &program.modules[site.owner];
+        let index = u32::from(site.owner.into_raw()) as usize;
+        runtime_refs.package_flow_getters.insert(
+            m.name.clone(),
+            accessors.getters[index].expect("verified package flow getter"),
+        );
     }
     let init_sources = crate::source_provenance::initialize(
         &mut res,

@@ -20,7 +20,10 @@ use crate::stackify_refs::{boxed_literal_key, emit_box, runtime_method};
 pub(crate) fn rvalue_arg_count(value: &Rvalue) -> usize {
     match value {
         Rvalue::Call {
-            callee: Callee::Runtime(RuntimeFn::PrepareHardRelativeFromList | RuntimeFn::ImportPackageFlowStar),
+            callee:
+                Callee::Runtime(
+                    RuntimeFn::PrepareHardRelativeFromList | RuntimeFn::ImportPackageFlowStar,
+                ),
             ..
         } => 16,
         Rvalue::MakeStateGenerator { .. } => 8,
@@ -165,12 +168,15 @@ pub(crate) fn lower_rvalue(rval: &Rvalue, ins: &mut Vec<Instruction>, ctx: &Lowe
             }
             if matches!(
                 callee,
-                Callee::Runtime(RuntimeFn::PrepareHardRelativeFromList | RuntimeFn::ImportPackageFlowStar)
+                Callee::Runtime(
+                    RuntimeFn::PrepareHardRelativeFromList | RuntimeFn::ImportPackageFlowStar
+                )
             ) {
                 let Some(Operand::Const(MirConstant::Str(name))) = args.first() else {
                     unreachable!("validated relative caller")
                 };
-                let getters=if matches!(callee,Callee::Runtime(RuntimeFn::ImportPackageFlowStar)) {
+                let getters = if matches!(callee, Callee::Runtime(RuntimeFn::ImportPackageFlowStar))
+                {
                     &ctx.runtime_refs.package_flow_getters
                 } else {
                     &ctx.runtime_refs.hard_caller_getters

@@ -87,8 +87,16 @@ pub fn lower_with_file_role(
         direct,
         #[cfg(feature = "native-forward")]
         forward_sites,
-        parsed, info, source, native_exceptions, leaves, package_key_guards,
-        native_script, ordinary_module_annotations, ordinary_flow_alias_role, &[],
+        parsed,
+        info,
+        source,
+        native_exceptions,
+        leaves,
+        package_key_guards,
+        native_script,
+        ordinary_module_annotations,
+        ordinary_flow_alias_role,
+        &[],
     )
 }
 
@@ -173,7 +181,7 @@ pub fn lower_with_package_flow_role(
             && !leaves.contains_key(&info.name)
             && !crate::future_imports::annotations(&parsed.module.body)
         {
-            package_flow_edges.iter().map(|site|site.range).collect()
+            package_flow_edges.iter().map(|site| site.range).collect()
         } else {
             Default::default()
         },
@@ -754,9 +762,18 @@ pub fn lower_with_package_flow_role(
     crate::instance_dictionary_demand::select(&mut module);
     crate::legacy_star::validate_flow_alias_slots(&module, &mut diagnostics);
     for range in &module.package_flow_alias_sites {
-        if !module.flow_alias_slots.values().any(|proof| proof.star_ranges.contains(range)) {
-            diagnostics.push(Diagnostic::error(Span::new(module.file,*range),
-                "普通包流接收站点未对应实际已验证的覆盖槽").with_code("E0100"));
+        if !module
+            .flow_alias_slots
+            .values()
+            .any(|proof| proof.star_ranges.contains(range))
+        {
+            diagnostics.push(
+                Diagnostic::error(
+                    Span::new(module.file, *range),
+                    "普通包流接收站点未对应实际已验证的覆盖槽",
+                )
+                .with_code("E0100"),
+            );
         }
     }
     crate::legacy_star::validate_slots(&module, leaves, &mut diagnostics);

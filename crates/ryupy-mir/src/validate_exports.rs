@@ -3,10 +3,10 @@ use crate::{ExportGuard, LinkedProgram, MirType};
 
 #[path = "validate_hard_named.rs"]
 mod hard_named;
-#[path = "validate_package_flow.rs"]
-mod package_flow;
 #[path = "validate_ordered_star.rs"]
 mod ordered_star;
+#[path = "validate_package_flow.rs"]
+mod package_flow;
 
 /// 验证导出槽与绑定守卫。错误由 driver 在阶段边界报告，不留给后端索引 panic。
 pub fn validate_linked_exports(program: &LinkedProgram) -> Result<(), Vec<String>> {
@@ -278,7 +278,7 @@ fn validate_stable_star(program: &LinkedProgram, errors: &mut Vec<String>) -> bo
     {
         errors.push("实例安全覆盖只允许一个原生有向边".into());
     }
-    if package_seen.len()!=program.package_flow_sites.len() {
+    if package_seen.len() != program.package_flow_sites.len() {
         errors.push("普通包流站点缺少唯一实际初始化调用".into());
     }
     ordered

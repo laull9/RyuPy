@@ -74,8 +74,8 @@ pub(super) fn compile_linked_traced(
     let needs_glob_locations = aot_locations && has_auto_owner;
     let prior_automatic = default_aot::needed(sess, &sources);
     #[cfg(target_os = "linux")]
-    let package_flow_graph = resource_request.is_none() && !prior_automatic
-        && !has_auto_owner && inventory.is_empty();
+    let package_flow_graph =
+        resource_request.is_none() && !prior_automatic && !has_auto_owner && inventory.is_empty();
     #[cfg(target_os = "linux")]
     let hard_locations = if aot_locations
         && resource_request.is_none()
@@ -307,10 +307,14 @@ pub(super) fn compile_linked_traced(
         instance_star.unwrap_or_else(|| legacy_star::plans(sess, &sources, &plans, &packages));
     #[cfg(target_os = "linux")]
     let package_flow = if package_flow_graph
-        && plans.iter().all(|p| p.execution == ryupy_mir::ModuleExecutionKind::LegacySingleton)
+        && plans
+            .iter()
+            .all(|p| p.execution == ryupy_mir::ModuleExecutionKind::LegacySingleton)
         && crate::package_flow_receivers::requested(&sources, &stars)
     {
-        let live = if aot_locations { None } else {
+        let live = if aot_locations {
+            None
+        } else {
             hard_package_locations::candidates(sess, &sources, &roots, entry_index)
         };
         let chosen = if hard_active {

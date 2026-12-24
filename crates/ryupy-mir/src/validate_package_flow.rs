@@ -6,36 +6,64 @@ use crate::{
 use rustc_hash::FxHashSet;
 use std::collections::BTreeSet;
 
-fn kind(m:&ModuleDef)->i32 {
+fn kind(m: &ModuleDef) -> i32 {
     match m.location {
-        ModuleLocation::SourceAbsolute(_)=>1,
-        ModuleLocation::ExecutableRelative(_)=>2,
-        _=>0,
+        ModuleLocation::SourceAbsolute(_) => 1,
+        ModuleLocation::ExecutableRelative(_) => 2,
+        _ => 0,
     }
 }
 
-fn legacy(p:&LinkedProgram,m:&ModuleDef,k:i32)->bool {
-    k!=0 && kind(m)==k && m.execution==ModuleExecutionKind::LegacySingleton
-        && m.file_backed_by_global && !p.candidate_modules.contains(&m.name)
-        && p.modules.iter().filter(|(_,n)|n.name==m.name).count()==1
-        && m.instance_capabilities==Default::default()
+fn legacy(p: &LinkedProgram, m: &ModuleDef, k: i32) -> bool {
+    k != 0
+        && kind(m) == k
+        && m.execution == ModuleExecutionKind::LegacySingleton
+        && m.file_backed_by_global
+        && !p.candidate_modules.contains(&m.name)
+        && p.modules.iter().filter(|(_, n)| n.name == m.name).count() == 1
+        && m.instance_capabilities == Default::default()
 }
 
-fn ledger_calls(p:&LinkedProgram,init:FnId)->Option<Vec<(RuntimeFn,Vec<Operand>)>> {
-    let f=p.functions.iter().find(|(id,_)|*id==init)?.1;
-    Some(f.body.blocks.iter().flat_map(|(_,b)|b.stmts.iter()).filter_map(|s| {
-        let (Statement::Eval(v)|Statement::Assign{value:v,..})=s else {return None};
-        let Rvalue::Call{callee:Callee::Runtime(op),args}=v else {return None};
-        matches!(op, RuntimeFn::OpenFlowStar|RuntimeFn::OpenHiddenFlowStar|RuntimeFn::OpenAnnotationFlowStar|RuntimeFn::OpenFacade)
-            .then(||(*op,args.clone()))
-    }).collect())
+fn ledger_calls(p: &LinkedProgram, init: FnId) -> Option<Vec<(RuntimeFn, Vec<Operand>)>> {
+    let f = p.functions.iter().find(|(id, _)| *id == init)?.1;
+    Some(
+        f.body
+            .blocks
+            .iter()
+            .flat_map(|(_, b)| b.stmts.iter())
+            .filter_map(|s| {
+                let (Statement::Eval(v) | Statement::Assign { value: v, .. }) = s else {
+                    return None;
+                };
+                let Rvalue::Call {
+                    callee: Callee::Runtime(op),
+                    args,
+                } = v
+                else {
+                    return None;
+                };
+                matches!(
+                    op,
+                    RuntimeFn::OpenFlowStar
+                        | RuntimeFn::OpenHiddenFlowStar
+                        | RuntimeFn::OpenAnnotationFlowStar
+                        | RuntimeFn::OpenFacade
+                )
+                .then(|| (*op, args.clone()))
+            })
+            .collect(),
+    )
 }
 
-pub(super) fn plan(p:&LinkedProgram)->bool {
-    if p.package_flow_sites.is_empty(){return true}
-    if p.external_provider.is_some(){return false}
-    let modules: rustc_hash::FxHashMap<_,_>=p.modules.iter().collect();
-    let mut seen=FxHashSet::default();
+pub(super) fn plan(p: &LinkedProgram) -> bool {
+    if p.package_flow_sites.is_empty() {
+        return true;
+    }
+    if p.external_provider.is_some() {
+        return false;
+    }
+    let modules: rustc_hash::FxHashMap<_, _> = p.modules.iter().collect();
+    let mut seen = FxHashSet::default();
     p.package_flow_sites.iter().all(|site| {
         let Some((owner,source))=modules.get(&site.owner).zip(modules.get(&site.source)) else {return false};
         let k=kind(owner);
@@ -72,21 +100,41 @@ pub(super) fn plan(p:&LinkedProgram)->bool {
 }
 
 pub(super) fn step(
-    p:&LinkedProgram, function:FnId, statement:&Statement, value:&Rvalue,
-    seen:&mut FxHashSet<(FnId,i64)>,
-)->bool {
-    let Rvalue::Call {callee:Callee::Runtime(RuntimeFn::ImportPackageFlowStar),args}=value else {return true};
+    p: &LinkedProgram,
+    function: FnId,
+    statement: &Statement,
+    value: &Rvalue,
+    seen: &mut FxHashSet<(FnId, i64)>,
+) -> bool {
+    let Rvalue::Call {
+        callee: Callee::Runtime(RuntimeFn::ImportPackageFlowStar),
+        args,
+    } = value
+    else {
+        return true;
+    };
     let [
         Operand::Const(Constant::Str(owner)),
         Operand::Const(Constant::I64(site)),
         Operand::Const(Constant::Str(raw)),
         Operand::Const(Constant::I64(1)),
         Operand::Array(keys),
-    ]=args.as_slice() else {return false};
-    matches!(statement,Statement::Eval(_))
-        && p.package_flow_sites.iter().any(|s|s.site==*site && s.raw==*raw
-            && p.modules.iter().any(|(id,m)| id==s.owner && m.init==function && m.name==*owner)
-            && s.keys.len()==keys.len() && s.keys.iter().zip(keys).all(|(n,k)|
-                matches!(k,Operand::Const(Constant::Str(actual)) if actual==n)))
-        && seen.insert((function,*site))
+    ] = args.as_slice()
+    else {
+        return false;
+    };
+    matches!(statement, Statement::Eval(_))
+        && p.package_flow_sites.iter().any(|s| {
+            s.site == *site
+                && s.raw == *raw
+                && p.modules
+                    .iter()
+                    .any(|(id, m)| id == s.owner && m.init == function && m.name == *owner)
+                && s.keys.len() == keys.len()
+                && s.keys
+                    .iter()
+                    .zip(keys)
+                    .all(|(n, k)| matches!(k,Operand::Const(Constant::Str(actual)) if actual==n))
+        })
+        && seen.insert((function, *site))
 }
