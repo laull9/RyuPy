@@ -127,11 +127,112 @@ fn close(
     closed.insert(key.clone());
     true
 }
+// 入口只扩展已证同源闭图。重复、冗余直接祖先或两个已MI分支合流仍沿旧拒绝，
+// 不在编译器重新实现 C3；被选择的合法实际父图由原运行时入口重新计算。
+fn entry_edges(graph: &Graph, closed: &BTreeSet<Key>) -> bool {
+    for key in closed {
+        let parents = &graph[key];
+        if parents.len() < 2 {
+            continue;
+        }
+        if parents.iter().collect::<BTreeSet<_>>().len() != parents.len() {
+            return false;
+        }
+        let ancestors: Vec<_> = parents
+            .iter()
+            .map(|parent| reachable(graph, std::slice::from_ref(parent)))
+            .collect();
+        if parents.iter().enumerate().any(|(i, parent)| {
+            ancestors
+                .iter()
+                .enumerate()
+                .any(|(j, tree)| i != j && tree.contains(parent))
+        }) || ancestors
+            .iter()
+            .filter(|tree| tree.iter().any(|node| graph[node].len() >= 2))
+            .count()
+            > 1
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn entry_plan(source: &SourceModule) -> BTreeMap<String, String> {
+    if source.kind != crate::modules::SourceKind::Entry
+        || source.name != "__main__"
+        || !source.package.is_empty()
+    {
+        return BTreeMap::new();
+    }
+    let body = &source.parsed.module.body;
+    if !body.iter().any(|stmt| {
+        matches!(stmt, ast::Stmt::ClassDef(c) if named_bases(c).is_some_and(|b| b.len() >= 2))
+    }) {
+        return BTreeMap::new();
+    }
+    let graph: Graph = ryupy_hir::entry_local_graph_candidates(&source.name, &source.package, body)
+        .into_iter()
+        .map(|(name, parents)| ((source.name.clone(), name), parents))
+        .collect();
+    let seeds: Vec<_> = graph
+        .iter()
+        .filter_map(|(key, parents)| (parents.len() >= 2).then_some(key.clone()))
+        .collect();
+    let mut backward = Graph::new();
+    for (key, parents) in &graph {
+        for parent in parents {
+            backward
+                .entry(parent.clone())
+                .or_default()
+                .push(key.clone());
+        }
+    }
+    let mut chosen = BTreeSet::new();
+    for key in reachable(&backward, &seeds) {
+        let mut closed = BTreeSet::new();
+        if close(&key, &graph, &mut closed, &mut BTreeSet::new(), &mut 0)
+            && entry_edges(&graph, &closed)
+        {
+            chosen.extend(closed);
+        }
+    }
+    // 只为旧兄弟入口不能覆盖的完整普通声明引入新计划；旧纯兄弟路径保持原 ABI。
+    // 若新旧候选未全部闭合，不抢占共享根，也不把旧部分声明移到第二种签发入口。
+    let siblings = ryupy_hir::aot_sibling_candidates(body);
+    if !chosen.iter().any(|key| !siblings.contains_key(&key.1))
+        || siblings
+            .keys()
+            .any(|name| !chosen.contains(&(source.name.clone(), name.clone())))
+    {
+        return BTreeMap::new();
+    }
+    chosen
+        .into_iter()
+        .map(|key| {
+            let ordered = std::iter::once(&key)
+                .chain(graph[&key].iter())
+                .map(|(module, name)| format!("{module}#{name}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            (key.1, format!("@linked:@live:{ordered}"))
+        })
+        .collect()
+}
+
 pub(super) fn plan<'a>(
     inputs: &[&'a SourceModule],
     cx: &super::transits::inputs::Inputs<'a>,
     captures: &mut super::transits::Captures,
 ) -> Plans {
+    let mut selected = Plans::new();
+    for source in inputs.iter().filter(|s| s.name == "__main__") {
+        let family = entry_plan(source);
+        if !family.is_empty() {
+            selected.insert(source.name.clone(), family);
+        }
+    }
     let sources: Vec<_> = inputs
         .iter()
         .copied()
@@ -143,7 +244,7 @@ pub(super) fn plan<'a>(
             |st| matches!(st,ast::Stmt::ClassDef(c) if named_bases(c).is_some_and(|b|b.len()>=2)),
         )
     }) {
-        return Plans::new();
+        return selected;
     }
     let (mut raw, mut exports, mut seeds) = (Graph::new(), Reexports::default(), vec![]);
     for s in &sources {
@@ -245,7 +346,6 @@ pub(super) fn plan<'a>(
             chosen.extend(closed);
         }
     }
-    let mut selected = Plans::new();
     for k in chosen {
         if let Some(sites) = requirements.remove(&k) {
             for (owner, ranges) in sites {

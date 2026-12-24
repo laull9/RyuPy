@@ -100,7 +100,6 @@ fn native_sibling_diamond_refuses_special_layout_rebindings_and_hooks() {
         plain
             .replace("class D", "Alias = B\nclass D")
             .replace("(B,C)", "(Alias,C)"),
-        format!("{plain}class E(D): pass\n"),
     ] {
         let root = crate::test_temp::Root::new("sibling-refuse");
         let path = root.join("entry.py");
@@ -190,4 +189,79 @@ fn independent_roots_emit_the_exact_ordered_capability() {
         .into_iter()
         .collect()
     );
+}
+
+// 原精确 E(D) 拒绝现改为真同源入口闭图正例；其余兄弟入口负控均保留。
+#[test]
+fn closed_entry_leaf_uses_one_live_source_capability_per_definition() {
+    let source = include_str!("../../../tests/e2e/phase3/m3_11_ordinary_mi_entry_leaf.py");
+    for aot in [false, true] {
+        let root = crate::test_temp::Root::new("entry-closed-leaf");
+        let path = root.join("entry.py");
+        std::fs::write(&path, source).unwrap();
+        let mut session = crate::Session::default();
+        let (linked, _, _) =
+            crate::compile_linked_locations(&mut session, &path, &[], aot, None, aot)
+                .unwrap_or_else(|error| panic!("{error:?}: {:?}", session.diagnostics));
+        let mut actual = std::collections::BTreeMap::new();
+        let mut ordinary = 0;
+        for (_, function) in linked.functions.iter() {
+            for (_, block) in function.body.blocks.iter() {
+                for statement in &block.stmts {
+                    let Statement::Assign {
+                        value:
+                            Rvalue::Call {
+                                callee: Callee::Runtime(op),
+                                args,
+                            },
+                        ..
+                    } = statement
+                    else {
+                        continue;
+                    };
+                    if *op == RuntimeFn::PrepareOrdinaryMiClass {
+                        ordinary += 1;
+                    }
+                    if *op != RuntimeFn::PrepareSiblingClass {
+                        continue;
+                    }
+                    let [
+                        Operand::Const(Constant::Str(name)),
+                        Operand::Array(bases),
+                        Operand::Const(Constant::Str(proof)),
+                    ] = args.as_slice()
+                    else {
+                        panic!("wrong entry graph ABI {args:?}");
+                    };
+                    assert_eq!(
+                        bases.len() + 1,
+                        proof
+                            .strip_prefix("@linked:@live:")
+                            .unwrap()
+                            .split(',')
+                            .count()
+                    );
+                    assert!(actual.insert(name.as_str(), proof.as_str()).is_none());
+                }
+            }
+        }
+        if aot {
+            assert_eq!(ordinary, 0);
+            assert_eq!(
+                actual,
+                [
+                    ("A", "@linked:@live:__main__#A"),
+                    ("B", "@linked:@live:__main__#B,__main__#A"),
+                    ("C", "@linked:@live:__main__#C,__main__#A"),
+                    ("D", "@linked:@live:__main__#D,__main__#B,__main__#C"),
+                    ("E", "@linked:@live:__main__#E,__main__#D"),
+                ]
+                .into_iter()
+                .collect()
+            );
+        } else {
+            assert!(ordinary > 0);
+            assert!(actual.is_empty());
+        }
+    }
 }

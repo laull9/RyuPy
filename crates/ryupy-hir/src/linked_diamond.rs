@@ -11,7 +11,7 @@ pub fn linked_ordinary_candidates(
     package: &str,
     body: &[ast::Stmt],
 ) -> Vec<(String, Vec<(String, String)>)> {
-    candidates(package, body, false, None)
+    candidates(package, body, false, None, true)
 }
 
 /// 默认能力只接受隐式字典布局：不把装饰类/自定义槽/描述符或带定义期副作用的签名升格。
@@ -19,7 +19,7 @@ pub fn static_linked_candidates(
     package: &str,
     body: &[ast::Stmt],
 ) -> Vec<(String, Vec<(String, String)>)> {
-    candidates(package, body, true, None)
+    candidates(package, body, true, None, true)
 }
 
 /// 仍需运行时当前执行与冻结对象证明。此前合格的本地类只可用于父边，不能为任意类域值背书。
@@ -28,7 +28,44 @@ pub fn linked_graph_candidates(
     package: &str,
     body: &[ast::Stmt],
 ) -> Vec<(String, Vec<(String, String)>)> {
-    candidates(package, body, true, Some(module))
+    candidates(package, body, true, Some(module), true)
+}
+
+/// 入口仅复用既有普通命名空间证明的同源码父边。不选外部类体值、直接词法类 cell 读取。
+/// 方法体中已支持的零参数 super() 不因此受限；未知协议仍不签发。
+pub fn entry_local_graph_candidates(
+    module: &str,
+    package: &str,
+    body: &[ast::Stmt],
+) -> Vec<(String, Vec<(String, String)>)> {
+    use ryupy_syntax::ast::visitor::{Visitor, walk_expr};
+    #[derive(Default)]
+    struct DirectClassRead(bool);
+    impl<'a> Visitor<'a> for DirectClassRead {
+        fn visit_expr(&mut self, expr: &'a ast::Expr) {
+            if matches!(expr, ast::Expr::Name(n) if n.id.as_str() == "__class__") {
+                self.0 = true;
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let unproved: FxHashSet<_> = body
+        .iter()
+        .filter_map(|stmt| {
+            let ast::Stmt::ClassDef(c) = stmt else {
+                return None;
+            };
+            let mut reads = DirectClassRead::default();
+            reads.visit_body(&c.body);
+            reads.0.then_some(c.name.as_str())
+        })
+        .collect();
+    candidates(package, body, true, Some(module), false)
+        .into_iter()
+        .filter(|(name, parents)| {
+            !unproved.contains(name.as_str()) && parents.iter().all(|(owner, _)| owner == module)
+        })
+        .collect()
 }
 
 /// 仅从模块直属的绝对导入标出候选键；它不是对象证明，仍须按源码顺序验证绑定并在执行时核对。
@@ -121,6 +158,7 @@ fn candidates(
     body: &[ast::Stmt],
     plain: bool,
     local_module: Option<&str>,
+    external_values: bool,
 ) -> Vec<(String, Vec<(String, String)>)> {
     if has_open_bindings(body) {
         return vec![];
@@ -186,7 +224,8 @@ fn candidates(
                         }
                     },
                     |key| {
-                        stable_builtins
+                        external_values
+                            && stable_builtins
                             && !key.starts_with("__")
                             && !excluded.contains(&Name::from(key))
                             && (aliases.contains_key(key)
