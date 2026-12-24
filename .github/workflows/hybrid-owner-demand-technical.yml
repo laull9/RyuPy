@@ -1,0 +1,52 @@
+name: Ordinary publisher and receiver demand technical gate
+on:
+  push:
+    branches: [wip/main-hybrid-owner-demand-technical-20261224-v1]
+permissions:
+  contents: read
+jobs:
+  technical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: tests/pinned-python.txt
+      - run: |
+          set -euxo pipefail
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          test "$(git rev-parse HEAD^)" = bec7e94551f6836aacac361f78e90a786a135430
+          test "$(git rev-parse 'HEAD^1^{tree}')" = d02cb26709a81c38068451383403aad83470ba8f
+          git diff HEAD^ HEAD --exit-code -- crates runtime tests/cases tests/projects
+          test "$(dotnet --version)" = '10.0.403'
+      - name: Exact rustfmt map (candidate unformatted)
+        run: |
+          cargo fmt --all
+          echo FMT_DIFF_BEGIN
+          git diff -- crates
+          echo FMT_DIFF_END
+      - name: Runtime actual receiver contract
+        run: dotnet test runtime/RyuPy.Runtime.Tests -c Release -nologo --filter 'FullyQualifiedName~ReceiverStarTests' -v n
+      - name: All affected crate targets compile
+        run: cargo check --locked --all-targets -p ryupy-cli -p ryupy-driver -p ryupy-hir -p ryupy-mir -p ryupy-codegen-cil
+      - name: Actual two mode linked source/owner/target mutation proof
+        run: cargo test --locked -p ryupy-driver receiver_star::tests -- --nocapture
+      - name: Clippy changed crates
+        run: cargo clippy --locked --all-targets -p ryupy-cli -p ryupy-driver -p ryupy-hir -p ryupy-mir -p ryupy-codegen-cil -- -D warnings
