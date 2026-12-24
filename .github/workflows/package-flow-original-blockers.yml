@@ -1,0 +1,46 @@
+name: Original frozen two package blocker diagnostics, no promotion
+on:
+  push:
+    branches: [wip/main-package-flow-original-blockers-20261224-v3b]
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: tests/pinned-python.txt
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev patchelf binutils
+      - name: Exact product and unchanged original project locks
+        run: |
+          set -euxo pipefail
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$(dirname "$GITHUB_WORKSPACE")"
+          test "$(git rev-parse HEAD^)" = 04f62a96c012ce462d4e451a07181b3171cb7d55
+          test "$(git rev-parse 'HEAD^1^{tree}')" = e75f79a1153b407fc7ff00626e84bdfa5df76507
+          git diff HEAD^ HEAD --exit-code -- crates runtime tests/cases tests/projects
+          test "$(git rev-parse HEAD:tests/projects/lock.tsv)" = ab7ab6b78f952ca41fb2036e971ec9281bff04d4
+          test "$(python -V)" = 'Python 3.12.13'
+          test "$(dotnet --version)" = '10.0.403'
+      - run: dotnet build runtime/RyuPy.Runtime -c Release -nologo -v q
+      - run: cargo build --locked -p ryupy-cli -p ryupy-e2e --bin ryupy --bin projects
+      - name: Two actual original projects only, original runner diagnostic and real OneFile compile
+        run: |
+          python -B tests/validation/package_flow_original_blockers/check.py target/debug/projects target/debug/ryupy "$(which python)" runtime/RyuPy.Runtime/bin/Release/net10.0/RyuPy.Runtime.dll "$RUNNER_TEMP/locked" "$RUNNER_TEMP/receipt"
