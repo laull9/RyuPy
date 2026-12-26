@@ -1,0 +1,83 @@
+name: Original Flaskr synchronous WSGI first-wall (diagnostic only)
+on:
+  push:
+    branches: [wip/main-flaskr-original-firstwall-20261224]
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BASE: c8d34b45e3fae69c53811cbad33a685092759b1e
+      TREE: c48c50c73937d8c6564aaa2d5e461cc41120287a
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c8d34b45e3fae69c53811cbad33a685092759b1e
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Original immutable archives, license, dependency closure and two real CPython oracles
+        working-directory: stock
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git -C ../harness rev-parse HEAD^)" = "$BASE"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          export WORKROOT="$(mktemp -d "$RUNNER_TEMP/flaskr-original-XXXXXXXX")"
+          echo "WORKROOT=$WORKROOT" >> "$GITHUB_ENV"
+          uv venv --managed-python --python 3.9.25 "$WORKROOT/cp39"
+          uv venv --managed-python --python 3.12.13 "$WORKROOT/cp312"
+          export CP39="$WORKROOT/cp39/bin/python"
+          export PYTHON="$WORKROOT/cp312/bin/python"
+          "$PYTHON" -IBS "$GITHUB_WORKSPACE/harness/tools/flaskr-original-firstwall/prepare.py"
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/flaskr-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - name: Strict native actual first wall, direct directory AOT only if reached
+        working-directory: stock
+        shell: bash
+        run: |
+          set -euxo pipefail
+          export PYTHON="$WORKROOT/cp312/bin/python"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$WORKROOT"
+          test "$(dotnet --version)" = 10.0.404
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$WORKROOT/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$WORKROOT/build.jsonl"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          "$PYTHON" -IBS "$GITHUB_WORKSPACE/harness/tools/flaskr-original-firstwall/native.py"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: flaskr-original-first-wall
+          path: |
+            ${{ env.WORKROOT }}/receipts
+            ${{ env.WORKROOT }}/build.jsonl
+          retention-days: 5
+          if-no-files-found: warn
