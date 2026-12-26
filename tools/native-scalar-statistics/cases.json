@@ -1,0 +1,4 @@
+{
+  "plain": "from statistics import mean\n\nclass Sample(int):\n    pass\n\nvalues = [Sample(2), Sample(4)]\nresult = mean(values)\nprint(\"mean\", result, type(result).__name__)\n",
+  "property": "from statistics import mean\n\nclass Sample(int):\n    @property\n    def numerator(self):\n        return 100\n    @property\n    def denominator(self):\n        return 1\n\nvalues = [Sample(2), Sample(4)]\nprint(\"source values\", values[0], values[1], values[0].numerator, values[0].denominator)\nresult = mean(values)\nprint(\"mean\", result, type(result).__name__)\n"
+}
