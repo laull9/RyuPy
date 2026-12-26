@@ -1,0 +1,70 @@
+{
+  "missing_ConnectionError": {
+    "group": "missing",
+    "source": "import builtins\nfrom builtins import ConnectionError as Imported\nAlias = ConnectionError\nprint('types', Alias is Imported, Alias is builtins.ConnectionError, issubclass(Alias, OSError), issubclass(Alias, ConnectionError), issubclass(Alias, Exception))\nmarker = object()\nfor arg in (None, 'closed', marker):\n    e = Alias(arg)\n    print('arg', type(e) is Alias, e.__class__ is Alias, isinstance(e, ConnectionError), len(e.args), e.args[0] is arg)\ne = ConnectionError()\nprint('empty', type(e) is Alias, len(e.args), str(e))\ntry:\n    raise ConnectionError\nexcept ConnectionError as caught:\n    print('raised class', type(caught) is Alias, len(caught.args))\ntry:\n    raise e\nexcept ValueError:\n    print('wrong')\nexcept (FileNotFoundError, ConnectionError) as caught:\n    print('caught', caught is e)\ntry:\n    raise e\nexcept Alias as caught:\n    print('alias', caught is e)\n"
+  },
+  "missing_BrokenPipeError": {
+    "group": "missing",
+    "source": "import builtins\nfrom builtins import BrokenPipeError as Imported\nAlias = BrokenPipeError\nprint('types', Alias is Imported, Alias is builtins.BrokenPipeError, issubclass(Alias, OSError), issubclass(Alias, ConnectionError), issubclass(Alias, Exception))\nmarker = object()\nfor arg in (None, 'closed', marker):\n    e = Alias(arg)\n    print('arg', type(e) is Alias, e.__class__ is Alias, isinstance(e, ConnectionError), len(e.args), e.args[0] is arg)\ne = BrokenPipeError()\nprint('empty', type(e) is Alias, len(e.args), str(e))\ntry:\n    raise BrokenPipeError\nexcept BrokenPipeError as caught:\n    print('raised class', type(caught) is Alias, len(caught.args))\ntry:\n    raise e\nexcept ValueError:\n    print('wrong')\nexcept (FileNotFoundError, ConnectionError) as caught:\n    print('caught', caught is e)\ntry:\n    raise e\nexcept Alias as caught:\n    print('alias', caught is e)\n"
+  },
+  "missing_ConnectionAbortedError": {
+    "group": "missing",
+    "source": "import builtins\nfrom builtins import ConnectionAbortedError as Imported\nAlias = ConnectionAbortedError\nprint('types', Alias is Imported, Alias is builtins.ConnectionAbortedError, issubclass(Alias, OSError), issubclass(Alias, ConnectionError), issubclass(Alias, Exception))\nmarker = object()\nfor arg in (None, 'closed', marker):\n    e = Alias(arg)\n    print('arg', type(e) is Alias, e.__class__ is Alias, isinstance(e, ConnectionError), len(e.args), e.args[0] is arg)\ne = ConnectionAbortedError()\nprint('empty', type(e) is Alias, len(e.args), str(e))\ntry:\n    raise ConnectionAbortedError\nexcept ConnectionAbortedError as caught:\n    print('raised class', type(caught) is Alias, len(caught.args))\ntry:\n    raise e\nexcept ValueError:\n    print('wrong')\nexcept (FileNotFoundError, ConnectionError) as caught:\n    print('caught', caught is e)\ntry:\n    raise e\nexcept Alias as caught:\n    print('alias', caught is e)\n"
+  },
+  "missing_ConnectionRefusedError": {
+    "group": "missing",
+    "source": "import builtins\nfrom builtins import ConnectionRefusedError as Imported\nAlias = ConnectionRefusedError\nprint('types', Alias is Imported, Alias is builtins.ConnectionRefusedError, issubclass(Alias, OSError), issubclass(Alias, ConnectionError), issubclass(Alias, Exception))\nmarker = object()\nfor arg in (None, 'closed', marker):\n    e = Alias(arg)\n    print('arg', type(e) is Alias, e.__class__ is Alias, isinstance(e, ConnectionError), len(e.args), e.args[0] is arg)\ne = ConnectionRefusedError()\nprint('empty', type(e) is Alias, len(e.args), str(e))\ntry:\n    raise ConnectionRefusedError\nexcept ConnectionRefusedError as caught:\n    print('raised class', type(caught) is Alias, len(caught.args))\ntry:\n    raise e\nexcept ValueError:\n    print('wrong')\nexcept (FileNotFoundError, ConnectionError) as caught:\n    print('caught', caught is e)\ntry:\n    raise e\nexcept Alias as caught:\n    print('alias', caught is e)\n"
+  },
+  "missing_ConnectionResetError": {
+    "group": "missing",
+    "source": "import builtins\nfrom builtins import ConnectionResetError as Imported\nAlias = ConnectionResetError\nprint('types', Alias is Imported, Alias is builtins.ConnectionResetError, issubclass(Alias, OSError), issubclass(Alias, ConnectionError), issubclass(Alias, Exception))\nmarker = object()\nfor arg in (None, 'closed', marker):\n    e = Alias(arg)\n    print('arg', type(e) is Alias, e.__class__ is Alias, isinstance(e, ConnectionError), len(e.args), e.args[0] is arg)\ne = ConnectionResetError()\nprint('empty', type(e) is Alias, len(e.args), str(e))\ntry:\n    raise ConnectionResetError\nexcept ConnectionResetError as caught:\n    print('raised class', type(caught) is Alias, len(caught.args))\ntry:\n    raise e\nexcept ValueError:\n    print('wrong')\nexcept (FileNotFoundError, ConnectionError) as caught:\n    print('caught', caught is e)\ntry:\n    raise e\nexcept Alias as caught:\n    print('alias', caught is e)\n"
+  },
+  "missing_tuple": {
+    "group": "missing",
+    "source": "def test(e):\n    try:\n        raise e\n    except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError) as caught:\n        print('leaf', caught is e)\n    except ConnectionError as caught:\n        print('connection', caught is e)\n    except OSError as caught:\n        print('os', caught is e)\n    except Exception as caught:\n        print('other', caught is e)\nfor e in (BrokenPipeError('b'), ConnectionAbortedError('a'), ConnectionResetError('r'), ConnectionRefusedError('f'), ConnectionError('c'), FileNotFoundError('file'), ValueError('v')):\n    test(e)\n"
+  },
+  "missing_derived": {
+    "group": "missing",
+    "source": "class Child(BrokenPipeError):\n    pass\nclass Descendant(Child):\n    pass\nclass WithInit(ConnectionError):\n    def __init__(self, payload):\n        self.payload = payload\nfor e in (Child(), Descendant('x'), WithInit('owned')):\n    print('lineage', isinstance(e, ConnectionError), isinstance(e, OSError), issubclass(type(e), ConnectionError), e.args)\n    try:\n        raise e\n    except ConnectionError as caught:\n        print('same', caught is e)\nprint('custom', WithInit('owned').payload)\nprint('multi', Child(32,'closed').args, Child(32,'closed').errno)\n"
+  },
+  "missing_args": {
+    "group": "missing",
+    "source": "import errno\nfor cls in (BrokenPipeError, ConnectionError, ConnectionAbortedError, ConnectionRefusedError, ConnectionResetError):\n    e = cls(errno.EPIPE, 'closed')\n    print(type(e).__name__, e.args, e.errno, e.strerror, e.filename, e.filename2, str(e))\n    try:\n        cls(msg='x')\n    except TypeError:\n        print('kwargs refused')\n"
+  },
+  "control_plain": {
+    "group": "control",
+    "source": "for cls in (OSError, FileNotFoundError, FileExistsError, PermissionError, IsADirectoryError, NotADirectoryError):\n    marker = object()\n    e = cls(marker)\n    print(type(e) is cls, e.__class__ is cls, e.args[0] is marker, isinstance(e,OSError), issubclass(cls,Exception))\n    e = cls()\n    print(len(e.args), str(e))\n    e = cls(None)\n    print(len(e.args), e.args[0] is None, str(e))\ntry:\n    raise FileNotFoundError('lost')\nexcept (PermissionError, FileNotFoundError) as caught:\n    print('typed', type(caught) is FileNotFoundError, str(caught))\ntry:\n    raise FileExistsError('exists')\nexcept OSError as caught:\n    print('parent', type(caught) is FileExistsError, str(caught))\n"
+  },
+  "control_timeout": {
+    "group": "control",
+    "source": "e = TimeoutError('late')\nprint(type(e) is TimeoutError, isinstance(e,OSError), issubclass(TimeoutError,Exception), e.args)\ntry:\n    raise e\nexcept TimeoutError as caught:\n    print('timeout', e is caught)\n"
+  },
+  "control_derived": {
+    "group": "control",
+    "source": "class Child(OSError):\n    pass\nclass Descendant(Child):\n    pass\nclass WithInit(OSError):\n    def __init__(self,payload):\n        self.payload = payload\nfor e in (Child(),Child(None),Descendant('x'), WithInit('owned')):\n    print('lineage', isinstance(e,OSError), isinstance(e,Exception), issubclass(type(e),OSError), e.args)\n    try:\n        raise e\n    except OSError as caught:\n        print('same', caught is e)\nprint('custom', WithInit('owned').payload)\n"
+  },
+  "control_derived_args": {
+    "group": "control",
+    "source": "class Child(OSError):\n    pass\nclass WithInit(OSError):\n    def __init__(self,payload,msg):\n        self.payload = payload\nfor e in (Child(32,'closed'),WithInit(32,'closed')):\n    print('args',e.args,type(e).__name__,isinstance(e,OSError))\n    print('fields',getattr(e,'errno','absent'),getattr(e,'strerror','absent'),getattr(e,'filename','absent'),getattr(e,'filename2','absent'))\nprint('custom',WithInit(32,'closed').payload)\n"
+  },
+  "control_os_fields": {
+    "group": "control",
+    "source": "for e in (OSError(),OSError(None),OSError('x'),FileNotFoundError('x')):\n    print('fields',e.args,getattr(e,'errno','absent'),getattr(e,'strerror','absent'),getattr(e,'filename','absent'),getattr(e,'filename2','absent'))\n"
+  },
+  "control_os_errno": {
+    "group": "control",
+    "source": "import errno\nprint('errno', errno.EPIPE)\ne=OSError(errno.EPIPE,'closed')\nprint('selected',type(e).__name__,e.args,e.errno,e.strerror,str(e))\n"
+  },
+  "control_file_errno": {
+    "group": "control",
+    "source": "import errno\ne=FileNotFoundError(errno.ENOENT,'missing','fixture')\nprint(type(e) is FileNotFoundError,e.args,e.errno,e.strerror,e.filename,e.filename2,str(e))\n"
+  },
+  "control_shadow": {
+    "group": "control",
+    "source": "class BrokenPipeError(ValueError):\n    pass\nclass ConnectionError(ValueError):\n    pass\ne=BrokenPipeError('own')\nprint('local identity',type(e) is BrokenPipeError,isinstance(e,OSError),issubclass(BrokenPipeError,ValueError))\ntry:\n    raise e\nexcept OSError:\n    print('wrong')\nexcept BrokenPipeError as caught:\n    print('correct',caught is e)\nclass Reset:\n    pass\ntry:\n    raise ValueError('v')\nexcept ValueError:\n    print('known')\n"
+  },
+  "control_unknown": {
+    "group": "missing",
+    "source": "try:\n    raise OSError('old')\nexcept BlockingIOError:\n    print('wrong')\nexcept OSError:\n    print('old parent')\n"
+  }
+}
