@@ -503,5 +503,85 @@ class BenchAotTests(unittest.TestCase):
             self.assertEqual(rows["x"]["ryupy"]["stats"], raw)
 
 
+    def test_history_comparison_common_multiplier_is_descriptive(self):
+        from benchlib import measure, report
+        case = Benchmark("records", Path("records.py"))
+        # 公共宿主倍率减半：裸时间改善不代表相对 CPython 性能改善。
+        result = measure.Result(case, cpython=measure.Series([100, 100]),
+                                ryupy=measure.Series([50, 50], stats={"alloc_bytes": 2097152}), backend="aot")
+        baseline = {"records": {"status": "ok", "backend": "aot",
+                                "cpython": measure.Series([200, 200]).to_json(),
+                                "ryupy": measure.Series([100, 100], stats={"alloc_bytes": 1048576}).to_json()}}
+        env = {"backend": "aot", "native": True, "measurement_protocol": "direct-wall-v3"}
+        table = "\n".join(report.compare_table([result], env, baseline))
+        self.assertIn("仅描述性原始观察", table)
+        self.assertIn("不判定版本性能改善或退化", table)
+        self.assertIn("| records | 100 | 50.0 | -50.0% | 200 | 100 | -50.0% | 2.00x | 2.00x | 1.00x | 1.0 | 2.0 |", table)
+        self.assertNotIn("🟢", table)
+        self.assertNotIn("🔴", table)
+        self.assertNotIn("相对基线的几何平均加速", table)
+        # 自称同机器、同工具链与通过资格的历史字段不构成真实证明。
+        env.update({"host": "same", "python": "3.12.13", "dotnet": "10.0.403", "qualified": True})
+        self.assertEqual(table, "\n".join(report.compare_table([result], env, baseline)))
+        # 当前同轮报告仍按原来的 CP/R 口径，不被历史比较改变。
+        self.assertEqual(report.speedup(result), 2.0)
+        self.assertIn("2.00x", "\n".join(report.time_table([result])))
+        self.assertIn("2.00x", "\n".join(report.summary([result])))
+        # 对照未漂移的情况可展示相对比值变化，但仍没有正式资格。
+        result.cpython = measure.Series([200, 200])
+        table = "\n".join(report.compare_table([result], env, baseline))
+        self.assertIn("| records | 100 | 50.0 | -50.0% | 200 | 200 | +0.0% | 2.00x | 4.00x | 2.00x |", table)
+        self.assertNotIn("🟢", table)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "history.json"
+            report.save(path, env, [result])
+            original = path.read_bytes()
+            saved_env, rows = report.load(path)
+            self.assertEqual(rows["records"]["cpython"], result.cpython.to_json())
+            self.assertEqual(rows["records"]["ryupy"], result.ryupy.to_json())
+            report.compare_table([result], saved_env, rows)
+            self.assertEqual(path.read_bytes(), original)
+
+    def test_history_comparison_missing_or_invalid_control(self):
+        from benchlib import measure, report
+        env = {"backend": "jit", "native": True, "measurement_protocol": "direct-wall-v3"}
+        case = Benchmark("x", Path("x.py"))
+        result = measure.Result(case, cpython=measure.Series([100]), ryupy=measure.Series([40]))
+        old = {"status": "ok", "cpython": measure.Series([200]).to_json(),
+               "ryupy": measure.Series([80]).to_json()}
+        for samples in (None, [], [0], [-1], [True], [float("nan")], [float("inf")], [200, 0], ["200"]):
+            with self.subTest(samples=samples):
+                baseline = {"x": {**old, "cpython": {"wall_ms": samples}}}
+                table = "\n".join(report.compare_table([result], env, baseline))
+                self.assertIn("| x | 80.0 | 40.0 | -50.0% | N/A | 100 | N/A | N/A | 2.50x | N/A |", table)
+        baseline = {"x": {**old, "cpython": None}}
+        table = "\n".join(report.compare_table([result], env, baseline))
+        self.assertIn("| x | 80.0 | 40.0 | -50.0% | N/A | 100 | N/A | N/A | 2.50x | N/A |", table)
+        result.cpython = None  # --no-cpython 只有语义 oracle，没有计时对照。
+        table = "\n".join(report.compare_table([result], env, {"x": old}))
+        self.assertIn("| x | 80.0 | 40.0 | -50.0% | 200 | N/A | N/A | 2.50x | N/A | N/A |", table)
+        result.ryupy = measure.Series([float("nan")])
+        table = "\n".join(report.compare_table([result], env, {"x": old}))
+        self.assertIn("| x | 80.0 | N/A | N/A | 200 | N/A | N/A | 2.50x | N/A | N/A |", table)
+        result.ryupy = measure.Series([40])
+        table = "\n".join(report.compare_table([result], env, {"x": {**old, "ryupy": {"wall_ms": [80, False]}}}))
+        self.assertIn("| x | N/A | 40.0 | N/A | 200 | N/A | N/A | N/A | N/A | N/A |", table)
+
+    def test_history_comparison_failed_and_unmatched_are_not_paired(self):
+        from benchlib import measure, report
+        env = {"backend": "jit", "native": True, "measurement_protocol": "direct-wall-v3"}
+        results = [
+            measure.Result(Benchmark("failed", Path("failed.py")), status="mismatch", ryupy=measure.Series([1])),
+            measure.Result(Benchmark("unmatched", Path("unmatched.py")), ryupy=measure.Series([1])),
+            measure.Result(Benchmark("old_failed", Path("old_failed.py")), ryupy=measure.Series([1])),
+        ]
+        baseline = {"failed": {"status": "ok", "ryupy": measure.Series([100]).to_json()},
+                    "old_failed": {"status": "run-failed", "ryupy": measure.Series([100]).to_json()}}
+        table = "\n".join(report.compare_table(results, env, baseline))
+        self.assertIn("失败或无法配对（N/A）：failed、unmatched、old_failed", table)
+        for result in results:
+            self.assertNotIn(f"| {result.bench.name} |", table)
+
+
 if __name__ == "__main__":
     unittest.main()
