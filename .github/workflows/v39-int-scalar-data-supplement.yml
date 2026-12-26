@@ -1,0 +1,127 @@
+name: Exact c8d34 hard scalar cross and selector supplement
+on:
+  push:
+    branches: [wip/main-int-data-20261224-v1-cross-supplement]
+permissions:
+  contents: read
+jobs:
+  actual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BASE: c8d34b45e3fae69c53811cbad33a685092759b1e
+      TREE: c48c50c73937d8c6564aaa2d5e461cc41120287a
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/scalar-sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact original product and original fixture/checker preparation
+        shell: bash
+        run: |
+          set -euxo pipefail
+          t="$RUNNER_TEMP"
+          arm=explicit
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git rev-parse "$BASE:tests/aot/int_layout/allocation.py")" = 620c7c36e341a729b7896f6f370ad4e4c15f54f4
+          test "$(git rev-parse "$BASE:tests/aot/int_layout/entry.py")" = 4ee5ad3a0d4d326de1045f74bade863d6fd1afb4
+          test "$(git rev-parse "$BASE:tests/aot/int_layout/gate.py")" = ea4efd7d65b3d2288405df19641776b5fcd22a84
+          git diff --name-only HEAD^ HEAD | sort
+          git worktree add --detach "$t/product" "$BASE"
+          cd "$t/product"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          test -z "$(git status --porcelain)"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf zstd
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.404
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          export CARGO_TARGET_DIR="$t/product-target"
+          unset RYUPY_RUNTIME_DIR
+          flags=(--features native-int-subclass)
+          cargo fmt --all --check
+          cargo build --locked -p ryupy-cli "${flags[@]}" --message-format=json-render-diagnostics > "$t/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; rows=[r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]; assert rows==([["native-int-subclass"]] if sys.argv[2]=="explicit" else [[]]),rows' "$t/build.jsonl" "$arm"
+          runtime="$("$PYTHON" -IB -c 'import json,sys; from pathlib import Path; rows=[x for x in map(json.loads,open(sys.argv[1])) if x["reason"]=="build-script-executed" and "/crates/ryupy-driver#" in x["package_id"]]; assert len(rows)==1,rows; p=Path(rows[0]["out_dir"])/"dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"; assert p.is_file(); print(p)' "$t/build.jsonl")"
+          sha256sum "$runtime" |tee "$t/runtime.sha256"
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD:tools/scalar-subclass-v39/cases.json)" = 0688a071f399636d9e477acbd5f88ab720dcf6a0
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD:tools/scalar-subclass-v39/guard.rs)" = 84110a98692d82161c74a674752621791a9ec707
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD:tools/scalar-subclass-v39/check.py)" = f531bdb52995e6156cdc8ed4c160c0a1eec8915b
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD:tools/scalar-subclass-v39/new_cases.json)" = 38196c8d0c21a78e084711ac9604579742d4a1fd
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD:tools/scalar-subclass-v39/baseline_actual.json)" = 35799b9b77650a64789c2615c6a2b6739fdfc1c3
+          test "$(git rev-parse HEAD:tests/validation/hybrid_native_owner_demand/hard_pe.py)" = b65a9464da18a5df22d09b9ae406b07bb9cc2445
+          dotnet build tests/validation/foreach_pe_audit/PeAudit.csproj -c Release -o "$t/reader"
+          export IO_FEED="$t/feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - name: Existing selector under actual HIR context controls (no provider business execution)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/product"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          test ! -e crates/ryupy-hir/src/scalar_context_diagnostic.rs
+          cleanup() {
+            git show HEAD:crates/ryupy-hir/src/lib.rs > crates/ryupy-hir/src/lib.rs
+            rm -f crates/ryupy-hir/src/scalar_context_diagnostic.rs
+          }
+          trap cleanup EXIT
+          cp "$GITHUB_WORKSPACE/tools/scalar-subclass-v39/guard.rs" crates/ryupy-hir/src/scalar_context_diagnostic.rs
+          printf '\n#[cfg(test)]\nmod scalar_context_diagnostic;\n' >> crates/ryupy-hir/src/lib.rs
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/product-target"
+          cargo test --locked -p ryupy-hir --lib --features native-int-subclass scalar_context_selector_no_cross_authority -- --nocapture |tee "$RUNNER_TEMP/guard.log"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/guard.log"
+          cleanup
+          trap - EXIT
+          git diff --exit-code -- crates runtime
+      - name: Only previously unexecuted physical hard cross
+        shell: bash
+        run: |
+          set -euxo pipefail
+          t="$RUNNER_TEMP"
+          cd "$t/product"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR" IO_FEED="$t/feed"
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          export PYTHON="$t/3.12.13/bin/python"
+          unset RYUPY_RUNTIME_DIR
+          "$PYTHON" -IBS "$GITHUB_WORKSPACE/tools/scalar-subclass-v39/cross_only.py" "$t/product-target/debug/ryupy" "$t/3.9.25/bin/python" "$(cut -d' ' -f1 "$t/runtime.sha256")" "$t/reader/PeAudit.dll" |tee "$t/actual.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: scalar-data-v1-hard-cross-supplement
+          path: |
+            ${{ runner.temp }}/build.jsonl
+            ${{ runner.temp }}/runtime.sha256
+            ${{ runner.temp }}/actual.log
+            ${{ runner.temp }}/guard.log
+          retention-days: 5
+          if-no-files-found: warn
