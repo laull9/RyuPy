@@ -1,0 +1,51 @@
+name: 历史性能报告比较专项
+
+on:
+  push:
+    branches: [wip/bench-history-report-20261224-check]
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: tests/pinned-python.txt
+      - name: 核验独立产品及变更范围
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=27a71acb0a460c9ea26aac1799d3749acd4e0791
+          base=c8d34b45e3fae69c53811cbad33a685092759b1e
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^")" = "$base"
+          test "$(git rev-parse "$product^{tree}")" = 62dbaa31485dbbff5d00becea781bdfad731d7ca
+          test "$(git rev-parse "$base^{tree}")" = c48c50c73937d8c6564aaa2d5e461cc41120287a
+          test "$(git diff --name-only "$base" "$product")" = "$(printf '%s\n' tests/benchlib/report.py tests/test_bench_aot.py)"
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/bench-history-report-check.yml
+          git diff --check "$base" "$product"
+          git checkout --detach "$product"
+          test -z "$(git status --porcelain)"
+          python -VV
+          python -B - <<'PY'
+          import pathlib
+          import sys
+          assert sys.version_info[:3] == (3, 12, 13)
+          for name in ("tests/benchlib/report.py", "tests/test_bench_aot.py"):
+              source = pathlib.Path(name).read_bytes()
+              compile(source, name, "exec")
+              assert len(source.splitlines()) <= 600
+              assert b"\r" not in source
+          print("REPORT_SOURCE_SCOPE_OK")
+          PY
+      - name: 原有基准工具单元测试与新历史报告断言
+        run: python -B tests/test_bench_aot.py -v
