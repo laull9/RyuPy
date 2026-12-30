@@ -1,0 +1,40 @@
+{
+  "strings": {
+    "group": "workloads",
+    "path": "tests/benchmarks/strings.py",
+    "blob": "b00f483850c48e4ed14ecec28bcf98dc7b71bb43",
+    "required": true,
+    "expectCP": true
+  },
+  "records": {
+    "group": "workloads",
+    "path": "tests/benchmarks/records.py",
+    "blob": "0de058709a1531eb6ab56a498aa5cf3b62c75a0f",
+    "required": true,
+    "expectCP": true
+  },
+  "original_concat": {
+    "group": "original_controls",
+    "path": "tests/e2e/phase3/aot_fstring_concat.py",
+    "blob": "2f9d7d0818158fefadfe174af683f19eeb68f14c",
+    "required": true,
+    "expectComplete": true
+  },
+  "numeric": {
+    "group": "numeric",
+    "required": true,
+    "source": "values = [42, -42, -9223372036854775808, 123456789012345678901234567890, 0]\nfor v in values:\n    for spec in ['8d','*<8d','*>8d','*^8d','*=8d','08d','+080d',' >80d','*^4096d','1d','+d',' d','8,d','08,d','+#012x','*^12X','#012b','#012o']:\n        text = f'{v:{spec}}'\n        print(spec, len(text), repr(text[:16]), repr(text[-16:]), text.count('*'))\nfor v in [1.25, -1.25, -0.0, 0.0, 0.125, 1234.5, float('nan'), float('inf'), -float('inf')]:\n    for spec in ['>8.2f','*<8.2f','*^8.2f','*=8.2f','+08.2f','08.2e','#.3g','8.2%','+.0f','*^80.2f']:\n        text = f'{v:{spec}}'\n        print(spec, len(text), repr(text[:16]), repr(text[-16:]), text.count('*'))\nprint('char', repr(f'{65:*^8c}'), repr(f'{128512:>8c}'))\n",
+    "expectComplete": true
+  },
+  "unicode_errors": {
+    "group": "boundaries",
+    "required": true,
+    "source": "def codes(value):\n    return [ord(c) for c in value]\nfor fill in ['雪', chr(0xd83d), chr(0xde00), chr(0x1f600)]:\n    for align in ['<','>','^','=']:\n        spec = fill + align + '8d'\n        try:\n            print('fill', codes(fill), align, codes(f'{-12:{spec}}'))\n        except ValueError as error:\n            print('value', codes(str(error)))\n        except TypeError as error:\n            print('type', codes(str(error)))\nfor spec in ['q','8.','8dd','0#8x','8.2d','08_d','8n']:\n    try:\n        print('integer', spec, repr(f'{1234:{spec}}'))\n    except ValueError as error:\n        print('invalid', spec, str(error))\nfor spec in ['q','8.','8ff','8d','08.2f']:\n    try:\n        print('float', spec, repr(f'{1.25:{spec}}'))\n    except ValueError as error:\n        print('invalid', spec, str(error))\n"
+  },
+  "identity_dynamic": {
+    "group": "boundaries",
+    "required": true,
+    "source": "events = []\nclass Field:\n    def __format__(self, spec):\n        events.append('format:' + spec)\n        return 'field'\n    def __repr__(self):\n        events.append('repr')\n        return 'R'\n    def __str__(self):\n        events.append('str')\n        return 'S'\ndef value():\n    events.append('value')\n    return -12\ndef spec():\n    events.append('spec')\n    return '0=8d'\nprint('dynamic', f'{value():{spec()}}', events)\nevents.clear()\nfield = Field()\nprint('field', f'{field:>8}', f'{field!r:>8}', f'{field!s:<8}', events)\nraw = ''.join(['text',' value'])\nsame = f'{raw:1s}'\nprint('text_identity', same == raw, same is raw)\nfirst = f'{value():>8}'\nsecond = f'{value():>8}'\nprint('results', first, second, first == second, first is second)\nprint('public', format(-12, '#08x'), format(42, '*>8d'), format(1.25, '*^8.2f'))\n",
+    "expectComplete": true
+  }
+}
