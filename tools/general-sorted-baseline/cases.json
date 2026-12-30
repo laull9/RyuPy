@@ -1,0 +1,56 @@
+{
+  "sorting": {
+    "group": "workloads",
+    "path": "tests/benchmarks/sorting.py",
+    "blob": "72e4710875cd9207fc8b8ba25cb88424452dcaf4",
+    "required": true,
+    "expectCP": true
+  },
+  "records": {
+    "group": "workloads",
+    "path": "tests/benchmarks/records.py",
+    "blob": "0de058709a1531eb6ab56a498aa5cf3b62c75a0f",
+    "sha256": "4827c7745ff004a2d21d55c44db13a792d6ecfb986857acf4efc2873ae2b75bd",
+    "required": true,
+    "expectCP": true
+  },
+  "identity_sort": {
+    "group": "original_controls",
+    "path": "tests/e2e/phase2/m2_12_identity_sort_cache.py",
+    "blob": "ee02ad9a852c459cc827b2180166558533b47dfd",
+    "required": true
+  },
+  "sequence_hint": {
+    "group": "original_controls",
+    "path": "tests/aot/ordinary_mi/sequence_hint.py",
+    "blob": "6d07005e477652c59127ee1866db75ba57c83412",
+    "required": true
+  },
+  "selected_sources": {
+    "group": "core",
+    "required": true,
+    "source": "shared = ['shared']\na = (2, 'a', shared)\nb = (1, 'b', shared)\nc = (2, 'c', shared)\ndef key(item):\n    return item[0]\nsource = [a, b, c]\ncopy = sorted(source, key=key)\ndesc = sorted(tuple(source), key=key, reverse=True)\nprint('selected', copy is source, copy[0] is b, copy[1] is a, copy[2] is c)\nprint('stable', desc[0] is a, desc[1] is c, desc[2] is b)\nsource[0] = b\ncopy[0] = c\nprint('alias', source[2] is c, copy[1] is a, desc[0] is a)\nshared.append('live')\nprint('element', copy[2][2] is shared, desc[0][2])\ndata = {'a': a, 'b': b, 'c': c}\nseen = []\ndef by_pair(pair):\n    seen.append(pair)\n    if len(seen) == 1:\n        data['extra'] = (0, 'late', shared)\n    return pair[1][0]\npairs = sorted(data.items(), key=by_pair)\nprint('pairs', len(pairs), len(seen), len(data), pairs[0] is seen[1], pairs[1] is seen[0], pairs[2] is seen[2])\ndata['a'] = b\nprint('frozen-pair', pairs[1][1] is a, sorted(data.keys()), sorted([x[0] for x in data.values()]))\nvalues = sorted(data.values(), key=key, reverse=True)\nprint('values', values[0] is c, len(values), data['a'] is b)\n"
+  },
+  "callback_order": {
+    "group": "core",
+    "required": true,
+    "source": "source = [3, 1, 2]\nevents = []\nclass Reverse:\n    def __bool__(self):\n        events.append('reverse')\n        source[0] = 10\n        source.append(4)\n        return True\ndef key(value):\n    events.append(value)\n    if len(events) == 2:\n        events.append(sorted(source))\n    return value\nresult = sorted(source, key=key, reverse=Reverse())\nprint('callback', result, source, events)\nsource2 = [4, 1, 3, 2]\ntrace = []\ndef key2(value):\n    trace.append(value)\n    if value == 4:\n        source2.append(99)\n        source2[1] = -1\n        print('nested', sorted(source2))\n    return value % 2\nresult2 = sorted(source2, key=key2)\nprint('key-mutation', source2, result2, trace)\nresult2.append(7)\nprint('independent', source2, result2)\n"
+  },
+  "errors_stable": {
+    "group": "core",
+    "required": true,
+    "source": "key_failure = ValueError('key-marker')\ntrace = []\ndata = [3, 1, 2]\ndef failing_key(value):\n    trace.append(value)\n    if value == 1:\n        raise key_failure\n    return value\ntry:\n    sorted(data, key=failing_key)\nexcept ValueError as error:\n    print('keyerror', error is key_failure, trace, data)\nlt_failure = RuntimeError('lt-marker')\norder = []\nclass Item:\n    def __init__(self, v):\n        self.v = v\n    def __lt__(self, other):\n        order.append((self.v, other.v))\n        if self.v == 1:\n            raise lt_failure\n        return self.v < other.v\n    def __eq__(self, other):\n        raise AssertionError('eq forbidden')\nvalues = [Item(3), Item(1), Item(2)]\ntry:\n    sorted(values)\nexcept RuntimeError as error:\n    print('lterror', error is lt_failure, order, [x.v for x in values])\ndef key_one(value):\n    print('single-key', value)\n    return value\nprint('empty', sorted([], key=key_one))\nprint('one', sorted([42], key=key_one))\nprint('unicode', [ord(x) for x in sorted([chr(0x10000), chr(0xe000)])])\n"
+  },
+  "old_list_subclass": {
+    "group": "boundaries",
+    "source": "class Words(list):\n    def __iter__(self):\n        print('override-iter')\n        return iter([8, 4, 6])\nclass Plain(list):\n    pass\nfor source in (Words([3, 1, 2]), Plain([3, 1, 2])):\n    try:\n        print(sorted(source), len(source), type(sorted(source)) is list)\n    except Exception as error:\n        print('error', type(error).__name__, str(error))\n"
+  },
+  "old_tuple_carriers": {
+    "group": "boundaries",
+    "source": "from collections import namedtuple\nfrom urllib.parse import urlparse\nPair = namedtuple('Pair', ['x', 'y'])\npair = Pair(9, 3)\nprint('pair', sorted(pair), type(sorted(pair)) is list, pair.x, pair.y)\nurl = urlparse('https://example.com/a?z=1')\nresult = sorted(url)\nprint('url', result, type(result) is list, url.scheme, url.path)\n"
+  },
+  "old_dict_layout": {
+    "group": "boundaries",
+    "source": "class Mapping(dict):\n    pass\ndata = Mapping({'z': 3, 'a': 1, 'k': 2})\ndef value(pair):\n    return pair[1]\nfor source in (data, data.keys(), data.values(), data.items(), dict.items(data)):\n    try:\n        result = sorted(source)\n        print('dict', result, type(result) is list)\n    except TypeError as error:\n        print('dict-error', str(error))\nprint('key', sorted(dict.items(data), key=value), sorted(data.items(), key=value))\n"
+  }
+}
