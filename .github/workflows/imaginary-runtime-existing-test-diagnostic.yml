@@ -1,0 +1,100 @@
+name: Existing Runtime isolated failure diagnostic
+on:
+  push:
+    branches: [wip/native-finite-imaginary-literal-runtime-diagnostic-v1]
+permissions:
+  contents: read
+jobs:
+  exact-existing-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PRODUCT: c5f59466b8537f4ba383ea4d06f20719fda8357e
+      TREE: 317ad904234b29749501d32a5a5977bafe2dff23
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c5f59466b8537f4ba383ea4d06f20719fda8357e
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - name: Exact product, frozen runtime/test source, same Debug build and existing tests
+        working-directory: stock
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$PRODUCT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git -C ../harness rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git -C ../harness diff --name-only HEAD^ HEAD)" = .github/workflows/imaginary-runtime-existing-test-diagnostic.yml
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime)" = d6cd74de7ecabf1532f640ec1922a7c44b92268f
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests)" = edb39f42eaf26cff94fdd754562175d1481fbfa3
+          test "$(git rev-parse HEAD:runtime/Directory.Build.props)" = 7f69857f57110be333798af952d712022bee9440
+          test "$(git rev-parse HEAD:Makefile)" = bac728726ce8d4946d760277ea97da2d50d1a70d
+          test "$(git rev-parse HEAD:crates/ryupy-hir/src/unresolved_globals.rs)" = f7d1425baedce09781f55b1ebe6b1aa08a34cfe5
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/PyInspectInstanceLocationTests.cs)" = eb4dad5f023aa5610def3b7cf792c8f002a4cdb3
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/PyDictExhaustionTests.cs)" = 0132a258f9d2d2da8cc637a53d6c8304291d9237
+          test -z "$(git status --porcelain --untracked-files=no)"
+          d="$(mktemp -d "$RUNNER_TEMP/imaginary-runtime-diagnostic-XXXXXXXX")"
+          echo "DIAGNOSTIC_RESULTS=$d" >> "$GITHUB_ENV"
+          dotnet new globaljson --sdk-version 10.0.403 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          test "$(dotnet --version)" = 10.0.403
+          make runtime
+          dotnet build runtime/RyuPy.Runtime.Tests -nologo -v q
+          sha256sum runtime/RyuPy.Runtime.Tests/bin/Debug/net10.0/RyuPy.Runtime.dll runtime/RyuPy.Runtime.Tests/bin/Debug/net10.0/RyuPy.Runtime.Tests.dll | tee "$d/binaries.sha256"
+          first='RyuPy.Runtime.Tests.PyInspectInstanceLocationTests.FrozenBundleLocationRegistersRealInstanceAndKeepsItsGlobals'
+          second='RyuPy.Runtime.Tests.PyDictExhaustionTests.ModuleGlobalsKeepTheirIdentityAndForeignIterationStaysForeign'
+          original_test() {
+            label="$1"; filter="$2"; count="$3"
+            status=0
+            dotnet test runtime/RyuPy.Runtime.Tests --no-build -nologo -v q --filter "$filter" --logger 'console;verbosity=normal' --logger "trx;LogFileName=$label.trx" --results-directory "$d" 2>&1 | tee "$d/$label.log" || status=$?
+            python3 - "$d/$label.trx" "$count" "$status" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1]).getroot()
+          ns = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
+          counters = root.find("t:ResultSummary/t:Counters", ns)
+          assert counters is not None
+          print("ACTUAL_TRX_COUNTERS", dict(counters.attrib), "exit", sys.argv[3])
+          for result in root.findall("t:Results/t:UnitTestResult", ns):
+              print("ACTUAL_TEST", result.attrib["testName"], result.attrib["outcome"])
+              if result.attrib["outcome"] != "Passed":
+                  for info in result.findall(".//t:ErrorInfo", ns):
+                      for node in info:
+                          print(node.tag, node.text)
+          if sys.argv[3] == "0":
+              expected = int(sys.argv[2])
+              assert all(int(counters.attrib[key]) == expected for key in ("total","executed","passed"))
+              assert int(counters.attrib["failed"]) == 0
+          PY
+            return "$status"
+          }
+          original_test isolated "FullyQualifiedName=$first" 1
+          original_test existing-pair "FullyQualifiedName=$first|FullyQualifiedName=$second" 2
+          sha256sum -c "$d/binaries.sha256"
+          rustc --version
+          cargo test --locked -p ryupy-hir unresolved_globals::tests::complex_type_is_a_value_without_stealing_shadowed_bindings_or_literals -- --exact 2>&1 | tee "$d/corrected-hir.log"
+          grep -F 'test result: ok. 1 passed;' "$d/corrected-hir.log"
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && env.DIAGNOSTIC_RESULTS != ''
+        with:
+          name: existing-runtime-test-diagnostic
+          path: ${{ env.DIAGNOSTIC_RESULTS }}
+          if-no-files-found: error
+          retention-days: 5
