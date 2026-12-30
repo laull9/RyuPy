@@ -84,7 +84,8 @@ impl StmtLowerCtx<'_> {
         // 循环目标：单个名字直接使用；`a, b` / `a, *rest` 这样的序列目标
         // 先写进一个隐藏局部，再在循环体开头做一次解包赋值
         // （等价于 `for __item in ...: a, b = __item`）。
-        let mut unpack_prefix: Option<crate::hir::StmtId> = None;
+        // 单叶属性/下标同样使用普通赋值前缀，但不执行序列解包。
+        let mut target_prefix: Option<crate::hir::StmtId> = None;
         let var = match &*for_stmt.target {
             ast::Expr::Name(name_expr) => {
                 let name = Name::from(name_expr.id.as_str());
@@ -93,20 +94,42 @@ impl StmtLowerCtx<'_> {
             ast::Expr::Tuple(tuple) => {
                 let hidden = self.alloc_hidden_for_local(for_stmt.target.range());
                 let items = self.lower_sequence_target(&tuple.elts, tuple.range)?;
-                unpack_prefix = Some(self.synth_unpack_stmt(hidden, items, for_stmt.range));
+                target_prefix = Some(self.synth_unpack_stmt(hidden, items, for_stmt.range));
                 Binding::Local(hidden)
             }
             ast::Expr::List(list) => {
                 let hidden = self.alloc_hidden_for_local(for_stmt.target.range());
                 let items = self.lower_sequence_target(&list.elts, list.range)?;
-                unpack_prefix = Some(self.synth_unpack_stmt(hidden, items, for_stmt.range));
+                target_prefix = Some(self.synth_unpack_stmt(hidden, items, for_stmt.range));
+                Binding::Local(hidden)
+            }
+            ast::Expr::Attribute(attr) => {
+                let hidden = self.alloc_hidden_for_local(for_stmt.target.range());
+                let base = self.lower_expr(&attr.value);
+                let name = Name::from(attr.attr.as_str());
+                target_prefix = Some(self.synth_leaf_store(
+                    hidden,
+                    crate::hir::AssignTarget::Attribute { base, name },
+                    for_stmt.range,
+                ));
+                Binding::Local(hidden)
+            }
+            ast::Expr::Subscript(sub) => {
+                let hidden = self.alloc_hidden_for_local(for_stmt.target.range());
+                let base = self.lower_expr(&sub.value);
+                let index = self.lower_subscript_index(&sub.slice);
+                target_prefix = Some(self.synth_leaf_store(
+                    hidden,
+                    crate::hir::AssignTarget::Subscript { base, index },
+                    for_stmt.range,
+                ));
                 Binding::Local(hidden)
             }
             _ => {
                 self.diagnostics.push(
                     Diagnostic::error(
                         Span::new(self.file, for_stmt.target.range()),
-                        "暂不支持该循环目标（只支持单个变量或序列解包）",
+                        "暂不支持该循环目标（只支持名字、属性、下标或序列解包）",
                     )
                     .with_code("E0100")
                     .with_primary_label("不支持该循环目标"),
@@ -131,7 +154,7 @@ impl StmtLowerCtx<'_> {
                     let iter = self.lower_expr(&for_stmt.iter);
                     self.loop_depth += 1;
                     let mut body = self.lower_suite(&for_stmt.body);
-                    if let Some(prefix) = unpack_prefix {
+                    if let Some(prefix) = target_prefix {
                         body.insert(0, prefix);
                     }
                     self.loop_depth -= 1;
@@ -191,7 +214,7 @@ impl StmtLowerCtx<'_> {
                 let iter = self.lower_expr(&for_stmt.iter);
                 self.loop_depth += 1;
                 let mut body = self.lower_suite(&for_stmt.body);
-                if let Some(prefix) = unpack_prefix {
+                if let Some(prefix) = target_prefix {
                     body.insert(0, prefix);
                 }
                 self.loop_depth -= 1;
@@ -206,7 +229,7 @@ impl StmtLowerCtx<'_> {
 
         self.loop_depth += 1;
         let mut body = self.lower_suite(&for_stmt.body);
-        if let Some(prefix) = unpack_prefix {
+        if let Some(prefix) = target_prefix {
             body.insert(0, prefix);
         }
         self.loop_depth -= 1;
@@ -221,7 +244,7 @@ impl StmtLowerCtx<'_> {
         })
     }
 
-    /// 为序列解包的循环目标分配一个隐藏局部（名字不可能与源码标识符冲突）。
+    /// 为需要赋值前缀的循环目标分配隐藏局部（名字不可能与源码标识符冲突）。
     fn alloc_hidden_for_local(&mut self, range: ryupy_base::TextRange) -> LocalId {
         let index = self.body.locals.len();
         self.body.locals.alloc(Local {
@@ -229,6 +252,24 @@ impl StmtLowerCtx<'_> {
             annotation: None,
             is_param: false,
             range,
+        })
+    }
+
+    /// 在每轮取得元素之后才执行普通叶目标赋值，不提前求值对象或下标。
+    fn synth_leaf_store(
+        &mut self,
+        hidden: LocalId,
+        target: crate::hir::AssignTarget,
+        range: ryupy_base::TextRange,
+    ) -> StmtId {
+        let value = self.body.exprs.alloc(Expr {
+            kind: ExprKind::Local(hidden),
+            range,
+        });
+        self.body.stmts.alloc(Stmt {
+            kind: StmtKind::Assign { target, value },
+            range,
+            line: self.line_of(range.start().to_usize()),
         })
     }
 

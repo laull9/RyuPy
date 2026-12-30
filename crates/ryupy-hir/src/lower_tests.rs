@@ -189,3 +189,82 @@ fn integer_literals_above_u64_use_exact_big_integer_hir() {
         }
     }
 }
+
+#[test]
+fn lowers_synchronous_leaf_for_targets_to_ordinary_assignment_prefix() {
+    let mut db = SourceDb::default();
+    let src = r#"
+def run(items, target, source):
+    for items[0] in range(2):
+        pass
+    else:
+        pass
+    for target().value in source():
+        pass
+    else:
+        pass
+    for items[:1] in [[1]]:
+        pass
+    else:
+        pass
+"#;
+    let file = db.add("test.py", src);
+    let (parsed, diags) = ryupy_syntax::parse(file, src);
+    assert!(diags.is_empty(), "diags: {diags:?}");
+    let (hir, diags) = lower_module(
+        &parsed,
+        &ModuleInfo {
+            stock_thin_functions: false,
+            foreign_class_construction: false,
+            introspection_profile: false,
+            instance_capabilities: Default::default(),
+            instance_globals: false,
+            resolve_file_at_runtime: false,
+            name: "__main__".into(),
+            package: String::new(),
+            file: "t.py".into(),
+        },
+        src,
+    );
+    assert!(diags.is_empty(), "diags: {diags:?}");
+    let (_, function) = hir
+        .functions
+        .iter()
+        .find(|(_, function)| function.name.as_str() == "run")
+        .expect("run function");
+    let body = &function.body;
+    let loops: Vec<_> = body
+        .root
+        .iter()
+        .filter_map(|id| match &body.stmts[*id].kind {
+            StmtKind::ForRange {
+                var, body, orelse, ..
+            } => Some((true, var, body, orelse)),
+            StmtKind::ForEach {
+                var, body, orelse, ..
+            } => Some((false, var, body, orelse)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(loops.len(), 3);
+    for (i, (counted, var, suite, orelse)) in loops.into_iter().enumerate() {
+        assert_eq!(counted, i == 0);
+        let Binding::Local(hidden) = *var else {
+            panic!("expected hidden loop local");
+        };
+        assert!(body.locals[hidden].name.as_str().starts_with("__for_item$"));
+        assert_eq!(suite.len(), 2);
+        assert_eq!(orelse.len(), 1);
+        assert!(matches!(body.stmts[orelse[0]].kind, StmtKind::Pass));
+        let StmtKind::Assign { target, value } = &body.stmts[suite[0]].kind else {
+            panic!("expected ordinary assignment prefix");
+        };
+        assert!(matches!(body.exprs[*value].kind, ExprKind::Local(id) if id == hidden));
+        match (i, target) {
+            (1, AssignTarget::Attribute { name, .. }) => assert_eq!(name.as_str(), "value"),
+            (0 | 2, AssignTarget::Subscript { .. }) => {}
+            _ => panic!("unexpected leaf assignment target: {target:?}"),
+        }
+        assert!(matches!(body.stmts[suite[1]].kind, StmtKind::Pass));
+    }
+}

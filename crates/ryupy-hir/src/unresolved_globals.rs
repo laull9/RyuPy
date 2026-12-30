@@ -171,7 +171,40 @@ mod tests {
                 active
             );
         }
-        let (_, errors) = lower("z = 1j\n");
+        for source in ["z = 1j\n", "complex = str\nz = 1j\n"] {
+            let (module, diagnostics) = lower(source);
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+            let body = &module.functions[module.main].body;
+            let z = module
+                .vars
+                .iter()
+                .find(|(_, var)| var.name.as_str() == "z")
+                .unwrap()
+                .0;
+            let value = body
+                .stmts
+                .iter()
+                .find_map(|(_, stmt)| match stmt.kind {
+                    StmtKind::Assign {
+                        target: AssignTarget::ModuleVar(id),
+                        value,
+                    } if id == z => Some(value),
+                    _ => None,
+                })
+                .unwrap();
+            let ExprKind::Literal(Literal::Complex { real, imag }) = body.exprs[value].kind else {
+                panic!("expected finite imaginary literal");
+            };
+            assert_eq!(real.to_bits(), 0.0f64.to_bits());
+            assert_eq!(imag.to_bits(), 1.0f64.to_bits());
+            for (_, expr) in body.exprs.iter() {
+                assert!(!matches!(
+                    expr.kind,
+                    ExprKind::Builtin(Builtin::Dynamic("complex"))
+                ));
+            }
+        }
+        let (_, errors) = lower("z = 1e400j\n");
         assert!(errors.iter().any(|e| e.code == Some("E0100")));
     }
 

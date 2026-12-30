@@ -162,6 +162,12 @@ impl<'a> ExprLowerCtx<'a> {
                     }
                 }
                 ast::Number::Float(f) => ExprKind::Literal(Literal::Float(*f)),
+                ast::Number::Complex { real, imag } if real.is_finite() && imag.is_finite() => {
+                    ExprKind::Literal(Literal::Complex {
+                        real: *real,
+                        imag: *imag,
+                    })
+                }
                 _ => {
                     self.diagnostics.push(
                         Diagnostic::error(Span::new(self.file, num.range), "暂不支持该数值字面量")
@@ -593,5 +599,56 @@ impl<'a> ExprLowerCtx<'a> {
         } else {
             ExprKind::Call { callee, args }
         }
+    }
+}
+
+#[cfg(test)]
+mod imaginary_literal_tests {
+    use crate::{ExprKind, Literal, UnaryOp, lower_module};
+
+    #[test]
+    fn finite_imaginary_literal_keeps_binary64_parts_and_unary_sign() {
+        let source = "complex = 7\ndef literal(complex):\n    return (1.25j, -0j)\n";
+        let mut db = ryupy_base::SourceDb::default();
+        let file = db.add("imaginary.py", source);
+        let (parsed, diagnostics) = ryupy_syntax::parse(file, source);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let (hir, diagnostics) = lower_module(&parsed, &Default::default(), source);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let (_, function) = hir
+            .functions
+            .iter()
+            .find(|(_, f)| f.name.as_str() == "literal")
+            .unwrap();
+        let expressions = &function.body.exprs;
+        assert!(expressions.iter().any(|(_, expr)| matches!(
+            expr.kind,
+            ExprKind::Literal(Literal::Complex { real, imag })
+                if real.to_bits() == 0.0f64.to_bits() && imag.to_bits() == 1.25f64.to_bits()
+        )));
+        assert!(expressions.iter().any(|(_, expr)| matches!(
+            expr.kind,
+            ExprKind::Unary { op: UnaryOp::Neg, operand }
+                if matches!(
+                    expressions[operand].kind,
+                    ExprKind::Literal(Literal::Complex { real, imag })
+                        if real.to_bits() == 0.0f64.to_bits() && imag.to_bits() == 0.0f64.to_bits()
+                )
+        )));
+    }
+
+    #[test]
+    fn nonfinite_imaginary_literal_keeps_static_boundary() {
+        let source = "value = 1e400j\n";
+        let mut db = ryupy_base::SourceDb::default();
+        let file = db.add("imaginary.py", source);
+        let (parsed, diagnostics) = ryupy_syntax::parse(file, source);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let (_, diagnostics) = lower_module(&parsed, &Default::default(), source);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == Some("E0100") && d.is_error())
+        );
     }
 }

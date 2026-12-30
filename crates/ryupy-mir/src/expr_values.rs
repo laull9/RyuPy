@@ -95,6 +95,21 @@ impl<'a> ExprBuilder<'a> {
                     Operand::Const(Constant::F64(*v))
                 }
             }
+            Literal::Complex { real, imag } => {
+                // 编译器字面量直接调用既有规范构造入口；不读取可遮蔽的 complex 名字。
+                let real = self.boxed_const(Constant::F64(*real));
+                let imag = self.boxed_const(Constant::F64(*imag));
+                self.runtime_call(
+                    RuntimeFn::DynBuiltin,
+                    vec![
+                        Operand::Const(Constant::Str("complex".into())),
+                        Operand::Array(vec![real, imag]),
+                        Operand::Array(Vec::new()),
+                        Operand::Array(Vec::new()),
+                    ],
+                    MirType::Dynamic,
+                )
+            }
             Literal::Bool(b) => {
                 if self.is_dynamic_context() {
                     self.boxed_const(Constant::Bool(*b))
@@ -265,5 +280,89 @@ impl<'a> ExprBuilder<'a> {
             },
         });
         Operand::Local(dest)
+    }
+}
+
+#[cfg(test)]
+mod imaginary_literal_tests {
+    use crate::*;
+
+    #[test]
+    fn imaginary_literal_uses_exact_boxed_binary64_canonical_intrinsic_under_shadow() {
+        let source = "complex = 7\ndef literal(complex):\n    return -1.25j\n";
+        let mut db = ryupy_base::SourceDb::default();
+        let file = db.add("imaginary.py", source);
+        let (parsed, diagnostics) = ryupy_syntax::parse(file, source);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let (hir, diagnostics) = ryupy_hir::lower_module(&parsed, &Default::default(), source);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let (types, diagnostics) = ryupy_ty::check_module(&hir);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let (program, _, diagnostics) = build_program(&hir, &types);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        validate::validate(&program).unwrap();
+        let (_, function) = program
+            .functions
+            .iter()
+            .find(|(_, function)| function.name == "literal")
+            .unwrap();
+        let statements: Vec<_> = function
+            .body
+            .blocks
+            .iter()
+            .flat_map(|(_, block)| &block.stmts)
+            .collect();
+        let (result, args) = statements
+            .iter()
+            .find_map(|stmt| match stmt {
+                Statement::Assign {
+                    dest,
+                    value: Rvalue::Call { callee: Callee::Runtime(RuntimeFn::DynBuiltin), args },
+                } if matches!(&args[0], Operand::Const(Constant::Str(name)) if name == "complex") => {
+                    Some((*dest, args))
+                }
+                _ => None,
+            })
+            .expect("literal canonical intrinsic");
+        let [
+            _,
+            Operand::Array(parts),
+            Operand::Array(names),
+            Operand::Array(values),
+        ] = args.as_slice()
+        else {
+            panic!("invalid canonical intrinsic operands");
+        };
+        assert!(names.is_empty() && values.is_empty());
+        assert_eq!(parts.len(), 2);
+        for (part, expected) in parts.iter().zip([0.0f64, 1.25f64]) {
+            let Operand::Local(local) = part else {
+                panic!("literal component is not boxed");
+            };
+            assert!(statements.iter().any(|stmt| matches!(
+                stmt,
+                Statement::Assign {
+                    dest,
+                    value: Rvalue::Box { value: Operand::Const(Constant::F64(bits)), from: MirType::F64 },
+                } if dest == local && bits.to_bits() == expected.to_bits()
+            )));
+        }
+        assert!(statements.iter().any(|stmt| matches!(
+            stmt,
+            Statement::Assign {
+                value: Rvalue::DynUnary { operand: Operand::Local(value), .. },
+                ..
+            } if *value == result
+        )));
+        assert!(!statements.iter().any(|stmt| matches!(
+            stmt,
+            Statement::Assign {
+                value: Rvalue::Call {
+                    callee: Callee::Runtime(RuntimeFn::LoadDefaultBuiltin),
+                    ..
+                },
+                ..
+            }
+        )));
     }
 }

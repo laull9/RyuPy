@@ -259,6 +259,7 @@ pub(crate) fn expr_hint(
             Literal::Int(_) => Ty::Int,
             Literal::BigInt(_) => Ty::Dynamic,
             Literal::Float(_) => Ty::Float,
+            Literal::Complex { .. } => Ty::Dynamic,
             Literal::Bool(_) => Ty::Bool,
             Literal::Str(_) | Literal::Unicode(_) => Ty::Str,
             Literal::None => Ty::None,

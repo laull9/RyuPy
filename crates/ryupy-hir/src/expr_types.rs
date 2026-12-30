@@ -204,6 +204,11 @@ pub enum Literal {
     /// 超u64的正整数字面量，已在容量内正规化为有效十进制字符串。
     BigInt(Box<str>),
     Float(f64),
+    /// 有限虚数字面量的两个精确 binary64 分量；不经源码名字查找。
+    Complex {
+        real: f64,
+        imag: f64,
+    },
     Bool(bool),
     Str(Box<str>),
     /// 含代理码点的精确Unicode序列；Rust str无法表示这些合法Python字符。
