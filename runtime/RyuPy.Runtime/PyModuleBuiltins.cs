@@ -8,8 +8,7 @@ internal static class PyModuleBuiltins
         "aiter" or "anext" or "breakpoint" or "compile" or
         "credits" or "copyright" or "eval" or
         "help" or "license" or "BaseExceptionGroup" or "ExceptionGroup" or
-        "BlockingIOError" or "BrokenPipeError" or "ChildProcessError" or "ConnectionAbortedError" or
-        "ConnectionError" or "ConnectionRefusedError" or "ConnectionResetError" or "EncodingWarning" or
+        "BlockingIOError" or "ChildProcessError" or "EncodingWarning" or
         "InterruptedError" or "ProcessLookupError" or "StopAsyncIteration" or
         "IndentationError" or "TabError" or "TimeoutError" or "UnicodeTranslateError" or "MemoryError" or
         "ReferenceError" or "SystemError" or "FloatingPointError" or "bin";
@@ -87,6 +86,11 @@ internal static class PyModuleBuiltins
         values.Set("ImportError", PyOps.TypeObject("ImportError"));
         values.Set("ModuleNotFoundError", PyOps.TypeObject("ModuleNotFoundError"));
         values.Set("OSError", PyOps.TypeObject("OSError"));
+        values.Set("ConnectionError", PyOps.TypeObject("ConnectionError"));
+        values.Set("BrokenPipeError", PyOps.TypeObject("BrokenPipeError"));
+        values.Set("ConnectionAbortedError", PyOps.TypeObject("ConnectionAbortedError"));
+        values.Set("ConnectionRefusedError", PyOps.TypeObject("ConnectionRefusedError"));
+        values.Set("ConnectionResetError", PyOps.TypeObject("ConnectionResetError"));
         values.Set("FileNotFoundError", PyOps.TypeObject("FileNotFoundError"));
         values.Set("FileExistsError", PyOps.TypeObject("FileExistsError"));
         values.Set("PermissionError", PyOps.TypeObject("PermissionError"));

@@ -425,6 +425,37 @@ public class PyOSError : PyException
         : base(typeName, message, args) { }
 }
 
+/// <summary><c>ConnectionError</c>：连接系统错误的真实CLR父类；仅原生内建构造。</summary>
+public class PyConnectionError : PyOSError
+{
+    public PyConnectionError(string message) : base("ConnectionError", message) { }
+    protected PyConnectionError(string typeName, string message) : base(typeName, message) { }
+}
+
+/// <summary><c>BrokenPipeError</c>：真实连接异常类型。</summary>
+public sealed class PyBrokenPipeError : PyConnectionError
+{
+    public PyBrokenPipeError(string message) : base("BrokenPipeError", message) { }
+}
+
+/// <summary><c>ConnectionAbortedError</c>：真实连接异常类型。</summary>
+public sealed class PyConnectionAbortedError : PyConnectionError
+{
+    public PyConnectionAbortedError(string message) : base("ConnectionAbortedError", message) { }
+}
+
+/// <summary><c>ConnectionRefusedError</c>：真实连接异常类型。</summary>
+public sealed class PyConnectionRefusedError : PyConnectionError
+{
+    public PyConnectionRefusedError(string message) : base("ConnectionRefusedError", message) { }
+}
+
+/// <summary><c>ConnectionResetError</c>：真实连接异常类型。</summary>
+public sealed class PyConnectionResetError : PyConnectionError
+{
+    public PyConnectionResetError(string message) : base("ConnectionResetError", message) { }
+}
+
 /// <summary><c>FileNotFoundError</c>。</summary>
 public class PyFileNotFoundError : PyOSError
 {

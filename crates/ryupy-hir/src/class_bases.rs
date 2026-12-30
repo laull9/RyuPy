@@ -83,6 +83,22 @@ pub(crate) fn parse_base(
             );
             None
         }
+        Some(crate::hir::Builtin::Exception(
+            "ConnectionError"
+            | "BrokenPipeError"
+            | "ConnectionAbortedError"
+            | "ConnectionRefusedError"
+            | "ConnectionResetError",
+        )) => {
+            diags.push(
+                Diagnostic::error(
+                    Span::new(file, base_name.range),
+                    "连接类OSError的用户派生尚未支持",
+                )
+                .with_code("E0100"),
+            );
+            None
+        }
         Some(crate::hir::Builtin::Exception(type_name)) => Some(ClassBase::Builtin(type_name)),
         _ => {
             diags.push(

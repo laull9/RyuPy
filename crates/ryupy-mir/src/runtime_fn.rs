@@ -71,6 +71,11 @@ pub const EXCEPTION_TYPE_NAMES: &[&str] = &[
     "gzip.BadGzipFile",
     "MemoryError",
     "TimeoutError",
+    "ConnectionError",
+    "BrokenPipeError",
+    "ConnectionAbortedError",
+    "ConnectionRefusedError",
+    "ConnectionResetError",
 ];
 
 /// `RyuPy.Runtime` 中的静态方法。新增条目时同步修改 C# 侧与 codegen 的引用表。
