@@ -1,0 +1,42 @@
+{
+  "original_builtins": {
+    "group": "originals",
+    "path": "tests/e2e/phase2/m2_4_builtins.py",
+    "blob": "e39894b56ade09926b0d3627a289ec7949463ebe",
+    "required": true,
+    "expectComplete": true,
+    "expectCP": true
+  },
+  "original_colorsys": {
+    "group": "originals",
+    "path": "tests/e2e/phase3/fixtures/catalog_colorsys_api.py",
+    "blob": "b7cd11cb48193440385b537a52aa775e570d6f03",
+    "required": true,
+    "expectComplete": true
+  },
+  "native_values": {
+    "group": "native",
+    "required": true,
+    "expectComplete": true,
+    "expectCP": true,
+    "source": "class Item:\n    def __init__(self, name, score):\n        self.name = name\n        self.score = score\na = Item('a', 5)\nb = Item('b', 2)\nc = Item('c', 5)\ndef score(item):\n    return item.score\nvalues = [a, b, c]\nprint('ordinary list', min(values, key=score) is b, max(values, key=score) is a)\nprint('ordinary tuple', min((a, b, c), key=score) is b, max((a, b, c), key=score) is a)\nprint('ranges', min(range(-9, 10, 3)), max(range(10, -9, -3)))\nprint('borrow', min(iter(values), key=score) is b, max(iter((a, b, c)), key=score) is a)\nprint('numeric', min([4.25, 1.25, 3.75]), max([4.25, 1.25, 3.75]))\nprint('bool', min([True] * 8), max([False, True]), min([False] * 8))\nprint('default', min([], default=a) is a, max((), default=None) is None, min(range(0), default=b) is b)\nprint('key-none', min([3, 1, 2], key=None), max((3, 1, 2), key=None))\n"
+  },
+  "native_callback": {
+    "group": "native",
+    "required": true,
+    "expectComplete": true,
+    "source": "values = [4, 3, 2]\nevents = []\ndef key(value):\n    events.append(value)\n    if value == 4:\n        values.append(-1)\n        events.append(max((8, 9)))\n    return value\nprint('list_min', min(values, key=key), values, events)\nvalues = [4, 3, 2]\nevents = []\ndef maxkey(value):\n    events.append(value)\n    if value == 4:\n        values.append(7)\n        events.append(min((8, 9)))\n    return value\nprint('list_max', max(values, key=maxkey), values, events)\n\nmarker = ValueError('key marker')\nevents = []\ncursor = iter([4, 3, 2, 1])\ndef stop_key(value):\n    events.append(value)\n    if value == 3:\n        raise marker\n    return value\ntry:\n    min(cursor, key=stop_key)\nexcept ValueError as caught:\n    print('borrowed list', caught is marker, events, list(cursor))\nevents = []\ncursor = iter(range(4, 0, -1))\ntry:\n    max(cursor, key=stop_key)\nexcept ValueError as caught:\n    print('borrowed range', caught is marker, events, list(cursor))\nevents = []\ncursor = iter((4, 3, 2, 1))\ntry:\n    min(cursor, key=stop_key)\nexcept ValueError as caught:\n    print('borrowed tuple', caught is marker, events, list(cursor))\n"
+  },
+  "ordinary_iterator": {
+    "group": "ordinary",
+    "required": true,
+    "expectComplete": true,
+    "source": "events = []\niter_marker = ValueError('iteration marker')\nkey_marker = ValueError('key marker')\nclass Source:\n    def __init__(self, fail):\n        self.fail = fail\n        self.i = 0\n    def __iter__(self):\n        events.append('iter')\n        return self\n    def __length_hint__(self):\n        events.append('hint')\n        return 100\n    def __next__(self):\n        self.i += 1\n        events.append(self.i)\n        if self.fail and self.i == 3:\n            raise iter_marker\n        if self.i > 4:\n            raise StopIteration()\n        return self.i\ndef key(value):\n    events.append('key:' + str(value))\n    return -value\ns = Source(False)\nprint('complete', min(s, key=key), events, s.i)\nevents.clear()\ns = Source(True)\ntry:\n    max(s, key=key)\nexcept ValueError as error:\n    print('iter_error', error is iter_marker, events, s.i)\nevents.clear()\ns = Source(False)\ndef bad_key(value):\n    events.append('key:' + str(value))\n    if value == 2:\n        raise key_marker\n    return value\ntry:\n    min(s, key=bad_key)\nexcept ValueError as error:\n    print('key_error', error is key_marker, events, s.i)\n"
+  },
+  "old_boundaries": {
+    "group": "boundaries",
+    "required": true,
+    "expectComplete": true,
+    "source": "events = []\nclass Comparable:\n    def __init__(self, label, value):\n        self.label = label\n        self.value = value\n    def __lt__(self, other):\n        events.append('lt:' + self.label + ':' + other.label)\n        return self.value < other.value\n    def __gt__(self, other):\n        events.append('gt:' + self.label + ':' + other.label)\n        return self.value > other.value\na = Comparable('a', 1)\nb = Comparable('b', 2)\nc = Comparable('c', 2)\nprint('max_direction', max((a,b,c)) is b, events)\nevents.clear()\nprint('min_direction', min((a,b,c)) is a, events)\nevents.clear()\ndef key(value):\n    events.append(value)\n    return value\ntry:\n    print('multiarg_default_old', max(3, 1, default=9, key=key))\nexcept TypeError as error:\n    print('multiarg_default_error', str(error), events)\nfor fn in [min, max]:\n    try:\n        fn([])\n    except ValueError as error:\n        print('empty', str(error))\n    try:\n        fn()\n    except TypeError as error:\n        print('missing', str(error))\n    try:\n        fn([1], shadow=2)\n    except TypeError as error:\n        print('unknown', str(error))\nprint('tuple_default', max((), default='empty'))\n"
+  }
+}

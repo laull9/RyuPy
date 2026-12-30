@@ -1,0 +1,27 @@
+{
+  "live_list_reentry": {
+    "group": "selected",
+    "required": true,
+    "expectComplete": true,
+    "source": "source = [5, 4, 3, 2]\nevents = []\ndef key(value):\n    events.append(value)\n    if value == 5:\n        source.pop(1)\n        source.append(1)\n        events.append(max((6, 7)))\n    return value\nprint('shrink_append', min(source, key=key), source, events)\nsource = [4, 3, 2, 1]\ncursor = iter(source)\nevents = []\ndef borrowed_key(value):\n    events.append(value)\n    if value == 4:\n        try:\n            events.append(next(cursor))\n        except StopIteration:\n            events.append('reentrant exhausted')\n    return value\nprint('borrow_reentry', min(cursor, key=borrowed_key), events, list(cursor))\n"
+  },
+  "early_compare_range": {
+    "group": "selected",
+    "required": true,
+    "expectComplete": true,
+    "source": "marker = ValueError('comparison marker')\nevents = []\nclass Rank:\n    def __init__(self, value):\n        self.value = value\n    def __lt__(self, other):\n        events.append(('compare', self.value, other.value))\n        if self.value == 3:\n            raise marker\n        return self.value < other.value\ndef key(value):\n    events.append(('key', value))\n    return Rank(value)\nfor cursor in [iter([4, 3, 2, 1]), iter((4, 3, 2, 1)), iter(range(4, 0, -1))]:\n    events.clear()\n    try:\n        min(cursor, key=key)\n    except ValueError as caught:\n        print('compare', caught is marker, events, list(cursor))\nevents.clear()\nkey_marker = ValueError('range key marker')\ndef stop_key(value):\n    events.append(value)\n    if value == 10001:\n        raise key_marker\n    return value\ncursor = iter(range(10000, 12000))\ntry:\n    max(cursor, key=stop_key)\nexcept ValueError as caught:\n    tail = list(cursor)\n    print('range-tail', caught is key_marker, events, len(tail), tail[:1], tail[-1:])\nevents.clear()\ntry:\n    min(range(10000, 12000), key=stop_key)\nexcept ValueError as caught:\n    print('direct-range', caught is key_marker, events)\n"
+  },
+  "empty_defaults": {
+    "group": "selected",
+    "required": true,
+    "expectComplete": true,
+    "expectCP": true,
+    "source": "marker = ValueError('must not call')\nevents = []\ndef key(value):\n    events.append(value)\n    raise marker\nfor source in [[], (), range(0), iter([]), iter(()), iter(range(0))]:\n    print('empty', min(source, default=marker, key=key) is marker, events)\nfor source in [[], (), range(0), iter([]), iter(()), iter(range(0))]:\n    print('empty bad key', max(source, default=None, key=5) is None, events)\n"
+  },
+  "rejected_cursor": {
+    "group": "boundaries",
+    "required": true,
+    "expectComplete": true,
+    "source": "from collections import namedtuple\nfrom urllib.parse import urlparse\nPair = namedtuple('Pair', ['x', 'y', 'z'])\nevents = []\nmarker = ValueError('key marker')\ndef key(value):\n    events.append(value)\n    if len(events) == 2:\n        raise marker\n    return 0\ndef check(label, source):\n    events.clear()\n    cursor = iter(source)\n    try:\n        min(cursor, key=key)\n    except ValueError as caught:\n        print(label, caught is marker, events, list(cursor))\ncheck('str', 'abcd')\ncheck('bytes', b'abcd')\ncheck('dict', {'a': 1, 'b': 2, 'c': 3, 'd': 4})\ncheck('namedtuple', Pair(4, 3, 2))\ncheck('url-result', urlparse('https://example.com/a?z=1'))\n"
+  }
+}
