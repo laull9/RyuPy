@@ -1,0 +1,244 @@
+name: Exact general min/max live candidate
+on:
+  push:
+    branches: [wip/native-general-minmax-v1-physical]
+permissions:
+  contents: read
+jobs:
+  physical:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [originals, native, ordinary, boundaries, supp_selected, supp_boundaries]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      BASE: 6d4555c6a8b2ca3c13566cb658ce218e35ebec0c
+      TREE: eaa367f026d46b08ddacc6ee87932e393ed14cf3
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/minmax-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact product CLI, frozen workloads and CPython oracles
+        shell: bash
+        run: |
+          set -euxo pipefail
+          t="$RUNNER_TEMP"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git rev-parse "$BASE^")" = ff4a7be0fd2bcd6168dabe7e9453fd8843fda848
+          test "$(git rev-parse "$BASE^^{tree}")" = 2a4791ba0c31c17c1d59e60daf736698a57e8bd3
+          test "$(git rev-parse "$BASE^^")" = 6eb024152c727e0a6d6d08d019d92924eeffae42
+          test "$(git rev-parse "$BASE^^^{tree}")" = 514b9b3d20932f85c9704142af6b35b0c1326690
+          printf '%s\n' runtime/RyuPy.Runtime/PyBuiltins.cs runtime/RyuPy.Runtime/PyIter.cs | diff - <(git diff --name-only "$BASE^" "$BASE" | LC_ALL=C sort)
+          test "$(git diff --name-only "$BASE^^" "$BASE^")" = runtime/RyuPy.Runtime/PyBuiltins.cs
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyBuiltins.cs")" = 95a08a4701b602a7d00e5de372da01303cbcf1d0
+          test "$(git rev-parse "$BASE^^:runtime/RyuPy.Runtime/PyBuiltins.cs")" = c9797b5decfbf78a5b1909072806abe21cc41d35
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyIter.cs")" = 397fc47a0cbe48ae8a78110262ebaa90a9b019a7
+          python3 - "$BASE" <<'PY'
+          import subprocess,sys
+          base=sys.argv[1]
+          def read(ref):
+              return subprocess.check_output(["git","show",ref+":runtime/RyuPy.Runtime/PyBuiltins.cs"]).decode()
+          def region(s,start,end):
+              return s[s.index(start):s.index(end)]
+          old,parent,new=(read(ref) for ref in (base+"^^",base+"^",base))
+          def minmax(s):return region(s,"    private static object? BuiltinMinMax(","    private static object BuiltinAnyAll(")
+          def sorted_path(s):return region(s,"    private static object BuiltinSortedKw(","    private static object BuiltinReversed(")
+          assert minmax(old)==minmax(parent)
+          assert sorted_path(parent)==sorted_path(new)
+          untouched=minmax(parent).split("        List<object?> items;",1)[1]
+          assert untouched in minmax(new)
+          print("MINMAX_OLD_REGION_PARENT_SORTED_AND_EAGER_FALLBACK_UNCHANGED")
+          PY
+          printf '%s\n' .github/workflows/general-minmax-baseline.yml runtime/RyuPy.Runtime.Tests/MinMaxAllocationBaselineTests.cs runtime/RyuPy.Runtime.Tests/MinMaxSupplementalBaselineTests.cs tools/general-minmax-baseline/cases.json tools/general-minmax-baseline/check.py tools/general-minmax-supplement/cases.json | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime)" = "$(git rev-parse "$BASE:runtime/RyuPy.Runtime")"
+          test "$(git rev-parse HEAD:crates)" = "$(git rev-parse "$BASE:crates")"
+          test "$(git rev-parse HEAD:tools/general-minmax-baseline/cases.json)" = af1182580d1a4fbd3556f8a0ef8b161b9852d094
+          test "$(git rev-parse HEAD:tools/general-minmax-supplement/cases.json)" = a0c702cd8d52ce7e38222148f8d54b29991f3ab7
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/MinMaxSupplementalBaselineTests.cs)" = 790be7dc923ef9cbacec7c5ad028b0cdfd01fa46
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyBuiltins.cs")" = e78a9413c15d7bae087a7f7ac0434b6b975254ac
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyCollectionOps.cs")" = 7972f87031155cf576bc4d298104bff1e3c6c187
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyIter.cs")" = a6c945495b8d89ce9385aa257ccf9cc28fd78508
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyIteration.cs")" = dca880cad3258e041d50064aefbeb97d5d0751aa
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyContainers.cs")" = 5462391f3f135d31127ce2249dff05d1bc07399a
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyNumericList.cs")" = 660535bb4ee16e77b825f133ecf8f6f9e5818d4c
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyBooleanList.cs")" = 9b1db77adb5983dedba9dd4421e7c45a8996e84a
+          test "$(git rev-parse "$BASE:tests/e2e/phase2/m2_4_builtins.py")" = e39894b56ade09926b0d3627a289ec7949463ebe
+          test "$(git rev-parse "$BASE:tests/e2e/phase3/fixtures/catalog_colorsys_api.py")" = b7cd11cb48193440385b537a52aa775e570d6f03
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/catalog/cpython-3.12.13/colorsys.py")" = e97f91718a3a30a4dbe502a7ff2fa30cb7b8ac3a
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj)" = b9d520613cd5304924caf1aa14cb50f41950e350
+          git worktree add --detach "$t/product" "$BASE"
+          cd "$t/product"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyCallable.cs)" = e4dd78c8d638aff2b4f452b17dde438ff4a34574
+          test "$(git rev-parse HEAD:tests/validation/linked_property_setter_gate/common.py)" = e82cb2e386b4eba9a88291b3b1c69673bf8be870
+          test "$(git rev-parse HEAD:tests/validation/source_provenance/ci/read_pe_decoder.py)" = 8ef4ec16a41c696768bc440c140b26d2005f13dc
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf zstd
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.404
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          export CARGO_TARGET_DIR="$t/product-target"
+          unset RYUPY_RUNTIME_DIR
+          cargo fmt --all --check
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$t/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; rows=[r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]; assert rows==[[]],rows' "$t/build.jsonl"
+          runtime="$("$PYTHON" -IB -c 'import json,sys; from pathlib import Path; rows=[x for x in map(json.loads,open(sys.argv[1])) if x["reason"]=="build-script-executed" and "/crates/ryupy-driver#" in x["package_id"]]; assert len(rows)==1,rows; p=Path(rows[0]["out_dir"])/"dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"; assert p.is_file(); print(p)' "$t/build.jsonl")"
+          sha256sum "$runtime" |tee "$t/runtime.sha256"
+          export IO_FEED="$t/feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          "$PYTHON" -IBS "$GITHUB_WORKSPACE/tools/general-minmax-baseline/check.py" "$CARGO_TARGET_DIR/debug/ryupy" "$t/3.9.25/bin/python" "$t/3.12.13/bin/python" "$(cut -d' ' -f1 "$t/runtime.sha256")" "$t/minmax-receipts" "${{ matrix.group }}" |tee "$t/minmax.log"
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: exact-minmax-baseline-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/runtime.sha256
+            ${{ runner.temp }}/build.jsonl
+            ${{ runner.temp }}/minmax.log
+            ${{ runner.temp }}/minmax-receipts
+          retention-days: 5
+          if-no-files-found: warn
+
+  managed-baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      BASE: 6d4555c6a8b2ca3c13566cb658ce218e35ebec0c
+      TREE: eaa367f026d46b08ddacc6ee87932e393ed14cf3
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/minmax-managed-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - name: Exact runtime, standalone test-only source, managed current-thread allocation
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git rev-parse "$BASE^")" = ff4a7be0fd2bcd6168dabe7e9453fd8843fda848
+          test "$(git rev-parse "$BASE^^{tree}")" = 2a4791ba0c31c17c1d59e60daf736698a57e8bd3
+          test "$(git rev-parse "$BASE^^")" = 6eb024152c727e0a6d6d08d019d92924eeffae42
+          test "$(git rev-parse "$BASE^^^{tree}")" = 514b9b3d20932f85c9704142af6b35b0c1326690
+          printf '%s\n' runtime/RyuPy.Runtime/PyBuiltins.cs runtime/RyuPy.Runtime/PyIter.cs | diff - <(git diff --name-only "$BASE^" "$BASE" | LC_ALL=C sort)
+          test "$(git diff --name-only "$BASE^^" "$BASE^")" = runtime/RyuPy.Runtime/PyBuiltins.cs
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyBuiltins.cs")" = 95a08a4701b602a7d00e5de372da01303cbcf1d0
+          test "$(git rev-parse "$BASE^^:runtime/RyuPy.Runtime/PyBuiltins.cs")" = c9797b5decfbf78a5b1909072806abe21cc41d35
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyIter.cs")" = 397fc47a0cbe48ae8a78110262ebaa90a9b019a7
+          python3 - "$BASE" <<'PY'
+          import subprocess,sys
+          base=sys.argv[1]
+          def read(ref):
+              return subprocess.check_output(["git","show",ref+":runtime/RyuPy.Runtime/PyBuiltins.cs"]).decode()
+          def region(s,start,end):
+              return s[s.index(start):s.index(end)]
+          old,parent,new=(read(ref) for ref in (base+"^^",base+"^",base))
+          def minmax(s):return region(s,"    private static object? BuiltinMinMax(","    private static object BuiltinAnyAll(")
+          def sorted_path(s):return region(s,"    private static object BuiltinSortedKw(","    private static object BuiltinReversed(")
+          assert minmax(old)==minmax(parent)
+          assert sorted_path(parent)==sorted_path(new)
+          untouched=minmax(parent).split("        List<object?> items;",1)[1]
+          assert untouched in minmax(new)
+          print("MINMAX_OLD_REGION_PARENT_SORTED_AND_EAGER_FALLBACK_UNCHANGED")
+          PY
+          printf '%s\n' .github/workflows/general-minmax-baseline.yml runtime/RyuPy.Runtime.Tests/MinMaxAllocationBaselineTests.cs runtime/RyuPy.Runtime.Tests/MinMaxSupplementalBaselineTests.cs tools/general-minmax-baseline/cases.json tools/general-minmax-baseline/check.py tools/general-minmax-supplement/cases.json | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime)" = "$(git rev-parse "$BASE:runtime/RyuPy.Runtime")"
+          test "$(git rev-parse HEAD:crates)" = "$(git rev-parse "$BASE:crates")"
+          test "$(git rev-parse HEAD:tools/general-minmax-baseline/cases.json)" = af1182580d1a4fbd3556f8a0ef8b161b9852d094
+          test "$(git rev-parse HEAD:tools/general-minmax-supplement/cases.json)" = a0c702cd8d52ce7e38222148f8d54b29991f3ab7
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/MinMaxSupplementalBaselineTests.cs)" = 790be7dc923ef9cbacec7c5ad028b0cdfd01fa46
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyBuiltins.cs")" = e78a9413c15d7bae087a7f7ac0434b6b975254ac
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyCollectionOps.cs")" = 7972f87031155cf576bc4d298104bff1e3c6c187
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyIter.cs")" = a6c945495b8d89ce9385aa257ccf9cc28fd78508
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyIteration.cs")" = dca880cad3258e041d50064aefbeb97d5d0751aa
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyContainers.cs")" = 5462391f3f135d31127ce2249dff05d1bc07399a
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyNumericList.cs")" = 660535bb4ee16e77b825f133ecf8f6f9e5818d4c
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyBooleanList.cs")" = 9b1db77adb5983dedba9dd4421e7c45a8996e84a
+          test "$(git rev-parse "$BASE:tests/e2e/phase2/m2_4_builtins.py")" = e39894b56ade09926b0d3627a289ec7949463ebe
+          test "$(git rev-parse "$BASE:tests/e2e/phase3/fixtures/catalog_colorsys_api.py")" = b7cd11cb48193440385b537a52aa775e570d6f03
+          test "$(git rev-parse "$BASE:crates/ryupy-driver/catalog/cpython-3.12.13/colorsys.py")" = e97f91718a3a30a4dbe502a7ff2fa30cb7b8ac3a
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj)" = b9d520613cd5304924caf1aa14cb50f41950e350
+          test -z "$(git status --porcelain)"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~MinMaxAllocationBaselineTests.CurrentAllocationAndResultAtActualMinEntry' --logger 'console;verbosity=detailed' |tee "$RUNNER_TEMP/minmax-alloc.log"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --no-build --filter '(FullyQualifiedName~MinMaxAllocationBaselineTests|FullyQualifiedName~MinMaxSupplementalBaselineTests)&FullyQualifiedName!~CurrentAllocationAndResultAtActualMinEntry' --logger 'console;verbosity=detailed' |tee "$RUNNER_TEMP/minmax-managed.log"
+          sha256sum runtime/RyuPy.Runtime.Tests/bin/Release/net10.0/RyuPy.Runtime.dll runtime/RyuPy.Runtime.Tests/bin/Release/net10.0/RyuPy.Runtime.Tests.dll |tee "$RUNNER_TEMP/minmax-managed.sha"
+          test "$(grep -c 'MINMAX_BASELINE' "$RUNNER_TEMP/minmax-alloc.log")" = 48
+          python3 - "$RUNNER_TEMP/minmax-alloc.log" <<'PY'
+          import pathlib,re,sys
+          from statistics import median
+          data=pathlib.Path(sys.argv[1]).read_text()
+          shapes={f"{kind}-{count}" for kind in ("list","tuple","range","borrowed") for count in (0,1,8,4096)}
+          rows=re.findall(r"MINMAX_BASELINE ([a-z0-9-]+) warm=(\d+) calls=(\d+) round=(\d+) bytes=(\d+) bytes_per_call=([^\s]+)",data)
+          assert len(rows)==48,rows
+          seen=set(); samples={k:[] for k in shapes}
+          for shape,warm,n,index,raw,percall in rows:
+              assert shape in shapes and warm=="128" and n=="512" and index in ("0","1","2")
+              assert (shape,index) not in seen
+              seen.add((shape,index))
+              amount=int(raw)
+              assert amount>=0 and amount/int(n)==float(percall)
+              samples[shape].append(amount/int(n))
+              print("MINMAX_CURRENT_THREAD_RECEIPT",shape,index,amount/int(n))
+          assert seen=={(shape,str(i)) for shape in shapes for i in range(3)}
+          old={"borrowed-0":192,"borrowed-1":312,"borrowed-4096":131544,"borrowed-8":512,"list-0":160,"list-1":224,"list-4096":65744,"list-8":336,"range-0":232,"range-1":376,"range-4096":229888,"range-8":744,"tuple-0":160,"tuple-1":192,"tuple-4096":32952,"tuple-8":248}
+          assert set(old)==shapes
+          for shape,values in sorted(samples.items()):
+              assert len(values)==3
+              now=median(values)
+              if shape.startswith("tuple-"):assert now==old[shape],(shape,old[shape],now)
+              elif shape.endswith("-0"):assert now<=old[shape],(shape,old[shape],now)
+              else:assert now<old[shape],(shape,old[shape],now)
+              print("MINMAX_CURRENT_THREAD_MEDIAN",shape,old[shape],now)
+          print("MINMAX_ALLOCATION_RECEIPTS_ONLY_NO_TIMING_OR_RSS",len(rows))
+          PY
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: exact-minmax-managed-baseline
+          path: |
+            ${{ runner.temp }}/minmax-managed.log
+            ${{ runner.temp }}/minmax-alloc.log
+            ${{ runner.temp }}/minmax-managed.sha
+          retention-days: 5
+          if-no-files-found: warn
