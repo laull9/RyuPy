@@ -1,0 +1,253 @@
+name: Exact shared text repeat allocation candidate
+on:
+  push:
+    branches: [wip/native-integrated-leaf-path-repeat-imaginary-repeat]
+permissions:
+  contents: read
+jobs:
+  physical:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [workload, ordinary, protocol]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      BASE: 2373c8ae4b04e2f801232a6bca816ec6c12894bd
+      TREE: f585e3fabd0a725fb1572d6a7316f828f5f20cd6
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/repeat-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact product CLI, original text workload and CPython oracles
+        shell: bash
+        run: |
+          set -euxo pipefail
+          t="$RUNNER_TEMP"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git rev-parse "$BASE^")" = fd304dc280f73c8d7e15f75c5b0fa996ea59a90d
+          test "$(git rev-parse "$BASE^^{tree}")" = ddec653b172dc39acfd9f2e5cfd048ec13ec691b
+          printf '%s\n' crates/ryupy-hir/src/control_flow.rs crates/ryupy-hir/src/expr.rs crates/ryupy-hir/src/expr_types.rs crates/ryupy-hir/src/lower_tests.rs crates/ryupy-hir/src/pretty.rs crates/ryupy-hir/src/unresolved_globals.rs crates/ryupy-mir/src/expr_values.rs crates/ryupy-mir/src/trace_domain_tests.rs crates/ryupy-mir/src/trace_domain_transfer.rs crates/ryupy-ty/src/check.rs crates/ryupy-ty/src/module_vars.rs docs/adr/0233-recursive-unpack-and-dynamic-format.md docs/adr/0235a-native-string-repeat-allocation.md docs/adr/0250-finite-imaginary-literals.md docs/notes/native-path-is-relative-to-scope.md runtime/RyuPy.Runtime.Tests/PyPathRelativePredicateTests.cs runtime/RyuPy.Runtime.Tests/PyUnicodePointsTests.cs runtime/RyuPy.Runtime/PyPaths.cs runtime/RyuPy.Runtime/PyUnicodePoints.cs | diff - <(git diff --name-only "$BASE^" "$BASE" | LC_ALL=C sort)
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/control_flow.rs")" = a766537ea5ed741a8e856d95fed5413a8355c9fd
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/lower_tests.rs")" = 13570bab99c0113f2a46f69c38d64dac27b12078
+          test "$(git rev-parse "$BASE:docs/adr/0233-recursive-unpack-and-dynamic-format.md")" = 0ecc2fe570f2b700bf07701565c8d449eaa69c5d
+          test "$(git rev-parse "$BASE:docs/notes/native-path-is-relative-to-scope.md")" = c36eb622ae1f3fd97cc523551ed44ee7478dd697
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime.Tests/PyPathRelativePredicateTests.cs")" = 5ee1c988f4dbe0d12135a797a96bd07110848db4
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyPaths.cs")" = ddfdfbf9f19ab054ac308b000e18f0c83dfc6bb7
+          test "$(git rev-parse "$BASE:docs/adr/0235a-native-string-repeat-allocation.md")" = b3572be7777517d7d3c0fb73f28390dc3146ddd1
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime.Tests/PyUnicodePointsTests.cs")" = b597543f41ae9893fe78300fa5bcb6f8e45008fa
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyUnicodePoints.cs")" = 7a3f61201932d39e0bdb9aaae26cfe45f5d15bd7
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/expr.rs")" = e2a576c17dc7aecf651a316fa02beda32d804b96
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/expr_types.rs")" = c610c30534861dfc627653f746c80d3e5c9c673a
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/pretty.rs")" = 096fce06d6ee762be655c17ca00206651f7ae91d
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/unresolved_globals.rs")" = f7d1425baedce09781f55b1ebe6b1aa08a34cfe5
+          test "$(git rev-parse "$BASE:crates/ryupy-mir/src/expr_values.rs")" = 07b503debfe921b9dc612a7ebd2cd3d1312070f5
+          test "$(git rev-parse "$BASE:crates/ryupy-mir/src/trace_domain_tests.rs")" = 11ba985ff4b807bce411b4b1246f7d4bfcec5bb2
+          test "$(git rev-parse "$BASE:crates/ryupy-mir/src/trace_domain_transfer.rs")" = a462b216ac680f316a25b2ce9755070c3d0268e8
+          test "$(git rev-parse "$BASE:crates/ryupy-ty/src/check.rs")" = 64a1c3e1b447ed4463b657cc7f5c146d0405d59c
+          test "$(git rev-parse "$BASE:crates/ryupy-ty/src/module_vars.rs")" = fc25ed640279dfeacba92abf5b09cea307e2f673
+          test "$(git rev-parse "$BASE:docs/adr/0250-finite-imaginary-literals.md")" = d82a9e9222069a04e434ae675065657944309b87
+          test "$(git rev-parse "$BASE^^")" = ab3815bd943ce8a3633f620846c4003a1af79020
+          test "$(git rev-parse "$BASE^^^{tree}")" = 92c5c3939aa431a86b5ec7af2c336a44250fb872
+          test "$(git rev-parse "$BASE^^^")" = f7f1fe75d542f0f80acaa8eb35f6a58224070811
+          test "$(git rev-parse "$BASE^^^^{tree}")" = 2a81b9a2112debd5ec9c6292525aab972e89294c
+          test "$(git rev-parse "$BASE^^^:runtime/RyuPy.Runtime/PyUnicodePoints.cs")" = 14f4934c9fa72e62921c3837ac57f2ef388b8f05
+          test "$(git rev-parse "$BASE^^^:runtime/RyuPy.Runtime.Tests/PyUnicodePointsTests.cs")" = 2f6dde851ca7ed78671e4f66e0d22639fd31efef
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyUnicodePoints.cs")" = 14f4934c9fa72e62921c3837ac57f2ef388b8f05
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime.Tests/PyUnicodePointsTests.cs")" = 2f6dde851ca7ed78671e4f66e0d22639fd31efef
+          test "$(git rev-parse "$BASE:docs/adr/0235a-native-string-repeat-allocation.md")" = b3572be7777517d7d3c0fb73f28390dc3146ddd1
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/SharedRepeatAllocationBaselineTests.cs)" = 3a21558e6db7c5d6a470385ddcc9523110699580
+          test "$(git rev-parse HEAD:tools/shared-repeat-candidate/cases.json)" = efa6de3d86c6b1ea40f03fbcf91d21b7104e092c
+          printf '%s\n' .github/workflows/shared-repeat-candidate.yml runtime/RyuPy.Runtime.Tests/SharedRepeatAllocationBaselineTests.cs tools/shared-repeat-candidate/cases.json tools/shared-repeat-candidate/check.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime)" = "$(git rev-parse "$BASE:runtime/RyuPy.Runtime")"
+          test "$(git rev-parse HEAD:crates)" = "$(git rev-parse "$BASE:crates")"
+          test "$(git rev-parse HEAD:tests)" = "$(git rev-parse "$BASE:tests")"
+          test "$(git rev-parse HEAD:docs)" = "$(git rev-parse "$BASE:docs")"
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyUnicodePoints.cs")" = 7a3f61201932d39e0bdb9aaae26cfe45f5d15bd7
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PySequenceOps.cs")" = 0f8365b9ef8c16bac7752d7bb5c2934263927310
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyStringProtocols.cs")" = 984d21e824c244e77b383f09d22c21faedcd46d8
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyStringMethods.cs")" = c10d20172ab1371a7e45554982e85034e76a700c
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyOps.cs")" = 9597adc50395bc78284f6b5adafc252757eb72f0
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime.Tests/PyUnicodePointsTests.cs")" = b597543f41ae9893fe78300fa5bcb6f8e45008fa
+          test "$(git rev-parse "$BASE:docs/adr/0235-unicode-codepoint-constants.md")" = f5b5f35aa11c6b34ed81d7c5d71b0cd4a5923a50
+          test "$(git rev-parse "$BASE:tests/benchmarks/strings.py")" = b00f483850c48e4ed14ecec28bcf98dc7b71bb43
+          git worktree add --detach "$t/product" "$BASE"
+          cd "$t/product"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyCallable.cs)" = e4dd78c8d638aff2b4f452b17dde438ff4a34574
+          test "$(git rev-parse HEAD:tests/validation/linked_property_setter_gate/common.py)" = e82cb2e386b4eba9a88291b3b1c69673bf8be870
+          test "$(git rev-parse HEAD:tests/validation/source_provenance/ci/read_pe_decoder.py)" = 8ef4ec16a41c696768bc440c140b26d2005f13dc
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf zstd
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.404
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          export CARGO_TARGET_DIR="$t/product-target"
+          unset RYUPY_RUNTIME_DIR
+          cargo fmt --all --check
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$t/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; rows=[r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]; assert rows==[[]],rows' "$t/build.jsonl"
+          runtime="$("$PYTHON" -IB -c 'import json,sys; from pathlib import Path; rows=[x for x in map(json.loads,open(sys.argv[1])) if x["reason"]=="build-script-executed" and "/crates/ryupy-driver#" in x["package_id"]]; assert len(rows)==1,rows; p=Path(rows[0]["out_dir"])/"dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"; assert p.is_file(); print(p)' "$t/build.jsonl")"
+          sha256sum "$runtime" |tee "$t/runtime.sha256"
+          export IO_FEED="$t/feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          "$PYTHON" -IBS "$GITHUB_WORKSPACE/tools/shared-repeat-candidate/check.py" "$CARGO_TARGET_DIR/debug/ryupy" "$t/3.9.25/bin/python" "$t/3.12.13/bin/python" "$(cut -d' ' -f1 "$t/runtime.sha256")" "$t/repeat-receipts" "${{ matrix.group }}" |tee "$t/repeat.log"
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: exact-shared-repeat-candidate-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/runtime.sha256
+            ${{ runner.temp }}/build.jsonl
+            ${{ runner.temp }}/repeat.log
+            ${{ runner.temp }}/repeat-receipts
+          retention-days: 5
+          if-no-files-found: warn
+
+  managed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      BASE: 2373c8ae4b04e2f801232a6bca816ec6c12894bd
+      TREE: f585e3fabd0a725fb1572d6a7316f828f5f20cd6
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/repeat-managed-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - name: Exact ordinary warmed direct current-thread allocation
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git rev-parse "$BASE^")" = fd304dc280f73c8d7e15f75c5b0fa996ea59a90d
+          test "$(git rev-parse "$BASE^^{tree}")" = ddec653b172dc39acfd9f2e5cfd048ec13ec691b
+          printf '%s\n' crates/ryupy-hir/src/control_flow.rs crates/ryupy-hir/src/expr.rs crates/ryupy-hir/src/expr_types.rs crates/ryupy-hir/src/lower_tests.rs crates/ryupy-hir/src/pretty.rs crates/ryupy-hir/src/unresolved_globals.rs crates/ryupy-mir/src/expr_values.rs crates/ryupy-mir/src/trace_domain_tests.rs crates/ryupy-mir/src/trace_domain_transfer.rs crates/ryupy-ty/src/check.rs crates/ryupy-ty/src/module_vars.rs docs/adr/0233-recursive-unpack-and-dynamic-format.md docs/adr/0235a-native-string-repeat-allocation.md docs/adr/0250-finite-imaginary-literals.md docs/notes/native-path-is-relative-to-scope.md runtime/RyuPy.Runtime.Tests/PyPathRelativePredicateTests.cs runtime/RyuPy.Runtime.Tests/PyUnicodePointsTests.cs runtime/RyuPy.Runtime/PyPaths.cs runtime/RyuPy.Runtime/PyUnicodePoints.cs | diff - <(git diff --name-only "$BASE^" "$BASE" | LC_ALL=C sort)
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/control_flow.rs")" = a766537ea5ed741a8e856d95fed5413a8355c9fd
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/lower_tests.rs")" = 13570bab99c0113f2a46f69c38d64dac27b12078
+          test "$(git rev-parse "$BASE:docs/adr/0233-recursive-unpack-and-dynamic-format.md")" = 0ecc2fe570f2b700bf07701565c8d449eaa69c5d
+          test "$(git rev-parse "$BASE:docs/notes/native-path-is-relative-to-scope.md")" = c36eb622ae1f3fd97cc523551ed44ee7478dd697
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime.Tests/PyPathRelativePredicateTests.cs")" = 5ee1c988f4dbe0d12135a797a96bd07110848db4
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyPaths.cs")" = ddfdfbf9f19ab054ac308b000e18f0c83dfc6bb7
+          test "$(git rev-parse "$BASE:docs/adr/0235a-native-string-repeat-allocation.md")" = b3572be7777517d7d3c0fb73f28390dc3146ddd1
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime.Tests/PyUnicodePointsTests.cs")" = b597543f41ae9893fe78300fa5bcb6f8e45008fa
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyUnicodePoints.cs")" = 7a3f61201932d39e0bdb9aaae26cfe45f5d15bd7
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/expr.rs")" = e2a576c17dc7aecf651a316fa02beda32d804b96
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/expr_types.rs")" = c610c30534861dfc627653f746c80d3e5c9c673a
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/pretty.rs")" = 096fce06d6ee762be655c17ca00206651f7ae91d
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/unresolved_globals.rs")" = f7d1425baedce09781f55b1ebe6b1aa08a34cfe5
+          test "$(git rev-parse "$BASE:crates/ryupy-mir/src/expr_values.rs")" = 07b503debfe921b9dc612a7ebd2cd3d1312070f5
+          test "$(git rev-parse "$BASE:crates/ryupy-mir/src/trace_domain_tests.rs")" = 11ba985ff4b807bce411b4b1246f7d4bfcec5bb2
+          test "$(git rev-parse "$BASE:crates/ryupy-mir/src/trace_domain_transfer.rs")" = a462b216ac680f316a25b2ce9755070c3d0268e8
+          test "$(git rev-parse "$BASE:crates/ryupy-ty/src/check.rs")" = 64a1c3e1b447ed4463b657cc7f5c146d0405d59c
+          test "$(git rev-parse "$BASE:crates/ryupy-ty/src/module_vars.rs")" = fc25ed640279dfeacba92abf5b09cea307e2f673
+          test "$(git rev-parse "$BASE:docs/adr/0250-finite-imaginary-literals.md")" = d82a9e9222069a04e434ae675065657944309b87
+          test "$(git rev-parse "$BASE^^")" = ab3815bd943ce8a3633f620846c4003a1af79020
+          test "$(git rev-parse "$BASE^^^{tree}")" = 92c5c3939aa431a86b5ec7af2c336a44250fb872
+          test "$(git rev-parse "$BASE^^^")" = f7f1fe75d542f0f80acaa8eb35f6a58224070811
+          test "$(git rev-parse "$BASE^^^^{tree}")" = 2a81b9a2112debd5ec9c6292525aab972e89294c
+          test "$(git rev-parse "$BASE^^^:runtime/RyuPy.Runtime/PyUnicodePoints.cs")" = 14f4934c9fa72e62921c3837ac57f2ef388b8f05
+          test "$(git rev-parse "$BASE^^^:runtime/RyuPy.Runtime.Tests/PyUnicodePointsTests.cs")" = 2f6dde851ca7ed78671e4f66e0d22639fd31efef
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyUnicodePoints.cs")" = 14f4934c9fa72e62921c3837ac57f2ef388b8f05
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime.Tests/PyUnicodePointsTests.cs")" = 2f6dde851ca7ed78671e4f66e0d22639fd31efef
+          test "$(git rev-parse "$BASE:docs/adr/0235a-native-string-repeat-allocation.md")" = b3572be7777517d7d3c0fb73f28390dc3146ddd1
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/SharedRepeatAllocationBaselineTests.cs)" = 3a21558e6db7c5d6a470385ddcc9523110699580
+          test "$(git rev-parse HEAD:tools/shared-repeat-candidate/cases.json)" = efa6de3d86c6b1ea40f03fbcf91d21b7104e092c
+          printf '%s\n' .github/workflows/shared-repeat-candidate.yml runtime/RyuPy.Runtime.Tests/SharedRepeatAllocationBaselineTests.cs tools/shared-repeat-candidate/cases.json tools/shared-repeat-candidate/check.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime)" = "$(git rev-parse "$BASE:runtime/RyuPy.Runtime")"
+          test "$(git rev-parse HEAD:crates)" = "$(git rev-parse "$BASE:crates")"
+          test "$(git rev-parse HEAD:tests)" = "$(git rev-parse "$BASE:tests")"
+          test "$(git rev-parse HEAD:docs)" = "$(git rev-parse "$BASE:docs")"
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyUnicodePoints.cs")" = 7a3f61201932d39e0bdb9aaae26cfe45f5d15bd7
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PySequenceOps.cs")" = 0f8365b9ef8c16bac7752d7bb5c2934263927310
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyStringProtocols.cs")" = 984d21e824c244e77b383f09d22c21faedcd46d8
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyStringMethods.cs")" = c10d20172ab1371a7e45554982e85034e76a700c
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyOps.cs")" = 9597adc50395bc78284f6b5adafc252757eb72f0
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime.Tests/PyUnicodePointsTests.cs")" = b597543f41ae9893fe78300fa5bcb6f8e45008fa
+          test "$(git rev-parse "$BASE:docs/adr/0235-unicode-codepoint-constants.md")" = f5b5f35aa11c6b34ed81d7c5d71b0cd4a5923a50
+          test "$(git rev-parse "$BASE:tests/benchmarks/strings.py")" = b00f483850c48e4ed14ecec28bcf98dc7b71bb43
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~SharedRepeatAllocationBaselineTests' --logger 'console;verbosity=detailed' |tee "$RUNNER_TEMP/repeat-managed.log"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --no-build --filter 'FullyQualifiedName~PyUnicodePointsTests' --logger 'console;verbosity=detailed' |tee "$RUNNER_TEMP/repeat-core.log"
+          sha256sum runtime/RyuPy.Runtime.Tests/bin/Release/net10.0/RyuPy.Runtime.dll runtime/RyuPy.Runtime.Tests/bin/Release/net10.0/RyuPy.Runtime.Tests.dll |tee "$RUNNER_TEMP/repeat-managed.sha"
+          cat "$RUNNER_TEMP/repeat-allocation.txt"
+          python3 - "$RUNNER_TEMP/repeat-allocation.txt" <<'PY'
+          import re,pathlib,sys,statistics
+          rows=re.findall(r"REPEAT_ALLOC ([a-z]+)-(\d+) warm=(\d+) calls=(\d+) round=(\d+) bytes=(\d+) length=(\d+) points=(\d+)",pathlib.Path(sys.argv[1]).read_text())
+          shapes={"char":(1,1),"record":(9,9),"astral":(4,3),"lone":(2,2),"boundary":(3,3),"split":(2,2)}
+          seen=set()
+          samples={}
+          for source,n,warm,calls,round,amount,length,points in rows:
+              n,round,amount,length,points=map(int,(n,round,amount,length,points))
+              assert source in shapes and n in (0,1,2,8,4096) and warm==calls=="128" and round in (0,1,2)
+              assert (source,n,round) not in seen and amount>=0 and (length,points)==tuple(x*n for x in shapes[source])
+              seen.add((source,n,round));samples.setdefault((source,n),[]).append(amount/128)
+              print("REPEAT_CURRENT_THREAD_RECEIPT",source,n,round,amount/128,length,points)
+          assert seen=={(s,n,i) for s in shapes for n in (0,1,2,8,4096) for i in range(3)}
+          old={"char-0":[0,0,0],"char-1":[0,0,0],"char-2":[112,112,112],"char-8":[128,128,128],"char-4096":[16480,16480,16480],"record-0":[0,0,0],"record-1":[0,0,0],"record-2":[176,176,176],"record-8":[384,384,384],"record-4096":[147552,147552,147552],"astral-0":[0,0,0],"astral-1":[0,0,0],"astral-2":[128,128,128],"astral-8":[224,224,224],"astral-4096":[65632,65632,65632],"lone-0":[0,0,0],"lone-1":[0,0,0],"lone-2":[112,112,112],"lone-8":[160,160,160],"lone-4096":[32864,32864,32864],"boundary-0":[0,0,0],"boundary-1":[0,0,0],"boundary-2":[800.8125,720,880.8125],"boundary-8":[1512,1512,1832.8125],"boundary-4096":[541344,541344,541344],"split-0":[0,0,0],"split-1":[0,0,0],"split-2":[616,616,936.8125],"split-8":[1176,1176,1176],"split-4096":[377488,377488,377488]}
+          assert set(old)=={s+"-"+str(n) for s,n in samples}
+          for (s,n),v in sorted(samples.items()):
+              assert len(v)==3
+              baseline=old[s+"-"+str(n)]
+              before,after=statistics.median(baseline),statistics.median(v)
+              if n in (0,1):assert v==baseline==[0,0,0],(s,n,baseline,v)
+              elif s in ("boundary","split"):
+                  # Original weak table path stays byte-identical. Its observed resize noise is retained;
+                  # require candidate median within prior measured envelope. Stable large shapes have exact cap.
+                  assert after<=max(baseline),(s,n,baseline,v)
+              else:
+                  assert after<before and max(v)<before,(s,n,baseline,v)
+              print("REPEAT_CURRENT_THREAD_MEDIAN",s,n,before,after,"old_samples",baseline,"new_samples",v)
+          print("REPEAT_ALLOCATION_ONLY_NO_TIMING_OR_RSS",len(rows))
+          PY
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: exact-repeat-managed
+          path: |
+            ${{ runner.temp }}/repeat-managed.log
+            ${{ runner.temp }}/repeat-core.log
+            ${{ runner.temp }}/repeat-allocation.txt
+            ${{ runner.temp }}/repeat-managed.sha
+          retention-days: 5
+          if-no-files-found: warn
