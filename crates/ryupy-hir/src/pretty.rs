@@ -427,6 +427,7 @@ pub(crate) fn dump_expr(module: &Module, body: &Body, expr_id: ExprId) -> String
             Literal::Int(v) => v.to_string(),
             Literal::BigInt(v) => v.to_string(),
             Literal::Float(v) => format!("{v:?}"),
+            Literal::Complex { real, imag } => format!("complex_literal({real:?}, {imag:?})"),
             Literal::Bool(b) => (if *b { "True" } else { "False" }).to_string(),
             Literal::Str(s) => format!("{s:?}"),
             Literal::Unicode(points) => format!("unicode_points {points:x?}"),

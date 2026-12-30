@@ -409,6 +409,10 @@ impl FunctionChecker<'_> {
                     Ty::Dynamic
                 }
                 Literal::Float(_) => Ty::Float,
+                Literal::Complex { .. } => {
+                    self.soft_demote = true;
+                    Ty::Dynamic
+                }
                 Literal::Bool(_) => Ty::Bool,
                 Literal::Str(_) | Literal::Unicode(_) => Ty::Str,
                 Literal::None => Ty::None,

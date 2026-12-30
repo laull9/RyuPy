@@ -53,6 +53,8 @@ impl Solver<'_> {
                 h::Literal::Bool(_) => Primitive::Bool,
                 h::Literal::Int(_) | h::Literal::BigInt(_) => Primitive::Integer,
                 h::Literal::Float(_) => Primitive::Float,
+                // 复数字面量不是已获资格的 trace primitive；未知保守传播。
+                h::Literal::Complex { .. } => return Values::unknown(),
                 h::Literal::Str(_) | h::Literal::Unicode(_) => Primitive::String,
             })),
             h::ExprKind::Func(id) => Values::one(Atom::Function(id)),

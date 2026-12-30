@@ -108,3 +108,25 @@ fn budget_overflow_is_absorbing_and_bottom_is_distinct() {
     assert!(!values.join(&Values::one(Atom::Primitive(Primitive::None))));
     assert!(!Values::default().is_unknown());
 }
+
+#[test]
+fn imaginary_literal_does_not_acquire_trace_primitive_authority() {
+    let source = "def value():\n    return 2j\n";
+    let mut db = ryupy_base::SourceDb::default();
+    let file = db.add("imaginary.py", source);
+    let (parsed, diagnostics) = ryupy_syntax::parse(file, source);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let (hir, diagnostics) = ryupy_hir::lower_module(&parsed, &Default::default(), source);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let (function, body) = hir
+        .functions
+        .iter()
+        .find(|(_, f)| f.name.as_str() == "value")
+        .unwrap();
+    let (expression, _) = body.body.exprs.iter().find(|(_, expr)| matches!(
+        expr.kind, ryupy_hir::ExprKind::Literal(ryupy_hir::Literal::Complex { .. })
+    )).unwrap();
+    let result = trace_domain::analyze(&hir);
+    let value = &result.expressions[&(function, expression)];
+    assert!(value.is_unknown() && value.atoms().is_empty());
+}
