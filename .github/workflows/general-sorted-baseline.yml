@@ -1,0 +1,227 @@
+name: Exact general sorted baseline (allocation only)
+on:
+  push:
+    branches: [wip/general-sorted-baseline-b4-20261230]
+permissions:
+  contents: read
+jobs:
+  physical:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [workloads, original_controls, core, boundaries]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      BASE: b4b697c46735328fe4414f40bf973e233335cc18
+      TREE: 3e82cb3666a8df9b129114884baf3bd0abab806b
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sorted-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact product CLI, frozen workloads and CPython oracles
+        shell: bash
+        run: |
+          set -euxo pipefail
+          t="$RUNNER_TEMP"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git rev-parse "$BASE^")" = 387d608e898f36966690d458405a428e64038489
+          test "$(git rev-parse "$BASE^^{tree}")" = 3f93c1f7b8dcbb2dc8a583e62eba6bb7dc722545
+          test "$(git diff --name-only "$BASE^" "$BASE")" = runtime/RyuPy.Runtime/PyTextMethods.cs
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyTextMethods.cs")" = 62f8c2bb7ce863b9805dc4d526e2902b25342939
+          test "$(git rev-parse "$BASE^^")" = 6f0392881e1e0b5b9a4d23ed02212641725643b8
+          test "$(git rev-parse "$BASE^^^")" = 12dc62d8cd525477492b3ccdd2edeeb62a9805f5
+          test "$(git rev-parse "$BASE^^^{tree}")" = 6b9c8270227cf25693a108a89baa06f94a0ed6d9
+          test "$(git diff --name-only "$BASE^^^" "$BASE^^")" = runtime/RyuPy.Runtime/PyCallable.cs
+          printf '%s\n' runtime/RyuPy.Runtime.Tests/PyWindowsPathTests.cs runtime/RyuPy.Runtime/PyOsPath.cs runtime/RyuPy.Runtime/PyUrlParse.cs runtime/RyuPy.Runtime/PyWindowsPath.cs | diff - <(git diff --name-only "$BASE^^" "$BASE^" | LC_ALL=C sort)
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime.Tests/PyWindowsPathTests.cs")" = 49f15004c08b477cedd766cc6c6cf850b1cf5d91
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyOsPath.cs")" = a201b10b2a263cdcb2253909c8280d7ad9053eeb
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyUrlParse.cs")" = 3e703e751aa23d1144ec3803f162bef782caf630
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyWindowsPath.cs")" = 1f6e461a14313b3c01c4fba5e27017b2c881b9fc
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyCallable.cs")" = e4dd78c8d638aff2b4f452b17dde438ff4a34574
+          printf '%s\n' .github/workflows/general-sorted-baseline.yml runtime/RyuPy.Runtime.Tests/SortedAllocationBaselineTests.cs tools/general-sorted-baseline/cases.json tools/general-sorted-baseline/check.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime)" = "$(git rev-parse "$BASE:runtime/RyuPy.Runtime")"
+          test "$(git rev-parse HEAD:crates)" = "$(git rev-parse "$BASE:crates")"
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyBuiltins.cs")" = c9797b5decfbf78a5b1909072806abe21cc41d35
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PySort.cs")" = e27e641ea27b806a854dce2f440ddfa28ea3a87b
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyTuple.cs")" = 771bf92934c508597e4b98179fbd1847e5614c1b
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyDict.cs")" = bb35b5d4668f141c1101fdbd1894fd1803ffd0cb
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyListExtendProtocol.cs")" = 47eac471f2401ce8fc624a38bdeb458eee05761d
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyBooleanList.cs")" = 9b1db77adb5983dedba9dd4421e7c45a8996e84a
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime.Tests/PyMaterializedSourceHintTests.cs")" = 40c07c54fd39ee4b6e951dec843922a401c4d762
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime.Tests/HotPathTests.cs")" = f6a608c2a2613c137810250666ad6dea0f1aebc0
+          test "$(git rev-parse "$BASE:tests/benchmarks/sorting.py")" = 72e4710875cd9207fc8b8ba25cb88424452dcaf4
+          test "$(git rev-parse "$BASE:tests/e2e/phase2/m2_12_identity_sort_cache.py")" = ee02ad9a852c459cc827b2180166558533b47dfd
+          test "$(git rev-parse "$BASE:tests/aot/ordinary_mi/sequence_hint.py")" = 6d07005e477652c59127ee1866db75ba57c83412
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyTextMethods.cs")" = 2af13ef73cc8968fdf74b3a3c73542863bc721f0
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyUnicodePoints.cs")" = 14f4934c9fa72e62921c3837ac57f2ef388b8f05
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyCollectionOps.cs")" = 7972f87031155cf576bc4d298104bff1e3c6c187
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyContainers.cs")" = 5462391f3f135d31127ce2249dff05d1bc07399a
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyNumericList.cs")" = 660535bb4ee16e77b825f133ecf8f6f9e5818d4c
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime.Tests/PyStringObjectConversionTests.cs")" = b09135a5287fe9e4bd0f91f3e776b388e6c93c84
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime.Tests/PyUnicodePointsTests.cs")" = 2f6dde851ca7ed78671e4f66e0d22639fd31efef
+          test "$(git rev-parse "$BASE:tests/benchmarks/strings.py")" = b00f483850c48e4ed14ecec28bcf98dc7b71bb43
+          test "$(git rev-parse "$BASE:tests/benchmarks/records.py")" = 0de058709a1531eb6ab56a498aa5cf3b62c75a0f
+          test "$(git rev-parse "$BASE:tests/benchmarks/str_concat.py")" = 392ced101427859ffc98483825287a2531e5e06b
+          git worktree add --detach "$t/product" "$BASE"
+          cd "$t/product"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyCallable.cs)" = e4dd78c8d638aff2b4f452b17dde438ff4a34574
+          test "$(git rev-parse HEAD:tests/validation/linked_property_setter_gate/common.py)" = e82cb2e386b4eba9a88291b3b1c69673bf8be870
+          test "$(git rev-parse HEAD:tests/validation/source_provenance/ci/read_pe_decoder.py)" = 8ef4ec16a41c696768bc440c140b26d2005f13dc
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf zstd
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.404
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          export CARGO_TARGET_DIR="$t/product-target"
+          unset RYUPY_RUNTIME_DIR
+          cargo fmt --all --check
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$t/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; rows=[r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]; assert rows==[[]],rows' "$t/build.jsonl"
+          runtime="$("$PYTHON" -IB -c 'import json,sys; from pathlib import Path; rows=[x for x in map(json.loads,open(sys.argv[1])) if x["reason"]=="build-script-executed" and "/crates/ryupy-driver#" in x["package_id"]]; assert len(rows)==1,rows; p=Path(rows[0]["out_dir"])/"dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"; assert p.is_file(); print(p)' "$t/build.jsonl")"
+          sha256sum "$runtime" |tee "$t/runtime.sha256"
+          export IO_FEED="$t/feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          "$PYTHON" -IBS "$GITHUB_WORKSPACE/tools/general-sorted-baseline/check.py" "$CARGO_TARGET_DIR/debug/ryupy" "$t/3.9.25/bin/python" "$t/3.12.13/bin/python" "$(cut -d' ' -f1 "$t/runtime.sha256")" "$t/sorted-receipts" "${{ matrix.group }}" |tee "$t/sorted.log"
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: exact-sorted-baseline-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/runtime.sha256
+            ${{ runner.temp }}/build.jsonl
+            ${{ runner.temp }}/sorted.log
+            ${{ runner.temp }}/sorted-receipts
+          retention-days: 5
+          if-no-files-found: warn
+
+  managed-baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      BASE: b4b697c46735328fe4414f40bf973e233335cc18
+      TREE: 3e82cb3666a8df9b129114884baf3bd0abab806b
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/sorted-managed-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - name: Exact runtime, standalone test-only source, managed current-thread allocation
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git rev-parse "$BASE^")" = 387d608e898f36966690d458405a428e64038489
+          test "$(git rev-parse "$BASE^^{tree}")" = 3f93c1f7b8dcbb2dc8a583e62eba6bb7dc722545
+          test "$(git diff --name-only "$BASE^" "$BASE")" = runtime/RyuPy.Runtime/PyTextMethods.cs
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyTextMethods.cs")" = 62f8c2bb7ce863b9805dc4d526e2902b25342939
+          test "$(git rev-parse "$BASE^^")" = 6f0392881e1e0b5b9a4d23ed02212641725643b8
+          test "$(git rev-parse "$BASE^^^")" = 12dc62d8cd525477492b3ccdd2edeeb62a9805f5
+          test "$(git rev-parse "$BASE^^^{tree}")" = 6b9c8270227cf25693a108a89baa06f94a0ed6d9
+          test "$(git diff --name-only "$BASE^^^" "$BASE^^")" = runtime/RyuPy.Runtime/PyCallable.cs
+          printf '%s\n' runtime/RyuPy.Runtime.Tests/PyWindowsPathTests.cs runtime/RyuPy.Runtime/PyOsPath.cs runtime/RyuPy.Runtime/PyUrlParse.cs runtime/RyuPy.Runtime/PyWindowsPath.cs | diff - <(git diff --name-only "$BASE^^" "$BASE^" | LC_ALL=C sort)
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime.Tests/PyWindowsPathTests.cs")" = 49f15004c08b477cedd766cc6c6cf850b1cf5d91
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyOsPath.cs")" = a201b10b2a263cdcb2253909c8280d7ad9053eeb
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyUrlParse.cs")" = 3e703e751aa23d1144ec3803f162bef782caf630
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyWindowsPath.cs")" = 1f6e461a14313b3c01c4fba5e27017b2c881b9fc
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyCallable.cs")" = e4dd78c8d638aff2b4f452b17dde438ff4a34574
+          printf '%s\n' .github/workflows/general-sorted-baseline.yml runtime/RyuPy.Runtime.Tests/SortedAllocationBaselineTests.cs tools/general-sorted-baseline/cases.json tools/general-sorted-baseline/check.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime)" = "$(git rev-parse "$BASE:runtime/RyuPy.Runtime")"
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj)" = b9d520613cd5304924caf1aa14cb50f41950e350
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyCallable.cs)" = e4dd78c8d638aff2b4f452b17dde438ff4a34574
+          test "$(git rev-parse HEAD:crates)" = "$(git rev-parse "$BASE:crates")"
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyBuiltins.cs")" = c9797b5decfbf78a5b1909072806abe21cc41d35
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PySort.cs")" = e27e641ea27b806a854dce2f440ddfa28ea3a87b
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyTuple.cs")" = 771bf92934c508597e4b98179fbd1847e5614c1b
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyDict.cs")" = bb35b5d4668f141c1101fdbd1894fd1803ffd0cb
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyListExtendProtocol.cs")" = 47eac471f2401ce8fc624a38bdeb458eee05761d
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyBooleanList.cs")" = 9b1db77adb5983dedba9dd4421e7c45a8996e84a
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime.Tests/PyMaterializedSourceHintTests.cs")" = 40c07c54fd39ee4b6e951dec843922a401c4d762
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime.Tests/HotPathTests.cs")" = f6a608c2a2613c137810250666ad6dea0f1aebc0
+          test "$(git rev-parse "$BASE:tests/benchmarks/sorting.py")" = 72e4710875cd9207fc8b8ba25cb88424452dcaf4
+          test "$(git rev-parse "$BASE:tests/e2e/phase2/m2_12_identity_sort_cache.py")" = ee02ad9a852c459cc827b2180166558533b47dfd
+          test "$(git rev-parse "$BASE:tests/aot/ordinary_mi/sequence_hint.py")" = 6d07005e477652c59127ee1866db75ba57c83412
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyTextMethods.cs")" = 2af13ef73cc8968fdf74b3a3c73542863bc721f0
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyUnicodePoints.cs")" = 14f4934c9fa72e62921c3837ac57f2ef388b8f05
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyCollectionOps.cs")" = 7972f87031155cf576bc4d298104bff1e3c6c187
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyContainers.cs")" = 5462391f3f135d31127ce2249dff05d1bc07399a
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyNumericList.cs")" = 660535bb4ee16e77b825f133ecf8f6f9e5818d4c
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime.Tests/PyStringObjectConversionTests.cs")" = b09135a5287fe9e4bd0f91f3e776b388e6c93c84
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime.Tests/PyUnicodePointsTests.cs")" = 2f6dde851ca7ed78671e4f66e0d22639fd31efef
+          test "$(git rev-parse "$BASE:tests/benchmarks/strings.py")" = b00f483850c48e4ed14ecec28bcf98dc7b71bb43
+          test "$(git rev-parse "$BASE:tests/benchmarks/records.py")" = 0de058709a1531eb6ab56a498aa5cf3b62c75a0f
+          test "$(git rev-parse "$BASE:tests/benchmarks/str_concat.py")" = 392ced101427859ffc98483825287a2531e5e06b
+          test -z "$(git status --porcelain)"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~SortedAllocationBaselineTests.CurrentAllocationAndCapacityAtActualSortedEntry' --logger 'console;verbosity=detailed' |tee "$RUNNER_TEMP/sorted-alloc.log"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --no-build --filter '(FullyQualifiedName~SortedAllocationBaselineTests|FullyQualifiedName~PyUnpackExTests.SortedOrdinaryHintCompactsOnlyFinalReturnCapacity|FullyQualifiedName~PyUnpackExTests.MaterializedSequenceChecksSourceHintBeforeNextWithoutUnboundedAllocation|FullyQualifiedName~HotPathTests.SortIsStableForEqualKeysInBothDirections)&FullyQualifiedName!~CurrentAllocationAndCapacityAtActualSortedEntry' --logger 'console;verbosity=detailed' |tee "$RUNNER_TEMP/sorted-managed.log"
+          sha256sum runtime/RyuPy.Runtime.Tests/bin/Release/net10.0/RyuPy.Runtime.dll runtime/RyuPy.Runtime.Tests/bin/Release/net10.0/RyuPy.Runtime.Tests.dll |tee "$RUNNER_TEMP/sorted-managed.sha"
+          test "$(grep -c 'SORTED_BASELINE' "$RUNNER_TEMP/sorted-alloc.log")" = 48
+          python3 - "$RUNNER_TEMP/sorted-alloc.log" <<'PY'
+          import pathlib,re,sys
+          s=pathlib.Path(sys.argv[1]).read_text()
+          shapes={f"{kind}-{i}" for kind in ("list","tuple","dictvalues","dictitems") for i in (0,1,8,4096)}
+          rows=re.findall(r"SORTED_BASELINE ([a-z0-9-]+) warm=(\d+) calls=(\d+) round=(\d+) bytes=(\d+) bytes_per_call=([^\s]+) capacity=(\d+)",s)
+          assert len(rows)==48,rows
+          seen=set()
+          for shape,warm,n,index,raw,percall,capacity in rows:
+              assert shape in shapes and warm=="128" and n=="512" and index in ("0","1","2")
+              assert capacity==shape.rsplit("-",1)[1],(shape,capacity)
+              assert (shape,index) not in seen
+              seen.add((shape,index))
+              amount=int(raw)
+              assert amount>=0 and amount/int(n)==float(percall),(shape,index,raw,percall)
+          assert seen=={(shape,str(i)) for shape in shapes for i in range(3)}
+          print("SORTED_ALLOCATION_RECEIPTS_ONLY_NO_TIMING_OR_RSS",len(rows))
+          PY
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: exact-sorted-managed-baseline
+          path: |
+            ${{ runner.temp }}/sorted-managed.log
+            ${{ runner.temp }}/sorted-alloc.log
+            ${{ runner.temp }}/sorted-managed.sha
+          retention-days: 5
+          if-no-files-found: warn
