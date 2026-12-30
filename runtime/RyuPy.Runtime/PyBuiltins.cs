@@ -267,6 +267,7 @@ public static partial class PyOps
         if (value is PyNativeObject && PyObject.TryMethod(value, "__reversed__", [], out object? reversed))
             return reversed ?? PyNone.Instance;
         if (value is PyList plainList) return PyListProtocols.Reversed(plainList);
+        if (value is PyRange range) return new RangeReverseIterator(range);
         if (IsOrdinaryReverseSequence(value) && value is PyInstance sequence)
         {
             if (!sequence.Class.TryLookup("__getitem__", out _, out _))
@@ -325,6 +326,40 @@ public static partial class PyOps
         }
 
         public object? Current() => _current;
+    }
+
+    // range 的端点均为 long，但跨度、步长绝对值与元素计数可能不可表示为 long。
+    // 仅保存剩余计数和下一个真实元素；不构造可能溢出的反向 range 或调用 Length。
+    private sealed class RangeReverseIterator : IPyIterator
+    {
+        private readonly long _step;
+        private ulong _remaining;
+        private long _next;
+        private long _current;
+
+        internal RangeReverseIterator(PyRange range)
+        {
+            _step = range.Step;
+            if (range.IsEmpty) return;
+            Int128 step = _step;
+            Int128 span = step > 0 ? (Int128)range.Stop - range.Start : (Int128)range.Start - range.Stop;
+            Int128 stride = step > 0 ? step : -step;
+            Int128 count = 1 + (span - 1) / stride;
+            _remaining = checked((ulong)count);
+            _next = checked((long)((Int128)range.Start + (count - 1) * step));
+        }
+
+        public bool MoveNext()
+        {
+            if (_remaining == 0) return false;
+            _current = _next;
+            _remaining--;
+            // 不计算不存在的下一项，特别是 long.MinValue 步长及跨零端点。
+            if (_remaining != 0) _next = checked((long)((Int128)_current - _step));
+            return true;
+        }
+
+        public object Current() => _current;
     }
 
     private static object BuiltinEnumerate(
