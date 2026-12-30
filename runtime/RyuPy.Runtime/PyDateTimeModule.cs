@@ -30,6 +30,7 @@ public static class PyDateTimeModule
         date.SetAttr("fromordinal", Function("fromordinal", ["n"], [null], 1, a => PyDateTimeValue.FromOrdinal(Index(a[0]), false)));
         datetime.SetAttr("fromordinal", Function("fromordinal", ["n"], [null], 1, a => PyDateTimeValue.FromOrdinal(Index(a[0]), true)));
         datetime.SetAttr("combine", Function("combine", ["date", "time", "tzinfo"], [null, null, MissingCombineZone], 2, Combine));
+        datetime.SetAttr("now", Function("now", ["tz"], [PyNone.Instance], 0, a => Now(a[0])));
         date.SetAttr("min", new PyDateTimeValue(0, false, null, 0)); date.SetAttr("max", new PyDateTimeValue(new DateTime(9999, 12, 31).Ticks / 10, false, null, 0));
         datetime.SetAttr("min", new PyDateTimeValue(0, true, null, 0)); datetime.SetAttr("max", new PyDateTimeValue(DateTime.MaxValue.Ticks / 10, true, null, 0));
         date.SetAttr("resolution", new PyDateTimeDelta(Day)); datetime.SetAttr("resolution", new PyDateTimeDelta(1));
@@ -37,6 +38,15 @@ public static class PyDateTimeModule
         delta.SetAttr("min", new PyDateTimeDelta(-new BigInteger(999999999) * Day));
         delta.SetAttr("max", new PyDateTimeDelta(new BigInteger(1000000000) * Day - 1)); delta.SetAttr("resolution", new PyDateTimeDelta(1));
         return new() { ["date"] = date, ["datetime"] = datetime, ["time"] = time, ["timedelta"] = delta, ["timezone"] = zone, ["tzinfo"] = tzinfo, ["MINYEAR"] = 1L, ["MAXYEAR"] = 9999L };
+    }
+    private static object Now(object? value)
+    {
+        // 仅真实固定时区，先拒绝本地/外部/自定义时区，再读取实际UTC时钟；不执行任何偏移回调。
+        if (value is not PyDateTimeZone zone)
+            throw new PyNotImplementedError("datetime.now requires an explicit native fixed timezone");
+        long civil = DateTime.UtcNow.Ticks / 10 + zone.Offset;
+        if (civil < 0 || civil > DateTime.MaxValue.Ticks / 10) throw new PyOverflowError("date value out of range");
+        return new PyDateTimeValue(civil, true, zone, 0);
     }
     private static object Combine(object?[] args)
     {
