@@ -1,0 +1,64 @@
+name: Ordinary bench v4 design baseline (current v3 diagnostic only)
+on:
+  push:
+    branches: [wip/bench-direct-wall-v4-baseline-20261230]
+permissions:
+  contents: read
+jobs:
+  receipt-baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      BASE: ab3815bd943ce8a3633f620846c4003a1af79020
+      TREE: 92c5c3939aa431a86b5ec7af2c336a44250fb872
+      STOCK_ROOT: ${{ github.workspace }}/stock
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ab3815bd943ce8a3633f620846c4003a1af79020
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact original v3 unit tests and focused receipt omissions
+        working-directory: stock
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git -C ../harness rev-parse HEAD^)" = "$BASE"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          printf '%s\n' .github/workflows/bench-direct-wall-v4-baseline.yml tests/validation/bench_receipt_v4_baseline/check.py | diff - <(git -C ../harness diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git -C ../harness rev-parse HEAD:tests/validation/bench_receipt_v4_baseline/check.py)" = 7319a88c0a7409b56349a0ed21ed8a1bcc012cb0
+          test "$(git rev-parse HEAD:tests/benchlib/__init__.py)" = 6866b631e59afcbbec1a72f048647d0106fb2f00
+          test "$(git rev-parse HEAD:tests/benchlib/artifact.py)" = 49b496cb0b9821f712dd6cc57d04db5327091f62
+          test "$(git rev-parse HEAD:tests/benchlib/measure.py)" = a4a990e4179dcecff7e5f59454a8be1f59bc8858
+          test "$(git rev-parse HEAD:tests/benchlib/report.py)" = 07cb6983cfd990c489d52131acf273e148982a68
+          test "$(git rev-parse HEAD:tests/benchlib/suite.py)" = d4e059f02e6f532f9ce34401b6a133b382f11bbb
+          test "$(git rev-parse HEAD:tests/benchlib/cpython_harness.py)" = c51830a4f84c4694de4353cc58485d3397fcc4e6
+          test "$(git rev-parse HEAD:tests/benchlib/profile.py)" = dc49265cd51e3a1bb6586145a3d57fe3c578cb7d
+          test "$(git rev-parse HEAD:tests/run_benchmarks.py)" = f6d11f193d9cd90ebecba0922b233c85bdebdac6
+          test "$(git rev-parse HEAD:tests/test_bench_aot.py)" = 63e076b0ad8a01cc3debba73c01ce31ac1efacdd
+          test "$(git rev-parse HEAD:tests/aot/application_layout.py)" = 5ec1b33db6c0e8dcbad341b4a9eadb0794f49cdc
+          test "$(git rev-parse HEAD:tests/aot/manifest_verify.py)" = bdccf24ca96c26c16fd5430543846ce2baf9920b
+          test "$(git rev-parse HEAD:docs/adr/0182-source-only-test-oracles.md)" = b314913000fd90710b1e422207918a5676b88d53
+          test "$(git rev-parse HEAD:docs/adr/0052-aot-build-dist-and-bench.md)" = eb43c1ff15c9a22d29ae2540851eaad7f52a9766
+          w="$(mktemp -d "$RUNNER_TEMP/bench-v4-baseline-XXXXXXXX")"
+          trap 'rm -rf -- "$w"' EXIT
+          uv venv --managed-python --python 3.12.13 "$w/cp"
+          py="$w/cp/bin/python"
+          "$py" -IBS -c 'import sys; assert sys.version.split()[0]=="3.12.13" and sys.implementation.name=="cpython"; print(sys.version)'
+          "$py" -IBS tests/test_bench_aot.py -v 2>&1 | tee "$w/original.log"
+          grep -E '^Ran 28 tests in ' "$w/original.log"
+          "$py" -IBS "$GITHUB_WORKSPACE/harness/tests/validation/bench_receipt_v4_baseline/check.py" 2>&1 | tee "$w/focused.log"
+          grep -E '^Ran 6 tests in ' "$w/focused.log"
+          test -z "$(git status --porcelain --untracked-files=no)"
