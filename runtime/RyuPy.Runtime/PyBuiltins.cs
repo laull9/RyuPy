@@ -266,8 +266,65 @@ public static partial class PyOps
         }
         if (value is PyNativeObject && PyObject.TryMethod(value, "__reversed__", [], out object? reversed))
             return reversed ?? PyNone.Instance;
+        if (value is PyList plainList) return PyListProtocols.Reversed(plainList);
+        if (IsOrdinaryReverseSequence(value) && value is PyInstance sequence)
+        {
+            if (!sequence.Class.TryLookup("__getitem__", out _, out _))
+                throw new PyTypeError($"'{sequence.Class.Name}' object is not reversible");
+            return new SequenceReverseIterator(sequence, Len(sequence));
+        }
         object?[] items = ToSequence(value);
         return new PyReversedIter(items);
+    }
+
+    // 只接纳已完成的普通词法类，包括全部祖先；原生、外部及特殊布局保留旧路径。
+    internal static bool IsOrdinaryReverseSequence(object? value)
+    {
+        if (value is not PyInstance { ForeignInstance: null } instance || value.GetType() != typeof(PyInstance))
+            return false;
+        var seen = new HashSet<PyClass>(ReferenceEqualityComparer.Instance);
+        for (PyClass? cls = instance.Class; cls is not null; cls = cls.BaseClass)
+            if (!seen.Add(cls) || !cls.IsCompletedOrdinaryLexicalBase || cls.NativeDefinitionModule is not null
+                || cls.Template is not null || cls.HasSlotLayout || cls.HasMultipleInheritance
+                || cls.HasDictC3Layout || cls.IsLexicalFactoryFamily || cls.HasForeignHierarchy || cls.ForeignClass is not null)
+                return false;
+        return true;
+    }
+
+    private sealed class SequenceReverseIterator(PyInstance source, long length) : IPyIterator
+    {
+        private PyInstance? _source = source;
+        private long _index = length - 1;
+        private object? _current;
+
+        public bool MoveNext()
+        {
+            if (_source is not { } seq || _index < 0)
+            {
+                End();
+                return false;
+            }
+            try
+            {
+                object? result = GetItem(seq, _index);
+                // 回调可以重入本游标，因此扣减实际共享下标，而不是调用前的快照。
+                if (_source is not null) _index--;
+                _current = result;
+                return true;
+            }
+            catch (PyIndexError) { End(); return false; }
+            catch (PyStopIteration) { End(); return false; }
+            catch { End(); throw; }
+        }
+
+        private void End()
+        {
+            _source = null;
+            _index = -1;
+            _current = null;
+        }
+
+        public object? Current() => _current;
     }
 
     private static object BuiltinEnumerate(
@@ -316,6 +373,10 @@ public static partial class PyOps
         object? key = KeywordValue(names, values, "key");
         bool hasDefault = Array.IndexOf(names, "default") >= 0;
         object? fallback = KeywordValue(names, values, "default");
+        if (args.Length > 1 && hasDefault)
+        {
+            throw new PyTypeError($"Cannot specify a default for {name}() with multiple positional arguments");
+        }
 
         // 仅已知原生实物游标按元素消费；其他来源和多参数保留原有路径。
         if (args.Length == 1)
