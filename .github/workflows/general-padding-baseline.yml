@@ -1,0 +1,200 @@
+name: Exact general numeric padding candidate gate
+on:
+  push:
+    branches: [wip/native-general-padding-v1-physical]
+permissions:
+  contents: read
+jobs:
+  physical:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [workloads, numeric, boundaries]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      BASE: 7c7369df8ccd3d48c36fee8e86a3c95772435373
+      TREE: 4ac22aead8309cb803749ef1ee8be5afcd4fbefa
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/padding-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact product CLI, frozen workloads and CPython oracles
+        shell: bash
+        run: |
+          set -euxo pipefail
+          t="$RUNNER_TEMP"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git rev-parse "$BASE^")" = 6eb024152c727e0a6d6d08d019d92924eeffae42
+          test "$(git rev-parse "$BASE^^{tree}")" = 514b9b3d20932f85c9704142af6b35b0c1326690
+          test "$(git diff --name-only "$BASE^" "$BASE")" = runtime/RyuPy.Runtime/PyFormatValue.cs
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyFormatValue.cs")" = 4abccb1b10450d16b7e7dd87d77d64a0fe407cbf
+          test "$(git rev-parse "$BASE^^")" = b4b697c46735328fe4414f40bf973e233335cc18
+          test "$(git rev-parse "$BASE^^^{tree}")" = 3e82cb3666a8df9b129114884baf3bd0abab806b
+          printf '%s\n' runtime/RyuPy.Runtime.Tests/PyItemGetterTests.cs runtime/RyuPy.Runtime/PyItemGetter.cs runtime/RyuPy.Runtime/PyObject.cs runtime/RyuPy.Runtime/PyOperator.cs | diff - <(git diff --name-only "$BASE^^" "$BASE^" | LC_ALL=C sort)
+          printf '%s\n' .github/workflows/general-padding-baseline.yml runtime/RyuPy.Runtime.Tests/NumericPaddingBaselineTests.cs tools/general-padding-baseline/cases.json tools/general-padding-baseline/check.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime)" = "$(git rev-parse "$BASE:runtime/RyuPy.Runtime")"
+          test "$(git rev-parse HEAD:crates)" = "$(git rev-parse "$BASE:crates")"
+          test "$(git rev-parse HEAD:tools/general-padding-baseline/cases.json)" = d57f8350795c864ed2897d6afc836864df5089d4
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/NumericPaddingBaselineTests.cs)" = b05916f9420309f7139c900c44333ca0f181b666
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyFormatValue.cs")" = b9c7972c5034d9ed3beadb42d4ef6a959147709b
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyBuiltinFormat.cs")" = f67c77e6d68181d0ebe07d4974c24cec63b05e1c
+          test "$(git rev-parse "$BASE:crates/ryupy-mir/src/expr_builder.rs")" = bef39e4d4572425181c73c6c1ffb47d8f57a0820
+          test "$(git rev-parse "$BASE:crates/ryupy-codegen-cil/src/stackify_runtime.rs")" = 38b340d89620cbfc07423a7fd3dfedd9149859da
+          test "$(git rev-parse "$BASE:tests/benchmarks/strings.py")" = b00f483850c48e4ed14ecec28bcf98dc7b71bb43
+          test "$(git rev-parse "$BASE:tests/benchmarks/records.py")" = 0de058709a1531eb6ab56a498aa5cf3b62c75a0f
+          test "$(git rev-parse "$BASE:tests/e2e/phase3/aot_fstring_concat.py")" = 2f9d7d0818158fefadfe174af683f19eeb68f14c
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj)" = b9d520613cd5304924caf1aa14cb50f41950e350
+          git worktree add --detach "$t/product" "$BASE"
+          cd "$t/product"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyCallable.cs)" = e4dd78c8d638aff2b4f452b17dde438ff4a34574
+          test "$(git rev-parse HEAD:tests/validation/linked_property_setter_gate/common.py)" = e82cb2e386b4eba9a88291b3b1c69673bf8be870
+          test "$(git rev-parse HEAD:tests/validation/source_provenance/ci/read_pe_decoder.py)" = 8ef4ec16a41c696768bc440c140b26d2005f13dc
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf zstd
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.404
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          export CARGO_TARGET_DIR="$t/product-target"
+          unset RYUPY_RUNTIME_DIR
+          cargo fmt --all --check
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$t/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; rows=[r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]; assert rows==[[]],rows' "$t/build.jsonl"
+          runtime="$("$PYTHON" -IB -c 'import json,sys; from pathlib import Path; rows=[x for x in map(json.loads,open(sys.argv[1])) if x["reason"]=="build-script-executed" and "/crates/ryupy-driver#" in x["package_id"]]; assert len(rows)==1,rows; p=Path(rows[0]["out_dir"])/"dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"; assert p.is_file(); print(p)' "$t/build.jsonl")"
+          sha256sum "$runtime" |tee "$t/runtime.sha256"
+          export IO_FEED="$t/feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          "$PYTHON" -IBS "$GITHUB_WORKSPACE/tools/general-padding-baseline/check.py" "$CARGO_TARGET_DIR/debug/ryupy" "$t/3.9.25/bin/python" "$t/3.12.13/bin/python" "$(cut -d' ' -f1 "$t/runtime.sha256")" "$t/padding-receipts" "${{ matrix.group }}" |tee "$t/padding.log"
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: exact-padding-baseline-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/runtime.sha256
+            ${{ runner.temp }}/build.jsonl
+            ${{ runner.temp }}/padding.log
+            ${{ runner.temp }}/padding-receipts
+          retention-days: 5
+          if-no-files-found: warn
+
+  managed-baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      BASE: 7c7369df8ccd3d48c36fee8e86a3c95772435373
+      TREE: 4ac22aead8309cb803749ef1ee8be5afcd4fbefa
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/padding-managed-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - name: Exact runtime, standalone test-only source, managed current-thread allocation
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git rev-parse "$BASE^")" = 6eb024152c727e0a6d6d08d019d92924eeffae42
+          test "$(git rev-parse "$BASE^^{tree}")" = 514b9b3d20932f85c9704142af6b35b0c1326690
+          test "$(git diff --name-only "$BASE^" "$BASE")" = runtime/RyuPy.Runtime/PyFormatValue.cs
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyFormatValue.cs")" = 4abccb1b10450d16b7e7dd87d77d64a0fe407cbf
+          test "$(git rev-parse "$BASE^^")" = b4b697c46735328fe4414f40bf973e233335cc18
+          test "$(git rev-parse "$BASE^^^{tree}")" = 3e82cb3666a8df9b129114884baf3bd0abab806b
+          printf '%s\n' runtime/RyuPy.Runtime.Tests/PyItemGetterTests.cs runtime/RyuPy.Runtime/PyItemGetter.cs runtime/RyuPy.Runtime/PyObject.cs runtime/RyuPy.Runtime/PyOperator.cs | diff - <(git diff --name-only "$BASE^^" "$BASE^" | LC_ALL=C sort)
+          printf '%s\n' .github/workflows/general-padding-baseline.yml runtime/RyuPy.Runtime.Tests/NumericPaddingBaselineTests.cs tools/general-padding-baseline/cases.json tools/general-padding-baseline/check.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime)" = "$(git rev-parse "$BASE:runtime/RyuPy.Runtime")"
+          test "$(git rev-parse HEAD:crates)" = "$(git rev-parse "$BASE:crates")"
+          test "$(git rev-parse HEAD:tools/general-padding-baseline/cases.json)" = d57f8350795c864ed2897d6afc836864df5089d4
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/NumericPaddingBaselineTests.cs)" = b05916f9420309f7139c900c44333ca0f181b666
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyFormatValue.cs")" = b9c7972c5034d9ed3beadb42d4ef6a959147709b
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyBuiltinFormat.cs")" = f67c77e6d68181d0ebe07d4974c24cec63b05e1c
+          test "$(git rev-parse "$BASE:crates/ryupy-mir/src/expr_builder.rs")" = bef39e4d4572425181c73c6c1ffb47d8f57a0820
+          test "$(git rev-parse "$BASE:crates/ryupy-codegen-cil/src/stackify_runtime.rs")" = 38b340d89620cbfc07423a7fd3dfedd9149859da
+          test "$(git rev-parse "$BASE:tests/benchmarks/strings.py")" = b00f483850c48e4ed14ecec28bcf98dc7b71bb43
+          test "$(git rev-parse "$BASE:tests/benchmarks/records.py")" = 0de058709a1531eb6ab56a498aa5cf3b62c75a0f
+          test "$(git rev-parse "$BASE:tests/e2e/phase3/aot_fstring_concat.py")" = 2f9d7d0818158fefadfe174af683f19eeb68f14c
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj)" = b9d520613cd5304924caf1aa14cb50f41950e350
+          test -z "$(git status --porcelain)"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$RUNNER_TEMP"
+          test "$(dotnet --version)" = 10.0.404
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~NumericPaddingBaselineTests.MeasureActualFormatValueWithRetainedOutput' --logger 'console;verbosity=detailed' |tee "$RUNNER_TEMP/padding-alloc.log"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --no-build --filter 'FullyQualifiedName~NumericPaddingBaselineTests&FullyQualifiedName!~MeasureActualFormatValueWithRetainedOutput' --logger 'console;verbosity=detailed' |tee "$RUNNER_TEMP/padding-managed.log"
+          sha256sum runtime/RyuPy.Runtime.Tests/bin/Release/net10.0/RyuPy.Runtime.dll runtime/RyuPy.Runtime.Tests/bin/Release/net10.0/RyuPy.Runtime.Tests.dll |tee "$RUNNER_TEMP/padding-managed.sha"
+          test "$(grep -c 'PADDING_BASELINE' "$RUNNER_TEMP/padding-alloc.log")" = 60
+          python3 - "$RUNNER_TEMP/padding-alloc.log" <<'PY'
+          import pathlib,re,sys
+          from statistics import median
+          data=pathlib.Path(sys.argv[1]).read_text()
+          shapes={f"{align}-{width}" for align in ("60","62","94","61","zero") for width in (1,8,80,4096)}
+          rows=re.findall(r"PADDING_BASELINE ([a-z0-9-]+) warm=(\d+) calls=(\d+) round=(\d+) bytes=(\d+) bytes_per_call=([^\s]+) length=(\d+)",data)
+          assert len(rows)==60,rows
+          seen=set(); samples={k:[] for k in shapes}
+          for shape,warm,n,index,raw,percall,length in rows:
+              assert shape in shapes and warm=="128" and n=="512" and index in ("0","1","2")
+              assert (shape,index) not in seen
+              seen.add((shape,index))
+              assert int(length)==max(3,int(shape.rsplit("-",1)[1]))
+              amount=int(raw)
+              assert amount>=0 and amount/int(n)==float(percall)
+              samples[shape].append(amount/int(n))
+              print("PADDING_CURRENT_THREAD_RECEIPT",shape,index,amount/int(n),length)
+          assert seen=={(shape,str(i)) for shape in shapes for i in range(3)}
+          old={"60-1":56,"60-4096":16456,"60-8":96,"60-80":392,"61-1":56,"61-4096":16456,"61-8":96,"61-80":392,"62-1":56,"62-4096":16456,"62-8":96,"62-80":392,"94-1":56,"94-4096":16488,"94-8":128,"94-80":424,"zero-1":56,"zero-4096":16456,"zero-8":96,"zero-80":392}
+          assert set(old)==shapes
+          for shape,values in sorted(samples.items()):
+              assert len(values)==3
+              now=median(values)
+              if shape.endswith("-1"):assert now==old[shape],(shape,now,old[shape])
+              else:assert now<old[shape],(shape,now,old[shape])
+              print("PADDING_CURRENT_THREAD_MEDIAN",shape,old[shape],now)
+          print("PADDING_ALLOCATION_RECEIPTS_ONLY_NO_TIMING_OR_RSS",len(rows))
+          PY
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: exact-padding-managed-baseline
+          path: |
+            ${{ runner.temp }}/padding-managed.log
+            ${{ runner.temp }}/padding-alloc.log
+            ${{ runner.temp }}/padding-managed.sha
+          retention-days: 5
+          if-no-files-found: warn
