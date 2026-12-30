@@ -1,0 +1,33 @@
+{
+  "fast_defaults": {
+    "group": "general",
+    "source": "token=object()\nother=object()\nthird=object()\ndef full(a,b):\n    return a,b\nsaved_full=full\nprint('fast',saved_full(token,other)[0] is token,saved_full(token,other)[1] is other)\ndef f(a,/,b=token,*,k=token):\n    return a,b,k\nsaved=f\nr=saved(other,b=third)\nprint('keyword',r[0] is other,r[1] is third,r[2] is token)\nr=saved(other)\nprint('original-defaults',r[1] is token,r[2] is token)\nold=f.__defaults__\nkw=f.__kwdefaults__\nprint('metadata',old[0] is token,kw['k'] is token)\nf.__defaults__=(third,)\nkw['k']=other\nr=saved(token)\nprint('live',r[0] is token,r[1] is third,r[2] is other,old[0] is token,f.__kwdefaults__ is kw)\n"
+  },
+  "variadics": {
+    "group": "general",
+    "source": "marker=object()\nother=object()\ndef f(a,/,b=marker,*tail,k=marker,**rest):\n    return a,b,tail,k,rest\nsaved=f\nx=saved(marker)\ny=saved(other)\nprint('empty',x[0] is marker,x[1] is marker,x[3] is marker,len(x[2]),len(x[4]),x[4] is y[4],x[2] is y[2])\na=saved(marker,other,marker,other,k=other)\nb=saved(marker,a=other,z=marker,k=other)\nc=saved(other,marker,other,k=marker,z=other,t=marker)\nprint('pos',len(a[2]),a[2][0] is marker,a[2][1] is other,len(a[4]))\nprint('kw',len(b[2]),list(b[4]),b[4]['a'] is other,b[4]['z'] is marker,b[3] is other)\nprint('both',len(c[2]),c[2][0] is other,list(c[4]),c[4]['z'] is other,c[4]['t'] is marker)\nb[4]['a']=marker\np=saved(other,a=other)\nprint('escape',b[4]['a'] is marker,p[4]['a'] is other,b[4] is p[4],a[2][1] is other,c[2][0] is other)\n"
+  },
+  "errors": {
+    "group": "general",
+    "source": "events=[]\ndef mark(value):\n    events.append(value)\n    return value\ndef f(a,/,b,*,k):\n    events.append('body')\n    return a,b,k\nsaved=f\ncases=[('too_many_unknown',lambda:saved(mark(1),mark(2),mark(3),z=mark(4))),('duplicate',lambda:saved(mark(1),mark(2),b=mark(3),k=mark(4))),('posonly_unknown',lambda:saved(a=mark(1),z=mark(2))),('posonly_only',lambda:saved(a=mark(1),b=mark(2),k=mark(3))),('missing_b_and_k',lambda:saved(mark(1))),('missing_k',lambda:saved(mark(1),mark(2))),('unknown',lambda:saved(mark(1),mark(2),k=mark(3),other=mark(4))),('expanded_duplicate',lambda:saved(mark(1),b=mark(2),**{'b':mark(3),'k':mark(4)}))]\nfor label,invoke in cases:\n    events.clear()\n    try:\n        invoke()\n    except TypeError as e:\n        print(label, type(e).__name__, str(e), e.args, events)\n    else:\n        print(label,'unexpected success',events)\nprint('good',saved(1,b=2,k=3))\n"
+  },
+  "reentry": {
+    "group": "general",
+    "source": "events=[]\nouter=object()\ninner=object()\nmark=ValueError('default lookup')\ndef f(a,/,*tail,k=None,**kw):\n    events.append('body')\n    return a,tail,k,kw\nsaved=f\nclass Key:\n    def __hash__(self):\n        return hash('k')\n    def __eq__(self,other):\n        events.append('eq')\n        result=saved(inner,outer,k=inner,inside=outer)\n        events.append(result[0] is inner and result[1][0] is outer and result[2] is inner and result[3]['inside'] is outer)\n        if events.count('eq')==1:\n            raise mark\n        return True\ndefaults={Key():outer}\nf.__kwdefaults__=defaults\ntry:\n    saved(outer,inner,tag=outer)\nexcept ValueError as e:\n    print('error',e is mark,events)\nr=saved(outer,inner,tag=outer)\nprint('outer',r[0] is outer,r[1][0] is inner,r[2] is outer,r[3]['tag'] is outer,events)\nf.__kwdefaults__={'k':inner}\nq=saved(outer)\nprint('rebound',q[2] is inner,r[2] is outer,defaults is not f.__kwdefaults__)\n"
+  },
+  "logging_original": {
+    "group": "stdlib",
+    "path": "tests/e2e/phase3/m3_7_logging.py",
+    "blob": "fc9e4dde0bdd06a661b6398713c4f7471cae17f1"
+  },
+  "cli_logging_original": {
+    "group": "stdlib",
+    "path": "tests/e2e/phase3/m3_7_cli_logging.py",
+    "blob": "ba0a2077f378b1874a3c1d9fef85b614a3e8e0bd"
+  },
+  "textwrapper_original": {
+    "group": "stdlib",
+    "path": "tests/fixtures/textwrapper/default_algorithms.py",
+    "blob": "8453e0bff8e5ac73a0b3a75a4c023cb65a7a6f7c"
+  }
+}
