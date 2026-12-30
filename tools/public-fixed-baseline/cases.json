@@ -1,0 +1,91 @@
+{
+  "identity_dynamic": {
+    "group": "fixed",
+    "required": true,
+    "source": "events = []\nclass Field:\n    def __format__(self, spec):\n        events.append('format:' + spec)\n        return 'field'\n    def __repr__(self):\n        events.append('repr')\n        return 'R'\n    def __str__(self):\n        events.append('str')\n        return 'S'\ndef value():\n    events.append('value')\n    return -12\ndef spec():\n    events.append('spec')\n    return '0=8d'\nprint('dynamic', f'{value():{spec()}}', events)\nevents.clear()\nfield = Field()\nprint('field', f'{field:>8}', f'{field!r:>8}', f'{field!s:<8}', events)\nraw = ''.join(['text',' value'])\nsame = f'{raw:1s}'\nprint('text_identity', same == raw, same is raw)\nfirst = f'{value():>8}'\nsecond = f'{value():>8}'\nprint('results', first, second, first == second, first is second)\nprint('public', format(-12, '#08x'), format(42, '*>8d'), format(1.25, '*^8.2f'))\n",
+    "expectComplete": true,
+    "mode": "identity-old"
+  },
+  "general_float": {
+    "group": "gcontrol",
+    "path": "tests/fixtures/format_builtin/general_float.py",
+    "blob": "734849a35b1323167a97c9c87b3694f58db567ab",
+    "expectComplete": true,
+    "required": true,
+    "mode": "oldcontrol"
+  },
+  "protocol": {
+    "group": "protocol",
+    "path": "tests/fixtures/format_builtin/protocol.py",
+    "blob": "9a2694f71b8f6f9894bdb4226ff111a4201ce7d1",
+    "expectComplete": true,
+    "required": true,
+    "mode": "oldcontrol"
+  },
+  "binding": {
+    "group": "protocol",
+    "path": "tests/fixtures/format_builtin/binding.py",
+    "blob": "91f19418d034a7e64243fbae026d33a51c0b1f60",
+    "expectComplete": true,
+    "required": true,
+    "mode": "oldcontrol"
+  },
+  "text_integer": {
+    "group": "protocol",
+    "path": "tests/fixtures/format_builtin/text_integer.py",
+    "blob": "d293808209a5fc0c5905da28281156324e91ebe8",
+    "expectComplete": true,
+    "required": true,
+    "mode": "oldcontrol"
+  },
+  "template_binding": {
+    "group": "templates",
+    "path": "tests/fixtures/string_format/binding_identity.py",
+    "blob": "3ad445592cca60d07c8c2af77c8710104b771fc3",
+    "expectComplete": true,
+    "required": true,
+    "mode": "oldcontrol"
+  },
+  "fixed_numeric": {
+    "group": "fixed",
+    "required": true,
+    "expectComplete": true,
+    "mode": "target",
+    "source": "saved = format\ndef apply(fn, value, spec):\n    return fn(value, spec)\nvalues = (0.0, -0.0, 1.0, -1.0, 1.25, 1.75, 2.5, 3.5, -1.25,\n          -0.0001, 2.675, 9.999995, 999999.5, 1.7976931348623157e308,\n          2.2250738585072014e-308, 5e-324, -5e-324,\n          float('inf'), float('-inf'), float('nan'), float('-nan'))\nspecs = ('f', 'F', '.0f', '.1f', '.2f', '.6f', '.17f', '.50f', '.324f')\nfor i, x in enumerate(values):\n    for spec in specs:\n        try:\n            direct = format(x, spec)\n            saved_result = apply(saved, x, spec)\n            assert type(direct) is str and direct == saved_result\n            print('VALUE', i, spec, direct, len(direct))\n        except NotImplementedError as e:\n            print('VALUE', i, spec, type(e).__name__, str(e))\nprint('fixed-numeric-done')\n"
+  },
+  "fixed_padding": {
+    "group": "fixed",
+    "required": true,
+    "expectComplete": true,
+    "mode": "target",
+    "source": "saved = format\nfor i, x in enumerate((-0.0, 1.25, -0.0001, float('inf'), float('-inf'), float('nan'))):\n    for spec in ('+010.2f', ' 010.2F', '<12.2f', '>12.2f', '^13.2F', '*=+12.2f',\n                 '*<012.2f', '界^12.2f', '😀^12.2f', chr(55296) + '^12.2f',\n                 '０８.２f', '５.０f'):\n        try:\n            result = saved(x, spec)\n            assert type(result) is str\n            print('PADDING', i, repr(spec), len(result), [ord(c) for c in result])\n        except NotImplementedError as error:\n            print('PADDING', i, repr(spec), type(error).__name__, str(error))\nprint('fixed-padding-done')\n"
+  },
+  "template_fixed": {
+    "group": "templates",
+    "required": true,
+    "expectComplete": true,
+    "mode": "target",
+    "source": "def render(fn, *args, **kw):\n    return fn(*args, **kw)\ntemplate = '{name}:{value:{spec}}'\nsaved = template.format\nfor x, spec in ((1.25, '*^8.2f'), (-0.001, '0=+8.2F'), (float('inf'), '😀^8F'), (5e-324, '.324f')):\n    try:\n        direct = template.format(name='row', value=x, spec=spec)\n        capture = render(saved, name='row', value=x, spec=spec)\n        root = str.format(template, name='row', value=x, spec=spec)\n        expected = 'row:' + format(x, spec)\n        assert type(direct) is str and direct == capture == root == expected\n        print('TEMPLATE', repr(direct))\n    except NotImplementedError as error:\n        print('TEMPLATE', type(error).__name__, str(error))\nprint('template-fixed-done')\n"
+  },
+  "callback": {
+    "group": "templates",
+    "required": true,
+    "expectComplete": true,
+    "mode": "oldcontrol",
+    "source": "events = []\nclass Spec(str):\n    def __str__(self):\n        raise AssertionError('no str conversion')\nclass Result(str):\n    pass\nspec = Spec('.2f')\nresult = Result('output')\nclass Custom:\n    def __format__(self, actual):\n        events.append(('called', actual is spec, type(actual) is str))\n        return result\nobj = Custom()\nobj.__format__ = lambda actual: 'wrong instance'\nsaved = format\nassert saved(obj, spec) is result\nassert '{0:.2f}'.format(obj) is result\nassert '{0:{spec}}'.format(obj, spec='.2f') is result\nassert events == [('called', True, False), ('called', False, True), ('called', False, True)]\nprint('events', events)\nerr = ValueError('user-error')\nclass Bad:\n    def __format__(self, spec):\n        events.append('bad')\n        raise err\nfor fn in (lambda: saved(Bad(), '.2f'), lambda: '{:.2f}'.format(Bad())):\n    try:\n        fn()\n    except ValueError as actual:\n        print('same-error', actual is err, str(actual))\n    else:\n        raise AssertionError('missing exception')\nassert events[-2:] == ['bad', 'bad']\nprint('callback-done')\n"
+  },
+  "boundary": {
+    "group": "boundaries",
+    "required": true,
+    "expectComplete": true,
+    "mode": "boundary",
+    "source": "saved = format\ndef probe(label, value, spec):\n    try:\n        text = saved(value, spec)\n        print(label, repr(spec), 'OK', repr(text))\n    except Exception as error:\n        print(label, repr(spec), type(error).__name__, str(error))\nfor value in (1.25, float('nan'), float('inf')):\n    for spec in ('e', 'E', '%', '.2', '>10', '#g', 'zg', ',g', '_g', 'n', '#.2f', 'z.2f', ',.2f', '_.2f',\n                 's', 'x', '.f', '1.2fX', '.2147483648g', '.2147483648f', '.9999999999999999999999f'):\n        probe('float', value, spec)\nfor value in (0, 7, True, complex(1, 2)):\n    for spec in ('f', 'F', '.2f', 'g', '#.2f', 'z.2f', ',.2f'):\n        probe(type(value).__name__, value, spec)\nprint('boundary-done')\n"
+  },
+  "decimal": {
+    "group": "boundaries",
+    "required": false,
+    "expectComplete": true,
+    "mode": "boundary",
+    "source": "from decimal import Decimal\nfor spec in ('f','F','.2f','g','#.2f','z.2f',',.2f'):\n    try:\n        print('DECIMAL', repr(spec), format(Decimal('1.25'), spec))\n    except Exception as error:\n        print('DECIMAL', repr(spec), type(error).__name__, str(error))\nprint('decimal-done')\n"
+  }
+}

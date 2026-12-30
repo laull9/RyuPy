@@ -1,0 +1,99 @@
+name: Exact public explicit float format baseline
+on:
+  push:
+    branches: [wip/native-public-fixed-baseline]
+permissions:
+  contents: read
+jobs:
+  physical:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [fixed, gcontrol, protocol, templates, boundaries]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      BASE: b19956dfc3e5f8d704b3b126da7db1af4483f2e6
+      TREE: 2d817c68d3eeddea05aa62477c849c8a1a8e3190
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/public-fixed-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact product CLI, original public float controls and CPython oracles
+        shell: bash
+        run: |
+          set -euxo pipefail
+          t="$RUNNER_TEMP"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          printf '%s\n' .github/workflows/public-fixed-baseline.yml tools/public-fixed-baseline/cases.json tools/public-fixed-baseline/check.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime)" = "$(git rev-parse "$BASE:runtime/RyuPy.Runtime")"
+          test "$(git rev-parse HEAD:crates)" = "$(git rev-parse "$BASE:crates")"
+          test "$(git rev-parse HEAD:tests)" = "$(git rev-parse "$BASE:tests")"
+          test "$(git rev-parse HEAD:docs)" = "$(git rev-parse "$BASE:docs")"
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyBuiltinFormat.cs")" = f67c77e6d68181d0ebe07d4974c24cec63b05e1c
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyBuiltinFormatFloat.cs")" = bb0440f9f701f92ac86af9e30c50b3d28337bbad
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyBuiltinFormatSpec.cs")" = c05b9c23e43db8ee24034b739974ddad7c909e6f
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyStringTemplate.cs")" = 45d0aaed66156320b0c681a707dbd7639857e36b
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyFormatValue.cs")" = b9c7972c5034d9ed3beadb42d4ef6a959147709b
+          test "$(git rev-parse "$BASE:docs/adr/0073-builtin-format-protocol.md")" = 41572e4f8ede99170a54b0da6d879fb51f3383e9
+          git worktree add --detach "$t/product" "$BASE"
+          cd "$t/product"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyCallable.cs)" = e4dd78c8d638aff2b4f452b17dde438ff4a34574
+          test "$(git rev-parse HEAD:tests/validation/linked_property_setter_gate/common.py)" = e82cb2e386b4eba9a88291b3b1c69673bf8be870
+          test "$(git rev-parse HEAD:tests/validation/source_provenance/ci/read_pe_decoder.py)" = 8ef4ec16a41c696768bc440c140b26d2005f13dc
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf zstd
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.404
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          export CARGO_TARGET_DIR="$t/product-target"
+          unset RYUPY_RUNTIME_DIR
+          cargo fmt --all --check
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$t/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; rows=[r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]; assert rows==[[]],rows' "$t/build.jsonl"
+          runtime="$("$PYTHON" -IB -c 'import json,sys; from pathlib import Path; rows=[x for x in map(json.loads,open(sys.argv[1])) if x["reason"]=="build-script-executed" and "/crates/ryupy-driver#" in x["package_id"]]; assert len(rows)==1,rows; p=Path(rows[0]["out_dir"])/"dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"; assert p.is_file(); print(p)' "$t/build.jsonl")"
+          sha256sum "$runtime" |tee "$t/runtime.sha256"
+          export IO_FEED="$t/feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          "$PYTHON" -IBS "$GITHUB_WORKSPACE/tools/public-fixed-baseline/check.py" "$CARGO_TARGET_DIR/debug/ryupy" "$t/3.9.25/bin/python" "$t/3.12.13/bin/python" "$(cut -d' ' -f1 "$t/runtime.sha256")" "$t/public-fixed-receipts" "${{ matrix.group }}" |tee "$t/public-fixed.log"
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: exact-public-fixed-baseline-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/runtime.sha256
+            ${{ runner.temp }}/build.jsonl
+            ${{ runner.temp }}/public-fixed.log
+            ${{ runner.temp }}/public-fixed-receipts
+          retention-days: 5
+          if-no-files-found: warn
