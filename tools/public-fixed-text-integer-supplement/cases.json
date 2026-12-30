@@ -1,0 +1,10 @@
+{
+  "text_integer": {
+    "group": "protocol",
+    "path": "tests/fixtures/format_builtin/text_integer.py",
+    "blob": "d293808209a5fc0c5905da28281156324e91ebe8",
+    "expectComplete": true,
+    "required": true,
+    "mode": "oldcontrol"
+  }
+}
