@@ -316,6 +316,10 @@ public static partial class PyOps
         object? key = KeywordValue(names, values, "key");
         bool hasDefault = Array.IndexOf(names, "default") >= 0;
         object? fallback = KeywordValue(names, values, "default");
+        if (args.Length > 1 && hasDefault)
+        {
+            throw new PyTypeError($"Cannot specify a default for {name}() with multiple positional arguments");
+        }
 
         // 仅已知原生实物游标按元素消费；其他来源和多参数保留原有路径。
         if (args.Length == 1)
