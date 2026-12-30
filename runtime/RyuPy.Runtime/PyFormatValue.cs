@@ -230,24 +230,30 @@ public static partial class PyOps
             return sign + body;
         }
         int padding = spec.Width - length;
-        if (spec.Align == '<')
-        {
-            return sign + body + new string(spec.Fill, padding);
-        }
+        // 正宽度只构造最终字符串；保持旧UTF-16布局及对齐优先级。
+        int signOffset = 0;
+        int bodyOffset = sign.Length;
         if (spec.Align == '^')
         {
-            int left = padding / 2;
-            return new string(spec.Fill, left)
-                + sign
-                + body
-                + new string(spec.Fill, padding - left);
+            signOffset = padding / 2;
+            bodyOffset += signOffset;
         }
-        if (spec.Align == '=' || spec.Zero)
+        else if (spec.Align != '<')
         {
-            // 符号后填充零（`{x:08d}`）
-            return sign + new string(spec.Fill, padding) + body;
+            // 符号后填充零（`{x:08d}`），保留原有前缀位置。
+            if (spec.Align != '=' && !spec.Zero)
+            {
+                signOffset = padding;
+            }
+            bodyOffset += padding;
         }
-        return new string(spec.Fill, padding) + sign + body;
+        return string.Create(spec.Width, (sign, body, fill: spec.Fill, signOffset, bodyOffset),
+            static (span, state) =>
+            {
+                span.Fill(state.fill);
+                state.sign.AsSpan().CopyTo(span[state.signOffset..]);
+                state.body.AsSpan().CopyTo(span[state.bodyOffset..]);
+            });
     }
 
     private static string ToBase(BigInteger value, int radix)
