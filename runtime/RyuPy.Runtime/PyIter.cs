@@ -66,6 +66,9 @@ public sealed class PyIter : IPyIterator
         _ => PyType.Get("iterator"),
     };
     internal string PythonTypeName => CanonicalType.Name;
+    // 仅真实普通list/tuple游标；公共类型名不足以区分tuple特殊派生载体。
+    internal bool IsPlainMinMaxCursor => _source is PyList
+        || _source is PyTuple tuple && tuple.GetType() == typeof(PyTuple);
     private readonly long _version;
     /// <summary>集合 / frozenset 的确定快照；其它来源为 <c>null</c>。</summary>
     private readonly object?[]? _snapshot;

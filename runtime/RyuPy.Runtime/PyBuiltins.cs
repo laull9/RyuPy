@@ -317,6 +317,24 @@ public static partial class PyOps
         bool hasDefault = Array.IndexOf(names, "default") >= 0;
         object? fallback = KeywordValue(names, values, "default");
 
+        // 仅已知原生实物游标按元素消费；其他来源和多参数保留原有路径。
+        if (args.Length == 1)
+        {
+            // 直接list仍在首次key前完整物化旧背板，保留原有对象身份与布局。
+            List<object?>? liveItems = args[0] is PyList list ? list.Items : null;
+            IPyIterator? cursor = args[0] switch
+            {
+                PyRange range => new PyRangeIter(range),
+                PyRangeIter rangeCursor => rangeCursor,
+                PyIter plainCursor when plainCursor.IsPlainMinMaxCursor => plainCursor,
+                _ => null,
+            };
+            if (liveItems is not null || cursor is not null)
+            {
+                return BuiltinMinMaxLive(name, key, hasDefault, fallback, liveItems, cursor);
+            }
+        }
+
         List<object?> items;
         if (args.Length == 1)
         {
@@ -359,6 +377,66 @@ public static partial class PyOps
             }
         }
         return best;
+    }
+
+    private static object? BuiltinMinMaxLive(
+        string name,
+        object? key,
+        bool hasDefault,
+        object? fallback,
+        List<object?>? liveItems,
+        IPyIterator? cursor
+    )
+    {
+        int index = 0;
+        if (!TryNextMinMax(liveItems, cursor, ref index, out object? best))
+        {
+            if (hasDefault) return fallback;
+            throw new PyValueError($"{name}() arg is an empty sequence");
+        }
+
+        bool useKey = key is not (null or PyNone);
+        object? bestKey = (useKey ? CallValue(key, [best], [], []) : best) ?? PyNone.Instance;
+        bool wantLarger = name == "max";
+        while (TryNextMinMax(liveItems, cursor, ref index, out object? candidate))
+        {
+            object? candidateKey = (useKey ? CallValue(key, [candidate], [], []) : candidate) ?? PyNone.Instance;
+            // 不在本次改变原有比较方向或空值规整；仅改变消费时点。
+            bool better = wantLarger
+                ? Compare(Lt, bestKey ?? PyNone.Instance, candidateKey ?? PyNone.Instance)
+                : Compare(Lt, candidateKey ?? PyNone.Instance, bestKey ?? PyNone.Instance);
+            if (better)
+            {
+                best = candidate;
+                bestKey = candidateKey;
+            }
+        }
+        return best;
+    }
+
+    private static bool TryNextMinMax(
+        List<object?>? liveItems,
+        IPyIterator? cursor,
+        ref int index,
+        out object? item
+    )
+    {
+        if (liveItems is not null)
+        {
+            // list游标按实时下标推进；回调增删或替换元素可见。
+            if (index < liveItems.Count)
+            {
+                item = liveItems[index++];
+                return true;
+            }
+        }
+        else if (cursor!.MoveNext())
+        {
+            item = cursor.Current();
+            return true;
+        }
+        item = null;
+        return false;
     }
 
     private static object BuiltinAnyAll(string name, object?[] args, string[] names)
