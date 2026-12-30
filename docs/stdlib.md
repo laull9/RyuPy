@@ -199,6 +199,15 @@ pickle 状态、任意自定义 descriptor 或迭代器子类完整兼容。
 证据：`m3_6_itertools_starmap.py` 差分与 `PyStarMapTests`。
 仅此 API 通过不代表 sortedcontainers 项目已运行通过。
 
+### `itertools.compress`（原生候选）
+
+纯原生真实密封迭代器类型，先完整绑定 data/selectors，再按此顺序取游标；每轮先读数据、
+再读选择器、最后求真。保留局部数据以支持重入，不物化、不提前求真、不因耗尽或异常永久关闭。
+显式 next 与既有已接入消费者保留原 StopIteration，循环入口只转换其本轮耗尽状态。
+仅限纯原生执行域；外部 provider/foreign、pickle/copy、类级 descriptor/reflection、子类、GC/生命周期、
+indexed-only fallback 及未接入的私有消费协议不扩展。原始 CP 差分与管理测试待验收；
+本 API 不等于任何第三方项目兼容。
+
 ### 版本位编码与当前线程身份
 
 `sys.hexversion` 与固定语言目标 `3.12.13 final 0` 一致；不冒充 CPython 的实现身份。

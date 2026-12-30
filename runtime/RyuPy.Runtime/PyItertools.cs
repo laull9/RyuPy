@@ -25,6 +25,7 @@ public static class PyItertools
             ["chain"] = chain, ["repeat"] = repeat, ["islice"] = islice, ["zip_longest"] = PyZipLongest.Type,
             ["tee"] = new PyTeeFunction(), ["_tee"] = PyTee.Type,
             ["count"] = PyCount.Type, ["starmap"] = PyStarMap.Type, ["cycle"] = PyCycle.Type,
+            ["compress"] = PyCompress.Type,
         };
     }
     private static PyNativeType Type(string name, PyFunction factory) => new(name, "itertools",
@@ -84,6 +85,7 @@ public abstract class PyToolIterator : PyNativeObject, IPyIterator
             case PyCallableIterator callable: value = callable.Next(); return true;
             case PyMap map: value = map.Next(); return true;
             case PyStarMap starMap: value = starMap.Next(); return true;
+            case PyCompress compress: value = compress.Next(); return true;
             case PyEnumerateIter enumerate: return enumerate.TryReadTuple(out value);
             case PySliceIterator slice: return slice.TryReadValue(out value);
             case PyZipIter zip: value = zip.Next(); return true;
