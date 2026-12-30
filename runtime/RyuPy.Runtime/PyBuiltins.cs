@@ -229,9 +229,16 @@ public static partial class PyOps
     {
         RejectUnknownKeywords("sorted", names, "key", "reverse");
         object? source = Single("sorted", args);
-        var list = NeedsSourceHint(source)
+        // 精确原生序列的旧快照已独立于源；让其唯一私有列表直接成为返回值。
+        // 带长度提示、派生载体或其它协议仍保留原构造和末端复制（含容量收束）。
+        PyList? result = source is PyList
+            || (source is PyTuple && source.GetType() == typeof(PyTuple))
+            || source is PyDictView { UseLayoutProtocol: false }
+            ? new PyList(ToSequence(source))
+            : null;
+        var list = result?.Items ?? (NeedsSourceHint(source)
             ? MaterializeWithSourceHint(source!).Items
-            : new List<object?>(ToSequence(source));
+            : new List<object?>(ToSequence(source)));
         object? key = KeywordValue(names, values, "key");
         bool reverse = KeywordBool(names, values, "reverse");
         PySort.SortBy(
@@ -241,7 +248,7 @@ public static partial class PyOps
                 ? null
                 : item => CallValue(key, [item], [], [])
         );
-        return new PyList(list);
+        return result ?? new PyList(list);
     }
 
     private static object BuiltinReversed(object?[] args, string[] names)
