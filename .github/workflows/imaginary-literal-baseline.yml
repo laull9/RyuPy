@@ -1,0 +1,90 @@
+name: Native finite imaginary literal candidate scope
+on:
+  push:
+    branches: [wip/native-finite-imaginary-literal-scope-v1-old-test]
+permissions:
+  contents: read
+jobs:
+  exact-product-scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: c5f59466b8537f4ba383ea4d06f20719fda8357e
+      TREE: 317ad904234b29749501d32a5a5977bafe2dff23
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c5f59466b8537f4ba383ea4d06f20719fda8357e
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/imaginary-literal-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - name: Exact original product, CP source receipts, native PIC and physical standalone
+        working-directory: stock
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git -C ../harness rev-parse HEAD^)" = "$BASE"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          printf '%s\n' .github/workflows/imaginary-literal-baseline.yml tools/imaginary-literal-baseline/cases.json tools/imaginary-literal-baseline/check.py tools/imaginary-literal-baseline/independent-positive-arithmetic.json tools/imaginary-literal-baseline/pins.json | diff - <(git -C ../harness diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git -C ../harness rev-parse HEAD:tools/imaginary-literal-baseline/pins.json)" = e568f6acebc967cc44ea2cc3dfdc39ca44f1b315
+          test "$(git -C ../harness rev-parse HEAD:tools/imaginary-literal-baseline/check.py)" = ee7da137fe1d9d3ad2f9f68cbd8e4f1cca83e402
+          test "$(git -C ../harness rev-parse HEAD:tools/imaginary-literal-baseline/cases.json)" = d8c00affc8d101007950f9408523df843ca5f27b
+          test "$(git -C ../harness rev-parse HEAD:tools/imaginary-literal-baseline/independent-positive-arithmetic.json)" = bbaa773fd39d9b8d00faccab2bba014a3688c171
+          export WORKROOT="$(mktemp -d "$RUNNER_TEMP/imaginary-literal-baseline-XXXXXXXX")"
+          echo "WORKROOT=$WORKROOT" >> "$GITHUB_ENV"
+          uv venv --managed-python --python 3.9.25 "$WORKROOT/cp39"
+          uv venv --managed-python --python 3.12.13 "$WORKROOT/cp312"
+          export PYTHON="$WORKROOT/cp312/bin/python"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$WORKROOT"
+          test "$(dotnet --version)" = 10.0.404
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$WORKROOT/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$WORKROOT/build.jsonl"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          status=0
+          cargo test --locked -p ryupy-hir imaginary_literal 2>&1 | tee "$WORKROOT/hir-scope.log" || status=$?
+          grep -F "test result: ok. 2 passed;" "$WORKROOT/hir-scope.log" || status=1
+          cargo test --locked -p ryupy-mir imaginary_literal 2>&1 | tee "$WORKROOT/mir-scope.log" || status=$?
+          grep -F "test result: ok. 2 passed;" "$WORKROOT/mir-scope.log" || status=1
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyComplexTests|FullyQualifiedName~PyTraceStateArtifactTests|FullyQualifiedName~PyProviderAbiContractTests' --logger 'console;verbosity=normal' 2>&1 | tee "$WORKROOT/managed.log" || status=$?
+          if test "$status" = 0; then
+            "$PYTHON" -IBS "$GITHUB_WORKSPACE/harness/tools/imaginary-literal-baseline/check.py" || status=$?
+          fi
+          mkdir -p "$WORKROOT/receipts"
+          cp "$WORKROOT/managed.log" "$WORKROOT/hir-scope.log" "$WORKROOT/mir-scope.log" "$WORKROOT/receipts/"
+          sha256sum target/release/ryupy runtime/RyuPy.Runtime.Tests/bin/Release/net10.0/RyuPy.Runtime.dll runtime/RyuPy.Runtime.Tests/bin/Release/net10.0/RyuPy.Runtime.Tests.dll | tee "$WORKROOT/receipts/actual-tools.sha256"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          exit "$status"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imaginary-literal-candidate-receipts
+          path: ${{ env.WORKROOT }}/receipts
+          if-no-files-found: warn
