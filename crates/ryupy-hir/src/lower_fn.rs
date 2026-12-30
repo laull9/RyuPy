@@ -31,6 +31,8 @@ pub(crate) struct LowerArgs<'a, 'b> {
     pub(crate) package: &'a str,
     pub(crate) source: FnSource<'b>,
     pub(crate) func_id: crate::hir::FuncId,
+    /// 本次模块直属函数真实 ID；其它执行配置不登记生成器快槽候选。
+    pub(crate) ordinary_generator_named_owners: Option<&'a [crate::hir::FuncId]>,
     pub(crate) functions: &'a mut Arena<Function>,
     pub(crate) global_scope: &'a GlobalScope,
     pub(crate) module_vars: &'a FxHashMap<Name, ModuleVarId>,
@@ -54,6 +56,7 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
         package,
         source,
         func_id,
+        ordinary_generator_named_owners,
         functions,
         global_scope,
         module_vars,
@@ -377,6 +380,26 @@ pub(crate) fn lower_function_body(args: LowerArgs<'_, '_>) {
                 } else {
                     func_scope.named_candidates.insert(target.range);
                 }
+                bound.push((target.name, target.range));
+            }
+        }
+        // 独立的生成器快槽：不借推导凭据、不按名字推来源、不将未知分析当成空闭包。
+        if contains_yield
+            && matches!(&source, FnSource::Def(def) if !def.is_async)
+            && !is_nested
+            && class_names.is_none()
+            && ordinary_generator_named_owners.is_some_and(|owners| owners.contains(&func_id))
+            && !global_scope.instance_globals
+            && !global_scope.provider_namespace
+            && !global_scope.foreign_class_construction
+            && analysis.infos.get(&func_id).is_some_and(|owner| {
+                owner.class_cell.is_none() && owner.cells.is_empty() && owner.free.is_empty()
+            })
+            && func_scope.globals.is_empty()
+            && func_scope.nonlocals.is_empty()
+        {
+            for target in crate::named_local::generator_candidates(body_stmts) {
+                func_scope.named_candidates.insert(target.range);
                 bound.push((target.name, target.range));
             }
         }
