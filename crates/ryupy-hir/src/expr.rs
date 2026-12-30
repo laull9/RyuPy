@@ -645,6 +645,10 @@ mod imaginary_literal_tests {
         let (parsed, diagnostics) = ryupy_syntax::parse(file, source);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let (_, diagnostics) = lower_module(&parsed, &Default::default(), source);
-        assert!(diagnostics.iter().any(|d| d.code == Some("E0100") && d.is_error()));
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == Some("E0100") && d.is_error())
+        );
     }
 }

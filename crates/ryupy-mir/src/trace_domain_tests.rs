@@ -123,9 +123,17 @@ fn imaginary_literal_does_not_acquire_trace_primitive_authority() {
         .iter()
         .find(|(_, f)| f.name.as_str() == "value")
         .unwrap();
-    let (expression, _) = body.body.exprs.iter().find(|(_, expr)| matches!(
-        expr.kind, ryupy_hir::ExprKind::Literal(ryupy_hir::Literal::Complex { .. })
-    )).unwrap();
+    let (expression, _) = body
+        .body
+        .exprs
+        .iter()
+        .find(|(_, expr)| {
+            matches!(
+                expr.kind,
+                ryupy_hir::ExprKind::Literal(ryupy_hir::Literal::Complex { .. })
+            )
+        })
+        .unwrap();
     let result = trace_domain::analyze(&hir);
     let value = &result.expressions[&(function, expression)];
     assert!(value.is_unknown() && value.atoms().is_empty());

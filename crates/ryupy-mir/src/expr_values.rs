@@ -324,8 +324,12 @@ mod imaginary_literal_tests {
                 _ => None,
             })
             .expect("literal canonical intrinsic");
-        let [_, Operand::Array(parts), Operand::Array(names), Operand::Array(values)] =
-            args.as_slice()
+        let [
+            _,
+            Operand::Array(parts),
+            Operand::Array(names),
+            Operand::Array(values),
+        ] = args.as_slice()
         else {
             panic!("invalid canonical intrinsic operands");
         };
@@ -353,7 +357,10 @@ mod imaginary_literal_tests {
         assert!(!statements.iter().any(|stmt| matches!(
             stmt,
             Statement::Assign {
-                value: Rvalue::Call { callee: Callee::Runtime(RuntimeFn::LoadDefaultBuiltin), .. },
+                value: Rvalue::Call {
+                    callee: Callee::Runtime(RuntimeFn::LoadDefaultBuiltin),
+                    ..
+                },
                 ..
             }
         )));
