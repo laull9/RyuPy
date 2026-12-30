@@ -1,0 +1,76 @@
+{
+  "original_ordinary": {
+    "group": "originals",
+    "required": true,
+    "expectComplete": true,
+    "source": "events = []\niter_marker = ValueError('iteration marker')\nkey_marker = ValueError('key marker')\nclass Source:\n    def __init__(self, fail):\n        self.fail = fail\n        self.i = 0\n    def __iter__(self):\n        events.append('iter')\n        return self\n    def __length_hint__(self):\n        events.append('hint')\n        return 100\n    def __next__(self):\n        self.i += 1\n        events.append(self.i)\n        if self.fail and self.i == 3:\n            raise iter_marker\n        if self.i > 4:\n            raise StopIteration()\n        return self.i\ndef key(value):\n    events.append('key:' + str(value))\n    return -value\ns = Source(False)\nprint('complete', min(s, key=key), events, s.i)\nevents.clear()\ns = Source(True)\ntry:\n    max(s, key=key)\nexcept ValueError as error:\n    print('iter_error', error is iter_marker, events, s.i)\nevents.clear()\ns = Source(False)\ndef bad_key(value):\n    events.append('key:' + str(value))\n    if value == 2:\n        raise key_marker\n    return value\ntry:\n    min(s, key=bad_key)\nexcept ValueError as error:\n    print('key_error', error is key_marker, events, s.i)\n"
+  },
+  "original_sequence_hint": {
+    "group": "originals",
+    "path": "tests/aot/ordinary_mi/sequence_hint.py",
+    "blob": "6d07005e477652c59127ee1866db75ba57c83412",
+    "required": true,
+    "expectComplete": true
+  },
+  "original_builtins": {
+    "group": "originals",
+    "path": "tests/e2e/phase2/m2_4_builtins.py",
+    "blob": "e39894b56ade09926b0d3627a289ec7949463ebe",
+    "required": true,
+    "expectComplete": true,
+    "expectCP": true
+  },
+  "original_colorsys": {
+    "group": "originals",
+    "path": "tests/e2e/phase3/fixtures/catalog_colorsys_api.py",
+    "blob": "b7cd11cb48193440385b537a52aa775e570d6f03",
+    "required": true,
+    "expectComplete": true
+  },
+  "native_values": {
+    "group": "native",
+    "required": true,
+    "expectComplete": true,
+    "expectCP": true,
+    "source": "class Item:\n    def __init__(self, name, score):\n        self.name = name\n        self.score = score\na = Item('a', 5)\nb = Item('b', 2)\nc = Item('c', 5)\ndef score(item):\n    return item.score\nvalues = [a, b, c]\nprint('ordinary list', min(values, key=score) is b, max(values, key=score) is a)\nprint('ordinary tuple', min((a, b, c), key=score) is b, max((a, b, c), key=score) is a)\nprint('ranges', min(range(-9, 10, 3)), max(range(10, -9, -3)))\nprint('borrow', min(iter(values), key=score) is b, max(iter((a, b, c)), key=score) is a)\nprint('numeric', min([4.25, 1.25, 3.75]), max([4.25, 1.25, 3.75]))\nprint('bool', min([True] * 8), max([False, True]), min([False] * 8))\nprint('default', min([], default=a) is a, max((), default=None) is None, min(range(0), default=b) is b)\nprint('key-none', min([3, 1, 2], key=None), max((3, 1, 2), key=None))\n"
+  },
+  "source_cursor": {
+    "group": "direct",
+    "required": true,
+    "expectComplete": true,
+    "source": "events = []\nmarker = ValueError('second iter marker')\nclass Cursor:\n    def __init__(self, mode):\n        self.mode = mode\n        self.i = 0\n    def __iter__(self):\n        events.append('cursor_iter')\n        if self.mode == 'raise':\n            raise marker\n        if self.mode == 'wrong':\n            return iter([900, 901])\n        return self\n    def __next__(self):\n        self.i += 1\n        events.append(('next', self.i))\n        if self.i > 3:\n            raise StopIteration()\n        return self.i\nclass Source:\n    def __init__(self, cursor):\n        self.cursor = cursor\n    def __iter__(self):\n        events.append('source_iter')\n        return self.cursor\n    def __len__(self):\n        raise AssertionError('unexpected len')\n    def __length_hint__(self):\n        raise AssertionError('unexpected hint')\nclass Child(Source):\n    pass\ndef key(value):\n    events.append(('key', value))\n    return -value\nfor mode in ['self', 'wrong', 'raise']:\n    events.clear()\n    cursor = Cursor(mode)\n    source = Child(cursor)\n    try:\n        print('distinct', mode, min(source, key=key), events, cursor.i)\n    except ValueError as error:\n        print('second iter failed', error is marker, events, cursor.i)\nevents.clear()\ncursor = Cursor('self')\nprint('self source', max(cursor, key=key), events, cursor.i)\nevents.clear()\ncursor = Cursor('self')\nsource = Source(cursor)\nsource.__iter__ = lambda: iter([999])\nprint('instance shadow', min(source, key=key), events, cursor.i)\n"
+  },
+  "callback_tail": {
+    "group": "direct",
+    "required": true,
+    "expectComplete": true,
+    "source": "events = []\nkey_marker = ValueError('key marker')\ncompare_marker = ValueError('compare marker')\niter_marker = ValueError('iter marker')\nclass Cursor:\n    def __init__(self, fail):\n        self.i = 0\n        self.fail = fail\n    def __iter__(self):\n        events.append('cursor_iter')\n        return self\n    def __next__(self):\n        self.i += 1\n        events.append(('next', self.i))\n        if self.fail and self.i == 3:\n            raise iter_marker\n        if self.i > 5:\n            raise StopIteration()\n        return self.i\nclass Source:\n    def __init__(self, cursor):\n        self.cursor = cursor\n    def __iter__(self):\n        events.append('source_iter')\n        return self.cursor\ndef bad_key(value):\n    events.append(('key', value))\n    if value == 2:\n        raise key_marker\n    return value\nclass Rank:\n    def __init__(self, value):\n        self.value = value\n    def __lt__(self, other):\n        events.append(('lt', self.value, other.value))\n        raise compare_marker\ndef rank(value):\n    events.append(('key', value))\n    return Rank(value)\nfor mode in ['key', 'compare', 'iter']:\n    events.clear()\n    cursor = Cursor(mode == 'iter')\n    try:\n        if mode == 'key':\n            max(Source(cursor), key=bad_key)\n        elif mode == 'compare':\n            min(Source(cursor), key=rank)\n        else:\n            min(Source(cursor), key=lambda x: events.append(('key', x)) or x)\n    except ValueError as error:\n        print('caught', mode, error is key_marker, error is compare_marker, error is iter_marker, events, cursor.i)\n    try:\n        print('real resume', next(cursor), cursor.i)\n    except StopIteration:\n        print('real exhausted', cursor.i)\nevents.clear()\ncursor = Cursor(False)\nborrowed = iter(cursor)\ntry:\n    min(borrowed, key=bad_key)\nexcept ValueError as error:\n    print('borrowed unchanged', error is key_marker, events, cursor.i)\n"
+  },
+  "reentry_terminal": {
+    "group": "direct",
+    "required": true,
+    "expectComplete": true,
+    "source": "events = []\nclass Cursor:\n    def __init__(self):\n        self.i = 0\n    def __iter__(self):\n        events.append('iter')\n        return self\n    def __next__(self):\n        self.i += 1\n        events.append(('old', self.i))\n        if self.i == 5 or self.i > 6:\n            raise StopIteration()\n        return self.i\nclass Source:\n    def __init__(self, cursor):\n        self.cursor = cursor\n    def __iter__(self):\n        events.append('source')\n        return self.cursor\noriginal = Cursor.__next__\ndef newer(self):\n    self.i += 1\n    events.append(('new', self.i))\n    if self.i == 5 or self.i > 6:\n        raise StopIteration()\n    return 10 + self.i\ncursor = Cursor()\ndef key(value):\n    events.append(('key', value))\n    if value == 1:\n        try:\n            events.append(('reenter', next(cursor)))\n        except StopIteration:\n            events.append('reenter exhausted')\n        Cursor.__next__ = newer\n    return value\nprint('reentry', max(Source(cursor), key=key), events, cursor.i)\ntry:\n    print('resume after terminal', next(cursor), cursor.i)\nexcept StopIteration:\n    print('terminal', cursor.i)\nCursor.__next__ = original\n"
+  },
+  "return_controls": {
+    "group": "boundaries",
+    "required": true,
+    "expectComplete": true,
+    "source": "events = []\nmarker = ValueError('source marker')\nclass NativeReturn:\n    def __iter__(self):\n        events.append('native')\n        return iter([3, 1, 2])\nclass BadList:\n    def __iter__(self):\n        events.append('list return')\n        return [3, 1]\nclass BadNone:\n    def __iter__(self):\n        events.append('none return')\n        return None\nclass Disabled:\n    __iter__ = None\n    def __getitem__(self, i):\n        events.append('disabled get')\n        if i > 1:\n            raise IndexError()\n        return 1\nclass SourceRaise:\n    def __iter__(self):\n        events.append('raise')\n        raise marker\nclass MissingNext:\n    def __iter__(self):\n        events.append('missing next iter')\n        return iter([5, 4])\nclass BadOrdinaryReturn:\n    def __iter__(self):\n        events.append('bad ordinary return')\n        return MissingNext()\nclass DescriptorSource:\n    @property\n    def __iter__(self):\n        events.append('descriptor')\n        return lambda: iter([9, 8])\ndef key(value):\n    events.append(('key', value))\n    return value\nfor source in [NativeReturn(), BadList(), BadNone(), Disabled(), SourceRaise(), BadOrdinaryReturn(), DescriptorSource()]:\n    events.clear()\n    try:\n        print('return', min(source, key=key), events)\n    except ValueError as error:\n        print('value-error', error is marker, events)\n    except (TypeError, NotImplementedError, AttributeError) as error:\n        print('old-guard', type(error).__name__, str(error), events)\n"
+  },
+  "slot_guard": {
+    "group": "boundaries",
+    "required": false,
+    "source": "events = []\nclass SlotCursor:\n    __slots__ = ('i',)\n    def __init__(self):\n        self.i = 0\n    def __iter__(self):\n        events.append('iter')\n        return self\n    def __next__(self):\n        self.i += 1\n        events.append(self.i)\n        if self.i > 2:\n            raise StopIteration()\n        return self.i\ndef key(x):\n    events.append(('key', x))\n    return x\nprint('slot', min(SlotCursor(), key=key), events)\n"
+  },
+  "late_descriptor": {
+    "group": "boundaries",
+    "required": false,
+    "source": "events = []\nclass Cursor:\n    def __init__(self):\n        self.i = 0\n    def __iter__(self):\n        events.append('iter')\n        return self\n    def __next__(self):\n        self.i += 1\n        events.append(('old', self.i))\n        if self.i > 3:\n            raise StopIteration()\n        return self.i\nclass Descriptor:\n    def __get__(self, obj, owner):\n        events.append('getter')\n        def call():\n            obj.i += 1\n            events.append(('descriptor', obj.i))\n            if obj.i > 3:\n                raise StopIteration()\n            return obj.i\n        return call\ndef key(value):\n    events.append(('key', value))\n    if value == 1:\n        Cursor.__next__ = Descriptor()\n    return value\ntry:\n    print('late_descriptor', min(Cursor(), key=key), events)\nexcept (TypeError, NotImplementedError, AttributeError) as error:\n    print('late_guard', type(error).__name__, str(error), events)\n"
+  },
+  "mi_guard": {
+    "group": "boundaries",
+    "required": false,
+    "source": "events = []\nclass Left:\n    def __iter__(self):\n        events.append('iter')\n        return self\nclass Right:\n    def __next__(self):\n        self.i += 1\n        events.append(('next', self.i))\n        if self.i > 2:\n            raise StopIteration()\n        return self.i\nclass Combined(Left, Right):\n    def __init__(self):\n        self.i = 0\ndef key(x):\n    events.append(('key', x))\n    return x\nprint('mi', min(Combined(), key=key), events)\n"
+  }
+}
