@@ -1,0 +1,49 @@
+{
+  "strings": {
+    "group": "workloads",
+    "path": "tests/benchmarks/strings.py",
+    "blob": "b00f483850c48e4ed14ecec28bcf98dc7b71bb43",
+    "sha256": "6eb4ae05081bef0506ade9ffe79751598013998f0744bbe16a60d39d6a057c01",
+    "required": true
+  },
+  "records": {
+    "group": "workloads",
+    "path": "tests/benchmarks/records.py",
+    "blob": "0de058709a1531eb6ab56a498aa5cf3b62c75a0f",
+    "sha256": "4827c7745ff004a2d21d55c44db13a792d6ecfb986857acf4efc2873ae2b75bd",
+    "required": true
+  },
+  "str_concat": {
+    "group": "workloads",
+    "path": "tests/benchmarks/str_concat.py",
+    "blob": "392ced101427859ffc98483825287a2531e5e06b",
+    "required": true
+  },
+  "raw_identity": {
+    "group": "core",
+    "required": true,
+    "source": "text = ''.join(['dynamically', '-created'])\nparts = []\nprint('empty', len('|'.join(parts)), type('|'.join(parts)) is str)\nparts.append(text)\nsaved = '|'.join\nfirst = saved(parts)\nprint('single', first is text, str.join('|', parts) is text, saved(parts) is first)\nalias = parts\nalias.append('next')\nsecond = '|'.join(parts)\nprint('alias', first, second, len(parts), parts[0] is text)\nparts[0] = 'changed'\nprint('hold', second, saved(parts))\nparts = ['rebound', '', 'tail']\nprint('rebind', saved(parts), saved(alias), ''.join(parts), '|'.join(tuple(parts)))\nprint('source', alias, parts)\n"
+  },
+  "unicode": {
+    "group": "core",
+    "required": true,
+    "source": "high = chr(0xd83d)\nlow = chr(0xde00)\nastral = chr(0x1f600)\npair = ''.join([high, low])\nparts = [pair, astral, '中', '', chr(0)]\nfor sep in ('', '|', low, high):\n    result = sep.join(parts)\n    print('unicode', repr(result), len(result), [ord(x) for x in result], result == sep.join(tuple(parts)))\nfor value in (pair, high, low, astral, '中'):\n    print('single', ''.join([value]) is value, len(''.join([value])))\nprint('different', pair == astral, len(pair), len(astral))\n"
+  },
+  "errors": {
+    "group": "core",
+    "required": true,
+    "source": "class Fake:\n    def __str__(self):\n        print('wrong-coercion')\n        raise RuntimeError('must not coerce')\nfake = Fake()\ncases = [[None, 'ok'], ['ok', None, 7], [7, fake], ['a', 'b', fake], ('a', 9, 'c')]\nfor index, items in enumerate(cases):\n    try:\n        print('bad', '|'.join(items))\n    except TypeError as error:\n        print('error', index, type(error).__name__, str(error), len(items))\nprint('good', '|'.join(['a', 'b', 'c']))\n"
+  },
+  "str_subclass": {
+    "group": "boundaries",
+    "source": "class Text(str):\n    def __str__(self):\n        print('wrong-coercion')\n        raise RuntimeError('must not call str')\nplain = ''.join(['native','-payload'])\nderived = Text(plain)\nfor items in ([derived], [derived, 'tail'], ['head', derived], (derived, 'tail')):\n    try:\n        result = '|'.join(items)\n        print('sub', repr(result), type(result) is str, result is derived, len(items), items[0] is derived)\n    except Exception as error:\n        print('sub-error', type(error).__name__, str(error))\nprint('saved/root', str.join('|', ['head', derived]), '|'.join(['head', derived]))\n"
+  },
+  "list_subclass": {
+    "group": "boundaries",
+    "source": "class Words(list):\n    def __iter__(self):\n        print('custom-iter')\n        return iter(['overridden', 'route'])\nclass Plain(list):\n    pass\nfor values in (Words(['stored', 'values']), Plain(['stored', 'values']), ['stored', 'values']):\n    try:\n        print('result', '|'.join(values), len(values))\n    except Exception as error:\n        print('error', type(error).__name__, str(error))\n"
+  },
+  "iter_order": {
+    "group": "boundaries",
+    "source": "marker = ValueError('last error')\nclass Cursor:\n    def __init__(self, mode):\n        self.mode = mode\n        self.i = 0\n    def __iter__(self):\n        print('iter', self.mode)\n        return self\n    def __next__(self):\n        position = self.i\n        self.i += 1\n        print('next', self.mode, position)\n        if position == 0:\n            return 'head'\n        if position == 1:\n            return 9 if self.mode != 0 else 'tail'\n        if self.mode == 2:\n            raise marker\n        raise StopIteration\nfor mode in (0, 1, 2):\n    cursor = Cursor(mode)\n    try:\n        print('result', '|'.join(cursor))\n    except TypeError as error:\n        print('bad-type', str(error))\n    except ValueError as error:\n        print('value-error', error is marker, str(error))\n    print('consumed', cursor.i)\n"
+  }
+}
