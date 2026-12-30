@@ -27,6 +27,7 @@ python3 tests/run_benchmarks.py --cli /path/ryupy  # 显式指定冻结的 CLI �
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import os
 import sys
 import tempfile
@@ -50,6 +51,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--include-pending", action="store_true", help="也尝试 pending 基准")
     parser.add_argument("--save", metavar="NAME", help="把结果显式保存至外部 NAME.json")
     parser.add_argument("--compare", metavar="NAME", help="与已保存的外部 NAME.json 对比")
+    parser.add_argument("--diagnostic-receipt", metavar="NAME", help="显式保存独立普通采样诊断回执（不具备性能资格）")
     parser.add_argument("--detail", action="store_true", help="额外输出资源表（分配 / GC / JIT / 内存）")
     parser.add_argument("--list", action="store_true", help="只列出基准清单")
     parser.add_argument("--aot", action="store_true", help="NativeAOT：每例 ILC 构建后直接运行原生程序（POSIX）")
@@ -57,6 +59,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--cli", metavar="PATH", help="指定预编译的 CLI 二进制路径（无需 Cargo）")
     parser.add_argument("--profile", action="store_true", help="对选中的基准做 dotnet-trace 采样剖析")
     args = parser.parse_args(argv)
+    if args.diagnostic_receipt and (args.profile or args.list):
+        parser.error("--diagnostic-receipt 仅用于普通直接采样，不兼容 --profile 或 --list")
     if args.aot and args.profile:
         parser.error("--aot 与 --profile 不兼容；当前 profile 只支持 JIT")
     if args.runs < 1 or args.warmup < 0:
@@ -145,13 +149,30 @@ def main(argv: list[str]) -> int:
                 print(f"保存目标不可覆盖：{error}", file=sys.stderr)
                 return 2
 
+    diagnostic = None
+    receipt_path = None
+    if args.diagnostic_receipt:
+        from benchlib.receipt import DiagnosticRun
+
+        try:
+            receipt_path = external_results_path(args.diagnostic_receipt)
+            if receipt_path.exists() or receipt_path.is_symlink():
+                raise ValueError("诊断回执目标已经存在，不覆盖")
+            if any(name and receipt_path == external_results_path(name) for name in (args.save, args.compare)):
+                raise ValueError("诊断回执不能与旧基准结果路径相同")
+        except ValueError as error:
+            print(f"诊断回执目标不可用：{error}", file=sys.stderr)
+            return 2
+        diagnostic = DiagnosticRun()
+
     # 先验证比较/保存合同，再允许构建；失败不能产生无关构建和运行。
     # 冻结 CLI 由调用方提供，不需要源码工作区或 Cargo 元数据。
     target = None if cli_path is not None else measure.target_dir(ROOT)
     cli = measure.build_cli(ROOT, target, cli_override=cli_path)
     # 创建本轮独占且完全位于仓库外的临时工作根，退出时仅清理本轮独占根
     external_base = measure.get_safe_external_dir(ROOT)
-    with tempfile.TemporaryDirectory(prefix=f"ryupy-bench-run-{os.getpid()}-", dir=external_base) as temp_dir:
+    receipt_context = diagnostic.persist(receipt_path) if diagnostic is not None else nullcontext()
+    with receipt_context, tempfile.TemporaryDirectory(prefix=f"ryupy-bench-run-{os.getpid()}-", dir=external_base) as temp_dir:
         work_root = Path(temp_dir).resolve()
         if args.profile:
             return run_profiles(cli, work_root, benches)
@@ -166,6 +187,7 @@ def main(argv: list[str]) -> int:
             work_root=work_root,
             backend=backend,
             native=args.native,
+            diagnostic_receipt=diagnostic,
         )
 
         fatal_statuses = {"build-failed", "artifact-failed", "run-failed", "mismatch", "cpython-failed"}
@@ -187,6 +209,8 @@ def main(argv: list[str]) -> int:
                     work_root=work_root,
                     backend="aot",
                     native=args.native,
+                    diagnostic_receipt=diagnostic,
+                    diagnostic_role="aot-smoke",
                 )
                 smoke_res = measure.measure_bench(smoke_plan, cli, target, hello_bench)
                 if smoke_res.status in fatal_statuses:
