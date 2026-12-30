@@ -1,0 +1,25 @@
+{
+  "strings": {
+    "group": "workload",
+    "path": "tests/benchmarks/strings.py",
+    "blob": "b00f483850c48e4ed14ecec28bcf98dc7b71bb43",
+    "sha256": "6eb4ae05081bef0506ade9ffe79751598013998f0744bbe16a60d39d6a057c01",
+    "expectCP": true
+  },
+  "ordinary": {
+    "group": "ordinary",
+    "source": "empty = ''\ndef pad(word, width):\n    return word + ' ' * (width - len(word))\nfor row in ('north', 'south', 'east', 'west'):\n    print('report', pad(row, 10) + ' | ' + '-' * 5)\nfor text in (empty, ''.join(['a','b']), '界', '😀', 'a\\0b', chr(55296) + 'x'):\n    for n in (-2, 0, 1, 2, 8):\n        first = text * n\n        second = n * text\n        inplace = text\n        inplace *= n\n        print('repeat', repr(text), n, len(first), first == second == inplace,\n              first is text, second is text, inplace is text, first is second,\n              type(first) is str, [ord(c) for c in first])\nprint('ordinary-repeat-done')\n"
+  },
+  "edge": {
+    "group": "ordinary",
+    "source": "h = chr(0xd83d)\nl = chr(0xde00)\n# Actual independent points and cross-copy surrogate adjacency, no surrogate literal.\npair = h + l\ncross = l + 'x' + h\nfor text in (h, l, h + 'x', 'x' + l, pair, cross, '😀', 'a😀b'):\n    for n in (0, 1, 2, 4):\n        first = text * n\n        back = n * text\n        expected = ''.join([text for _ in range(n)])\n        print('edge', repr(text), n, len(first), first == expected, back == expected,\n              [ord(c) for c in first], first is text, first is back)\n# Metadata exists in a prior actual value; ordinary source still has no metadata.\nother = ''.join(['normal','界😀'])\nprint('post-metadata', (other * 4) == ''.join([other] * 4), len(other * 4))\n"
+  },
+  "root_routes": {
+    "group": "protocol",
+    "source": "events = []\nclass Text(str):\n    pass\nclass Index:\n    def __index__(self):\n        events.append('index')\n        return 2\nclass BoolIndex:\n    def __index__(self):\n        events.append('bool')\n        return True\nclass BadIndex:\n    def __index__(self):\n        events.append('invalid')\n        return 'no'\nerr = ValueError('index-failed')\nclass Failing:\n    def __index__(self):\n        events.append('failing')\n        raise err\ndef probe(label, thunk):\n    events.clear()\n    try:\n        result = thunk()\n        print(label, type(result).__name__, repr(result), events, result is text, result is sub)\n    except Exception as e:\n        print(label, type(e).__name__, str(e), e is err, events)\ntext = ''.join(['a','b'])\nsub = Text('ab')\nfor target in (text, sub):\n    probe('left', lambda: target * 2)\n    probe('right', lambda: 2 * target)\n    probe('one', lambda: target * 1)\n    probe('root', lambda: str.__mul__(target, 2))\n    probe('reflected', lambda: str.__rmul__(target, 2))\n    for item in (Index(), BoolIndex(), BadIndex(), Failing()):\n        probe('index-left', lambda: target * item)\n        probe('index-root', lambda: str.__mul__(target, item))\nprint('root-routes-done')\n"
+  },
+  "other": {
+    "group": "protocol",
+    "source": "for n in (0,1,2,4):\n    source = [1,2]\n    original = (1,2)\n    data = b'ab'\n    print('other', n, source * n, original * n, data * n)\n    print('string', 'ab' * n, n * 'ab')\nfor bad in (None, 2.5, 'x'):\n    try:\n        'ab' * bad\n    except Exception as error:\n        print('bad', type(error).__name__, str(error))\nprint('old-controls-done')\n"
+  }
+}
