@@ -62,6 +62,7 @@ public static partial class PySystem
             // 只登记在本机 sys 的属性表，不写入已有缓存对象或 provider 的 sys。
             attributes["getrecursionlimit"] = PyNativeFunctions.Create("getrecursionlimit", [], [], 0,
                 static _ => PyTraceback.NativeRecursionLimit);
+            attributes["getdefaultencoding"] = PyNativeFunctions.Create("getdefaultencoding", [], [], 0, static _ => "utf-8");
             PyModules.RegisterNative("sys", attributes, (name, _) =>
             {
                 if (name is "meta_path" or "path_hooks" or "path_importer_cache") HasExplicitFinderConfiguration = true;
