@@ -9,7 +9,8 @@ public static class PyWindowsPath
     private static bool Separator(char value) => value is '/' or '\\';
 
     // 盘符、UNC share 和剩余路径分开保存。设备命名空间没有在本切冒充普通 UNC。
-    private static (string Drive, string Tail) SplitDrive(string path)
+    // 现有 Windows 规则以 CPython 3.12 为基准；不冒充 3.9 的不完整 UNC 语义。
+    internal static (string Drive, string Tail) SplitDrive(string path)
     {
         if (path.Length >= 2 && Separator(path[0]) && Separator(path[1]))
         {

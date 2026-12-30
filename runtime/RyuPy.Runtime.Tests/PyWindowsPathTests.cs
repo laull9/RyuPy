@@ -109,6 +109,31 @@ public class PyWindowsPathTests
     }
 
     [Fact]
+    public void SplitDriveUsesExistingPlatformLexicalContract()
+    {
+        var function = PyOsPath.CreateAttributes()["splitdrive"];
+        string path = "C:/中文 &目录/file.py";
+        var result = Assert.IsType<PyTuple>(PyOps.CallValue(function, [path], [], []));
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal("C:", result.Items[0]);
+            Assert.Equal("/中文 &目录/file.py", result.Items[1]);
+            Assert.Throws<PyNotImplementedError>(() => PyOps.CallValue(function, ["//?/C:/a"], [], []));
+        }
+        else
+        {
+            Assert.Equal("", result.Items[0]);
+            Assert.Same(path, result.Items[1]);
+        }
+        int calls = 0;
+        var value = PathLike(() => { calls++; return path; });
+        var converted = Assert.IsType<PyTuple>(PyOps.CallValue(function, [], ["p"], [value]));
+        Assert.Equal(result.Items, converted.Items);
+        Assert.Equal(1, calls);
+        Assert.Throws<PyNotImplementedError>(() => PyOps.CallValue(function, [new PyBytes([65])], [], []));
+    }
+
+    [Fact]
     public void PublicPlatformDispatchAndBinderDoNotExpandOtherWindowsApis()
     {
         var attributes = PyOsPath.CreateAttributes();

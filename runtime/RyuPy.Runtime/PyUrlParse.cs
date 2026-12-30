@@ -19,6 +19,7 @@ internal static class PyUrlParse
     /// <summary>只登记已完成语义实现的 URL API。</summary>
     public static Dictionary<string, object?> CreateAttributes() => new(StringComparer.Ordinal)
     {
+        ["_splittype"] = Function("_splittype", ["url"], [null], 1, args => SplitType(args[0])),
         ["urlsplit"] = Function("urlsplit", ["url", "scheme", "allow_fragments"], [null, "", true], 1,
             args => Split(Text(args[0]), Text(args[1]), PyOps.Truthy(args[2]), false)),
         ["urlparse"] = Function("urlparse", ["url", "scheme", "allow_fragments"], [null, "", true], 1,
@@ -42,6 +43,27 @@ internal static class PyUrlParse
         ["ParseResult"] = new PyNativeType("ParseResult", "urllib.parse", null,
             value => value is PyUrlResult { Parsed: true }, "tuple"),
     };
+
+    // Legacy _splittype accepts any nonempty prefix before the first colon, except slash.
+    // Unlike urlparse it does not trim controls, parse authority or remove query/fragment.
+    private static PyTuple SplitType(object? value)
+    {
+        if (value is PyBytes or PyByteArray or PyMemoryView)
+            throw new PyTypeError("cannot use a string pattern on a bytes-like object");
+        if (value is PyStringInstance)
+            throw new PyNotImplementedError("_splittype string subclasses are not supported yet");
+        if (value is not string text)
+            throw new PyTypeError($"expected string or bytes-like object, got '{PyRepr.TypeName(value)}'");
+        int colon = text.IndexOf(':');
+        if (colon <= 0 || text.AsSpan(0, colon).IndexOf('/') >= 0)
+            return new PyTuple([PyNone.Instance, text]);
+        for (int i = 0; i < colon; i++)
+            if (!char.IsAscii(text[i]))
+                throw new PyNotImplementedError("_splittype non-ASCII scheme lowercase is not supported yet");
+        string scheme = text[..colon].ToLowerInvariant();
+        string tail = PyUnicodePoints.Substring(text, colon + 1, text.Length - colon - 1);
+        return new PyTuple([scheme, tail]);
+    }
 
     internal static PyUrlResult Split(string url, string scheme = "", bool fragments = true, bool parse = false)
     {
