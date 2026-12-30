@@ -1,0 +1,107 @@
+{
+  "frames_target": {
+    "group": "state",
+    "mode": "target",
+    "source": "events = []\ndef step(value):\n    events.append(value)\n    return [value]\ndef gen(x):\n    yield (x := step(x))\n    yield (x := step(x))\n    yield x\na = gen(10)\nb = gen(20)\nprint('lazy', events)\na1 = next(a)\nb1 = next(b)\na2 = next(a)\nb2 = next(b)\nprint('frames', a1, b1, a2, b2)\nprint('identity', a2[0] is a1, b2[0] is b1, next(a) is a2, next(b) is b2)\nprint('events', events)\n"
+  },
+  "frames_control": {
+    "group": "state",
+    "mode": "control",
+    "source": "events = []\ndef step(value):\n    events.append(value)\n    return [value]\ndef gen(x):\n    x = step(x)\n    yield x\n    x = step(x)\n    yield x\n    yield x\na = gen(10)\nb = gen(20)\nprint('lazy', events)\na1 = next(a)\nb1 = next(b)\na2 = next(a)\nb2 = next(b)\nprint('frames', a1, b1, a2, b2)\nprint('identity', a2[0] is a1, b2[0] is b1, next(a) is a2, next(b) is b2)\nprint('events', events)\n"
+  },
+  "batches_target": {
+    "group": "state",
+    "mode": "target",
+    "source": "events = []\ndef take(rows):\n    item = rows.pop(0)\n    events.append(item)\n    return item\ndef gen(rows):\n    while batch := take(rows):\n        yield batch\n    yield batch\nfirst = [1]\nsecond = [2]\nstop = []\ng = gen([first, second, stop])\nprint('lazy', events)\nprint('first', next(g) is first, events)\nprint('second', next(g) is second, events)\nprint('stop', next(g) is stop, events)\nprint('done', next(g, 'end'), events)\n"
+  },
+  "batches_control": {
+    "group": "state",
+    "mode": "control",
+    "source": "events = []\ndef take(rows):\n    item = rows.pop(0)\n    events.append(item)\n    return item\ndef gen(rows):\n    while True:\n        batch = take(rows)\n        if not batch:\n            break\n        yield batch\n    yield batch\nfirst = [1]\nsecond = [2]\nstop = []\ng = gen([first, second, stop])\nprint('lazy', events)\nprint('first', next(g) is first, events)\nprint('second', next(g) is second, events)\nprint('stop', next(g) is stop, events)\nprint('done', next(g, 'end'), events)\n"
+  },
+  "read_unbound_target": {
+    "group": "flow",
+    "mode": "target",
+    "source": "events = []\ndef step():\n    events.append('step')\n    return 3\ndef gen(flag):\n    yield flag and (local := step())\n    yield local\ndef freeze(x):\n    yield x + (x := step())\n    yield x\nfor flag in (False, True):\n    g = gen(flag)\n    print('first', next(g))\n    try:\n        print('second', next(g))\n    except UnboundLocalError:\n        print('unbound')\nh = freeze(10)\nprint('freeze', next(h), next(h), events)\n"
+  },
+  "read_unbound_control": {
+    "group": "flow",
+    "mode": "control",
+    "source": "events = []\ndef step():\n    events.append('step')\n    return 3\ndef gen(flag):\n    if flag:\n        local = step()\n        yield local\n    else:\n        yield flag\n    yield local\ndef freeze(x):\n    prior = x\n    x = step()\n    yield prior + x\n    yield x\nfor flag in (False, True):\n    g = gen(flag)\n    print('first', next(g))\n    try:\n        print('second', next(g))\n    except UnboundLocalError:\n        print('unbound')\nh = freeze(10)\nprint('freeze', next(h), next(h), events)\n"
+  },
+  "retention_target": {
+    "group": "flow",
+    "mode": "target",
+    "source": "events = []\nfailure = ValueError('stop')\ndef fail():\n    events.append('rhs')\n    raise failure\ndef gen(value):\n    try:\n        yield value\n        try:\n            yield (value := fail())\n        except ValueError as error:\n            print('same exception', error is failure)\n        yield value\n    finally:\n        events.append(value)\nobj = [1, 2]\ng = gen(obj)\nprint('initial', next(g) is obj)\nprint('retained', next(g) is obj, events)\nprint('done', next(g, 'end'), events[0], events[1] is obj)\n"
+  },
+  "retention_control": {
+    "group": "flow",
+    "mode": "control",
+    "source": "events = []\nfailure = ValueError('stop')\ndef fail():\n    events.append('rhs')\n    raise failure\ndef gen(value):\n    try:\n        yield value\n        try:\n            replacement = fail()\n            value = replacement\n            yield value\n        except ValueError as error:\n            print('same exception', error is failure)\n        yield value\n    finally:\n        events.append(value)\nobj = [1, 2]\ng = gen(obj)\nprint('initial', next(g) is obj)\nprint('retained', next(g) is obj, events)\nprint('done', next(g, 'end'), events[0], events[1] is obj)\n"
+  },
+  "global": {
+    "group": "guards",
+    "mode": "guard",
+    "source": "def f():\n    global x\n    yield (x := 2)\nprint(\"defined\")\n"
+  },
+  "free": {
+    "group": "guards",
+    "mode": "guard",
+    "source": "def outer():\n    x = 0\n    def f():\n        nonlocal x\n        yield (x := 3)\n    return f\nprint(\"defined\")\n"
+  },
+  "captured": {
+    "group": "guards",
+    "mode": "guard",
+    "source": "def f():\n    def inner(): return x\n    yield (x := 4)\nprint(\"defined\")\n"
+  },
+  "nested": {
+    "group": "guards",
+    "mode": "guard",
+    "source": "def outer():\n    def f():\n        yield (x := 5)\n    return f\nprint(\"defined\")\n"
+  },
+  "class_owner": {
+    "group": "guards",
+    "mode": "guard",
+    "source": "class C:\n    def f(self):\n        yield (x := 5)\nprint(\"defined\")\n"
+  },
+  "generator_expression": {
+    "group": "guards",
+    "mode": "guard",
+    "source": "def f():\n    yield ((x := i) for i in range(3))\nprint(\"defined\")\n"
+  },
+  "eager_comprehension": {
+    "group": "guards",
+    "mode": "guard",
+    "source": "def f():\n    yield [(x := i) for i in range(3)]\nprint(\"defined\")\n"
+  },
+  "lambda": {
+    "group": "guards",
+    "mode": "guard",
+    "source": "def f():\n    yield lambda: (x := 6)\nprint(\"defined\")\n"
+  },
+  "default": {
+    "group": "guards",
+    "mode": "guard",
+    "source": "def f():\n    def g(x=(y := 7)): pass\n    yield 1\nprint(\"defined\")\n"
+  },
+  "async": {
+    "group": "guards",
+    "mode": "guard",
+    "source": "async def f():\n    yield (x := 8)\nprint(\"defined\")\n"
+  },
+  "rhs_suspend": {
+    "group": "guards",
+    "mode": "guard",
+    "source": "def f():\n    yield (x := (yield 1))\nprint(\"defined\")\n"
+  },
+  "rhs_yield_from": {
+    "group": "guards",
+    "mode": "guard",
+    "source": "def f():\n    yield (x := (yield from [1]))\nprint(\"defined\")\n"
+  },
+  "ordinary_named": {
+    "group": "guards",
+    "mode": "ordinary",
+    "source": "def f():\n    local = 1\n    result = (local := local + 2)\n    return result, local\nprint('ordinary', f())\ndef g():\n    return [(last := i) for i in range(3)], last\nprint('outer', g())\n"
+  }
+}
