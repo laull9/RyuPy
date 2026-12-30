@@ -428,31 +428,44 @@ public class PyOSError : PyException
 /// <summary><c>ConnectionError</c>：连接系统错误的真实CLR父类；仅原生内建构造。</summary>
 public class PyConnectionError : PyOSError
 {
+    /// <summary>构造 <c>ConnectionError</c>。</summary>
+    /// <param name="message">消息。</param>
     public PyConnectionError(string message) : base("ConnectionError", message) { }
+    /// <summary>供原生连接异常子类指定其 Python 类型名。</summary>
+    /// <param name="typeName">Python 类型名。</param>
+    /// <param name="message">消息。</param>
     protected PyConnectionError(string typeName, string message) : base(typeName, message) { }
 }
 
 /// <summary><c>BrokenPipeError</c>：真实连接异常类型。</summary>
 public sealed class PyBrokenPipeError : PyConnectionError
 {
+    /// <summary>构造 <c>BrokenPipeError</c>。</summary>
+    /// <param name="message">消息。</param>
     public PyBrokenPipeError(string message) : base("BrokenPipeError", message) { }
 }
 
 /// <summary><c>ConnectionAbortedError</c>：真实连接异常类型。</summary>
 public sealed class PyConnectionAbortedError : PyConnectionError
 {
+    /// <summary>构造 <c>ConnectionAbortedError</c>。</summary>
+    /// <param name="message">消息。</param>
     public PyConnectionAbortedError(string message) : base("ConnectionAbortedError", message) { }
 }
 
 /// <summary><c>ConnectionRefusedError</c>：真实连接异常类型。</summary>
 public sealed class PyConnectionRefusedError : PyConnectionError
 {
+    /// <summary>构造 <c>ConnectionRefusedError</c>。</summary>
+    /// <param name="message">消息。</param>
     public PyConnectionRefusedError(string message) : base("ConnectionRefusedError", message) { }
 }
 
 /// <summary><c>ConnectionResetError</c>：真实连接异常类型。</summary>
 public sealed class PyConnectionResetError : PyConnectionError
 {
+    /// <summary>构造 <c>ConnectionResetError</c>。</summary>
+    /// <param name="message">消息。</param>
     public PyConnectionResetError(string message) : base("ConnectionResetError", message) { }
 }
 
