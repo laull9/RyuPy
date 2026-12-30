@@ -14,6 +14,7 @@ internal static class PyOperator
     {
         var result = new Dictionary<string, object?>(StringComparer.Ordinal);
         result["attrgetter"] = PyAttrGetter.Type;
+        result["itemgetter"] = PyItemGetter.Type;
         Add("add", args => PyOps.Binary(PyOps.Add, args[0]!, args[1]!));
         Add("iadd", args => PyOps.InPlaceBinary(PyOps.Add, args[0]!, args[1]!));
         foreach (var (name, op) in new[] { ("eq", PyOps.Eq), ("ne", PyOps.Ne),
