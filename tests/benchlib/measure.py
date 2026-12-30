@@ -18,8 +18,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import TYPE_CHECKING, Callable
 
 from .suite import Benchmark
+
+if TYPE_CHECKING:
+    from .receipt import DiagnosticCase, DiagnosticRun
 
 HARNESS = Path(__file__).resolve().parent / "cpython_harness.py"
 
@@ -201,7 +205,8 @@ def _normalize_rss(raw: int) -> int:
     return raw if sys.platform == "darwin" else raw * 1024
 
 
-def run_once(command: list[str], env: dict[str, str], cwd: Path, stats_env: str | None) -> Sample:
+def run_once(command: list[str], env: dict[str, str], cwd: Path, stats_env: str | None,
+             *, on_launch_error: Callable[[], None] | None = None) -> Sample:
     """启动一次子进程并计时。
 
     `stats_env` 是统计文件路径的环境变量名（RyuPy：`RYUPY_STATS`）；为 None 表示直接纯净运行或外壳。
@@ -219,7 +224,12 @@ def run_once(command: list[str], env: dict[str, str], cwd: Path, stats_env: str 
 
         with open(Path(tmp) / "out", "w+b") as out, open(Path(tmp) / "err", "w+b") as err:
             start = time.perf_counter()
-            proc = subprocess.Popen(cmd, cwd=cwd, env=run_env, stdout=out, stderr=err)
+            try:
+                proc = subprocess.Popen(cmd, cwd=cwd, env=run_env, stdout=out, stderr=err)
+            except OSError:
+                if on_launch_error is not None:
+                    on_launch_error()
+                raise
             _, status, usage = os.wait4(proc.pid, 0)
             elapsed = (time.perf_counter() - start) * 1000
             proc.returncode = os.waitstatus_to_exitcode(status)
@@ -252,6 +262,8 @@ class Plan:
     work_root: Path
     backend: str = "jit"
     native: bool = True
+    diagnostic_receipt: DiagnosticRun | None = None
+    diagnostic_role: str = "requested"
 
 
 def _base_env() -> dict[str, str]:
@@ -263,6 +275,24 @@ def _base_env() -> dict[str, str]:
 
 
 def measure_bench(plan: Plan, cli: Path, target: Path | None, bench: Benchmark) -> Result:
+    if plan.diagnostic_receipt is None:
+        return _measure_bench(plan, cli, target, bench, None)
+    case = plan.diagnostic_receipt.start_case(
+        name=bench.name, role=plan.diagnostic_role, backend=plan.backend, native=plan.native,
+        root=plan.root, source=bench.path, cli=cli, interpreter=plan.python,
+        warmup=plan.warmup, runs=plan.runs, with_cpython=plan.with_cpython,
+    )
+    try:
+        result = _measure_bench(plan, cli, target, bench, case)
+    except BaseException:
+        case.finish("aborted")
+        raise
+    case.finish(result.status)
+    return result
+
+
+def _measure_bench(plan: Plan, cli: Path, target: Path | None, bench: Benchmark,
+                   case: DiagnosticCase | None) -> Result:
     result = Result(bench, backend=plan.backend, native=plan.native)
     if bench.pending and not plan.include_pending:
         result.status = "pending"
@@ -284,12 +314,19 @@ def measure_bench(plan: Plan, cli: Path, target: Path | None, bench: Benchmark) 
         result.note = error
         return result
 
+    if case is not None:
+        case.set_entry(dll)
     ryupy_clean_cmd = ([str(dll)] if plan.backend == "aot" else ["dotnet", str(dll)])
     cpython_clean_cmd = [plan.python, "-B", str(bench.path)]
     variant_envs = {v.label: {**env, **v.env} for v in bench.variants}
 
     # 1. 严格检查 CPython Oracle（即使 --no-cpython 也要运行一次获取预期）
-    oracle_sample = run_once(cpython_clean_cmd, env, plan.root, None)
+    if case is None:
+        oracle_sample = run_once(cpython_clean_cmd, env, plan.root, None)
+    else:
+        oracle_sample = case.capture(run_once, cpython_clean_cmd, env, plan.root,
+                                     phase="oracle", round_index=None, position=0, arm="cpython",
+                                     expected=None)
     if oracle_sample.exit_code != 0:
         result.status = "cpython-failed"
         result.note = f"CPython 退出异常 (code {oracle_sample.exit_code})：\n{oracle_sample.stderr.decode(errors='replace')}"
@@ -319,7 +356,14 @@ def measure_bench(plan: Plan, cli: Path, target: Path | None, bench: Benchmark) 
             result.sampling_order.append(actual_order)
         for label, command, job_env, series, failure in ordered:
             actual_order.append(label)
-            sample = run_once(command, job_env, plan.root, None)
+            if case is None:
+                sample = run_once(command, job_env, plan.root, None)
+            else:
+                sample = case.capture(
+                    run_once, command, job_env, plan.root, phase="measured" if record else "warmup",
+                    round_index=round_index - plan.warmup if record else round_index,
+                    position=len(actual_order) - 1, arm=label, expected=(expected_stdout, expected_stderr),
+                )
             if sample.exit_code != 0:
                 result.status = failure
                 result.note = f"{label} 采样失败 (code {sample.exit_code})：\n{sample.stderr.decode(errors='replace')}"
