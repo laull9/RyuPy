@@ -98,6 +98,24 @@ internal static class PyUnicodePoints
         if (count == 1) return text;
         bool boundary = count > 1 && char.IsHighSurrogate(text[^1]) && char.IsLowSurrogate(text[0]);
         string source = Has(text) || boundary ? Points(text) : text;
+        // 仅原始无旁表/无跨次代理边界的文本直接写最终CLR串。长度上界采用.NET10 String.MaxLength；
+        // 其余大小与有元数据路径仍走原分配/转换，不新增截断、异常或OOM回退。
+        long length = (long)source.Length * count;
+        if (ReferenceEquals(source, text) && length > 0 && length <= 0x3FFFFFDF)
+        {
+            return string.Create((int)length, text, static (target, value) =>
+            {
+                value.AsSpan().CopyTo(target);
+                int filled = value.Length;
+                while (filled < target.Length)
+                {
+                    // 从已完成的前缀复制到不重叠的尾部；最后一段可以短于前缀。
+                    int take = Math.Min(filled, target.Length - filled);
+                    target[..take].CopyTo(target.Slice(filled, take));
+                    filled += take;
+                }
+            });
+        }
         string result = new StringBuilder(source.Length * count).Insert(0, source, count).ToString();
         return ReferenceEquals(source, text) ? result : FromPoints(result);
     }

@@ -29,6 +29,30 @@ public sealed class PyUnicodePointsTests
         Assert.Equal(new byte[] {240,159,152,128}, PyEncoding.Encode("😀", "utf-8"));
     }
     [Fact]
+    public void OrdinaryRepeatOwnsItsResultAndPreservesCodepointBoundaries()
+    {
+        string source = new string("a界😀".AsSpan());
+        string result = PyUnicodePoints.Repeat(source, 5);
+        Assert.Same(string.Empty, PyUnicodePoints.Repeat(source, 0));
+        Assert.Same(source, PyUnicodePoints.Repeat(source, 1));
+        Assert.NotSame(source, result);
+        Assert.NotSame(result, PyUnicodePoints.Repeat(source, 5));
+        Assert.Equal("a界😀a界😀a界😀a界😀a界😀", result);
+        Assert.Equal(15, PyText.Length(result));
+        Assert.False(PyUnicodePoints.Has(result));
+        // 真实跨次相邻代理和已经带旁表的源仍走原路径，不把它们误作一个补充码点。
+        string boundary = "\ude00x\ud83d";
+        string repeated = PyUnicodePoints.Repeat(boundary, 3);
+        Assert.True(PyUnicodePoints.Has(repeated));
+        Assert.Equal(9, PyText.Length(repeated));
+        Assert.Equal(PyUnicodePoints.Points(boundary) + PyUnicodePoints.Points(boundary) + PyUnicodePoints.Points(boundary),
+            PyUnicodePoints.Points(repeated));
+        string split = Builtins.StrConcat("\ud83d", "\ude00");
+        Assert.True(PyUnicodePoints.Has(PyUnicodePoints.Repeat(split, 3)));
+        Assert.Equal(6, PyText.Length(PyUnicodePoints.Repeat(split, 3)));
+    }
+
+    [Fact]
     public void MalformedNeutralInputHasPythonErrors()
     {
         Assert.Throws<PyValueError>(() => PyOps.UnicodeFromCodePoints("x"));
