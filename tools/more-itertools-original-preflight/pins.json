@@ -1,0 +1,29 @@
+{
+  "product": "8052a6fe37e3a87ae6b167c810b9b2e80a7d0e79",
+  "product_tree": "58a56b4a41f946447226e11246e51a87f0ae41f9",
+  "upstream": "28ab73678adc39eacc2610bd67c1c4a37def6c28",
+  "upstream_tree": "522e7595fbf818baf768c025273feb81489fd885",
+  "upstream_paths": {
+    "LICENSE": "0a523bece3e50519653c4d7a38399baa487fefa1",
+    "Makefile": "0c14e1ac6eb24d3d6e4fabb0b6bf5e7ee1eeb332",
+    "more_itertools/__init__.py": "9fec1d275b4f0b37f1944042453af4d833d09471",
+    "more_itertools/__init__.pyi": "96f6e36c7f4ac9ea0aebdcd9e11b8d1ff092d2ef",
+    "more_itertools/more.py": "0f3d1074e8747456f94d8fb1a91ca7292ea12ef6",
+    "more_itertools/more.pyi": "dea9abc1cd14834cfb3107f516be104640ca4dbd",
+    "more_itertools/py.typed": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+    "more_itertools/recipes.py": "51bb93b1efc6ff1079d276910c0deeeedbae16b2",
+    "more_itertools/recipes.pyi": "0d50ca63a3994e76ef6c31a4aa464048b65aaf68",
+    "pyproject.toml": "25a737ee31a502856df83f39a79cc1e09688c781",
+    "tests/__init__.py": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+    "tests/test_more.py": "f4304ebdb2e7ce8b0dff50d750933b7efcd76391",
+    "tests/test_recipes.py": "63be39426eb266f74434e82d4a00edc25b81d24a",
+    "tox.ini": "5e1a4cd8a7eef9aa03fb236f8f8f9ee2f23672a0"
+  },
+  "product_paths": {
+    "runtime/RyuPy.Runtime/PyBuiltins.cs": "f7cd182994e123759dad07f76705ab59ab9f1cbc",
+    "runtime/RyuPy.Runtime/PyIter.cs": "a6c945495b8d89ce9385aa257ccf9cc28fd78508",
+    "runtime/RyuPy.Runtime/PyItertools.cs": "ba2773bad6e05a4e3c930ddb0d36be093c967d44",
+    "runtime/RyuPy.Runtime/PyNativeModules.cs": "419c3e22698ff96561cbae9379cea0424a6aff7b",
+    "runtime/RyuPy.Runtime/PyObject.cs": "08a5a1267d8c16c63ee008c667176f0aa28ae6eb"
+  }
+}
