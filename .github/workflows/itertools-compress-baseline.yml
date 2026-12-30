@@ -1,0 +1,113 @@
+name: Native itertools compress original candidate scope
+on:
+  push:
+    branches: [wip/native-itertools-compress-scope-v1]
+permissions:
+  contents: read
+jobs:
+  exact-product-scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: a44967ea89d992db4a2a5cce67a527f64116140c
+      TREE: e1bce12c2533477ba575420d869d0107b07f150c
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: a44967ea89d992db4a2a5cce67a527f64116140c
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/compress-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - name: Exact original product, CP source receipts, native PIC and physical standalone
+        working-directory: stock
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git -C ../harness rev-parse HEAD^)" = "$BASE"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          printf '%s\n' .github/workflows/itertools-compress-baseline.yml tools/itertools-compress-baseline/cases.json tools/itertools-compress-baseline/check.py tools/itertools-compress-baseline/pins.json | diff - <(git -C ../harness diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git -C ../harness rev-parse HEAD:tools/itertools-compress-baseline/cases.json)" = c0526194a03573aba976579fe8746faf92625eb2
+          test "$(git -C ../harness rev-parse HEAD:tools/itertools-compress-baseline/pins.json)" = 6840e68bf209eeba843f96ef6130439a7ca8b2fd
+          test "$(git -C ../harness rev-parse HEAD:tools/itertools-compress-baseline/check.py)" = 92ea6864a453010fad23030a29a319c5465cfa6e
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyItertools.cs)" = 0f03fbfdf13d304ccd7fa99a021b0ea4bb9a5a78
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyFilter.cs)" = fc5080de4678c3b537b1c8125afbd5b133586237
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyMap.cs)" = 5e8f48fc1d9cdd50d364caa101d5b4ea5c8804a4
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyCount.cs)" = af6a90112016c50d731946b3c3a72c59645c56c8
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyStarMap.cs)" = 4f3652974bb32e9fbd3cb02863d1f372efb8b6f9
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyCycle.cs)" = 37af165bd1f9938561c43da94dad1d8c9fcc6aca
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyNativeType.cs)" = 8c628e659e526e1b5f557351a671d3581c97af40
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyObject.cs)" = ed05c8094541362e2d7f36ddc34c3914fda47741
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyBuiltins.cs)" = 81e425f4802fb76f7d7445f02c3536507459b45a
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyIter.cs)" = a6c945495b8d89ce9385aa257ccf9cc28fd78508
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyIteratorNext.cs)" = c5a5a46df2a63ba65d378f81eb82784c0b230648
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyOpsMagic.cs)" = 5da94501afcdf1d5b74bf201c48968a050ef77ea
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyNativeModules.cs)" = 419c3e22698ff96561cbae9379cea0424a6aff7b
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyForeignObject.cs)" = 811b505f208a6c53a2ac4b5deb1c9a6889a6f10f
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyAbc.cs)" = 33886a164fe81478494d65382877c12e039a4a34
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/PyCountProtocolTests.cs)" = 27567eeeda20554780e702139d9e73d841154978
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/PyMapTests.cs)" = 93b740d3bf32336ead8c13293b547550eb9a460d
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/PyStarMapTests.cs)" = 8c2ffe63263d76410a8133f817b11b54239d89a0
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/PyCycleTests.cs)" = c97dee01c8485cf2f0861b54e3448859160670e9
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/PyItertoolsTests.cs)" = ba331b42c46344a3dd146d73cb0b94c2ceb23e4b
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/PyProviderAbiContractTests.cs)" = d4aba865c458dc4670165fe3a2d7f8f37b7602e0
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/PyModuleCacheAliasBoundaryTests.cs)" = 52cd23e56b3a690225151ff5d3ea803355820064
+          test "$(git rev-parse HEAD:tests/e2e/phase3/m3_6_itertools_starmap.py)" = 3010c11afc092a21b56711a91c3cb74f0d3b9ccc
+          test "$(git rev-parse HEAD:tests/e2e/phase2/m2_5_filter.py)" = a851eeb596198765773f5945f37e7529a56d441b
+          test "$(git rev-parse HEAD:tests/cases/itertools_count/iteration_consumers/entry.py)" = 561ebbce24f9c54c8fafb6a9a220c547a43966ce
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/PyCompressProtocolTests.cs)" = 7c374ca52dbd653e8de86e51cead45b815d42112
+          test "$(git rev-parse HEAD:docs/stdlib.md)" = b37f522ad92b4f3506f2a8b430c14728da58bf36
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyCompress.cs)" = 30da357ce900385ddba4da4e39f468d0aea32ad1
+          export WORKROOT="$(mktemp -d "$RUNNER_TEMP/itertools-compress-baseline-XXXXXXXX")"
+          echo "WORKROOT=$WORKROOT" >> "$GITHUB_ENV"
+          uv venv --managed-python --python 3.9.25 "$WORKROOT/cp39"
+          uv venv --managed-python --python 3.12.13 "$WORKROOT/cp312"
+          export PYTHON="$WORKROOT/cp312/bin/python"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$WORKROOT"
+          test "$(dotnet --version)" = 10.0.404
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$WORKROOT/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$WORKROOT/build.jsonl"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          status=0
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyCompressProtocolTests|FullyQualifiedName~PyCountProtocolTests|FullyQualifiedName~PyMapTests|FullyQualifiedName~PyStarMapTests|FullyQualifiedName~PyCycleTests|FullyQualifiedName~PyItertoolsTests|FullyQualifiedName~PyTraceStateArtifactTests|FullyQualifiedName~PyModuleCacheAliasTests' --logger 'console;verbosity=normal' 2>&1 | tee "$WORKROOT/managed.log" || status=$?
+          if test "$status" = 0; then
+            "$PYTHON" -IBS "$GITHUB_WORKSPACE/harness/tools/itertools-compress-baseline/check.py" || status=$?
+          fi
+          mkdir -p "$WORKROOT/receipts"
+          cp "$WORKROOT/managed.log" "$WORKROOT/receipts/managed.log"
+          sha256sum target/release/ryupy runtime/RyuPy.Runtime.Tests/bin/Release/net10.0/RyuPy.Runtime.dll runtime/RyuPy.Runtime.Tests/bin/Release/net10.0/RyuPy.Runtime.Tests.dll | tee "$WORKROOT/receipts/actual-tools.sha256"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          exit "$status"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: itertools-compress-candidate-receipts
+          path: ${{ env.WORKROOT }}/receipts
+          if-no-files-found: warn
