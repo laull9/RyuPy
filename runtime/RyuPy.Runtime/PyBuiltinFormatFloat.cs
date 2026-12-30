@@ -1,4 +1,4 @@
-// 显式g/G复用.NET10正确舍入的标准数字后端；Python精度、特殊数和padding由本层控制。
+// 显式g/G及f/F复用.NET10正确舍入的标准数字后端；Python精度、特殊数和padding由本层控制。
 using System;
 using System.Globalization;
 
@@ -13,19 +13,29 @@ internal static partial class PyBuiltinFormat
     private static string GeneralFloat(double value, Spec spec)
     {
         // 调用者已经检查句法、接收类型和CP的INT_MAX精度边界；nan/inf也不能绕过这些检查。
-        if (spec.Type is not ("g" or "G") || spec.Alternate || spec.CoerceZero || spec.Group != '\0')
+        bool fixedPoint = spec.Type is "f" or "F";
+        if ((!fixedPoint && spec.Type is not ("g" or "G")) || spec.Alternate || spec.CoerceZero || spec.Group != '\0')
             throw Own(new PyNotImplementedError("format: this float specification is not supported yet"));
-        // 特殊数及零不调用数字后端，大precision仍是常数长度结果；只限制非零finite。
-        if (double.IsFinite(value) && value != 0.0 && spec.Precision > BackendMaxPrecision)
+        // f/F的有限零也需要真实小数位输出；g/G的零和特殊数仍保持常数长度结果。
+        if (double.IsFinite(value) && (fixedPoint || value != 0.0) && spec.Precision > BackendMaxPrecision)
             throw Own(new PyNotImplementedError("format: precision exceeds the numeric backend limit"));
         int width = Width(spec);
-        int precision = spec.Precision < 0 ? 6 : Math.Max(1, (int)spec.Precision);
-        bool upper = spec.Type == "G";
+        int precision = spec.Precision < 0 ? 6 : Math.Max(fixedPoint ? 0 : 1, (int)spec.Precision);
+        // f/F的整数部分至多309位；有限值含符号和小数点的上界在调用后端前即有证明。
+        // 后端精度上限使该保守上界不拒绝任何本来可表示的有效精度。
+        if (fixedPoint && double.IsFinite(value)) Capacity((long)precision + 311L);
+        bool upper = spec.Type is "G" or "F";
         // nan忽略输入signbit；负零仍有负号，不能用value<0判断。
         bool negative = !double.IsNaN(value) && double.IsNegative(value);
         string digits;
         if (double.IsNaN(value)) digits = upper ? "NAN" : "nan";
         else if (double.IsInfinity(value)) digits = upper ? "INF" : "inf";
+        else if (fixedPoint)
+        {
+            // 标准F以小数位数传入.NET10的原始double舍入后端（包括F0），不用最短往返表示再格式化。
+            string format = precision == 6 ? "F6" : "F" + precision.ToString(CultureInfo.InvariantCulture);
+            digits = Math.Abs(value).ToString(format, CultureInfo.InvariantCulture);
+        }
         else if (value == 0.0) digits = "0";
         else
         {

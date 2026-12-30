@@ -71,7 +71,7 @@ public sealed class PyBuiltinFormatFloatTests
     {
         foreach (double value in new[] { 1.0, double.NaN, double.PositiveInfinity })
         {
-            foreach (string spec in new[] { "f", "e", "%", ".2", ">10", "#g", "zg", ",g", "_g", "n" })
+            foreach (string spec in new[] { "e", "%", ".2", ">10", "#g", "zg", ",g", "_g", "n", "#f", "zF", ",f", "_F" })
                 Assert.Throws<PyNotImplementedError>(() => Format(value, spec));
             foreach (string spec in new[] { "x", "s", ",n" })
                 Assert.Throws<PyValueError>(() => Format(value, spec));
@@ -86,5 +86,47 @@ public sealed class PyBuiltinFormatFloatTests
         Assert.Equal("0", Format(0.0, ".1000000000g"));
         Assert.Equal("-000000000", Format(-0.0, "+010.2147483647G"));
         Assert.Throws<PyNotImplementedError>(() => Format(1.0, "😀>536870897g"));
+    }
+
+    [Theory]
+    [InlineData(1.25, "f", "1.250000")]
+    [InlineData(1.25, ".1f", "1.2")]
+    [InlineData(1.75, ".1F", "1.8")]
+    [InlineData(2.5, ".0f", "2")]
+    [InlineData(3.5, ".0F", "4")]
+    [InlineData(2.675, ".2f", "2.67")]
+    [InlineData(9.999995, ".2f", "10.00")]
+    [InlineData(-0.0, "f", "-0.000000")]
+    [InlineData(-0.0001, "+08.2F", "-0000.00")]
+    [InlineData(1.25, "*^8.2f", "**1.25**")]
+    [InlineData(1.25, "😀^7.2F", "😀1.25😀😀")]
+    public void FixedPrecisionUsesFractionalDigitsAndExactSignAndFill(double value, string spec, string expected) =>
+        Assert.Equal(expected, Format(value, spec));
+
+    [Fact]
+    public void FixedExtremesRetainTheActualBinaryValueAndSpecialText()
+    {
+        Assert.Equal("\ud8001.25\ud800\ud800", Format(1.25, "\ud800^7.2f"));
+        Assert.Equal("0." + new string('0', 323) + "5", Format(double.Epsilon, ".324f"));
+        Assert.Equal("-0." + new string('0', 323) + "5", Format(-double.Epsilon, ".324F"));
+        Assert.Equal(new System.Numerics.BigInteger(double.MaxValue).ToString(System.Globalization.CultureInfo.InvariantCulture), Format(double.MaxValue, ".0f"));
+        Assert.Equal("0." + new string('0', 50), Format(0.0, ".50f"));
+        Assert.Equal("0.10000000149011612", PyOps.CallBuiltin("format", [0.1f, ".17f"], [], []));
+        Assert.Equal("+000000INF", Format(double.PositiveInfinity, "+010.4F"));
+        Assert.Equal("-inf", Format(double.NegativeInfinity, ".4f"));
+        double negativeNaN = BitConverter.Int64BitsToDouble(unchecked((long)0xfff8000000000000UL));
+        Assert.Equal(" NAN", Format(negativeNaN, " .2F"));
+        Assert.Equal("nan", Format(negativeNaN, "f"));
+    }
+
+    [Fact]
+    public void FixedParserErrorsStillPrecedeThePresentation()
+    {
+        foreach (double value in new[] { 0.0, 1.0, double.NaN, double.PositiveInfinity })
+        {
+            Assert.Equal("precision too big", Assert.Throws<PyValueError>(() => Format(value, ".2147483648f")).Message);
+            Assert.Throws<PyValueError>(() => Format(value, ".f"));
+            Assert.Throws<PyValueError>(() => Format(value, "1.2fX"));
+        }
     }
 }

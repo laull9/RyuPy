@@ -71,7 +71,8 @@ public sealed class PyBuiltinFormatSpecTests
         {
             Assert.Throws<PyValueError>(() => Format(value, "x"));
             Assert.Equal("precision too big", Assert.Throws<PyValueError>(() => Format(value, ".2147483648g")).Message);
-            Assert.Throws<PyNotImplementedError>(() => Format(value, "f"));
+            Assert.Throws<PyNotImplementedError>(() => Format(value, "#f"));
+            Assert.Throws<PyNotImplementedError>(() => Format(value, "zF"));
         }
         Assert.Equal("1.0", Format(1.0, "")); Assert.Equal("-0.0", Format(-0.0, ""));
     }
