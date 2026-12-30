@@ -47,4 +47,72 @@ public class PyDateTimeTests
         Assert.Throws<PyOverflowError>(() => Call(New("date", [1L, 1L, 1L]), "__sub__", New("timedelta", [1L])));
         Assert.Equal("01:02:03.000456", Call(New("time", [1L, 2L, 3L, 456L]), "isoformat"));
     }
+    [Fact]
+    public void CombineKeepsCanonicalTypeDateAndClockFieldsWithOmittedZoneDistinctFromNone()
+    {
+        var attributes = PyDateTimeModule.CreateAttributes();
+        object type = attributes["datetime"]!;
+        Assert.Same(type, PyDateTimeModule.CreateAttributes()["datetime"]);
+        var combine = Assert.IsType<PyFunction>(PyObject.GetAttr(type, "combine"));
+        Assert.Same(combine, PyObject.GetAttr(type, "combine"));
+        Assert.Equal("combine", combine.Name);
+        Assert.Throws<PyAttributeError>(() => PyObject.GetAttr(attributes["date"], "combine"));
+        object date = New("datetime", [2024L, 2L, 29L, 17L, 4L, 5L]);
+        object zone = New("timezone", [New("timedelta", [0L, 20700L])]);
+        object time = New("time", [1L, 2L, 3L, 456789L, zone], ["fold"], [1L]);
+        var result = Assert.IsType<PyDateTimeValue>(PyOps.CallValue(combine, [date, time], [], []));
+        Assert.Same(type, PyObject.TypeOf(result));
+        Assert.Equal("2024-02-29T01:02:03.456789+05:45", Call(result, "isoformat"));
+        Assert.Equal(1L, PyObject.GetAttr(result, "fold"));
+        Assert.Same(zone, PyObject.GetAttr(result, "tzinfo"));
+        var cleared = PyOps.CallValue(combine, [], ["time", "date", "tzinfo"], [time, date, PyNone.Instance]);
+        Assert.Same(PyNone.Instance, PyObject.GetAttr(cleared, "tzinfo"));
+        Assert.Equal("2024-02-29T01:02:03.456789", Call(cleared!, "isoformat"));
+        var overridden = PyOps.CallValue(combine, [date, time, PyDateTimeModule.Utc], [], []);
+        Assert.Same(PyDateTimeModule.Utc, PyObject.GetAttr(overridden, "tzinfo"));
+        Assert.Equal("2024-02-29T01:02:03.456789+00:00", Call(overridden!, "isoformat"));
+        var largest = PyOps.CallValue(combine, [PyObject.GetAttr(attributes["date"], "max"),
+            PyObject.GetAttr(attributes["time"], "max")], [], []);
+        Assert.Equal("9999-12-31T23:59:59.999999", Call(largest!, "isoformat"));
+    }
+
+    [Fact]
+    public void CombineDoesNotInvokeLocalTimezoneUntilActualConsumption()
+    {
+        object? seen = null;
+        int calls = 0;
+        var cls = (PyClass)PyOps.PrepareRuntimeDerivedClassForMode("CombineZone", [PyDateTimeTzInfo.Root], false);
+        cls.SetAttr("utcoffset", PyNativeFunctions.Create("utcoffset", ["self", "dt"], [null, null], 2,
+            args => { calls++; seen = args[1]; return new PyDateTimeDelta(7200000000L); }));
+        PyOps.FinalizeOrdinaryClass(cls);
+        object? zone = cls.Invoke([], [], []);
+        object clock = New("time", [2L], ["tzinfo", "fold"], [zone, 1L]);
+        object date = New("date", [2024L, 10L, 27L]);
+        var combine = PyObject.GetAttr(PyDateTimeModule.CreateAttributes()["datetime"], "combine");
+        var result = PyOps.CallValue(combine, [date, clock], [], []);
+        Assert.Equal(0, calls);
+        Assert.Same(zone, PyObject.GetAttr(result, "tzinfo"));
+        Assert.Equal(1L, PyObject.GetAttr(result, "fold"));
+        Assert.Equal("2024-10-27T02:00:00+02:00", Call(result!, "isoformat"));
+        Assert.Same(result, seen);
+        Assert.Equal(1, calls);
+        var explicitZone = PyOps.CallValue(combine, [date, New("time", []), zone], [], []);
+        Assert.Same(zone, PyObject.GetAttr(explicitZone, "tzinfo"));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void CombineRejectsNonNativeArgumentsAndUsesExistingBinder()
+    {
+        object? combine = PyObject.GetAttr(PyDateTimeModule.CreateAttributes()["datetime"], "combine");
+        object date = New("date", [2024L, 1L, 2L]);
+        object time = New("time", [1L]);
+        Assert.Throws<PyTypeError>(() => PyOps.CallValue(combine, ["2024-01-02", time], [], []));
+        Assert.Throws<PyTypeError>(() => PyOps.CallValue(combine, [date, date], [], []));
+        Assert.Throws<PyTypeError>(() => PyOps.CallValue(combine, [date, time, new object()], [], []));
+        Assert.Throws<PyTypeError>(() => PyOps.CallValue(combine, [date], [], []));
+        Assert.Throws<PyTypeError>(() => PyOps.CallValue(combine, [date, time], ["unknown"], [1L]));
+        Assert.Throws<PyTypeError>(() => PyOps.CallValue(combine, [date, time], ["date"], [date]));
+        Assert.Throws<PyTypeError>(() => PyOps.CallValue(combine, [date, time, null, null], [], []));
+    }
 }

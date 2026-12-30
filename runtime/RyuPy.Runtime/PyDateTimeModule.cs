@@ -8,6 +8,7 @@ public static class PyDateTimeModule
 {
     internal const long Day = 86400000000L;
     internal static readonly PyDateTimeZone Utc = new(0, null);
+    private static readonly object MissingCombineZone = new();
     /// <summary>创建原生类型以及明确实现的类方法和常量。</summary>
     public static Dictionary<string, object?> CreateAttributes() => new(Canonical.Value, StringComparer.Ordinal);
     private static readonly Lazy<Dictionary<string, object?>> Canonical = new(BuildAttributes);
@@ -28,6 +29,7 @@ public static class PyDateTimeModule
         zone.SetAttr("min", new PyDateTimeZone(-Day + 60000000L, null)); zone.SetAttr("max", new PyDateTimeZone(Day - 60000000L, null));
         date.SetAttr("fromordinal", Function("fromordinal", ["n"], [null], 1, a => PyDateTimeValue.FromOrdinal(Index(a[0]), false)));
         datetime.SetAttr("fromordinal", Function("fromordinal", ["n"], [null], 1, a => PyDateTimeValue.FromOrdinal(Index(a[0]), true)));
+        datetime.SetAttr("combine", Function("combine", ["date", "time", "tzinfo"], [null, null, MissingCombineZone], 2, Combine));
         date.SetAttr("min", new PyDateTimeValue(0, false, null, 0)); date.SetAttr("max", new PyDateTimeValue(new DateTime(9999, 12, 31).Ticks / 10, false, null, 0));
         datetime.SetAttr("min", new PyDateTimeValue(0, true, null, 0)); datetime.SetAttr("max", new PyDateTimeValue(DateTime.MaxValue.Ticks / 10, true, null, 0));
         date.SetAttr("resolution", new PyDateTimeDelta(Day)); datetime.SetAttr("resolution", new PyDateTimeDelta(1));
@@ -35,6 +37,19 @@ public static class PyDateTimeModule
         delta.SetAttr("min", new PyDateTimeDelta(-new BigInteger(999999999) * Day));
         delta.SetAttr("max", new PyDateTimeDelta(new BigInteger(1000000000) * Day - 1)); delta.SetAttr("resolution", new PyDateTimeDelta(1));
         return new() { ["date"] = date, ["datetime"] = datetime, ["time"] = time, ["timedelta"] = delta, ["timezone"] = zone, ["tzinfo"] = tzinfo, ["MINYEAR"] = 1L, ["MAXYEAR"] = 9999L };
+    }
+    private static object Combine(object?[] args)
+    {
+        if (args[0] is not PyDateTimeValue date)
+            throw new PyTypeError("combine() argument 1 must be datetime.date");
+        if (args[1] is not PyDateTimeClock time)
+            throw new PyTypeError("combine() argument 2 must be datetime.time");
+        // 省略时区保留time中的真实引用；显式None清除。仅接受本地时区，不调用外来类桥或偏移回调。
+        object? zone = ReferenceEquals(args[2], MissingCombineZone) ? time.Zone : args[2];
+        if (zone is IPyForeignObject || zone is PyInstance instance &&
+            (instance.ForeignInstance is not null || instance.Class.HasForeignHierarchy || instance.Class.ForeignClass is not null))
+            throw new PyTypeError("tzinfo argument must be None or of a local tzinfo subclass");
+        return new PyDateTimeValue(date.Microseconds / Day * Day + time.Microseconds, true, Zone(zone), time.Fold);
     }
     private static PyNativeType Type(string name, string[] names, object?[] defaults, int required, Func<object?[], object?> body,
         Func<object?, bool> accepts, string[]? bases = null, string[]? kinds = null)
