@@ -153,8 +153,21 @@ public static partial class PyOps
 
     private static object JoinText(string separator, object? value)
     {
+        string[]? parts = null;
+        if (value is PyList list)
+        {
+            // Items 保留原来的数值背板物化；仅精确 CLR 字符串可无回调地冻结到最终数组。
+            var source = list.Items;
+            parts = new string[source.Count];
+            if (TryCopyRawJoinList(source, parts))
+                return PyUnicodePoints.Join(separator, parts);
+        }
+
+        // 非文本、派生文本等仍须先完整冻结输入，再按旧顺序转换和报错。
+        // 即使之前已读过部分精确文本，也不能以此前引用替代这次快照中的对应元素。
         object?[] items = ToSequence(value);
-        var parts = new string[items.Length];
+        if (parts is null || parts.Length != items.Length)
+            parts = new string[items.Length];
         for (int i = 0; i < items.Length; i++)
         {
             parts[i] = TryAsText(items[i], out string text)
@@ -162,6 +175,22 @@ public static partial class PyOps
                 : throw new PyTypeError($"sequence item {i}: expected str instance, {PyRepr.TypeName(items[i])} found");
         }
         return PyUnicodePoints.Join(separator, parts);
+    }
+
+    private static bool TryCopyRawJoinList(List<object?> source, string[] parts)
+    {
+        var iterator = source.GetEnumerator();
+        int index = 0;
+        while (true)
+        {
+            bool next;
+            // 只有 List 原生游标报告版本变化时退回旧快照；正常非文本路径不走异常。
+            try { next = iterator.MoveNext(); }
+            catch (InvalidOperationException) { return false; }
+            if (!next) return index == parts.Length;
+            if (index >= parts.Length || iterator.Current is not string text) return false;
+            parts[index++] = text;
+        }
     }
 
     private static string AsText(object? value) =>
