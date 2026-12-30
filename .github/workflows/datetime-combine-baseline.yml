@@ -1,0 +1,96 @@
+name: Native datetime combine value and call scope
+on:
+  push:
+    branches: [wip/native-integrated-reversed-minmax-default-v1-datetime-scope]
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BASE: b19956dfc3e5f8d704b3b126da7db1af4483f2e6
+      TREE: 2d817c68d3eeddea05aa62477c849c8a1a8e3190
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: b19956dfc3e5f8d704b3b126da7db1af4483f2e6
+          fetch-depth: 3
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/mimetypes-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - name: Exact product, CP source identity, native JIT and standalone
+        working-directory: stock
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git -C ../harness rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^")" = b6d764a6a19b8123710538238ac55f35fd0d1cd9
+          test "$(git rev-parse "$BASE^^{tree}")" = ae9b7f4a5beb821eb5c1d53524e8edbe81851e42
+          printf '%s\n' runtime/RyuPy.Runtime.Tests/PyReversedProtocolTests.cs runtime/RyuPy.Runtime/PyBuiltins.cs | diff - <(git diff --name-only "$BASE^" "$BASE" | LC_ALL=C sort)
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyBuiltins.cs")" = e78a9413c15d7bae087a7f7ac0434b6b975254ac
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime/PyBuiltins.cs")" = 53630933f0484876b77e518a37086d58fbf4fc28
+          test "$(git rev-parse "$BASE:runtime/RyuPy.Runtime.Tests/PyReversedProtocolTests.cs")" = f61e50fd98cadfb9e1a8be3ad757f89f2b99ffe0
+          test "$(git rev-parse "$BASE^^")" = 6d4555c6a8b2ca3c13566cb658ce218e35ebec0c
+          test "$(git rev-parse "$BASE^^^{tree}")" = eaa367f026d46b08ddacc6ee87932e393ed14cf3
+          printf '%s\n' runtime/RyuPy.Runtime.Tests/PyDateTimeTests.cs runtime/RyuPy.Runtime/PyDateTimeModule.cs runtime/RyuPy.Runtime/PyFormatValue.cs | diff - <(git diff --name-only "$BASE^^" "$BASE^" | LC_ALL=C sort)
+          test "$(git rev-parse "$BASE^^:runtime/RyuPy.Runtime.Tests/PyDateTimeTests.cs")" = 356bc20666f096275c09a359c5e89efb85d78bde
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime.Tests/PyDateTimeTests.cs")" = 7355b3177ceeffc8c480ebecdf19fac961beb0d2
+          test "$(git rev-parse "$BASE^^:runtime/RyuPy.Runtime/PyDateTimeModule.cs")" = ed8ce425a8214b85afcaf16638685e71ef54df2d
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyDateTimeModule.cs")" = 35757ce30a8e8120bd081482c4c25e64715f29aa
+          test "$(git rev-parse "$BASE^^:runtime/RyuPy.Runtime/PyFormatValue.cs")" = 4abccb1b10450d16b7e7dd87d77d64a0fe407cbf
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyFormatValue.cs")" = b9c7972c5034d9ed3beadb42d4ef6a959147709b
+          test "$(git rev-parse "$BASE^^:runtime/RyuPy.Runtime/PyBuiltins.cs")" = e78a9413c15d7bae087a7f7ac0434b6b975254ac
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyBuiltins.cs")" = e78a9413c15d7bae087a7f7ac0434b6b975254ac
+          test "$(git rev-parse "$BASE^^:runtime/RyuPy.Runtime/PyIter.cs")" = a6c945495b8d89ce9385aa257ccf9cc28fd78508
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyIter.cs")" = a6c945495b8d89ce9385aa257ccf9cc28fd78508
+          test -z "$(git status --porcelain --untracked-files=no)"
+          export WORKROOT="$(mktemp -d "$RUNNER_TEMP/datetime-combine-baseline-XXXXXXXX")"
+          echo "WORKROOT=$WORKROOT" >> "$GITHUB_ENV"
+          uv venv --managed-python --python 3.9.25 "$WORKROOT/cp39"
+          uv venv --managed-python --python 3.12.13 "$WORKROOT/cp312"
+          export PYTHON="$WORKROOT/cp312/bin/python"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$WORKROOT"
+          test "$(dotnet --version)" = 10.0.404
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$WORKROOT/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$WORKROOT/build.jsonl"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          test "$(git -C ../harness rev-parse HEAD:tools/datetime-combine-baseline/case.py)" = f5da7a78bef67a41cf39102b8cf4a8c1854f5f7b
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyDateTimeModule.cs)" = 35757ce30a8e8120bd081482c4c25e64715f29aa
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/PyDateTimeTests.cs)" = 7355b3177ceeffc8c480ebecdf19fac961beb0d2
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyDateTimeTests|FullyQualifiedName~PyDateTimeTzInfoTests'
+          "$PYTHON" -BS "$GITHUB_WORKSPACE/harness/tools/datetime-combine-baseline/check.py"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: datetime-combine-scope-receipts
+          path: ${{ env.WORKROOT }}/receipts
+          if-no-files-found: warn
