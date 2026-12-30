@@ -39,6 +39,7 @@ public static partial class PyObject
             : native is PyCycle ? PyCycle.Type
             : native is PyStarMap ? PyStarMap.Type
             : native is PyAttrGetter ? PyAttrGetter.Type
+            : native is PyItemGetter ? PyItemGetter.Type
             : native is PyCount ? PyCount.Type
             : NativeInstanceType(native),
         PyNativeType => PyType.Get("type"),

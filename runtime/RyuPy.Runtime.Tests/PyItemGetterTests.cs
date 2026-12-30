@@ -61,6 +61,7 @@ public class PyItemGetterTests
     {
         var type = PyOperator.CreateAttributes()["itemgetter"];
         var get = Make(1L);
+        Assert.Same(type, PyObject.TypeOf(get));
         var data = new PyTuple([2L, 3L]);
         var bound = PyObject.GetAttr(get, "__call__");
         var unbound = PyObject.GetAttr(type, "__call__");
@@ -68,6 +69,7 @@ public class PyItemGetterTests
         Assert.Equal(3L, PyOps.CallValue(bound, [data], [], []));
         Assert.Equal(3L, PyOps.CallValue(unbound, [get, data], [], []));
         var fake = new PyInstance(new PyClass("itemgetter"));
+        Assert.NotSame(type, PyObject.TypeOf(fake));
         Assert.Throws<PyTypeError>(() => PyOps.CallValue(unbound, [fake, data], [], []));
     }
 }
