@@ -193,7 +193,7 @@ public static class PyBinder
         }
 
         // 1. 位置实参
-        var extraPositional = new List<object?>();
+        List<object?>? extraPositional = null;
         for (int i = 0; i < args.Length; i++)
         {
             if (i < positionalSlots.Count)
@@ -204,7 +204,7 @@ public static class PyBinder
             }
             else if (varPositional >= 0)
             {
-                extraPositional.Add(args[i]);
+                (extraPositional ??= new List<object?>()).Add(args[i]);
             }
             else
             {
@@ -213,13 +213,13 @@ public static class PyBinder
         }
         if (varPositional >= 0)
         {
-            bound[varPositional] = new PyTuple([.. extraPositional]);
+            bound[varPositional] = new PyTuple(extraPositional is null ? [] : [.. extraPositional]);
             filled[varPositional] = true;
         }
 
         // 2. 关键字实参
-        var positionalOnlyPassed = new List<string>();
-        var extraKeyword = new List<(string Name, object? Value)>();
+        List<string>? positionalOnlyPassed = null;
+        List<(string Name, object? Value)>? extraKeyword = null;
         for (int i = 0; i < kwNames.Length; i++)
         {
             string name = kwNames[i];
@@ -238,11 +238,11 @@ public static class PyBinder
             }
             else if (varKeyword >= 0)
             {
-                extraKeyword.Add((name, value));
+                (extraKeyword ??= new List<(string Name, object? Value)>()).Add((name, value));
             }
             else if (IsPositionalOnlyName(signature, name))
             {
-                positionalOnlyPassed.Add(name);
+                (positionalOnlyPassed ??= new List<string>()).Add(name);
             }
             else
             {
@@ -251,7 +251,7 @@ public static class PyBinder
                 );
             }
         }
-        if (positionalOnlyPassed.Count > 0)
+        if (positionalOnlyPassed is { Count: > 0 })
         {
             throw new PyTypeError(
                 $"{ErrorName(signature, state)}() got some positional-only arguments passed as keyword "
@@ -261,17 +261,20 @@ public static class PyBinder
         if (varKeyword >= 0)
         {
             var dict = new PyDict();
-            foreach (var (name, value) in extraKeyword)
+            if (extraKeyword is not null)
             {
-                dict.Set(name, value);
+                foreach (var (name, value) in extraKeyword)
+                {
+                    dict.Set(name, value);
+                }
             }
             bound[varKeyword] = dict;
             filled[varKeyword] = true;
         }
 
         // 3. 默认值与缺失检查
-        var missingPositional = new List<string>();
-        var missingKeywordOnly = new List<string>();
+        List<string>? missingPositional = null;
+        List<string>? missingKeywordOnly = null;
         for (int i = 0; i < count; i++)
         {
             if (filled[i] || signature.Kinds[i] == PyParamKind.VarPositional
@@ -287,18 +290,18 @@ public static class PyBinder
             }
             if (signature.Kinds[i] == PyParamKind.KeywordOnly)
             {
-                missingKeywordOnly.Add(signature.Names[i]);
+                (missingKeywordOnly ??= new List<string>()).Add(signature.Names[i]);
             }
             else
             {
-                missingPositional.Add(signature.Names[i]);
+                (missingPositional ??= new List<string>()).Add(signature.Names[i]);
             }
         }
-        if (missingPositional.Count > 0)
+        if (missingPositional is { Count: > 0 })
         {
             throw MissingArguments(signature, state, missingPositional, "positional");
         }
-        if (missingKeywordOnly.Count > 0)
+        if (missingKeywordOnly is { Count: > 0 })
         {
             throw MissingArguments(signature, state, missingKeywordOnly, "keyword-only");
         }
