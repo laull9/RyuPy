@@ -1,0 +1,77 @@
+name: Native synchronous for leaf target baseline diagnostic
+on:
+  push:
+    branches: [wip/native-for-leaf-target-baseline-20261230]
+permissions:
+  contents: read
+jobs:
+  exact-product-diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: f7f1fe75d542f0f80acaa8eb35f6a58224070811
+      TREE: 2a81b9a2112debd5ec9c6292525aab972e89294c
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f7f1fe75d542f0f80acaa8eb35f6a58224070811
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/for-leaf-target-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - name: Exact original product, CP source receipts, native PIC and physical standalone
+        working-directory: stock
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git -C ../harness rev-parse HEAD^)" = "$BASE"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          printf '%s\n' .github/workflows/for-leaf-target-baseline.yml tools/for-leaf-target-baseline/cases.json tools/for-leaf-target-baseline/check.py tools/for-leaf-target-baseline/pins.json | diff - <(git -C ../harness diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git -C ../harness rev-parse HEAD:tools/for-leaf-target-baseline/check.py)" = 8b8cf7835a2ba03b5d79fb4d059103679e3da719
+          test "$(git -C ../harness rev-parse HEAD:tools/for-leaf-target-baseline/pins.json)" = 455a5e3ab6bbe28a93afe83898db20714665b030
+          test "$(git -C ../harness rev-parse HEAD:tools/for-leaf-target-baseline/cases.json)" = c2f40a981a6dff7c6b14c691e3c3fe2de77f7a9f
+          export WORKROOT="$(mktemp -d "$RUNNER_TEMP/for-leaf-target-baseline-XXXXXXXX")"
+          echo "WORKROOT=$WORKROOT" >> "$GITHUB_ENV"
+          uv venv --managed-python --python 3.9.25 "$WORKROOT/cp39"
+          uv venv --managed-python --python 3.12.13 "$WORKROOT/cp312"
+          export PYTHON="$WORKROOT/cp312/bin/python"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$WORKROOT"
+          test "$(dotnet --version)" = 10.0.404
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          cargo build --locked --release -p ryupy-cli --message-format=json-render-diagnostics > "$WORKROOT/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; assert [r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]==[[]]' "$WORKROOT/build.jsonl"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          "$PYTHON" -IBS "$GITHUB_WORKSPACE/harness/tools/for-leaf-target-baseline/check.py"
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: for-leaf-target-f7f1fe-diagnostic-receipts
+          path: ${{ env.WORKROOT }}/receipts
+          if-no-files-found: warn
