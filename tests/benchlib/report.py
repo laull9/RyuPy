@@ -10,8 +10,8 @@
 # 结果文件
 
 默认仅展示结果；`--save NAME` 显式保存一份仓库外的 `NAME.json`，
-`--compare NAME` 读取后逐项对比 RyuPy 的墙钟时间。结果包含机器、工具链、提交号与参数，
-不同机器之间的结果不应直接比较。
+`--compare NAME` 读取后展示历史裸观测、CPython 对照漂移及归一化比值。当前结果格式不含
+同一宿主连续性、逐例源码身份及正式采样资格证明，因此历史对比只作描述，不判定版本性能改善或退化。
 """
 
 from __future__ import annotations
@@ -252,34 +252,83 @@ def validate_comparison(backend: str, native: bool, baseline_env: dict, baseline
         raise ValueError("基线结果 native 与 environment 不一致")
 
 
+def _comparison_median(values: object) -> float | None:
+    """历史采样必须全组有效；禁止静默删掉无效值后重新计算中位数。"""
+    if not isinstance(values, list) or not values:
+        return None
+    try:
+        if any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0 for value in values):
+            return None
+        middle = statistics.median(values)
+        return middle if math.isfinite(middle) and middle > 0 else None
+    except (OverflowError, ValueError):
+        return None
+
+
+def _comparison_ratio(numerator: float | None, denominator: float | None) -> float | None:
+    if numerator is None or denominator is None:
+        return None
+    try:
+        ratio = numerator / denominator
+        return ratio if math.isfinite(ratio) and ratio > 0 else None
+    except (OverflowError, ZeroDivisionError):
+        return None
+
+
+def _comparison_delta(before: float | None, after: float | None) -> str:
+    ratio = _comparison_ratio(after, before)
+    if ratio is None:
+        return "N/A"
+    delta = (ratio - 1) * 100
+    return f"{delta:+.1f}%" if math.isfinite(delta) else "N/A"
+
+
+def _comparison_ms(value: float | None) -> str:
+    return "N/A" if value is None else fmt_ms(value)
+
+
+def _comparison_fmt_ratio(value: float | None) -> str:
+    return "N/A" if value is None else f"{value:.2f}x"
+
+
 def compare_table(results: list[Result], baseline_env: dict, baseline: dict[str, dict]) -> list[str]:
-    """与历史结果对比 RyuPy 墙钟与分配量；变化超过 ±5% 才标记方向。"""
+    """历史文件只有描述性观测；对照归一化不等同于正式性能资格。"""
     for result in results:
         validate_comparison(result.backend, result.native, baseline_env, baseline)
     lines = [
         f"对比基线（{baseline_env.get('backend', 'jit')}，旧缺字段按JIT）：提交 {baseline_env.get('commit')}（{baseline_env.get('date')}）",
+        "仅描述性原始观察：缺少可核验的同宿主、工具链、逐例源码及正式采样资格，不判定版本性能改善或退化。",
+        "归一化比值 = 当前 (CPython / RyuPy) / 基线 (CPython / RyuPy)；仅作描述，不是优化结论。",
         "",
-        "| 基准 | 基线 RyuPy ms | 当前 RyuPy ms | 变化 | 基线分配 MiB | 当前分配 MiB |",
-        "| --- | ---: | ---: | ---: | ---: | ---: |",
+        "| 基准 | 基线 RyuPy ms | 当前 RyuPy ms | RyuPy 裸变化 | 基线 CPython ms | 当前 CPython ms | CPython 漂移 | 基线 CP/R | 当前 CP/R | 归一化比值 | 基线分配 MiB | 当前分配 MiB |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
-    ratios = []
+    unavailable = []
     for result in results:
         old = baseline.get(result.bench.name)
         if result.status not in ("ok", "ready") or not old or old.get("status") not in ("ok", "ready") or not result.ryupy or not old.get("ryupy"):
+            unavailable.append(result.bench.name)
             continue
-        old_series = Series.from_json(old["ryupy"])
-        before = median(old_series.wall_ms)
-        after = median(result.ryupy.wall_ms)
-        change = after / before - 1 if before else 0.0
-        if not result.bench.is_startup:
-            ratios.append(before / after)
-        mark = "🟢" if change < -0.05 else ("🔴" if change > 0.05 else "")
+        old_series = old["ryupy"] if isinstance(old["ryupy"], dict) else {}
+        before = _comparison_median(old_series.get("wall_ms"))
+        after = _comparison_median(result.ryupy.wall_ms)
+        old_cp = old.get("cpython")
+        cp_before = _comparison_median(old_cp.get("wall_ms")) if isinstance(old_cp, dict) else None
+        cp_after = _comparison_median(result.cpython.wall_ms) if result.cpython else None
+        old_ratio = _comparison_ratio(cp_before, before)
+        new_ratio = _comparison_ratio(cp_after, after)
+        normalized = _comparison_ratio(new_ratio, old_ratio)
+        old_stats = old_series.get("stats")
+        old_alloc = old_stats.get("alloc_bytes") if isinstance(old_stats, dict) else None
         lines.append(
-            f"| {result.bench.name} | {fmt_ms(before)} | {fmt_ms(after)} | {change * 100:+.1f}% {mark} "
-            f"| {fmt_mb(old_series.stats.get('alloc_bytes'))} | {fmt_mb(result.ryupy.stats.get('alloc_bytes'))} |"
+            f"| {result.bench.name} | {_comparison_ms(before)} | {_comparison_ms(after)} "
+            f"| {_comparison_delta(before, after)} | {_comparison_ms(cp_before)} | {_comparison_ms(cp_after)} "
+            f"| {_comparison_delta(cp_before, cp_after)} | {_comparison_fmt_ratio(old_ratio)} "
+            f"| {_comparison_fmt_ratio(new_ratio)} | {_comparison_fmt_ratio(normalized)} "
+            f"| {fmt_mb(old_alloc)} | {fmt_mb(result.ryupy.stats.get('alloc_bytes'))} |"
         )
-    if (mean := geomean(ratios)) is not None:
-        lines += ["", f"相对基线的几何平均加速：**{mean:.2f}x**"]
+    if unavailable:
+        lines += ["", "失败或无法配对（N/A）：" + "、".join(unavailable)]
     return lines
 
 
