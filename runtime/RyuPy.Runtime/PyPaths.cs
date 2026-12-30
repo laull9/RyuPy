@@ -77,6 +77,7 @@ public sealed class PyPath : PyNativeObject
         "__rtruediv__" => Method(name, ["other"], [null], 1, a => new PyPath(PyOsPath.Join([a[0], Value]))),
         "joinpath" => PyNativeFunctions.CreateVariadic(name, args => new PyPath(PyOsPath.Join([Value, .. args]))),
         "is_absolute" => Method(name, [], [], 0, _ => IsAbsolute),
+        "is_relative_to" => Method(name, ["other"], [null], 1, a => IsRelativeTo(a[0]), ["posonly"]),
         "absolute" => Method(name, [], [], 0, _ => Absolute()),
         "as_posix" => Method(name, [], [], 0, _ => OperatingSystem.IsWindows() ? Value.Replace('\\', '/') : Value),
         "exists" => Method(name, [], [], 0, _ => PyPathQueries.Probe(Value) is not null),
@@ -149,6 +150,25 @@ public sealed class PyPath : PyNativeObject
         foreach (string part in Value[Anchor.Length..].Split(System.IO.Path.DirectorySeparatorChar))
             if (part.Length > 0 && part != ".") parts.Add(part);
         return new PyTuple(parts.ToArray());
+    }
+
+    // 纯词法分量关系，不解析 ..、链接或实际文件；绝不可当作文件系统安全/包含性检查。
+    private bool IsRelativeTo(object? value)
+    {
+        PyOsPath.EnsureLexicalPlatform(OperatingSystem.IsWindows());
+        PyPath other = value switch
+        {
+            PyPath path => path,
+            string text => new PyPath(text),
+            _ => throw new PyNotImplementedError("Path.is_relative_to supports only native str or Path"),
+        };
+        if (!string.Equals(Anchor, other.Anchor, StringComparison.Ordinal)) return false;
+        object?[] ownParts = Parts().Items, otherParts = other.Parts().Items;
+        if (otherParts.Length > ownParts.Length) return false;
+        for (int i = 0; i < otherParts.Length; i++)
+            if (!string.Equals((string?)ownParts[i], (string?)otherParts[i], StringComparison.Ordinal))
+                return false;
+        return true;
     }
 
     private PyPath Move(object? target, bool replace)
