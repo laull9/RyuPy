@@ -20,6 +20,7 @@ public static class PyOsPath
         ["dirname"] = Unary("dirname", p => DirName(p)),
         ["split"] = Unary("split", p => new PyTuple([DirName(p), BaseName(p)])),
         ["splitext"] = Unary("splitext", p => SplitExtension(p)),
+        ["splitdrive"] = PyNativeFunctions.Create("splitdrive", ["p"], [null], 1, a => SplitDrive(Text(a[0]))),
         ["normpath"] = Unary("normpath", p => Normalize(p)),
         ["abspath"] = Unary("abspath", p => Absolute(p)),
         ["isabs"] = Unary("isabs", p => System.IO.Path.IsPathRooted(p)),
@@ -94,6 +95,14 @@ public static class PyOsPath
         string head = path[..(index + 1)];
         if (head.Any(c => !Separator(c))) head = head.TrimEnd(System.IO.Path.DirectorySeparatorChar, '/');
         return head;
+    }
+
+    /// <summary>宿主词法路径拆分；POSIX 不解释盘符，Windows 复用现有有限词法实现。</summary>
+    public static PyTuple SplitDrive(string path)
+    {
+        if (!OperatingSystem.IsWindows()) return new PyTuple(["", path]);
+        var (drive, tail) = PyWindowsPath.SplitDrive(path);
+        return new PyTuple([drive, tail]);
     }
 
     /// <summary>仅最后路径分量参与扩展名，点文件不被视作扩展名。</summary>
