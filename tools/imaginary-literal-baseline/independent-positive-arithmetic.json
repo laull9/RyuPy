@@ -1,0 +1,6 @@
+{
+  "arithmetic_public": {
+    "kind": "new",
+    "source": "u=1.25j\nv=2.5-0.5j\nprint(\"unary\",+u,-u,u.conjugate(),abs(u),complex(u) is u)\nprint(\"add-sub-mul\",u+v,v-u,u*v,2+u,3-u,u*4)\nprint(\"divide\",u/2,v/2j,5/u)\nprint(\"comparisons\",u==complex(0,1.25),0j==False,2j!=1j,hash(2j),hash(-1j))\ntry:\n    u/0j\nexcept ZeroDivisionError as error:\n    print(\"division\",type(error).__name__,str(error))\ntry:\n    u<v\nexcept TypeError:\n    print(\"unordered\")\n"
+  }
+}
