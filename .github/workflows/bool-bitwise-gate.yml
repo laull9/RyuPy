@@ -1,0 +1,73 @@
+name: Exact boolean bitwise candidate gate
+on:
+  push:
+    branches: [wip/bool-bitwise-gate-3765]
+permissions:
+  contents: read
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: 3765bcf195f9f93c4a94942d6f7a97963230781c
+      TREE: 82f6113ab26ed5436c0f4ca8f1304fc24d62cfff
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LC_ALL: C.UTF-8
+      NO_COLOR: '1'
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/bool-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Dual CPython and ordinary native boolean bitwise candidate
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git log -1 --format='%H %P %T'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse 'HEAD^^{tree}')" = "$TREE"
+          printf '%s\n' .github/workflows/bool-bitwise-gate.yml tests/fixtures/bool_bitwise_gate/check.py tests/fixtures/bool_bitwise_gate/entry.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git hash-object runtime/RyuPy.Runtime.Tests/PyBoolBitwiseTests.cs)" = db31d9f40253c1fcde1bec8e761ba72c58c6197b
+          test "$(git hash-object tests/fixtures/bool_bitwise_gate/entry.py)" = ec45d9b36124727aab84dccb3f7d0565636dc88b
+          test "$(git hash-object runtime/RyuPy.Runtime/PyInt.cs)" = 97ba070d37fa7ae8bf17259169de413f33a35c52
+          test "$(git hash-object runtime/RyuPy.Runtime/PyOps.cs)" = d7c52695f0a8c72f81fdb3ac51d03a216534e07c
+          test "$(git hash-object runtime/RyuPy.Runtime/PyPic.cs)" = efbe070c796a85383291c7fa7ce1062ee65b10c4
+          test "$(git hash-object runtime/RyuPy.Runtime/PySequenceOps.cs)" = 0f8365b9ef8c16bac7752d7bb5c2934263927310
+          test "$(git hash-object tests/benchlib/artifact.py)" = 49b496cb0b9821f712dd6cc57d04db5327091f62
+          test -z "$(git status --porcelain --untracked-files=all)"
+          t="$RUNNER_TEMP"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf file
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/bool-$v"
+            test "$("$t/bool-$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$t/bool-3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/bool-3.12.13/bin/python"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR" CARGO_TARGET_DIR="$t/bool-target"
+          unset PYTHONPATH PYTHONHOME RYUPY_RUNTIME_DIR RYUPY_PIC
+          test "$(dotnet --version)" = 10.0.404
+          test "$(rustc --version | awk '{print $2}')" = 1.99.1
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release --filter FullyQualifiedName~PyBoolBitwiseTests --logger "console;verbosity=normal"
+          cargo build --locked -p ryupy-cli
+          cli="$CARGO_TARGET_DIR/debug/ryupy"
+          "$PYTHON" -BS tests/fixtures/bool_bitwise_gate/check.py "$cli" "$t/bool-3.9.25/bin/python" "$t/bool-3.12.13/bin/python"
+          test -z "$(git status --porcelain --untracked-files=all)"
