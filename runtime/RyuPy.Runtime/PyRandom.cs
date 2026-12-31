@@ -21,7 +21,7 @@ public static class PyRandomModule
             ["Random"] = new PyNativeType("Random", "random", (args, names, values) =>
                 PyOps.CallValue(factory, args, names, values), value => value is PyRandom),
         };
-        foreach (string name in new[] { "seed", "random", "getrandbits", "randrange", "randint", "choice", "shuffle",
+        foreach (string name in new[] { "seed", "random", "getrandbits", "randrange", "randint", "choice", "shuffle", "sample",
             "getstate", "setstate", "gauss" }) result[name] = defaults.GetAttr(name);
         return result;
     }
@@ -48,6 +48,8 @@ public sealed class PyRandom : PyNativeObject
             a => Integer(Range(a[0], PyOps.Binary(PyOps.Add, a[1]!, 1L), 1L))),
         "choice" => PyNativeFunctions.Create(name, ["seq"], [null], 1, a => Choice(a[0])),
         "shuffle" => PyNativeFunctions.Create(name, ["x"], [null], 1, a => { Shuffle(a[0]); return null; }),
+        "sample" => PyNativeFunctions.Create(name, ["population", "k", "counts"], [null, null, PyNone.Instance], 2,
+            a => Sample(a[0], a[1], a[2]), ["pos", "pos", "kwonly"]),
         "getstate" or "setstate" or "gauss" => Unsupported(name),
         _ => throw Missing(name),
     };
@@ -190,5 +192,139 @@ public sealed class PyRandom : PyNativeObject
             PyOps.SetItem(sequence, index, left);
             PyOps.SetItem(sequence, selected, right);
         }
+    }
+
+    // 仅精确原生序列；不扩大 Sequence、派生载体或用户回调权限。
+    private static long SampleLength(object? source) => source switch
+    {
+        PyList list => list.Count,
+        PyTuple tuple when tuple.GetType() == typeof(PyTuple) => tuple.Length,
+        PyRange range => range.Length,
+        _ => throw new PyNotImplementedError("random.sample only supports ordinary list, tuple and range"),
+    };
+
+    private static object? SampleItem(object? source, long index) => source switch
+    {
+        PyList list => list.GetItem(index),
+        PyTuple tuple when tuple.GetType() == typeof(PyTuple) => tuple.Items[(int)index],
+        PyRange range => Integer((BigInteger)range.Start + (BigInteger)range.Step * index),
+        _ => throw new PyNotImplementedError("random.sample only supports ordinary list, tuple and range"),
+    };
+
+    private static int SampleCount(object? k, long n)
+    {
+        if (PyInt.IsInt(k))
+        {
+            BigInteger count = PyInt.ToBigInteger(k!);
+            if (count.Sign < 0 || count > n)
+                throw new PyValueError("Sample larger than population or is negative");
+            if (count > Array.MaxLength)
+                throw new PyNotImplementedError("random.sample result exceeds the runtime resource limit");
+            return (int)count;
+        }
+        if (k is double number)
+        {
+            if (!double.IsFinite(number) || number < 0 ||
+                new BigInteger(number) > n || (new BigInteger(number) == n && number != Math.Truncate(number)))
+                throw new PyValueError("Sample larger than population or is negative");
+            throw new PyTypeError("can't multiply sequence by non-int of type 'float'");
+        }
+        if (k is string) throw new PyTypeError("'<=' not supported between instances of 'int' and 'str'");
+        throw new PyNotImplementedError("random.sample only supports ordinary numeric k");
+    }
+
+    // 池与已选下标策略使用相同拒绝采样顺序；稀疏分支不枚举整个range。
+    private long[] SampleIndices(long n, int k)
+    {
+        long setsize = 21;
+        if (k > 5)
+        {
+            long power = 1, target = 3L * k;
+            while (power < target) power *= 4;
+            setsize += power;
+        }
+        var result = new long[k];
+        if (n <= setsize)
+        {
+            if (n > Array.MaxLength)
+                throw new PyNotImplementedError("random.sample pool exceeds the runtime resource limit");
+            var pool = new long[(int)n];
+            for (int i = 0; i < pool.Length; i++) pool[i] = i;
+            for (int i = 0; i < k; i++)
+            {
+                int j = (int)Below(n - i);
+                result[i] = pool[j];
+                pool[j] = pool[(int)n - i - 1];
+            }
+        }
+        else
+        {
+            var selected = new HashSet<long>();
+            for (int i = 0; i < k; i++)
+            {
+                long j;
+                do { j = (long)Below(n); } while (!selected.Add(j));
+                result[i] = j;
+            }
+        }
+        return result;
+    }
+
+    private PyList Sample(object? population, object? k, object? counts)
+    {
+        long n = SampleLength(population);
+        BigInteger[]? cumulative = null;
+        long total = n;
+        if (counts is not (null or PyNone))
+        {
+            long countLength = SampleLength(counts);
+            if (countLength != n)
+                throw new PyValueError("The number of counts does not match the population");
+            if (countLength > Array.MaxLength)
+                throw new PyNotImplementedError("random.sample counts exceed the runtime resource limit");
+            cumulative = new BigInteger[(int)countLength];
+            BigInteger sum = BigInteger.Zero;
+            bool negative = false, nonInteger = false;
+            for (int i = 0; i < cumulative.Length; i++)
+            {
+                object? value = SampleItem(counts, i);
+                if (value is double) { nonInteger = true; continue; }
+                if (!PyInt.IsInt(value))
+                    throw new PyNotImplementedError("random.sample only supports ordinary integer counts");
+                BigInteger count = PyInt.ToBigInteger(value!);
+                negative |= count.Sign < 0;
+                sum += count;
+                cumulative[i] = sum;
+            }
+            if (nonInteger) throw new PyTypeError("Counts must be integers");
+            if (sum.Sign < 0) throw new PyValueError("Counts must be non-negative");
+            if (negative)
+                throw new PyNotImplementedError("random.sample negative individual counts are not supported");
+            if (sum > long.MaxValue)
+                throw new PyOverflowError("Python int too large to convert to C ssize_t");
+            total = (long)sum;
+        }
+
+        int size = SampleCount(k, total);
+        long[] chosen = SampleIndices(total, size);
+        var items = new object?[size];
+        for (int i = 0; i < chosen.Length; i++)
+        {
+            long index = chosen[i];
+            if (cumulative is not null)
+            {
+                // bisect_right on cumulative counts, excluding the final total.
+                int lo = 0, hi = cumulative.Length - 1;
+                while (lo < hi)
+                {
+                    int mid = lo + (hi - lo) / 2;
+                    if (index < cumulative[mid]) hi = mid;
+                    else lo = mid + 1;
+                }
+                index = lo;
+            }
+            items[i] = SampleItem(population, index);
+        }
+        return new PyList(items);
     }
 }
