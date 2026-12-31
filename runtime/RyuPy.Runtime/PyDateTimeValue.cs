@@ -36,6 +36,7 @@ public sealed class PyDateTimeValue : PyNativeObject
     {
         if (PyDateTimeModule.Comparison(name)) return PyDateTimeModule.One(name, other => Compare(name, other));
         if (name is "year" or "month" or "day") return name == "year" ? (long)Calendar.Year : name == "month" ? (long)Calendar.Month : (long)Calendar.Day;
+        if (name == "strftime") return PyDateTimeModule.Function(name, ["format"], [null], 1, a => PyDateTimeFormat.Format(Calendar, Microseconds % 1000000, Zone, a[0]));
         if (name == "isoformat") return IsDateTime
             ? PyDateTimeModule.Function(name, ["sep", "timespec"], ["T", "auto"], 0, a => Iso(a[0], a[1]))
             : PyDateTimeModule.Zero(name, DateString);

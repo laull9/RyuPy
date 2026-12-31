@@ -33,8 +33,15 @@ date 与 datetime 不直接相等/排序；naive 与 aware datetime/time 不相�
 
 ## 范围与成本
 
-尚无 today/now/utcnow、fromtimestamp/utcfromtimestamp、fromisoformat、strptime/strftime、timetuple、isocalendar、combine、zoneinfo 或自定义 tzinfo 协议。特别不使用宿主 DST 近似未支持语义。未列出的接口通过 AttributeError/NotImplementedError 拒绝。
+尚无 today/now/utcnow、fromtimestamp/utcfromtimestamp、fromisoformat、strptime、timetuple、isocalendar、combine、zoneinfo 或自定义 tzinfo 协议。特别不使用宿主 DST 近似未支持语义。未列出的接口通过 AttributeError/NotImplementedError 拒绝。
 
 DateTime 仅复用公历字段/ordinal 校验；date/datetime 用 long 微秒，timedelta 用 BigInteger 避免 CLR TimeSpan 范围缩窄。total_seconds 和时间差比值先精确舍入二进制有效位再缩放，避免大分子先转 double 的双舍入；浮点乘除使用二进制有理数和整数 ties-to-even，构造使用上述分量缩放规则；通常整数路径仍有 BigInteger 成本，暂无未经测量的加速主张。
 
 验收：`m3_7_datetime.py`、`m3_7_datetime_edges.py`、原跨模块 `m3_7_helpers.py`；专测 PyDateTimeTests 覆盖负微秒归一化、浮点 ties-to-even、闰日、范围、UTC 等价哈希、naive/aware 拒绝、20 小时固定偏移。
+
+### 受限的 strftime
+
+密闭原生 date/datetime 的 `strftime(format)` 支持普通 Unicode 文本和 `%%`、`%Y %y %m %d %H %I %M %S %f %j %w %u %z %Z`。
+数值格式固定使用不依赖宿主 locale 的公历和整数微秒语义；参考 Linux CPython/glibc 的 `%Y`，小于 1000 的年份不补零。不承诺其它平台的 strftime 扩展。
+仅接受 naive 或原生固定时区；date 的时间字段为零、时区字段为空，naive 的 %z/%Z 为空。%z 保留秒及微秒偏移，%Z 原样复制固定时区名，不重新解释其中的百分号。
+自定义时区、区域敏感/未知/扩展指令、孤立代理项、NUL 明确 NotImplementedError，不调用时区方法，不读取宿主 locale，不支持独立 time.strftime、根描述符或 timetuple。

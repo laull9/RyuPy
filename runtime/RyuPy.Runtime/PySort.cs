@@ -95,6 +95,9 @@ public static class PySort
         public void Run()
         {
             int count = _keys.Length;
+            // 私有键快照已单调且全为精确 long：不观察用户协议，不需要归并副本。
+            if (count > RunLength && IsMonotoneLongs())
+                return;
             for (int start = 0; start < count; start += RunLength)
             {
                 InsertionSort(start, Math.Min(start + RunLength, count));
@@ -119,6 +122,18 @@ public static class PySort
                     (_values, valueBuffer) = (valueBuffer, _values);
                 }
             }
+        }
+
+        private readonly bool IsMonotoneLongs()
+        {
+            if (_keys[0] is not long previous) return false;
+            for (int i = 1; i < _keys.Length; i++)
+            {
+                if (_keys[i] is not long current || (_reverse ? current > previous : current < previous))
+                    return false;
+                previous = current;
+            }
+            return true;
         }
 
         /// <summary>右侧键是否必须排在左侧键之前（严格）；相等时为 false，从而保持稳定。</summary>
