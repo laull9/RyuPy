@@ -53,13 +53,28 @@ public sealed partial class PyArgparseParser : PyNativeObject
         var options = new Dictionary<string, object?>();
         for (int i = 0; i < names.Length; i++)
             if (!options.TryAdd(names[i], values[i])) throw new PyTypeError("duplicate argument keyword: " + names[i]);
+        bool cardinalityDomain = UsesCardinality || positional && options.TryGetValue("nargs", out var requested)
+            && requested is string request && request is "?" or "*" or "+";
+        if (cardinalityDomain)
+        {
+            if (options.TryGetValue("action", out var declaredAction) && declaredAction is not string
+                || options.TryGetValue("dest", out var declaredDest) && declaredDest is not string
+                || options.TryGetValue("required", out var declaredRequired) && !Primitive(declaredRequired))
+                throw new PyNotImplementedError("argparse positional cardinality requires primitive declaration metadata");
+        }
         string kind = options.Remove("action", out var action) ? PyCast.ToStr(action) : "store";
         if (kind is not ("store" or "store_true" or "store_false")) throw new PyNotImplementedError("argparse action not supported: " + kind);
         if (positional && kind != "store") throw new PyNotImplementedError("positional boolean actions are not supported");
         string dest = positional ? flags[0] : (flags.FirstOrDefault(f => f.StartsWith("--", StringComparison.Ordinal)) ?? flags[0]).TrimStart('-').Replace('-', '_');
         if (options.Remove("dest", out var explicitDest))
         { if (positional) throw new PyValueError("dest supplied twice for positional argument"); dest = PyCast.ToStr(explicitDest); }
-        bool required = positional;
+        string? cardinality = null;
+        // This phase admits variable cardinality for ordinary positional store only.
+        // Leave all other nargs declarations in the existing unsupported-options path.
+        if (positional && kind == "store" && options.TryGetValue("nargs", out var nargs)
+            && nargs is string mode && mode is "?" or "*" or "+")
+        { cardinality = mode; options.Remove("nargs"); }
+        bool required = positional && cardinality is not ("?" or "*");
         if (options.Remove("required", out var requiredValue))
         { if (positional) throw new PyTypeError("required is invalid for positionals"); required = PyOps.Truthy(requiredValue); }
         options.Remove("help", out var help); options.Remove("metavar", out var metavar);
@@ -73,7 +88,12 @@ public sealed partial class PyArgparseParser : PyNativeObject
         if (!positional && flags.Any(flag => _actions.Any(a => a.Flags.Contains(flag)))) throw new PyValueError("conflicting option string");
         var result = new PyArgparseAction { Flags = positional ? [] : flags, Positional = positional, Dest = dest, Kind = kind,
             Required = required, Default = defaultValue, Convert = convert, Choices = choices,
-            Help = PyArgparse.OptionalString(help), Metavar = PyArgparse.OptionalString(metavar) };
+            Help = PyArgparse.OptionalString(help), Metavar = PyArgparse.OptionalString(metavar), Cardinality = cardinality };
+        if (cardinality is not null || UsesCardinality)
+        {
+            foreach (var existing in _actions) RequireCardinalityDomain(existing);
+            RequireCardinalityDomain(result);
+        }
         _actions.Add(result); return result;
     }
 }

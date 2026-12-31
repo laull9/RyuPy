@@ -41,7 +41,7 @@ public sealed class PyArgparseAction : PyNativeObject
 {
     internal string[] Flags = [];
     internal string Dest = "", Kind = "store";
-    internal string? Help, Metavar;
+    internal string? Help, Metavar, Cardinality;
     internal object? Default, Convert, Choices;
     internal bool Required, Positional;
     /// <inheritdoc/>
@@ -51,7 +51,7 @@ public sealed class PyArgparseAction : PyNativeObject
     {
         "dest" => Dest, "option_strings" => new PyList(new List<object?>(Flags)),
         "default" => Default ?? PyNone.Instance, "required" => Required, "type" => Convert ?? PyNone.Instance, "choices" => Choices ?? PyNone.Instance,
-        "help" => (object?)Help ?? PyNone.Instance, "metavar" => (object?)Metavar ?? PyNone.Instance, "nargs" => Kind == "store" ? PyNone.Instance : (object)0L,
+        "help" => (object?)Help ?? PyNone.Instance, "metavar" => (object?)Metavar ?? PyNone.Instance, "nargs" => (object?)Cardinality ?? (Kind == "store" ? PyNone.Instance : (object)0L),
         _ => throw Missing(name),
     };
 }

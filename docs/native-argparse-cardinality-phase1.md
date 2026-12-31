@@ -1,0 +1,7 @@
+# Native argparse positional cardinality phase 1
+
+Ordinary positional `store` actions admit `?`, `*`, `+` alongside existing scalar options, including interleaving. Classification and positional allocation are separate from conversion and store; contiguous positional runs use the longest feasible action prefix and greedy allocation preserving each remaining action's minimum. Options and `--` remain real token boundaries, not filename heuristics. A whole short-option cluster is allocated before executing its actions. Values are converted before checking individual choices. The existing scalar-only parser path is unchanged.
+
+The new path accepts exact native list/tuple argv, native int/str conversions, primitive defaults and primitive exact list/tuple choices; it admits no custom conversion callback or external object authority. The ordinary scalar parser retains its existing domain. Optional variable nargs, fixed-count nargs, custom actions/groups/formatters, FileType, I/O, alternate prefixes, arbitrary registries and intermixing APIs remain outside this phase. Usage uses the existing bounded formatting path, not a new general help layout engine.
+
+CPython 3.12.13 is the primary behavior reference: positional `*` metadata required=false and trailing zero-length positional suffixes remain available across options. CPython 3.9.25 differs in both cases; preserve raw separate observations. The phase does not establish complete package CLI compatibility.

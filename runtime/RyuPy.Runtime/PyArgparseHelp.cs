@@ -16,6 +16,7 @@ public sealed partial class PyArgparseParser
         (action.Choices is null or PyNone ? action.Positional ? action.Dest : action.Dest.ToUpperInvariant() : "{" + ChoiceNames(action, false) + "}");
     private string Usage()
     {
+        if (UsesCardinality) ValidateCardinalityDomain();
         if (_usage is not null) return "usage: " + _usage.Replace("%(prog)s", _prog, StringComparison.Ordinal) + "\n";
         var parts = new List<string>();
         foreach (var action in _actions.Where(a => !a.Positional))
@@ -23,8 +24,19 @@ public sealed partial class PyArgparseParser
             string part = action.Flags[0] + (action.Kind == "store" ? " " + Meta(action) : "");
             parts.Add(action.Required ? part : "[" + part + "]");
         }
-        parts.AddRange(_actions.Where(a => a.Positional).Select(Meta));
+        parts.AddRange(_actions.Where(a => a.Positional).Select(PositionalUsage));
         return "usage: " + _prog + (parts.Count == 0 ? "" : " " + string.Join(" ", parts)) + "\n";
+    }
+    private static string PositionalUsage(PyArgparseAction action)
+    {
+        string name = Meta(action);
+        return action.Cardinality switch
+        {
+            "?" => "[" + name + "]",
+            "*" => "[" + name + " ...]",
+            "+" => name + " [" + name + " ...]",
+            _ => name,
+        };
     }
     private static string Invocation(PyArgparseAction action) => action.Positional ? Meta(action) :
         string.Join(", ", action.Flags.Select(flag => flag + (action.Kind == "store" ? " " + Meta(action) : "")));
