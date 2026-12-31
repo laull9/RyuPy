@@ -87,7 +87,9 @@ internal sealed class PyComplex
 
     internal double Magnitude()
     {
-        double magnitude = double.Hypot(Real, Imag);
+        // 载体构造已保证两个分量有限；复用实数无装箱的补偿范数核心。
+        ReadOnlySpan<double> coordinates = stackalloc double[] { Math.Abs(Real), Math.Abs(Imag) };
+        double magnitude = PyMathResidualNorm.FiniteNorm(coordinates, Math.Max(coordinates[0], coordinates[1]));
         if (!double.IsFinite(magnitude)) throw new PyOverflowError("absolute value too large");
         return magnitude;
     }
