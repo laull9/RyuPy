@@ -1,0 +1,298 @@
+name: Original GeographicLib 2.2 physical GIS replay
+on:
+  push:
+    branches: [wip/geographiclib-original-physical-424a]
+permissions:
+  contents: read
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: 424ae09ae8514e60f50c511b9ced5da5a37ece6c
+      TREE: 844f75ed6dcf6ee83fbff0f4f8db2736519a72b7
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LC_ALL: C.UTF-8
+      NO_COLOR: '1'
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/geo-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pinned original GIS source, native physical replay and moved execution
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git log -1 --format='%H %P %T'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse 'HEAD^^{tree}')" = "$TREE"
+          printf '%s\n' .github/workflows/geographiclib-original-physical.yml tests/fixtures/geographiclib_original_public_baseline/compare.py tests/fixtures/geographiclib_original_public_baseline/public_gis.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git hash-object tests/validation/linked_property_setter_gate/common.py)" = e82cb2e386b4eba9a88291b3b1c69673bf8be870
+          test "$(git hash-object tests/validation/source_provenance/ci/read_pe_decoder.py)" = 8ef4ec16a41c696768bc440c140b26d2005f13dc
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(dotnet --version)" = 10.0.404
+          t="$RUNNER_TEMP"
+          repo="$PWD"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf file
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR" CARGO_TARGET_DIR="$t/geo-target"
+          unset PYTHONPATH PYTHONHOME RYUPY_RUNTIME_DIR
+          test "$(rustc --version | awk '{print $2}')" = 1.99.1
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          project="$t/geo-original-source-and-build"
+          mkdir "$project"
+          curl --fail --location --silent --show-error --max-time 60 \
+            'https://files.pythonhosted.org/packages/08/3b/76c31fdd3f593ee1d7404310d53afa9d94d9ba36b62b3b53b800b7c29d13/geographiclib-2.2.tar.gz' \
+            -o "$project/geographiclib.tar.gz"
+          echo "a9bc607a19088210cd331ef72336c091252f9b4425c669ac73af75c26e39e726  $project/geographiclib.tar.gz" | sha256sum -c -
+          tar --extract --gzip --file "$project/geographiclib.tar.gz" --directory "$project" --no-same-owner --no-same-permissions
+          up="$project/geographiclib-2.2"
+          test -d "$up/geographiclib"
+          echo 'Original upstream tag v2.2 commit e529e1db1328571ade3757141980808fb9545df5'
+          echo 'Source-package __init__.py is generated upstream from the tagged template; no source is synthesized or substituted here.'
+          verify_source() {
+            test "$(git hash-object "$up/LICENSE")" = b3df6919e87d8dbc11407a46e68559316d2651aa
+            test "$(git hash-object "$up/README.md")" = e5c767fb3b3f39ea092f8b9e6a9c65ac346850bf
+            test "$(git hash-object "$up/pyproject.toml")" = b0f076532a06d9d7b19e62dd4310fbf33a853ecf
+            test "$(git hash-object "$up/geographiclib/geodesic.py")" = 4c8d1da4d8c77966714fdd863ab10af96166cb53
+            test "$(git hash-object "$up/geographiclib/geodesicline.py")" = 1ae8ed2013d8fcae1b7af0b4dea761299f3d10e2
+            test "$(git hash-object "$up/geographiclib/polygonarea.py")" = 4917bfc75eb60fb482ba97d13068c55c2bdaead9
+            test "$(git hash-object "$up/geographiclib/geomath.py")" = 24c6f0f98f1a1ad920de69051067ede22a85bcf1
+            test "$(git hash-object "$up/geographiclib/constants.py")" = 35d053c4e6b5fdbe9bc5fdf026939cf033e8b38e
+            test "$(git hash-object "$up/geographiclib/accumulator.py")" = 25ab382af62a4029f23322e750c9ba10c74eafa8
+            test "$(git hash-object "$up/geographiclib/geodesiccapability.py")" = 6fa17bb0cf96e79fd419007b8dd20bf131e9dfd9
+            test "$(git hash-object "$up/geographiclib/test/test_geodesic.py")" = 2b2969b838747b76f42292e54860a35311accea4
+            test "$(git hash-object "$up/geographiclib/test/test_sign.py")" = 26dd1689af2c433e0269455aaa06d64b1298001e
+            test "$(git hash-object "$up/geographiclib/test/__init__.py")" = e8dacf0e05718fef5bfe0bee4b35bb1d8915eb81
+            test "$(find "$up/geographiclib" -maxdepth 1 -type f -name '*.py' | wc -l)" = 8
+            test "$(find "$up/geographiclib/test" -maxdepth 1 -type f -name '*.py' | wc -l)" = 3
+            "$PYTHON" -B -c 'import pathlib,sys; assert pathlib.Path(sys.argv[1]).read_bytes() == "\"\"\"geographiclib: geodesic routines from GeographicLib\"\"\"\n\n__version_info__ = (2,\n                    2,\n                    0)\n\"\"\"GeographicLib version as a tuple\"\"\"\n\n__version__ = \"2.2\"\n\"\"\"GeographicLib version as a string\"\"\"\n\n__release_date__ = \"2026-12-29\"\n\"\"\"GeographicLib release date\"\"\"\n".encode("utf-8")' "$up/geographiclib/__init__.py"
+            "$PYTHON" -B -c 'import email.parser,pathlib,sys; m=email.parser.Parser().parsestr(pathlib.Path(sys.argv[1]).read_text()); assert m["Name"] == "geographiclib" and m["Version"] == "2.2" and m["Requires-Python"] == ">=3.7"; assert not m.get_all("Requires-Dist"); print("release metadata",m["Name"],m["Version"],m["Requires-Python"],m.get_all("Requires-Dist"))' "$up/PKG-INFO"
+            cat "$up/geographiclib/__init__.py"
+            sha256sum "$up/LICENSE" "$up/README.md" "$up/pyproject.toml" "$up/setup.cfg" "$up/PKG-INFO" "$up/geographiclib/"*.py "$up/geographiclib/test/"*.py
+          }
+          verify_source
+          results="$t/geo-results"
+          mkdir "$results"
+          capture() {
+            local label="$1" status=0
+            shift
+            "$@" > "$results/$label.out" 2> "$results/$label.err" || status=$?
+            printf '%s\n' "$status" > "$results/$label.rc"
+            printf '\n=== %s exit=%s ===\n' "$label" "$status"
+            cat "$results/$label.out"
+            cat "$results/$label.err" >&2
+          }
+          in_source() ( cd "$up"; "$@" )
+          for v in 3.9.25 3.12.13; do
+            capture "original-geodesic-suite-$v" in_source "$t/$v/bin/python" -BS -m unittest -v geographiclib.test.test_geodesic
+            capture "original-sign-suite-$v" in_source "$t/$v/bin/python" -BS -m unittest -v geographiclib.test.test_sign
+          done
+          for v in 3.9.25 3.12.13; do
+            test "$(cat "$results/original-geodesic-suite-$v.rc")" = 0
+            test "$(cat "$results/original-sign-suite-$v.rc")" = 0
+          done
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$t/geo-build.jsonl"
+          cli="$CARGO_TARGET_DIR/debug/ryupy"
+          test "$(git hash-object "$repo/tests/fixtures/geographiclib_original_public_baseline/public_gis.py")" = 544cd3ca23e5691e80f82fa3e93eca7b83e4149c
+          test "$(git hash-object "$repo/tests/fixtures/geographiclib_original_public_baseline/compare.py")" = 949346715400166679113208ff5ca53f2596c3ae
+          f="$up/entry.py"
+          cp "$repo/tests/fixtures/geographiclib_original_public_baseline/public_gis.py" "$f"
+          test "$(git hash-object "$f")" = 544cd3ca23e5691e80f82fa3e93eca7b83e4149c
+          echo "Frozen public_gis caller bytes at scratch entry.py; upstream modules unchanged."
+          comparator="$repo/tests/fixtures/geographiclib_original_public_baseline/compare.py"
+          compare_native() {
+            local arm="$1" oracle="$2"
+            if cmp -s "$results/$arm.rc" "$results/$oracle.rc" &&
+               cmp -s "$results/$arm.err" "$results/$oracle.err"; then
+              if cmp -s "$results/$arm.out" "$results/$oracle.out"; then
+                printf 'diagnostic %s raw-exact %s\n' "$arm" "$oracle"
+              elif "$PYTHON" -B "$comparator" "$results/$oracle.out" "$results/$arm.out"; then
+                printf 'diagnostic %s tolerance-match, not raw-exact %s\n' "$arm" "$oracle"
+              else
+                printf 'diagnostic %s MISMATCH %s\n' "$arm" "$oracle"
+              fi
+            else
+              printf 'diagnostic %s MISMATCH %s\n' "$arm" "$oracle"
+            fi
+          }
+          cases='inverse direct edges line polygon controls'
+          for c in $cases; do
+            capture "$c-cp39" "$t/3.9.25/bin/python" -BS "$f" "$c"
+            capture "$c-cp312" "$t/3.12.13/bin/python" -BS "$f" "$c"
+            test "$(cat "$results/$c-cp39.rc")" = 0
+            test "$(cat "$results/$c-cp312.rc")" = 0
+            cmp "$results/$c-cp39.err" "$results/$c-cp312.err"
+            test ! -s "$results/$c-cp312.err"
+            grep -Fx "finished geographiclib-$c" "$results/$c-cp312.out"
+            "$PYTHON" -B "$comparator" "$results/$c-cp39.out" "$results/$c-cp312.out"
+            compare_native "$c-cp312" "$c-cp39"
+            for pic in 0 1; do
+              capture "$c-jit$pic" env RYUPY_PIC="$pic" "$cli" --native run "$f" -I "$up" -- "$c"
+              cmp "$results/$c-jit$pic.rc" "$results/$c-cp312.rc"
+              cmp "$results/$c-jit$pic.err" "$results/$c-cp312.err"
+              cmp "$results/$c-jit$pic.out" "$results/$c-cp312.out"
+              echo "JIT_RAW_EXACT $c pic=$pic CP312"
+            done
+          done
+          out="$project/build"
+          capture onefile-build "$cli" --native build "$f" -I "$up" --onefile -o "$out"
+          test "$(cat "$results/onefile-build.rc")" = 0
+          test "$(git hash-object "$f")" = 544cd3ca23e5691e80f82fa3e93eca7b83e4149c
+          verify_source
+          echo "a9bc607a19088210cd331ef72336c091252f9b4425c669ac73af75c26e39e726  $project/geographiclib.tar.gz" | sha256sum -c -
+          "$PYTHON" -BS - "$t" "$project" "$up" "$out" "$results" <<'PY'
+          import hashlib, json, os, pathlib, runpy, shutil, subprocess, sys
+          import xml.etree.ElementTree as ET
+          from types import SimpleNamespace
+          t, project_root, upstream, out, results = map(pathlib.Path,sys.argv[1:])
+          root = pathlib.Path.cwd()
+          cli = pathlib.Path(os.environ["CARGO_TARGET_DIR"]) / "debug/ryupy"
+          cases = ("inverse","direct","edges","line","polygon","controls")
+          records = [json.loads(line) for line in (t / "geo-build.jsonl").read_text().splitlines()]
+          assert [r["features"] for r in records if r.get("target",{}).get("name") == "ryupy_driver"] == [[]]
+          embedded, = [pathlib.Path(r["out_dir"]) / "dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"
+                       for r in records if r.get("reason") == "build-script-executed" and "/crates/ryupy-driver#" in r["package_id"]]
+          h = runpy.run_path(str(root / "tests/validation/linked_property_setter_gate/common.py"))
+          digest, run, verify_payload = (h[k] for k in ("digest","run","verify_payload"))
+          sys.path.insert(0,str(root / "tests"))
+          from benchlib.artifact import verified_native
+          runtime_sha = digest(embedded)
+          print("FRESH_CLI_RUNTIME",digest(cli),embedded,runtime_sha,flush=True)
+          env = {k:v for k,v in os.environ.items() if not k.startswith(("PYTHON","RYUPY_"))}
+          env.update(NO_COLOR="1",LC_ALL="C.UTF-8",PYTHONHASHSEED="0")
+          dist,bundle = out/"entry.dist",out/"entry.onefile"
+          outer = verified_native(out,SimpleNamespace(name="entry"),(results/"onefile-build.err").read_bytes(),mode="onefile")
+          inner = dist/"entry"
+          assert list(bundle.iterdir()) == [outer] and outer == bundle/"entry"
+          for binary in (inner,outer):
+              assert binary.is_file() and binary.read_bytes()[:6] == b"\x7fELF\x02\x01"
+              subprocess.run(["file",str(binary)],check=True)
+              subprocess.run(["readelf","-h",str(binary)],check=True)
+          assert not any(p.suffix.lower() in (".py",".pyc",".pyo") or "libpython" in p.name.lower()
+                         or p.name.lower() in ("cpython-provider.json","ryupy-cpython.json") for p in dist.rglob("*"))
+          manifest = json.loads((dist/"ryupy-artifact.json").read_bytes())
+          expected = {"__main__":upstream/"entry.py","geographiclib":upstream/"geographiclib/__init__.py"}
+          expected.update(("geographiclib."+path.stem,path) for path in (upstream/"geographiclib").glob("*.py")
+                          if path.name != "__init__.py")
+          rows = manifest["sources"]
+          assert len(rows) == len(expected) == 9 and {r["module_name"] for r in rows} == set(expected)
+          assert {r["module_id"]:r["module_name"] for r in rows} == {r["id"]:r["name"] for r in manifest["modules"]}
+          assert [r["module_name"] for r in rows if r["module_id"] == manifest["entry"]["module_id"]] == ["__main__"]
+          for row in rows:
+              name = row["module_name"]
+              actual_sha = digest(expected[name])
+              declared = row["compiled_text_sha256"]
+              assert declared in ("",actual_sha),(name,declared,actual_sha)
+              print("ACTUAL_GIS_STATIC_SOURCE",name,row["logical_source"],actual_sha,
+                    "compiler_digest_available",bool(declared),flush=True)
+          attempt, = (out/"entry.build").glob("attempt-*")
+          attempt = attempt.resolve(strict=True)
+          project_file, = attempt.rglob("Host.csproj")
+          host = project_file.parent
+          xml = ET.parse(project_file)
+          name = xml.findtext("./PropertyGroup/AssemblyName") or ""
+          assert name.startswith("RyuPyAotHost_") and xml.findtext("./PropertyGroup/PublishAot") == "true"
+          refs = xml.findall("./ItemGroup/Reference/HintPath")
+          targets = {pathlib.Path(n.text).name:pathlib.Path(n.text).resolve(strict=True) for n in refs}
+          assert len(refs) == 2 and set(targets) == {"entry.dll","RyuPy.Runtime.dll"}
+          assert all(p.is_relative_to(attempt) for p in targets.values())
+          pe = targets["entry.dll"]
+          assert pe.read_bytes()[:2] == b"MZ" and digest(targets["RyuPy.Runtime.dll"]) == runtime_sha
+          subprocess.run(["file",str(pe)],check=True)
+          decoder = root/"tests/validation/source_provenance/ci/read_pe_decoder.py"
+          parsed = run([sys.executable,"-B",decoder,pe,"old","actual-module-ledger"],root,env,timeout=180)
+          assert parsed.returncode == 0 and not parsed.stderr,(parsed.returncode,parsed.stderr)
+          decoded = json.loads(parsed.stdout)
+          assert decoded["sha256"] == digest(pe)
+          calls = [i["target"] for m in decoded["methods"] for i in (m.get("body") or {}).get("instructions",[]) if "target" in i]
+          native_calls = [c for c in calls if c["owner"] == "RyuPy.Runtime.PyModules" and c["name"].startswith("Register")]
+          assert native_calls
+          print("ACTUAL_ENTRY_CIL",digest(pe),len(decoded["methods"]),native_calls,flush=True)
+          rsp, = attempt.rglob("*.ilc.rsp")
+          inputs = {}
+          for line in rsp.read_text(encoding="utf-8-sig").splitlines():
+              arg = line.strip()
+              ref = arg.startswith("-r:")
+              candidate = pathlib.Path(arg.removeprefix("-r:").strip('"'))
+              key = candidate.name
+              assert key.lower() != "ryupy.cpython.dll" and "libpython" not in key.lower()
+              if key not in targets and key != name+".dll":
+                  continue
+              assert key not in inputs and ref == (key in targets)
+              p = (host/candidate).resolve(strict=True)
+              assert p.is_relative_to(attempt)
+              if key in targets:
+                  assert digest(p) == digest(targets[key])
+              inputs[key] = {"path":str(p.relative_to(attempt)),"sha256":digest(p)}
+          assert inputs.keys() == {*targets,name+".dll"}
+          assert (host/"sdk.version").read_text(encoding="utf-8-sig").strip() == "10.0.404"
+          assert digest(host.parent/"publish"/name) == digest(inner)
+          proof = {"project_sha256":digest(project_file),"pe_sha256":digest(pe),"response_sha256":digest(rsp),
+                   "runtime_sha256":runtime_sha,"elf_sha256":digest(inner),"inputs":inputs,"sdk":"10.0.404"}
+          print("ACTUAL_PE_ILC_ELF",json.dumps(proof,sort_keys=True),flush=True)
+          payload = verify_payload(dist,outer,project_root/"payload-replay",env)
+          print("ACTUAL_ONEFILE_PAYLOAD",json.dumps(payload,sort_keys=True),flush=True)
+          moved = t/"GIS moved 中文"
+          moved.mkdir()
+          binary = moved/"entry"
+          shutil.copy2(outer,binary)
+          assert digest(binary) == payload["launcher_sha256"] and list(moved.iterdir()) == [binary]
+          shutil.rmtree(project_root)
+          assert not project_root.exists() and not upstream.exists() and not out.exists()
+          def triple(p):
+              return p.returncode,p.stdout,p.stderr
+          for case in cases:
+              scratch = t/(case+"-clean")
+              scratch.mkdir()
+              cwd,home,tmp = (scratch/n for n in ("cwd","home","tmp"))
+              for d in (cwd,home,tmp):
+                  d.mkdir()
+              clean = dict(PATH="",HOME=str(home),TMPDIR=str(tmp),XDG_CACHE_HOME=str(home/".cache"),
+                           PYTHONHOME="/absent",PYTHONPATH="/absent",DOTNET_ROOT="/absent",LANG="C.UTF-8",
+                           LC_ALL="C.UTF-8",NO_COLOR="1",PYTHONHASHSEED="0")
+              expected = (int((results/(case+"-cp312.rc")).read_text()),
+                          (results/(case+"-cp312.out")).read_bytes(),(results/(case+"-cp312.err")).read_bytes())
+              actual = run([binary,case],cwd,clean,timeout=300)
+              for ext,data in (("out",actual.stdout),("err",actual.stderr),("rc",str(actual.returncode).encode()+b"\n")):
+                  (results/(case+"-onefile."+ext)).write_bytes(data)
+              print("RAW_MOVED_GIS",case,actual.returncode,repr(actual.stdout),repr(actual.stderr),flush=True)
+              assert expected[0] == 0 and expected[2] == b"" and triple(actual) == expected
+              trace = scratch/"ld"
+              trace.mkdir()
+              audited = run([binary,case],cwd,dict(clean,LD_DEBUG="files",LD_DEBUG_OUTPUT=str(trace/"open")),timeout=300)
+              assert triple(audited) == expected
+              logs = sorted(trace.glob("open.*"))
+              raw = b"".join(p.read_bytes() for p in logs)
+              assert raw.count(b"transferring control:") == 2
+              assert all(token not in raw.lower() for token in (b"libpython",b"ryupy.cpython",b"libcoreclr",b"libhostfxr",b"libhostpolicy",b"libryupy_cpython"))
+              assert not list(tmp.iterdir()) and list(moved.iterdir()) == [binary] and digest(binary) == payload["launcher_sha256"]
+              print("MOVED_GIS_RAW_EXACT",case,"loader",len(logs),hashlib.sha256(raw).hexdigest(),
+                    "source_deleted",not project_root.exists(),"binary",digest(binary),flush=True)
+          print("GEO_PHYSICAL_COMPLETE six source-deleted moved public workflows raw exact CP312; no native upstream suite, full-project or formal claim.",flush=True)
+          PY
+          test -z "$(git status --porcelain --untracked-files=all)"
