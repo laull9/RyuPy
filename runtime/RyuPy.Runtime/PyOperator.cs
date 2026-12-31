@@ -21,8 +21,7 @@ internal static class PyOperator
             ("lt", PyOps.Lt), ("le", PyOps.Le), ("gt", PyOps.Gt), ("ge", PyOps.Ge) })
             Add(name, args => PyOrdinaryRichComparison.TryCompare(op, args[0]!, args[1]!, out object? value)
                 ? value : PyOps.BoxBool(PyOps.Compare(op, args[0]!, args[1]!)));
-        // Expose only the already-proven native numeric/operator domains. The
-        // bool bitwise family and unary + remain absent until their syntax agrees.
+        // Expose only native numeric and ordinary-class operator domains.
         foreach (var (name, op) in new[] {
             ("sub", PyOps.Sub), ("mul", PyOps.Mul), ("truediv", PyOps.TrueDiv),
             ("floordiv", PyOps.FloorDiv), ("mod", PyOps.Mod), ("pow", PyOps.Pow),
@@ -36,6 +35,13 @@ internal static class PyOperator
         AddNumeric(result, "invert", 1, a => PyOps.Unary(PyOps.Invert, a[0]!));
         AddNumeric(result, "inv", 1, a => PyOps.Unary(PyOps.Invert, a[0]!));
         AddNumeric(result, "abs", 1, a => PyOps.AbsValue(a[0]!));
+        AddNumeric(result, "and_", 2, a => PyOps.Binary(PyOps.BitAnd, a[0]!, a[1]!), "__and__");
+        AddNumeric(result, "or_", 2, a => PyOps.Binary(PyOps.BitOr, a[0]!, a[1]!), "__or__");
+        AddNumeric(result, "xor", 2, a => PyOps.Binary(PyOps.BitXor, a[0]!, a[1]!));
+        AddNumeric(result, "iand", 2, a => PyOps.InPlaceBinary(PyOps.BitAnd, a[0]!, a[1]!));
+        AddNumeric(result, "ior", 2, a => PyOps.InPlaceBinary(PyOps.BitOr, a[0]!, a[1]!));
+        AddNumeric(result, "ixor", 2, a => PyOps.InPlaceBinary(PyOps.BitXor, a[0]!, a[1]!));
+        AddNumeric(result, "pos", 1, a => PyOps.Unary(PyOps.Pos, a[0]!));
         return result;
         void Add(string name, Func<object?[], object?> body) => result[name] = PyNativeFunctions.Create(
             name, ["a", "b"], [null, null], 2, body, ["posonly", "posonly"]);
@@ -44,7 +50,7 @@ internal static class PyOperator
     // _operator's C positional-only call contract is local to these new functions.
     // Keep the ordinary binder and existing operator exports unchanged.
     private static void AddNumeric(Dictionary<string, object?> result, string name, int count,
-        Func<object?[], object?> operation)
+        Func<object?[], object?> operation, string? alias = null)
     {
         var signature = count == 1
             ? PySignature.Create(name, ["a"], ["posonly"], ["0"])
@@ -64,7 +70,7 @@ internal static class PyOperator
         }, [], false);
         PyOps.FunctionModule(function, "operator");
         result[name] = function;
-        result["__" + name + "__"] = function;
+        result[alias ?? ("__" + name + "__")] = function;
     }
 
     private static bool NativeNumericDomain(object? value) => PyInt.IsInt(value)
