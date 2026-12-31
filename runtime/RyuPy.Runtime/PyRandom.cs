@@ -21,7 +21,7 @@ public static class PyRandomModule
             ["Random"] = new PyNativeType("Random", "random", (args, names, values) =>
                 PyOps.CallValue(factory, args, names, values), value => value is PyRandom),
         };
-        foreach (string name in new[] { "seed", "random", "getrandbits", "randrange", "randint", "choice", "shuffle", "sample",
+        foreach (string name in new[] { "seed", "random", "getrandbits", "randrange", "randint", "choice", "shuffle", "sample", "choices",
             "getstate", "setstate", "gauss" }) result[name] = defaults.GetAttr(name);
         return result;
     }
@@ -50,6 +50,8 @@ public sealed class PyRandom : PyNativeObject
         "shuffle" => PyNativeFunctions.Create(name, ["x"], [null], 1, a => { Shuffle(a[0]); return null; }),
         "sample" => PyNativeFunctions.Create(name, ["population", "k", "counts"], [null, null, PyNone.Instance], 2,
             a => Sample(a[0], a[1], a[2]), ["pos", "pos", "kwonly"]),
+        "choices" => PyNativeFunctions.Create(name, ["population", "weights", "cum_weights", "k"], [null, PyNone.Instance, PyNone.Instance, 1L], 1,
+            a => Choices(a[0], a[1], a[2], a[3]), ["pos", "pos", "kwonly", "kwonly"]),
         "getstate" or "setstate" or "gauss" => Unsupported(name),
         _ => throw Missing(name),
     };
@@ -324,6 +326,133 @@ public sealed class PyRandom : PyNativeObject
                 index = lo;
             }
             items[i] = SampleItem(population, index);
+        }
+        return new PyList(items);
+    }
+
+    private static long ChoicesLength(object? sequence)
+    {
+        if (sequence is PyList or PyRange || sequence is PyTuple tuple && tuple.GetType() == typeof(PyTuple))
+            return SampleLength(sequence);
+        throw new PyNotImplementedError("random.choices only supports ordinary list, tuple and range");
+    }
+
+    private static PyIndexError ChoicesIndexError(object? sequence) => sequence switch
+    {
+        PyTuple => new PyIndexError("tuple index out of range"),
+        PyRange => new PyIndexError("range object index out of range"),
+        _ => new PyIndexError("list index out of range"),
+    };
+
+    private static int ChoicesCount(object? k)
+    {
+        if (PyInt.IsInt(k))
+        {
+            BigInteger count = PyInt.ToBigInteger(k!);
+            if (count < long.MinValue || count > long.MaxValue)
+                throw new PyOverflowError("Python int too large to convert to C ssize_t");
+            if (count.Sign <= 0) return 0;
+            if (count > Array.MaxLength)
+                throw new PyNotImplementedError("random.choices result exceeds the runtime resource limit");
+            return (int)count;
+        }
+        if (k is double or string)
+            throw new PyTypeError($"'{PyRepr.TypeName(k)}' object cannot be interpreted as an integer");
+        throw new PyNotImplementedError("random.choices only supports ordinary integer k");
+    }
+
+    private PyList Choices(object? population, object? weights, object? cumulativeWeights, object? k)
+    {
+        long n = ChoicesLength(population);
+        bool relative = weights is not (null or PyNone);
+        bool cumulative = cumulativeWeights is not (null or PyNone);
+        if (relative && cumulative)
+            throw new PyTypeError("Cannot specify both weights and cumulative weights");
+        if (!relative && !cumulative)
+        {
+            double size = PyDivmodBuiltin.AsFloat((BigInteger)n);
+            int count = ChoicesCount(k);
+            var result = new object?[count];
+            for (int i = 0; i < count; i++)
+            {
+                // CPython even draws once before discovering an empty population.
+                BigInteger index = new(Math.Floor(_state.Random() * size));
+                if (index < 0 || index >= n) throw ChoicesIndexError(population);
+                result[i] = SampleItem(population, (long)index);
+            }
+            return new PyList(result);
+        }
+
+        if (relative && PyInt.IsInt(weights))
+            throw new PyTypeError($"The number of choices must be a keyword argument: k={PyRepr.Repr(weights)}");
+        object? source = relative ? weights : cumulativeWeights;
+        long length = ChoicesLength(source);
+        if (length != n) throw new PyValueError("The number of weights does not match the population");
+        if (length == 0) throw ChoicesIndexError(relative ? null : source);
+        if (length > Array.MaxLength)
+            throw new PyNotImplementedError("random.choices weights exceed the runtime resource limit");
+
+        BigInteger[]? integers = null;
+        double[]? floating = null;
+        bool unsupportedOrder = false;
+        object? first = SampleItem(source, 0);
+        double total;
+        if (PyInt.IsInt(first))
+        {
+            integers = new BigInteger[(int)length];
+            BigInteger previous = BigInteger.Zero;
+            for (int i = 0; i < integers.Length; i++)
+            {
+                object? item = SampleItem(source, i);
+                if (!PyInt.IsInt(item))
+                    throw new PyNotImplementedError("random.choices mixed weights are not supported");
+                BigInteger value = PyInt.ToBigInteger(item!);
+                BigInteger next = relative ? previous + value : value;
+                unsupportedOrder |= next < previous;
+                integers[i] = next;
+                previous = next;
+            }
+            total = PyDivmodBuiltin.AsFloat(previous);
+        }
+        else if (first is double)
+        {
+            floating = new double[(int)length];
+            double previous = 0.0;
+            for (int i = 0; i < floating.Length; i++)
+            {
+                if (SampleItem(source, i) is not double value)
+                    throw new PyNotImplementedError("random.choices mixed weights are not supported");
+                double next = relative && i != 0 ? previous + value : value;
+                unsupportedOrder |= (relative && value < 0.0) || next < previous || !double.IsFinite(next);
+                floating[i] = next;
+                previous = next;
+            }
+            total = previous + 0.0;
+        }
+        else throw new PyNotImplementedError("random.choices only supports ordinary integer or float weights");
+
+        if (total <= 0.0) throw new PyValueError("Total of weights must be greater than zero");
+        if (!double.IsFinite(total)) throw new PyValueError("Total of weights must be finite");
+        if (unsupportedOrder)
+            throw new PyNotImplementedError("random.choices negative or non-monotonic weights are not supported");
+
+        int resultCount = ChoicesCount(k);
+        var items = new object?[resultCount];
+        for (int i = 0; i < resultCount; i++)
+        {
+            double threshold = _state.Random() * total;
+            // CPython bisect_right(..., hi=n-1); never round an integer threshold to double.
+            int lo = 0, hi = (int)length - 1;
+            while (lo < hi)
+            {
+                int mid = lo + (hi - lo) / 2;
+                bool before = integers is not null
+                    ? PyInt.CompareWithDouble(integers[mid], threshold) is > 0
+                    : threshold < floating![mid];
+                if (before) hi = mid;
+                else lo = mid + 1;
+            }
+            items[i] = SampleItem(population, lo);
         }
         return new PyList(items);
     }
