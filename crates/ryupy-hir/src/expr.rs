@@ -6,7 +6,7 @@
 //!    - 按照 LEGB 规则（局部变量 → 全局函数/类 → 内建）解析变量；
 //!    - 模块级读取保留共享槽身份；真正未知名字在模块降级结束后登记，运行时检查绑定。
 //! 2. **运算符与去糖**：
-//!    - 二元与一元算符：映射为 [`BinOp`] 与 [`UnaryOp`]；
+//!    - 二元与一元算符：映射为 [`BinOp`] 与 [`UnaryOp`](crate::hir::UnaryOp)；
 //!    - 链式比较（`a < b < c`）：保留操作数顺序，MIR 负责单次求值与短路；
 //!    - 多元布尔逻辑（`a and b and c`）：展开为左结合的二元 [`BoolOp`] 树；
 //!    - 条件表达式（`then_ if cond else else_`）：降级为 [`IfExp`]。
@@ -17,7 +17,7 @@ use rustc_hash::FxHashMap;
 use ryupy_base::{Diagnostic, FileId, Ranged, Span, TextRange};
 use ryupy_syntax::ast;
 
-use crate::hir::{Body, Expr, ExprId, ExprKind, FuncId, Literal, ModuleVarId, Name, UnaryOp};
+use crate::hir::{Body, Expr, ExprId, ExprKind, FuncId, Literal, ModuleVarId, Name};
 use crate::operator::{map_bin_op, map_bool_op, map_unary_op};
 use crate::scope::{FunctionScope, GlobalScope, Resolution, resolve_builtin};
 
@@ -211,10 +211,6 @@ impl<'a> ExprLowerCtx<'a> {
             }
             ast::Expr::UnaryOp(u) => {
                 if let Some(op) = map_unary_op(u.op) {
-                    if op == UnaryOp::Pos {
-                        // +x 在数值上等价于 x 本身
-                        return self.lower_expr(&u.operand);
-                    }
                     let operand = self.lower_expr(&u.operand);
                     ExprKind::Unary { op, operand }
                 } else {
@@ -650,5 +646,50 @@ mod imaginary_literal_tests {
                 .iter()
                 .any(|d| d.code == Some("E0100") && d.is_error())
         );
+    }
+}
+
+#[cfg(test)]
+mod unary_plus_tests {
+    use crate::{ExprKind, UnaryOp, lower_module};
+
+    #[test]
+    fn unary_plus_keeps_each_source_operation_in_hir() {
+        let source = "def positive(x):\n    return (+x, ++x, +True)\n";
+        let mut db = ryupy_base::SourceDb::default();
+        let file = db.add("positive.py", source);
+        let (parsed, diagnostics) = ryupy_syntax::parse(file, source);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let (hir, diagnostics) = lower_module(&parsed, &Default::default(), source);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let (_, function) = hir
+            .functions
+            .iter()
+            .find(|(_, f)| f.name.as_str() == "positive")
+            .unwrap();
+        let expressions = &function.body.exprs;
+        assert_eq!(
+            expressions
+                .iter()
+                .filter(|(_, expr)| {
+                    matches!(
+                        expr.kind,
+                        ExprKind::Unary {
+                            op: UnaryOp::Pos,
+                            ..
+                        }
+                    )
+                })
+                .count(),
+            4
+        );
+        assert!(expressions.iter().any(|(_, expr)| matches!(
+            expr.kind,
+            ExprKind::Unary { op: UnaryOp::Pos, operand }
+                if matches!(
+                    expressions[operand].kind,
+                    ExprKind::Unary { op: UnaryOp::Pos, .. }
+                )
+        )));
     }
 }

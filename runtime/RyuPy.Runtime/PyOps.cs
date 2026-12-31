@@ -417,6 +417,7 @@ public static partial class PyOps
                 }
                 throw new PyTypeError($"bad operand type for unary -: '{PyRepr.TypeName(value)}'");
             case Pos:
+                if (value is bool flag) return PyInt.Box(flag ? 1L : 0L);
                 if (PyInt.IsInt(value) || value is double)
                 {
                     return value;
