@@ -27,9 +27,29 @@ internal sealed class PyJsonParser
     internal object? Parse()
     {
         if (_text.StartsWith('\ufeff')) Fail("Unexpected UTF-8 BOM (decode using utf-8-sig)", 0);
+        return Decode();
+    }
+
+    // JSONDecoder.decode 不执行 json.loads 在调用解码器之前的 BOM 特判。
+    internal object? Decode()
+    {
         Space(); object? result = Value(0); Space();
         if (_offset != _text.Length) Fail("Extra data", _offset);
         return result;
+    }
+
+    // raw_decode 不跳过前导/尾随空白，返回实际已消费码点的尾后下标。
+    // 调用方仅接受普通 str 与受支持的有符号索引；使用现有坐标工具。
+    internal PyTuple RawDecode(long index)
+    {
+        if (index < 0) throw new PyValueError("idx cannot be negative");
+        int start = PyText.OffsetOf(_text, index);
+        if (start < 0) throw PyJSONDecodeError.BeyondDocument("Expecting value", _text, index);
+        _offset = start;
+        object? value = Value(0);
+        long end = index;
+        for (int i = start; i < _offset; i += PyText.CodePointWidth(_text, i)) end++;
+        return new PyTuple([value, end]);
     }
 
     private object? Value(int depth)
@@ -179,6 +199,22 @@ public sealed class PyJSONDecodeError : PyValueError
     {
         Msg = message; Doc = doc; (Pos, LineNo, ColNo) = Position(doc, offset);
     }
+    // 仅供 raw_decode 实际超出原文的非负下标错误；不开放外部构造边界。
+    internal static PyJSONDecodeError BeyondDocument(string message, string doc, long position)
+    {
+        var (end, line, column) = Position(doc, doc.Length);
+        if (position < end) throw new ArgumentOutOfRangeException(nameof(position));
+        long extra = position - end;
+        if (extra > long.MaxValue - column)
+            throw new PyNotImplementedError("JSONDecodeError column exceeds native signed index capacity");
+        return new PyJSONDecodeError(message, doc, position, line, column + extra);
+    }
+    private PyJSONDecodeError(string message, string doc, long pos, long line, long column)
+        : base("JSONDecodeError", $"{message}: line {line} column {column} (char {pos})")
+    {
+        Msg = message; Doc = doc; Pos = pos; LineNo = line; ColNo = column;
+    }
+
     private static string Describe(string message, string doc, int offset)
     {
         var (pos, line, column) = Position(doc, offset);
