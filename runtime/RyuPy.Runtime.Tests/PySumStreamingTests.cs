@@ -215,4 +215,60 @@ public class PySumStreamingTests
         Assert.Throws<PyTypeError>(() => PyOps.CallBuiltin("sum", [new PyList([]), 1L, 2L], [], []));
         Assert.Throws<PyTypeError>(() => PyOps.CallBuiltin("sum", [new PyList([])], ["invalid"], [1L]));
     }
+
+    [Fact]
+    public void SumRejectsTotalArgumentCountBeforeAnyIterationOrKeywordCheck()
+    {
+        var events = new List<string>();
+        var iter = new TrackingIterator(events, [3L]);
+        Assert.Equal("sum() takes at most 2 arguments (3 given)", Assert.Throws<PyTypeError>(() =>
+            PyOps.CallBuiltin("sum", [iter, 2L], ["start"], [3L])).PyMessage);
+        Assert.Equal("sum() takes at most 2 arguments (4 given)", Assert.Throws<PyTypeError>(() =>
+            PyOps.CallBuiltin("sum", [iter, 2L, 3L], ["start"], [4L])).PyMessage);
+        Assert.Equal("sum() takes at most 2 arguments (3 given)", Assert.Throws<PyTypeError>(() =>
+            PyOps.CallBuiltin("sum", [iter], ["start", "bad"], [2L, 3L])).PyMessage);
+        Assert.Equal("sum() takes at least 1 positional argument (0 given)", Assert.Throws<PyTypeError>(() =>
+            PyOps.CallBuiltin("sum", [], ["iterable"], [iter])).PyMessage);
+        Assert.Equal("'bad' is an invalid keyword argument for sum()", Assert.Throws<PyTypeError>(() =>
+            PyOps.CallBuiltin("sum", [iter], ["bad"], [1L])).PyMessage);
+        Assert.Empty(events);
+    }
+
+    [Fact]
+    public void ForbiddenExactStartsRejectAfterAcquiringIteratorButBeforeReading()
+    {
+        var events = new List<string>();
+        var iter = new TrackingIterator(events, [3L]);
+        var cls = new PyClass("SumInput");
+        cls.SetAttr("__iter__", PyNativeFunctions.Create("__iter__", ["self"], [null], 1, _ =>
+        {
+            events.Add("iter");
+            return iter;
+        }));
+        var source = new PyInstance(cls);
+        foreach (var (start, message) in new (object, string)[] {
+            ("x", "sum() can't sum strings [use ''.join(seq) instead]"),
+            (new PyBytes([120]), "sum() can't sum bytes [use b''.join(seq) instead]"),
+            (new PyByteArray([120]), "sum() can't sum bytearray [use b''.join(seq) instead]")
+        })
+        {
+            events.Clear();
+            Assert.Equal(message, Assert.Throws<PyTypeError>(() =>
+                PyOps.CallBuiltin("sum", [source, start], [], [])).PyMessage);
+            Assert.Equal(["iter"], events);
+            Assert.Equal(message, Assert.Throws<PyTypeError>(() =>
+                PyOps.CallBuiltin("sum", [new PyList()], ["start"], [start])).PyMessage);
+        }
+    }
+
+    [Fact]
+    public void IteratorAcquisitionFailureBeatsForbiddenStartAndExplicitNoneIsNotDefault()
+    {
+        var problem = new PyValueError("iter failed");
+        var cls = new PyClass("BadSumInput");
+        cls.SetAttr("__iter__", PyNativeFunctions.Create("__iter__", ["self"], [null], 1, _ => throw problem));
+        Assert.Same(problem, Assert.Throws<PyValueError>(() =>
+            PyOps.CallBuiltin("sum", [new PyInstance(cls), ""], [], [])));
+        Assert.Same(PyNone.Instance, PyOps.CallBuiltin("sum", [new PyList()], ["start"], [PyNone.Instance]));
+    }
 }

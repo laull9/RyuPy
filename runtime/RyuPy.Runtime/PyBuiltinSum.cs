@@ -13,25 +13,30 @@ public static partial class PyOps
     /// </summary>
     private static object BuiltinSumFast(object?[] args, string[] names, object?[] values)
     {
-        RejectUnknownKeywords("sum", names, "start");
-        if (args.Length < 1)
-        {
-            throw new PyTypeError("sum expected at least 1 argument, got 0");
-        }
-        object? total = KeywordValue(names, values, "start") ?? PyInt.Box(0L);
-        if (args.Length > 1 && Array.IndexOf(names, "start") < 0)
-        {
-            total = args[1];
-            if (args.Length > 2)
-            {
-                throw new PyTypeError("sum takes at most 2 arguments");
-            }
-        }
+        // sum(iterable, /, start=0): CPython checks total supplied arguments
+        // before the positional requirement and unexpected keyword.
+        long supplied = (long)args.Length + names.Length;
+        if (supplied > 2)
+            throw new PyTypeError($"sum() takes at most 2 {(args.Length == 0 ? "keyword " : "")}arguments ({supplied} given)");
+        if (args.Length == 0)
+            throw new PyTypeError("sum() takes at least 1 positional argument (0 given)");
+        if (names.Length != 0 && names[0] != "start")
+            throw new PyTypeError($"'{names[0]}' is an invalid keyword argument for sum()");
+        object? total = args.Length == 2 ? args[1]
+            : names.Length != 0 ? values[0] : PyInt.Box(0L);
 
         // 每次取值后立即相加，保留用户迭代/加法的交错、早停和活列表变更。
         // 内部互操作仍可传入原生object数组；复用元组游标，无元素复制。
         object? source = args[0] is object?[] array ? new PyTuple(array) : args[0];
         IPyIterator iterator = PyIter.Create(source);
+        // Iterator acquisition precedes the start-type check; no item is read
+        // for a forbidden exact native start. No data or user slots are accessed.
+        if (total is string)
+            throw new PyTypeError("sum() can't sum strings [use ''.join(seq) instead]");
+        if (total is PyBytes)
+            throw new PyTypeError("sum() can't sum bytes [use b''.join(seq) instead]");
+        if (total is PyByteArray)
+            throw new PyTypeError("sum() can't sum bytearray [use b''.join(seq) instead]");
 
         object? totalObj = total;
         long nativeTotal = 0;
