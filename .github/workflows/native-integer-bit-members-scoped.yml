@@ -1,0 +1,148 @@
+name: Direct canonical integer bit members scoped
+on:
+  push:
+    branches: [wip/native-integer-bit-members-scoped-c5c3]
+permissions:
+  contents: read
+jobs:
+  scoped:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LC_ALL: C.UTF-8
+      NO_COLOR: '1'
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/integer-bit-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Existing and new managed numeric and float format tests
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git log -1 --format='%H %T'
+          test "$(git rev-parse HEAD^)" = c5c3c866ce0bd5a4234dd91655dafa2c8176f686
+          test "$(dotnet --version)" = 10.0.404
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release \
+            --filter 'FullyQualifiedName~PyPrimitiveNumberMembersTests|FullyQualifiedName~PyPrimitiveIntegerBitMembersTests|FullyQualifiedName~FloatFormatTests|FullyQualifiedName~PyBuiltinFormatFloatTests' \
+            --logger 'console;verbosity=normal'
+      - name: CPython and ordinary native integer bit member replay
+        shell: bash
+        run: |
+          set -euxo pipefail
+          t="$RUNNER_TEMP"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            "$t/$v/bin/python" -V
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          cargo build --locked -p ryupy-cli
+          CLI="$PWD/target/debug/ryupy"
+          base="$t/integer-bit-results"
+          mkdir "$base"
+          src=tests/fixtures/integer_bit_members_baseline
+          test "$(git hash-object "$src/bits.py")" = 96f20eb3767e8377d6b635d528a5eb61cf140f69
+          test "$(git hash-object "$src/subclass_cp_only.py")" = 51ab0cf4fce39baf619eea125de6ebec4f9cac71
+          run_raw() {
+            local label="$1" status=0
+            shift
+            "$@" > "$d/$label.out" 2> "$d/$label.err" || status=$?
+            printf '\n=== %s %s exit=%s ===\n' "$n" "$label" "$status"
+            cat "$d/$label.out"
+            cat "$d/$label.err" >&2
+            test "$status" = 0
+          }
+          n=subclass_cp_only
+          d="$base/$n"
+          mkdir "$d"
+          cp "$src/$n.py" "$d/entry.py"
+          run_raw cp39 "$t/3.9.25/bin/python" -IBS "$d/entry.py"
+          run_raw cp312 "$t/3.12.13/bin/python" -IBS "$d/entry.py"
+          cmp "$d/cp39.err" "$d/cp312.err"
+          for arm in cp39 cp312; do
+            grep -Fx 'subclass-length 99 4' "$d/$arm.out"
+            grep -Fx 'subclass-count 98' "$d/$arm.out"
+          done
+          grep -Fx "subclass-root-count AttributeError type object 'int' has no attribute 'bit_count'" "$d/cp39.out"
+          grep -Fx 'subclass-root-count 3' "$d/cp312.out"
+          echo 'CP-only subclass declared and called; no native subclass/foreign/provider execution or authority.'
+          for n in bits; do
+            d="$base/$n"
+            mkdir "$d"
+            cp "$src/$n.py" "$d/entry.py"
+            run_raw cp39 "$t/3.9.25/bin/python" -IBS "$d/entry.py"
+            run_raw cp312 "$t/3.12.13/bin/python" -IBS "$d/entry.py"
+            cmp "$d/cp39.err" "$d/cp312.err"
+            run_raw jit0 env RYUPY_PIC=0 "$CLI" --native run "$d/entry.py"
+            run_raw jit1 env RYUPY_PIC=1 "$CLI" --native run "$d/entry.py"
+            cmp "$d/jit0.out" "$d/jit1.out"
+            cmp "$d/jit0.err" "$d/jit1.err"
+            cmp "$d/cp312.err" "$d/jit0.err"
+            cmp <(grep -E '^(bit_length|metadata bit_length|control) ' "$d/cp39.out") <(grep -E '^(bit_length|metadata bit_length|control) ' "$d/cp312.out")
+            cmp <(grep '^control ' "$d/cp312.out") <(grep '^control ' "$d/jit0.out")
+            for arm in cp39 cp312; do
+              test "$(grep -c '^bit_length .* value int ' "$d/$arm.out")" = 68
+              test "$(grep -c '^metadata bit_length .* method_descriptor True True True ' "$d/$arm.out")" = 3
+            done
+            test "$(grep -c '^bit_count .* value int ' "$d/cp312.out")" = 68
+            test "$(grep -c '^metadata bit_count .* method_descriptor True True True ' "$d/cp312.out")" = 3
+            test "$(grep -c '^bit_count .* error AttributeError .*bit_count' "$d/cp39.out")" = 68
+            test "$(grep -c '^metadata bit_count .* error AttributeError .*bit_count' "$d/cp39.out")" = 3
+            test "$(grep -c '^binding bit_count .* error AttributeError .*bit_count' "$d/cp39.out")" = 17
+            cmp <(grep -E '^(bit_length|bit_count|metadata) ' "$d/cp312.out") <(grep -E '^(bit_length|bit_count|metadata) ' "$d/jit0.out")
+            for name in bit_length bit_count; do
+              test "$(grep -c "^$name .* value int " "$d/jit0.out")" = 68
+              test "$(grep -c "^metadata $name .* method_descriptor True True True " "$d/jit0.out")" = 3
+              test "$(grep -c "^binding $name " "$d/jit0.out")" = 17
+              test "$(grep -c "^binding $name .* error TypeError " "$d/jit0.out")" = 15
+              test "$(grep -c "^binding $name float-.* error AttributeError .*$name" "$d/jit0.out")" = 2
+              test "$(grep -c "^binding $name .* error TypeError " "$d/cp312.out")" = 15
+              test "$(grep -c "^binding $name float-.* error AttributeError .*$name" "$d/cp312.out")" = 2
+              # Existing descriptor binding matches except the predeclared bool wording and early direct keyword route.
+              for route in missing wrong extra kw wrong-before-kw get-wrong get-none bound-extra bound-kw wrong-user float-own float-instance; do
+                cmp <(grep "^binding $name $route " "$d/cp312.out") <(grep "^binding $name $route " "$d/jit0.out")
+              done
+              grep -Fx "binding $name bool-bound-extra error TypeError int.$name() takes no arguments (1 given)" "$d/jit0.out"
+              grep -Fx "binding $name bool-bound-kw error TypeError int.$name() takes no keyword arguments" "$d/jit0.out"
+              for route in direct-kw root-direct-kw root-wrong-before-kw; do
+                native="$(grep "^binding $name $route " "$d/jit0.out")"
+                cp="$(grep "^binding $name $route " "$d/cp312.out")"
+                if [[ "$native" != "$cp" ]]; then
+                  case "$route" in
+                    direct-kw) old="binding $name $route error TypeError 'int'.$name() got an unexpected keyword argument 'extra'" ;;
+                    *) old="binding $name $route error TypeError 'type'.$name() got an unexpected keyword argument 'extra'" ;;
+                  esac
+                  test "$native" = "$old"
+                  printf 'Declared preexisting early keyword dispatch difference: %s\n' "$native"
+                fi
+              done
+            done
+            test "$(grep -c '^binding bit_length .* error TypeError ' "$d/cp39.out")" = 15
+            test "$(grep -c '^binding bit_length float-.* error AttributeError .*bit_length' "$d/cp39.out")" = 2
+            echo 'Canonical primitive bit methods match CP3.12 values/metadata; actual CP3.9 bit_count absence and bool/direct-keyword binder differences are kept separate. Full binding raw above; no cross-version error-text normalization.'
+            "$CLI" --native build "$d/entry.py" --onefile -o "$d/out"
+            run_raw onefile "$d/out/entry.onefile/entry"
+            cmp "$d/jit0.out" "$d/onefile.out"
+            cmp "$d/jit0.err" "$d/onefile.err"
+          done
