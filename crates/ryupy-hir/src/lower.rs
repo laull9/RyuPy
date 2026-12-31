@@ -302,7 +302,9 @@ pub fn lower_with_receiver_star_sites(
         && receiver_sites.is_empty()
         && package_flow_edges.is_empty()
         && !ordinary_flow_alias_role
-        && crate::legacy_star::edges(parsed, &info.package).next().is_none()
+        && crate::legacy_star::edges(parsed, &info.package)
+            .next()
+            .is_none()
         && !global_scope.deleted_names.contains(&doc_name)
         && !global_scope.exception_imports.contains_key(&doc_name)
         && !crate::closures_find::collect_def_names(&parsed.module.body).contains(&doc_name)

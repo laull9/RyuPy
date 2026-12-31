@@ -423,9 +423,12 @@ mod ordinary_docstring_tests {
             .iter()
             .find_map(|(_, f)| (f.name.as_str() == "read").then_some(f))
             .expect("read function");
-        assert!(read.body.exprs.iter().any(
-            |(_, expr)| matches!(&expr.kind, ExprKind::ModuleVar(var) if *var == slot)
-        ));
+        assert!(
+            read.body
+                .exprs
+                .iter()
+                .any(|(_, expr)| matches!(&expr.kind, ExprKind::ModuleVar(var) if *var == slot))
+        );
         let change = module
             .functions
             .iter()
