@@ -15,6 +15,10 @@ internal static class PyUnittestAssertions
         Unary(cls, "assertFalse", a => !PyOps.Truthy(a), "is not false");
         Unary(cls, "assertIsNone", a => a is null or PyNone, "is not None");
         Unary(cls, "assertIsNotNone", a => a is not null and not PyNone, "is None");
+        cls.SetAttr("_formatMessage", PyUnittest.Method("_formatMessage", ["self", "msg", "standardMsg"],
+            [null, null, null], 3, b => FormatMessage(b[0]!, b[1], b[2])));
+        AddAlmost(cls, "assertAlmostEqual", false);
+        AddAlmost(cls, "assertNotAlmostEqual", true);
         var signature = PySignature.Create("assertRaises", ["self", "expected_exception", "args", "kwargs"],
             ["pos", "pos", "varpos", "varkw"], ["0", "0", "0", "0"]);
         cls.SetAttr("assertRaises", new PyFunction("assertRaises", signature, (self, args, names, values) =>
@@ -52,6 +56,65 @@ internal static class PyUnittestAssertions
             return PyNone.Instance;
         }, [], false));
     }
+    private static bool IsNone(object? value) => value is null or PyNone;
+
+    // Real class/instance attributes, including user overrides, are authoritative.
+    // UnicodeDecodeError safe-repr recovery is outside this ordinary formatter slice.
+    private static object? FormatMessage(object self, object? message, object? standard)
+    {
+        if (!PyOps.Truthy(PyObject.GetAttr(self, "longMessage")))
+            return PyOps.Truthy(message) ? message : standard;
+        if (IsNone(message)) return standard;
+        return PyRepr.Str(standard) + " : " + PyRepr.Str(message);
+    }
+
+    private static void AddAlmost(PyClass cls, string name, bool negate) =>
+        cls.SetAttr(name, PyUnittest.Method(name, ["self", "first", "second", "places", "msg", "delta"],
+            [null, null, null, PyNone.Instance, PyNone.Instance, PyNone.Instance], 3,
+            a => Almost(a, negate)));
+
+    private static object Almost(object?[] a, bool negate)
+    {
+        object first = a[1] ?? PyNone.Instance;
+        object second = a[2] ?? PyNone.Instance;
+        object? places = a[3], delta = a[5];
+
+        // Almost's equality shortcut is before the conflicting argument check.
+        // NotAlmost checks that conflict first, and obtains abs(first-second)
+        // even when equality will subsequently short-circuit its comparison.
+        if (!negate && PyOps.Compare(PyOps.Eq, first, second)) return PyNone.Instance;
+        if (!IsNone(delta) && !IsNone(places)) throw new PyTypeError("specify delta or places not both");
+        object difference = PyOps.CallBuiltin("abs", [PyOps.Binary(PyOps.Sub, first, second)], [], [])!;
+        bool equal = negate && PyOps.Compare(PyOps.Eq, first, second);
+        string relation = negate ? "==" : "!=";
+        string standard;
+        if (!IsNone(delta))
+        {
+            if (!equal && PyOps.Compare(negate ? PyOps.Gt : PyOps.Le, difference, delta!))
+                return PyNone.Instance;
+            // Only successful ordinary repr is supported in this slice; no
+            // fake object.__repr__ fallback or swallowing of callback errors.
+            standard = $"{PyRepr.Repr(first)} {relation} {PyRepr.Repr(second)} within {PyRepr.Repr(delta)} delta ({PyRepr.Repr(difference)} difference)";
+        }
+        else
+        {
+            places = IsNone(places) ? 7L : places;
+            if (!equal)
+            {
+                if (!PyPrimitiveRound.TryInvoke(difference, places, out object? rounded))
+                    throw new PyNotImplementedError("unittest numeric assertion requires supported primitive round operands");
+                if (PyOps.Compare(negate ? PyOps.Ne : PyOps.Eq, rounded!, 0L))
+                    return PyNone.Instance;
+            }
+            standard = $"{PyRepr.Repr(first)} {relation} {PyRepr.Repr(second)} within {PyRepr.Repr(places)} places";
+            if (!negate) standard += $" ({PyRepr.Repr(difference)} difference)";
+        }
+        object? message = PyUnittest.Call(a[0], "_formatMessage", a[4], standard);
+        if (message is not string text)
+            throw new PyNotImplementedError("unittest numeric assertion non-string failure argument is not supported");
+        throw PyUnittest.Failure(a[0]!, text);
+    }
+
     private static void Validate(object? expected)
     {
         if (expected is PyTuple tuple) { foreach (object? item in tuple.Items) Validate(item); return; }

@@ -16,6 +16,7 @@ public static class PyUnittest
     {
         var cls = new PyClass("TestCase") { IsNativeRuntimeClass = true };
         cls.SetAttr("failureException", PyType.Get("AssertionError"));
+        cls.SetAttr("longMessage", true);
         cls.SetAttr("__init__", Method("__init__", ["self", "methodName"], [null, "runTest"], 1, a =>
         {
             if (a[1] is not string method) throw new PyTypeError("methodName must be a string");
