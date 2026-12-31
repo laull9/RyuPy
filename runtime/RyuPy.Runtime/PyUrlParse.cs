@@ -38,6 +38,8 @@ internal static class PyUrlParse
             [null, false, "", null, null, null], 1, PyUrlCodec.UrlEncode),
         ["parse_qs"] = Function("parse_qs", ["qs", "keep_blank_values", "strict_parsing", "encoding", "errors", "max_num_fields", "separator"],
             [null, false, false, "utf-8", "replace", null, "&"], 1, PyUrlCodec.ParseQuery),
+        ["parse_qsl"] = Function("parse_qsl", ["qs", "keep_blank_values", "strict_parsing", "encoding", "errors", "max_num_fields", "separator"],
+            [null, false, false, "utf-8", "replace", null, "&"], 1, PyUrlCodec.ParseQueryList),
         ["SplitResult"] = new PyNativeType("SplitResult", "urllib.parse", null,
             value => value is PyUrlResult { Parsed: false }, "tuple"),
         ["ParseResult"] = new PyNativeType("ParseResult", "urllib.parse", null,
