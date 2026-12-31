@@ -1,0 +1,113 @@
+name: Original parse 1.20.2 public format parser baseline
+on:
+  push:
+    branches: [wip/parse-original-public-baseline-510b]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LC_ALL: C.UTF-8
+      NO_COLOR: '1'
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/parse-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pinned original parse source and public workflow diagnostic
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git log -1 --format='%H %T'
+          test "$(git rev-parse HEAD^)" = 510b4cf4b507ec587a36ebe71d987325b64f1d89
+          test "$(dotnet --version)" = 10.0.404
+          t="$RUNNER_TEMP"
+          repo="$PWD"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            "$t/$v/bin/python" -V
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          unset PYTHONPATH PYTHONHOME
+          curl --fail --location --silent --show-error --max-time 60 \
+            'https://files.pythonhosted.org/packages/4f/78/d9b09ba24bb36ef8b83b71be547e118d46214735b6dfb39e4bfde0e9b9dd/parse-1.20.2.tar.gz' \
+            -o "$t/parse.tar.gz"
+          echo "b41d604d16503c79d81af5165155c0b20f6c8d6c559efa66b4b695c3e5a0a0ce  $t/parse.tar.gz" | sha256sum -c -
+          tar --extract --gzip --file "$t/parse.tar.gz" --directory "$t" --no-same-owner --no-same-permissions
+          up="$t/parse-1.20.2"
+          echo 'Original upstream tag 1.20.2 commit 334db144c2813e9029cb890bbd49edd30f67ab9b; release CI tests Python3.9 and 3.12.'
+          verify_source() {
+            test "$(git hash-object "$up/parse.py")" = 51a6953cd5c180abf0f4c8570a450a4649802ba8
+            test "$(git hash-object "$up/LICENSE")" = 6c73b16ceb61bbd19c24ee70684bf28092517c9e
+            test "$(git hash-object "$up/README.rst")" = 6e5712d69a0fbbf2b9a469895de293da2698cc05
+            test "$(git hash-object "$up/pyproject.toml")" = cd42817e04875e00a5902a64c6842692f463f4d8
+            "$PYTHON" -B -c 'import email.parser,pathlib,sys; m=email.parser.Parser().parsestr(pathlib.Path(sys.argv[1]).read_text()); assert m["Name"] == "parse" and m["Version"] == "1.20.2" and m["Requires-Python"] is None; assert not m.get_all("Requires-Dist"); print("release metadata",m["Name"],m["Version"],m["Requires-Python"],m.get_all("Requires-Dist"))' "$up/PKG-INFO"
+            sha256sum "$up/parse.py" "$up/LICENSE" "$up/README.rst" "$up/pyproject.toml" "$up/PKG-INFO"
+          }
+          verify_source
+          results="$t/parse-results"
+          mkdir "$results"
+          capture() {
+            local label="$1" status=0
+            shift
+            "$@" > "$results/$label.out" 2> "$results/$label.err" || status=$?
+            printf '%s\n' "$status" > "$results/$label.rc"
+            printf '\n=== %s exit=%s ===\n' "$label" "$status"
+            cat "$results/$label.out"
+            cat "$results/$label.err" >&2
+          }
+          cargo build --locked -p ryupy-cli
+          cli="$repo/target/debug/ryupy"
+          fixture="$repo/tests/fixtures/parse_original_public_baseline"
+          f="$up/public_parse.py"
+          cp "$fixture/public_parse.py" "$f"
+          cases='numeric named search deferred dates timezone controls'
+          for c in $cases; do
+            capture "$c-cp39" "$t/3.9.25/bin/python" -BS "$f" "$c"
+            capture "$c-cp312" "$t/3.12.13/bin/python" -BS "$f" "$c"
+            test "$(cat "$results/$c-cp39.rc")" = 0
+            test "$(cat "$results/$c-cp312.rc")" = 0
+            test ! -s "$results/$c-cp39.err"
+            test ! -s "$results/$c-cp312.err"
+            grep -Fx "finished parse-$c" "$results/$c-cp312.out"
+            for pic in 0 1; do
+              capture "$c-jit$pic" env RYUPY_PIC="$pic" "$cli" --native run "$f" -I "$up" -- "$c"
+            done
+          done
+          out="$t/parse-build"
+          capture onefile-build "$cli" --native build "$f" -I "$up" --onefile -o "$out"
+          if test "$(cat "$results/onefile-build.rc")" = 0; then
+            exe="$out/public_parse.onefile/public_parse"
+            test -x "$exe"
+            for c in $cases; do
+              capture "$c-onefile" "$exe" "$c"
+            done
+          else
+            echo 'diagnostic OneFile starts unavailable: actual ordinary build failed'
+          fi
+          "$PYTHON" -BS "$fixture/compare.py" "$results"
+          verify_source
+          echo 'Original tagged runtime source unchanged, no CP fallback/source patch/package adapter or fixed20 claim.'
