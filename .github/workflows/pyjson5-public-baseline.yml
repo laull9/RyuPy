@@ -1,0 +1,121 @@
+name: Original pyjson5 public library diagnostic
+on:
+  push:
+    branches: [wip/pyjson5-public-category-experiment-20261231]
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: 24be260d345e7be9c9f4f2a5675c05717bddcc7f
+      TREE: f9df04ae62e17a3e4527d1303f71550f6fdf6919
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 24be260d345e7be9c9f4f2a5675c05717bddcc7f
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: dpranke/pyjson5
+          ref: 43901a8f45579b6d987245edffd8c8fd5cb6a158
+          path: upstream
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/pyjson5-public-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - name: Ordinary pinned CPython and native CLI
+        working-directory: stock
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git -C ../harness rev-parse HEAD^)" = "$BASE"
+          up="$GITHUB_WORKSPACE/upstream"
+          test "$(git -C "$up" rev-parse HEAD)" = 43901a8f45579b6d987245edffd8c8fd5cb6a158
+          test "$(git -C "$up" hash-object json5/__init__.py)" = 87d3065774f454394e8c14780e62f57025295849
+          test "$(git -C "$up" hash-object json5/lib.py)" = f458593328d54d17f9dc3c3267b55b177b396f5e
+          test "$(git -C "$up" hash-object json5/parser.py)" = 4daa2a15802efcca6614d9c4f58009e163d63442
+          test "$(git -C "$up" hash-object json5/version.py)" = fb3a46c2af46d0b9cb577f66757731685b2b7dcd
+          test "$(git -C "$up" hash-object LICENSE)" = 315fb4ac873d8f471584e96f4a489468828f8a6e
+          test "$(git -C "$up" hash-object sample.json5)" = 25c920a3ce05de0ecdfea1ba162e88629d947a8f
+          t="$(mktemp -d "$RUNNER_TEMP/pyjson5-public-baseline-XXXXXXXX")"
+          uv venv --managed-python --python 3.9.25 "$t/cp39"
+          uv venv --managed-python --python 3.12.13 "$t/cp312"
+          export PYTHON="$t/cp312/bin/python"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.404
+          test "$("$t/cp39/bin/python" --version)" = "Python 3.9.25"
+          test "$("$t/cp312/bin/python" --version)" = "Python 3.12.13"
+          "$t/cp39/bin/python" --version
+          "$t/cp312/bin/python" --version
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          cargo build --locked --release -p ryupy-cli
+          cli="$PWD/target/release/ryupy"
+          capture() {
+            local label="$1"; shift
+            local rc=0
+            "$@" > "$t/$label.out" 2> "$t/$label.err" || rc=$?
+            printf '\nRAW %s exit=%s stdout:\n' "$label" "$rc"
+            cat "$t/$label.out"
+            printf '\nRAW %s stderr:\n' "$label"
+            cat "$t/$label.err"
+            printf '%s\n' "$rc" > "$t/$label.status"
+          }
+          for v in 39 312; do
+            (
+              cd "$up"
+              capture "cp$v-original-tests" "$t/cp$v/bin/python" -BS -m unittest discover -p '*_test.py'
+            )
+          done
+          fixture_dir="$GITHUB_WORKSPACE/harness/tests/validation/pyjson5_public"
+          for label in sample loads dumps; do
+            if test "$label" = sample; then
+              f="$fixture_dir/sample_load.py"
+              arg="$up/sample.json5"
+            else
+              f="$fixture_dir/document_api.py"
+              arg="$label"
+            fi
+            for v in 39 312; do
+              capture "$label-cp$v" env PYTHONPATH="$up" "$t/cp$v/bin/python" -BS "$f" "$arg"
+            done
+            for pic in 0 1; do
+              capture "$label-jit$pic" env RYUPY_PIC="$pic" "$cli" --native run "$f" -I "$up" -- "$arg"
+            done
+            out="$t/$label-build"
+            capture "$label-onefile-build" "$cli" --native build "$f" -I "$up" --onefile -o "$out"
+            if test "$(cat "$t/$label-onefile-build.status")" = 0; then
+              stem="$(basename "$f" .py)"
+              capture "$label-onefile" "$out/$stem.onefile/$stem" "$arg"
+            else
+              echo "$label ordinary OneFile execution not reached"
+            fi
+          done
+          test "$(git -C "$up" hash-object sample.json5)" = 25c920a3ce05de0ecdfea1ba162e88629d947a8f
+          echo "PYJSON5_PUBLIC_LIBRARY_DIAGNOSTIC_CAPTURE_COMPLETE_NO_COMPATIBILITY_CLAIM"
