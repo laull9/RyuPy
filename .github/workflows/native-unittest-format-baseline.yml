@@ -1,0 +1,122 @@
+name: Native unittest ordinary assertion format baseline
+on:
+  push:
+    branches: [wip/native-unittest-format-baseline-0889]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LC_ALL: C.UTF-8
+      NO_COLOR: '1'
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/unittest-almost-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Dual CPython and native unittest numeric assertions and existing round controls
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git log -1 --format='%H %T'
+          test "$(git rev-parse HEAD^)" = 0889eed462dbf523bba61742e1d89dae1b5038f6
+          test "$(git hash-object runtime/RyuPy.Runtime/PyUnittestAssertions.cs)" = 8564c96ca7915d38959acd9f1c3911bcd8aac3f4
+          test "$(git hash-object runtime/RyuPy.Runtime/PyBuiltins.cs)" = 272d1698bedc9ea6ebc92223c2672b5953731ea5
+          test "$(git hash-object runtime/RyuPy.Runtime/PyPrimitiveRound.cs)" = 38f4660b3923905ba5a8022e1e41ed810853a9f6
+          test "$(dotnet --version)" = 10.0.404
+          t="$RUNNER_TEMP"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            "$t/$v/bin/python" -V
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          unset PYTHONPATH PYTHONHOME
+          results="$t/unittest-almost-results"
+          mkdir "$results"
+          capture() {
+            local label="$1" status=0
+            shift
+            "$@" > "$results/$label.out" 2> "$results/$label.err" || status=$?
+            printf '%s\n' "$status" > "$results/$label.rc"
+            printf '\n=== %s exit=%s ===\n' "$label" "$status"
+            cat "$results/$label.out"
+            cat "$results/$label.err" >&2
+          }
+          cargo build --locked -p ryupy-cli
+          cli="$PWD/target/debug/ryupy"
+          fixture="$PWD/tests/fixtures/native_unittest_almost_baseline"
+          test "$(git hash-object "$fixture/entry.py")" = 5887c119f3a62d38c44a7678d3248e072b704fc4
+          test "$(git hash-object "$fixture/compare.py")" = 5d5ce2673079965977eed57ead45d1cdb43aa3d7
+          test "$(git hash-object "$fixture/held_oracle.py")" = 5205280ab36b45b61cc1272da13658b70b9977ca
+          d="$t/unittest-almost-source"
+          mkdir "$d"
+          cp "$fixture/entry.py" "$d/entry.py"
+          f="$d/entry.py"
+          for group in assertions callbacks round controls; do
+            capture "$group-cp39" "$t/3.9.25/bin/python" -BS "$f" "$group"
+            capture "$group-cp312" "$t/3.12.13/bin/python" -BS "$f" "$group"
+            test "$(cat "$results/$group-cp39.rc")" = 0
+            test "$(cat "$results/$group-cp312.rc")" = 0
+            test ! -s "$results/$group-cp39.err"
+            test ! -s "$results/$group-cp312.err"
+            for pic in 0 1; do
+              capture "$group-jit$pic" env RYUPY_PIC="$pic" "$cli" --native run "$f" -I "$d" -- "$group"
+            done
+          done
+          # Held custom round, safe repr, format, Decimal/nonfinite complex remain CP-only.
+          capture held-cp39 "$t/3.9.25/bin/python" -BS "$fixture/held_oracle.py"
+          capture held-cp312 "$t/3.12.13/bin/python" -BS "$fixture/held_oracle.py"
+          out="$t/unittest-almost-build"
+          capture onefile-build "$cli" --native build "$f" -I "$d" --onefile -o "$out"
+          if test "$(cat "$results/onefile-build.rc")" = 0; then
+            exe="$out/entry.onefile/entry"
+            test -x "$exe"
+            for group in assertions callbacks round controls; do
+              capture "$group-onefile" "$exe" "$group"
+            done
+          else
+            echo 'diagnostic OneFile starts unavailable: actual build failed'
+            exit 1
+          fi
+          "$PYTHON" -BS "$fixture/compare.py" "$results"
+          cp "$fixture/format_entry.py" "$d/format_entry.py"
+          f="$d/format_entry.py"
+          for group in direct assertion-format; do
+            capture "format-$group-cp39" "$t/3.9.25/bin/python" -BS "$f" "$group"
+            capture "format-$group-cp312" "$t/3.12.13/bin/python" -BS "$f" "$group"
+            for pic in 0 1; do
+              capture "format-$group-jit$pic" env RYUPY_PIC="$pic" "$cli" --native run "$f" -I "$d" -- "$group"
+            done
+          done
+          out="$t/unittest-format-build"
+          capture format-onefile-build "$cli" --native build "$f" -I "$d" --onefile -o "$out"
+          test "$(cat "$results/format-onefile-build.rc")" = 0
+          exe="$out/format_entry.onefile/format_entry"
+          test -x "$exe"
+          for group in direct assertion-format; do
+            capture "format-$group-onefile" "$exe" "$group"
+          done
+          "$PYTHON" -BS "$fixture/format_compare.py" "$results"
