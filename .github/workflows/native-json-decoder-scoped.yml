@@ -1,0 +1,111 @@
+name: Native JSONDecoder raw_decode strict scoped
+on:
+  push:
+    branches: [wip/native-cumulative-scoped-1c99]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LC_ALL: C.UTF-8
+      NO_COLOR: '1'
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/json-decoder-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Dual CPython and native ordinary JSONDecoder diagnostic
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git log -1 --format='%H %T'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 1c99fbdf6823751914a80240e760df0ce4968181
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 0f441894638ef9baa09e12ac111611693e4c1c0a
+          test "$(git hash-object runtime/RyuPy.Runtime/PyJsonModule.cs)" = 8dd8e835b6ad54cb1cc364426b95f320080a6a0c
+          test "$(git hash-object runtime/RyuPy.Runtime/PyJsonParser.cs)" = b2aca8bd1fdbf4c0686c6923251661afbfc6f0d6
+          test "$(git hash-object runtime/RyuPy.Runtime/PyJsonWriter.cs)" = 8827cd275b443cc60c01fca1d676a5ea377367d4
+          test "$(git hash-object runtime/RyuPy.Runtime/PyJsonDecoder.cs)" = 77fbdb2e8433c44d1a72a2522855a82a3eebd68d
+          test "$(git hash-object runtime/RyuPy.Runtime.Tests/PyJsonDecoderTests.cs)" = 72fab5d3afa2760acfe3fae901315d64401adda1
+          test "$(dotnet --version)" = 10.0.404
+          t="$RUNNER_TEMP"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            "$t/$v/bin/python" -V
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          unset PYTHONPATH PYTHONHOME
+          results="$t/json-decoder-results"
+          mkdir "$results"
+          capture() {
+            local label="$1" status=0
+            shift
+            "$@" > "$results/$label.out" 2> "$results/$label.err" || status=$?
+            printf '%s\n' "$status" > "$results/$label.rc"
+            printf '\n=== %s exit=%s ===\n' "$label" "$status"
+            cat "$results/$label.out"
+            cat "$results/$label.err" >&2
+          }
+          cargo build --locked -p ryupy-cli
+          cli="$PWD/target/debug/ryupy"
+          fixture="$PWD/tests/fixtures/native_json_decoder_baseline"
+          test "$(git hash-object "$fixture/entry.py")" = 589b39807ee810303b3d95913ed11c80b5b27f59
+          test "$(git hash-object "$fixture/held_oracle.py")" = a4c9ea0004088a25ee5847f94896b1ab9681a041
+          test "$(git hash-object "$fixture/compare.py")" = 48e72e1463cc5006a0647a5e971b68a690cc3656
+          d="$t/json-decoder-source"
+          mkdir "$d"
+          cp "$fixture/entry.py" "$d/entry.py"
+          f="$d/entry.py"
+          for group in raw decode indices hooks reentrant metadata controls; do
+            capture "$group-cp39" "$t/3.9.25/bin/python" -BS "$f" "$group"
+            capture "$group-cp312" "$t/3.12.13/bin/python" -BS "$f" "$group"
+            test "$(cat "$results/$group-cp39.rc")" = 0
+            test "$(cat "$results/$group-cp312.rc")" = 0
+            test ! -s "$results/$group-cp39.err"
+            test ! -s "$results/$group-cp312.err"
+            for pic in 0 1; do
+              capture "$group-jit$pic" env RYUPY_PIC="$pic" "$cli" --native run "$f" -I "$d" -- "$group"
+            done
+          done
+          # Held custom index/str subclasses/custom cls/scanner internals remain CP-only.
+          capture held-cp39 "$t/3.9.25/bin/python" -BS "$fixture/held_oracle.py"
+          capture held-cp312 "$t/3.12.13/bin/python" -BS "$fixture/held_oracle.py"
+          out="$t/json-decoder-build"
+          capture onefile-build "$cli" --native build "$f" -I "$d" --onefile -o "$out"
+          if test "$(cat "$results/onefile-build.rc")" = 0; then
+            exe="$out/entry.onefile/entry"
+            test -x "$exe"
+            for group in raw decode indices hooks reentrant metadata controls; do
+              capture "$group-onefile" "$exe" "$group"
+            done
+          else
+            echo 'diagnostic OneFile starts unavailable: actual build failed'
+            exit 1
+          fi
+          "$PYTHON" -BS "$fixture/compare.py" "$results"
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release --filter 'FullyQualifiedName~PyJsonDecoderTests'
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release --no-build --filter 'FullyQualifiedName~PyJsonTests'
+          "$PYTHON" -BS "$fixture/check_scoped.py" "$results"
