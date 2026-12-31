@@ -163,4 +163,46 @@ public class PyOpsTests
         Assert.Equal("argument must be 'int', got 'str'", error.PyMessage);
         Assert.Throws<PyOverflowError>(() => PyCast.ToInt64(BigInteger.Pow(2, 200)));
     }
+
+    [Fact]
+    public void UnaryPlusNormalizesBoolButPreservesExactNumberIdentity()
+    {
+        Assert.Equal(1L, Assert.IsType<long>(PyOps.Unary(PyOps.Pos, true)));
+        Assert.Equal(0L, Assert.IsType<long>(PyOps.Unary(PyOps.Pos, false)));
+        object i = 42L;
+        object wide = BigInteger.One << 100;
+        object f = -0.0;
+        object z = PyOps.CallValue(PyOps.TypeObject("complex"), [1L, 2L], [], [])!;
+        foreach (object value in new[] { i, wide, f, z })
+            Assert.Same(value, PyOps.Unary(PyOps.Pos, value));
+        Assert.Equal("bad operand type for unary +: 'NoneType'",
+            Assert.Throws<PyTypeError>(() => PyOps.Unary(PyOps.Pos, PyNone.Instance)).PyMessage);
+        Assert.Equal("bad operand type for unary +: 'str'",
+            Assert.Throws<PyTypeError>(() => PyOps.Unary(PyOps.Pos, "x")).PyMessage);
+    }
+
+    [Fact]
+    public void UnaryPlusUsesOrdinaryClassSlotAndPropagatesResultAndErrorIdentity()
+    {
+        var cls = new PyClass("Number");
+        var marker = new object();
+        var boom = new PyValueError("pos callback failed");
+        int calls = 0;
+        cls.SetAttr("__pos__", PyNativeFunctions.Create("__pos__", ["self"], [null], 1,
+            _ => { calls++; return marker; }));
+        var instance = new PyInstance(cls);
+        PyObject.SetAttr(instance, "__pos__", PyNativeFunctions.Create("shadow", [], [], 0,
+            _ => throw new Xunit.Sdk.XunitException("instance shadow invoked")));
+        Assert.Same(marker, PyOps.Unary(PyOps.Pos, instance));
+        Assert.Equal(1, calls);
+        cls.SetAttr("__pos__", PyNativeFunctions.Create("__pos__", ["self"], [null], 1,
+            _ => PyNone.Instance));
+        Assert.Same(PyNone.Instance, PyOps.Unary(PyOps.Pos, instance));
+        cls.SetAttr("__pos__", PyNativeFunctions.Create("__pos__", ["self"], [null], 1,
+            _ => PyNotImplemented.Instance));
+        Assert.Same(PyNotImplemented.Instance, PyOps.Unary(PyOps.Pos, instance));
+        cls.SetAttr("__pos__", PyNativeFunctions.Create("__pos__", ["self"], [null], 1,
+            _ => throw boom));
+        Assert.Same(boom, Assert.Throws<PyValueError>(() => PyOps.Unary(PyOps.Pos, instance)));
+    }
 }

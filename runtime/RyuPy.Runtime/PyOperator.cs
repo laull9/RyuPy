@@ -21,8 +21,54 @@ internal static class PyOperator
             ("lt", PyOps.Lt), ("le", PyOps.Le), ("gt", PyOps.Gt), ("ge", PyOps.Ge) })
             Add(name, args => PyOrdinaryRichComparison.TryCompare(op, args[0]!, args[1]!, out object? value)
                 ? value : PyOps.BoxBool(PyOps.Compare(op, args[0]!, args[1]!)));
+        // Expose only the already-proven native numeric/operator domains. The
+        // bool bitwise family and unary + remain absent until their syntax agrees.
+        foreach (var (name, op) in new[] {
+            ("sub", PyOps.Sub), ("mul", PyOps.Mul), ("truediv", PyOps.TrueDiv),
+            ("floordiv", PyOps.FloorDiv), ("mod", PyOps.Mod), ("pow", PyOps.Pow),
+            ("lshift", PyOps.LShift), ("rshift", PyOps.RShift), ("matmul", PyOps.MatMul)
+        })
+        {
+            AddNumeric(result, name, 2, a => PyOps.Binary(op, a[0]!, a[1]!));
+            AddNumeric(result, "i" + name, 2, a => PyOps.InPlaceBinary(op, a[0]!, a[1]!));
+        }
+        AddNumeric(result, "neg", 1, a => PyOps.Unary(PyOps.Neg, a[0]!));
+        AddNumeric(result, "invert", 1, a => PyOps.Unary(PyOps.Invert, a[0]!));
+        AddNumeric(result, "inv", 1, a => PyOps.Unary(PyOps.Invert, a[0]!));
+        AddNumeric(result, "abs", 1, a => PyOps.AbsValue(a[0]!));
         return result;
         void Add(string name, Func<object?[], object?> body) => result[name] = PyNativeFunctions.Create(
             name, ["a", "b"], [null, null], 2, body, ["posonly", "posonly"]);
     }
+
+    // _operator's C positional-only call contract is local to these new functions.
+    // Keep the ordinary binder and existing operator exports unchanged.
+    private static void AddNumeric(Dictionary<string, object?> result, string name, int count,
+        Func<object?[], object?> operation)
+    {
+        var signature = count == 1
+            ? PySignature.Create(name, ["a"], ["posonly"], ["0"])
+            : PySignature.Create(name, ["a", "b"], ["posonly", "posonly"], ["0", "0"]);
+        var function = new PyFunction(name, signature, (_, args, names, _) =>
+        {
+            if (names.Length != 0)
+                throw new PyTypeError($"_operator.{name}() takes no keyword arguments");
+            if (args.Length != count)
+                throw new PyTypeError(count == 1
+                    ? $"_operator.{name}() takes exactly one argument ({args.Length} given)"
+                    : $"{name} expected 2 arguments, got {args.Length}");
+            foreach (object? value in args)
+                if (!NativeNumericDomain(value))
+                    throw new PyNotImplementedError("operator numeric callable requires native numeric or ordinary class operands");
+            return operation(args) ?? PyNone.Instance;
+        }, [], false);
+        PyOps.FunctionModule(function, "operator");
+        result[name] = function;
+        result["__" + name + "__"] = function;
+    }
+
+    private static bool NativeNumericDomain(object? value) => PyInt.IsInt(value)
+        || value is double or PyComplex
+        || value is PyInstance instance && instance.GetType() == typeof(PyInstance)
+            && instance.ForeignInstance is null && instance.Class.HasOrdinaryLexicalLayout;
 }
