@@ -1,0 +1,119 @@
+name: Native exact list iteration attribute baseline
+on:
+  push:
+    branches: [wip/list-iter-attribute-baseline-20261231]
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: 8c3c2deb71eef32aca902c2d838a30fe1fcd8cb5
+      TREE: 26501d44305fb6a7c7825a908899dbfd0e1602f3
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 8c3c2deb71eef32aca902c2d838a30fe1fcd8cb5
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/list-iter-attribute-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - name: Ordinary pinned CPython and native CLI
+        working-directory: stock
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git -C ../harness rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyPreparedMethods.cs)" = 70f644589364e1374fcb5ede2d93d2950f637f90
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyListDescriptors.cs)" = 00800fe3d5361e33b4db0bf2211d089d42252e53
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/PyListRootProtocolTests.cs)" = ac202a27ed143787020509953fd92211b69624f1
+          test "$(git rev-parse HEAD:tests/fixtures/list_subclass/construction_methods.py)" = 071a94c026cd44a2fa9815b31ea8c279d1be126f
+          t="$(mktemp -d "$RUNNER_TEMP/list-iter-attribute-baseline-XXXXXXXX")"
+          uv venv --managed-python --python 3.9.25 "$t/cp39"
+          uv venv --managed-python --python 3.12.13 "$t/cp312"
+          export PYTHON="$t/cp312/bin/python"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.404
+          "$t/cp39/bin/python" --version
+          "$t/cp312/bin/python" --version
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          cargo build --locked --release -p ryupy-cli
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release --filter FullyQualifiedName~PyListRootProtocolTests
+          cli="$PWD/target/release/ryupy"
+          capture() {
+            local label="$1"; shift
+            local rc=0
+            "$@" > "$t/$label.out" 2> "$t/$label.err" || rc=$?
+            printf '\nRAW %s exit=%s stdout:\n' "$label" "$rc"
+            cat "$t/$label.out"
+            printf '\nRAW %s stderr:\n' "$label"
+            cat "$t/$label.err"
+            printf '%s\n' "$rc" > "$t/$label.status"
+          }
+          old="$PWD/tests/fixtures/list_subclass/construction_methods.py"
+          f="$GITHUB_WORKSPACE/harness/tests/validation/list_iter_attribute/protocol.py"
+          for mode in old baseline; do
+            input="$f"
+            if test "$mode" = old; then input="$old"; fi
+            for v in 39 312; do
+              capture "$mode-cp$v" "$t/cp$v/bin/python" -IBS "$input"
+              test "$(cat "$t/$mode-cp$v.status")" = 0
+            done
+            for pic in 0 1; do
+              capture "$mode-jit$pic" env RYUPY_PIC="$pic" "$cli" --native run "$input"
+              test "$(cat "$t/$mode-jit$pic.status")" = 0
+            done
+            out="$t/$mode-build"
+            capture "$mode-onefile-build" "$cli" --native build "$input" --onefile -o "$out"
+            test "$(cat "$t/$mode-onefile-build.status")" = 0
+            stem="$(basename "$input" .py)"
+            capture "$mode-onefile" "$out/$stem.onefile/$stem"
+            test "$(cat "$t/$mode-onefile.status")" = 0
+            for suffix in out err status; do
+              cmp "$t/$mode-jit0.$suffix" "$t/$mode-jit1.$suffix"
+              cmp "$t/$mode-jit0.$suffix" "$t/$mode-onefile.$suffix"
+              if test "$mode" = old; then cmp "$t/$mode-cp312.$suffix" "$t/$mode-jit0.$suffix"; fi
+            done
+          done
+          for v in 39 312; do
+            grep -Fx 'availability True True False False' "$t/baseline-cp$v.out"
+            grep -Fx 'default False' "$t/baseline-cp$v.out"
+            grep -Fx 'tuple-guard True True True True 10 [10, 20]' "$t/baseline-cp$v.out"
+          done
+          grep -Fx 'availability True False False False' "$t/baseline-jit0.out"
+          grep -Fx 'default True' "$t/baseline-jit0.out"
+          grep -F 'direct-missing AttributeError' "$t/baseline-jit0.out"
+          grep -Fx 'tuple-guard False False False False 10 [10, 20]' "$t/baseline-jit0.out"
+          for regex in '^root-metadata ' '^root (cursor|first|live|terminal|no-resurrection) ' '^iter ' '^old-getitem ' '^identity ' '^backing ' '^shrink-' '^ordinary-user ' '^old-unrelated '; do
+            cmp <(grep -E "$regex" "$t/baseline-cp312.out") <(grep -E "$regex" "$t/baseline-jit0.out")
+          done
+          for tag in root-no-self root-wrong root-extra root-keyword; do
+            grep "^$tag TypeError " "$t/baseline-jit0.out"
+          done
+          echo LIST_ITER_ATTRIBUTE_BASELINE_COMPLETE_NO_PRODUCT
