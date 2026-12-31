@@ -1,6 +1,7 @@
 // 真实int/bool/float有限数值成员。仅实际内建接收者使用，独立于数值运算快路和ABC/转换协议。
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
 
 namespace RyuPy.Runtime;
@@ -18,8 +19,9 @@ internal static class PyPrimitiveNumberMembers
         && (PyInt.IsInt(value) || value is double);
 
     // 仅根type的真实驻留引用；bool继承同一int描述符，不另造同名对象。
-    internal static bool HasType(PyType owner, string name) => IsName(name)
-        && (ReferenceEquals(owner, Roots.Int) || ReferenceEquals(owner, Roots.Bool)
+    internal static bool HasType(PyType owner, string name) => name == "__repr__"
+        ? ReferenceEquals(owner, Roots.Int) || ReferenceEquals(owner, Roots.Float)
+        : IsName(name) && (ReferenceEquals(owner, Roots.Int) || ReferenceEquals(owner, Roots.Bool)
             || ReferenceEquals(owner, Roots.Float) && !IsRationalName(name));
     internal static bool HasMember(object? value, string name) =>
         HasInstance(value, name) || value is PyType owner && HasType(owner, name);
@@ -63,8 +65,18 @@ internal static class PyPrimitiveNumberMembers
             ? data : throw new InvalidOperationException("invalid integer data descriptor");
 #endif
 
-    internal static object TypeAttribute(PyType owner, string name) =>
-        (ReferenceEquals(owner, Roots.Float) ? Roots.Floating : Roots.Integer)[name];
+    // Explicit root repr slots are distinct from the ordinary instance numeric member table.
+    private static class ReprRoots
+    {
+        internal static readonly ReprSlot Integer = new(Roots.Int);
+        internal static readonly ReprSlot Floating = new(Roots.Float);
+    }
+
+    internal static object TypeAttribute(PyType owner, string name) => name == "__repr__"
+        ? ReferenceEquals(owner, Roots.Int) ? ReprRoots.Integer
+            : ReferenceEquals(owner, Roots.Float) ? ReprRoots.Floating
+            : throw new InvalidOperationException("invalid primitive repr root")
+        : (ReferenceEquals(owner, Roots.Float) ? Roots.Floating : Roots.Integer)[name];
 
     internal static object InstanceAttribute(object receiver, string name) =>
         IsProperty(name) ? Read(receiver, name) : Bind(receiver, name);
@@ -137,7 +149,7 @@ internal static class PyPrimitiveNumberMembers
         protected string Name => name;
         internal PyType TypeIdentity => PyType.Get(TypeName);
 
-        protected object RequireReceiver(object? receiver)
+        protected object RequireReceiver(object? receiver, bool wrapperCall = false)
         {
             if (ReferenceEquals(owner, Roots.Int) ? PyInt.IsInt(receiver) : receiver is double) return receiver!;
 #if NATIVE_INT_SUBCLASS
@@ -151,7 +163,9 @@ internal static class PyPrimitiveNumberMembers
                 || receiver is PyBaseException { ForeignObject: not null }
                 || ReferenceEquals(owner, Roots.Int) && receiver is PyInspectKind)
                 throw Error(new PyNotImplementedError("numeric primitive descriptor requires a verified local receiver"));
-            throw Error(new PyTypeError($"descriptor '{name}' for '{owner.Name}' objects doesn't apply to a '{PyRepr.TypeName(receiver)}' object"));
+            throw Error(new PyTypeError(wrapperCall
+                ? $"descriptor '{name}' requires a '{owner.Name}' object but received a '{PyRepr.TypeName(receiver)}'"
+                : $"descriptor '{name}' for '{owner.Name}' objects doesn't apply to a '{PyRepr.TypeName(receiver)}' object"));
         }
 
         protected abstract object Access(object receiver);
@@ -213,6 +227,50 @@ internal static class PyPrimitiveNumberMembers
             if (args.Length == 0) throw Error(new PyTypeError($"unbound method {Owner.Name}.{Name}() needs an argument"));
             return PyPrimitiveNumberMembers.Invoke(RequireReceiver(args[0]), Name, Owner.Name, args.Length - 1, names.Length);
         }
+    }
+
+    // Only the canonical explicit int/float root slot: no instance dispatch or user conversion.
+    private sealed class ReprSlot(PyType owner) : Descriptor(owner, "__repr__"), IPyNativeCallable
+    {
+        public override string TypeName => "wrapper_descriptor";
+        public override string PythonRepr() => $"<slot wrapper '__repr__' of '{Owner.Name}' objects>";
+        protected override object Access(object receiver) => new BoundRepr(this, receiver);
+
+        public object? Invoke(object?[] args, string[] names, object?[] values)
+        {
+            if (args.Length == 0)
+                throw Error(new PyTypeError($"descriptor '__repr__' of '{Owner.Name}' object needs an argument"));
+            return InvokeRepr(RequireReceiver(args[0], wrapperCall: true), args.Length - 1, names.Length);
+        }
+    }
+
+    private sealed class BoundRepr(ReprSlot descriptor, object receiver) : PyNativeObject, IPyNativeCallable
+    {
+        public override string TypeName => "method-wrapper";
+        public override object? GetAttr(string name) => name switch
+        {
+            "__self__" => receiver,
+            "__name__" or "__qualname__" or "__objclass__" => descriptor.GetAttr(name),
+            "__class__" => PyType.Get(TypeName),
+            _ => throw Missing(name),
+        };
+        public object? Invoke(object?[] args, string[] names, object?[] values) =>
+            InvokeRepr(receiver, args.Length, names.Length);
+    }
+
+    private static string InvokeRepr(object receiver, int count, int keywords)
+    {
+        if (keywords != 0) throw Error(new PyTypeError("wrapper __repr__() takes no keyword arguments"));
+        if (count != 0) throw Error(new PyTypeError($"expected 0 arguments, got {count}"));
+        return receiver switch
+        {
+            bool flag => flag ? "1" : "0",
+            long number => number.ToString(CultureInfo.InvariantCulture),
+            int number => number.ToString(CultureInfo.InvariantCulture),
+            BigInteger number => (number.Sign < 0 ? "-" : "") + PyBuiltinFormat.DecimalDigits(BigInteger.Abs(number)),
+            double number => PyFormat.FloatRepr(number),
+            _ => throw new InvalidOperationException("invalid primitive repr receiver"),
+        };
     }
 
     internal sealed class Protocol(Descriptor descriptor, string member) : PyNativeObject, IPyNativeCallable

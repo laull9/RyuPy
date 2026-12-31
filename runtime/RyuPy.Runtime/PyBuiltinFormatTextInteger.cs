@@ -47,7 +47,7 @@ internal static partial class PyBuiltinFormat
         return Pad(sign + prefix + digits, padding, fill, align);
     }
 
-    private static string DecimalDigits(BigInteger magnitude)
+    internal static string DecimalDigits(BigInteger magnitude)
     {
         // 固定CP默认4300位政策与已有int文本构造一致；配置API尚未支持。
         // 10^4300的bit length为14285；更大的bit length无需先分配巨大十进制串。
