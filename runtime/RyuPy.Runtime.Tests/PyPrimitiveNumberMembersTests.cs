@@ -107,7 +107,10 @@ public class PyPrimitiveNumberMembersTests
         Assert.Throws<PyAttributeError>(() => Call(Attr(data, "__delete__"), n));
         Assert.Throws<PyTypeError>(() => PyObject.SetAttr(intType, "real", 3L));
         object dec = Call(PyDecimal.Type, "0.25")!;
-        Assert.Throws<PyNotImplementedError>(() => Call(Attr(dec, "as_integer_ratio")));
+        var ratio = Assert.IsType<PyTuple>(Call(Attr(dec, "as_integer_ratio")));
+        Assert.Equal(2, ratio.Length);
+        Assert.Equal(1L, Assert.IsType<long>(ratio.Items[0]));
+        Assert.Equal(4L, Assert.IsType<long>(ratio.Items[1]));
         object z = Call(PyOps.TypeObject("complex"), 2L, -3L)!;
         Assert.Equal(2.0, Attr(z, "real"));
         Assert.Equal(-3.0, Attr(z, "imag"));
