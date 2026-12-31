@@ -1,0 +1,50 @@
+{
+  "finite_tokens": {
+    "kind": "new",
+    "source": "def show(z):\n    print(repr(z),str(z),repr(z.real),repr(z.imag),type(z).__name__,type(z) is complex,bool(z))\nfor z in [0j,-0j,+0j,0.0j,-0.0j,1j,-1J,+2j,.5j,1.j,1e-3j,2.5e+2J,1_000j,1.2_5j]:\n    show(z)\n"
+  },
+  "basic_arithmetic": {
+    "kind": "new",
+    "source": "a=3j\nb=2-1j\nprint(a+b,b-a,a*b,a/b,b/a)\nprint(a+2,2-a,a*2.0,3/a,a/4)\nprint(-a,+a,a.conjugate(),a.__complex__() is a,abs(a))\nprint(0j==0,0j==False,2j==complex(0,2),2j!=1j,-0j==0j)\nprint(hash(0j),hash(2j),hash(-1j),hash(0.5j))\ntry:\n    print(a/0j)\nexcept ZeroDivisionError as err:\n    print(type(err).__name__,str(err))\ntry:\n    print(a<b)\nexcept TypeError:\n    print(\"unordered\")\n"
+  },
+  "shadow_name": {
+    "kind": "new",
+    "source": "import builtins\nevents=[]\ndef replacement(value):\n    events.append(value)\n    return \"called\"\ncomplex=replacement\nz=2j\ndef local(complex):\n    return -3j\nprint(type(z) is builtins.complex,z,type(local(replacement)) is builtins.complex,local(replacement),events)\nprint(complex(9),events)\ndef inner():\n    complex=\"shadow\"\n    return .25j,complex\nprint(inner())\n"
+  },
+  "functions_defaults": {
+    "kind": "new",
+    "source": "def f(x=1.5j):\n    return x\ndef add(x):\n    return x+2j\ndef annotated(x: int):\n    return x+3j\nprint(f(),f(4j),add(2),add(1j),annotated(2))\ndef closure():\n    z=7j\n    def read(x=8j):\n        return z+x\n    return read\nprint(closure()())\n"
+  },
+  "containers_loop": {
+    "kind": "new",
+    "source": "items=[0j,1j,2j,-0j,.5j]\nmapping={0j:\"zero\",1j:\"one\",2j:\"two\"}\nkeys={0j,0,False,1j,complex(0,1),-0j}\nfor z in items:\n    print(\"item\",repr(z),hash(z))\nprint(mapping[0],mapping[complex(0,1)],mapping[2j],len(keys))\nprint([z+1j for z in items])\nprint((2j,{\"z\":3j})[1][\"z\"])\n"
+  },
+  "held_nonfinite_literal": {
+    "kind": "held-literal",
+    "source": "for z in [1e400j,-1e400j]:\n    print(repr(z),repr(z.real),repr(z.imag),type(z).__name__)\n"
+  },
+  "held_constant_identity": {
+    "kind": "held-literal",
+    "source": "# CP observation only; no constant pooling guarantee in native slice.\ndef value():\n    return 1j\na=value()\nb=value()\nprint(a==b,a is b)\n"
+  },
+  "old_unsupported_construct": {
+    "kind": "old-guard",
+    "source": "class Source:\n    def __complex__(self):\n        return complex(1,2)\nfor label,thunk in [\n    (\"string\",lambda: complex(\"2+4j\")),\n    (\"nonfinite\",lambda: complex(float(\"inf\"),1)),\n    (\"overflow\",lambda: complex(1e308)*2),\n    (\"user-conversion\",lambda: complex(Source())),\n    (\"power\",lambda: complex(2,3)**2),\n    (\"format\",lambda: format(complex(1,2),\".2f\")),\n    (\"root-reflection\",lambda: type(complex.real).__name__),\n]:\n    try:\n        print(label,\"value\",thunk())\n    except (TypeError,ValueError,AttributeError,NotImplementedError,OverflowError) as error:\n        print(label,\"error\",type(error).__name__)\n"
+  },
+  "control_constructor_numeric": {
+    "kind": "control",
+    "path": "tests/e2e/phase3/m3_11_complex_numeric.py"
+  },
+  "control_constructor_ops": {
+    "kind": "control",
+    "path": "tests/e2e/phase3/m3_11_complex_ops.py"
+  },
+  "control_constructor_errors": {
+    "kind": "control",
+    "path": "tests/e2e/phase3/m3_11_complex_errors.py"
+  },
+  "control_float_int": {
+    "kind": "control",
+    "source": "print(10,1.25,-0.0,1e-3,1.0e4)\nprint(1.25+2,5-1.25,1.25*2,1.25/2)\ndef f(x=3):\n    return x+1\nprint(f(),f(4),hash(1.0)==hash(1),type(1.0).__name__)\n"
+  }
+}
