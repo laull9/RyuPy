@@ -1,0 +1,128 @@
+name: Ordinary enumerate exact integer strict corpus
+on:
+  push:
+    branches: [wip/enumerate-integer-strict-e2a7]
+permissions:
+  contents: read
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: e2a7ebb7f2aafb296e5d84289fec86e86314bdba
+      TREE: ba3b70ce4a7ac2783e71deb3467798dfc59bfa90
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LC_ALL: C.UTF-8
+      NO_COLOR: '1'
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/enum-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+      - name: Ordinary exact integer strict regression
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git log -1 --format='%H %P %T'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse 'HEAD^^{tree}')" = "$TREE"
+          printf '%s\n' .github/workflows/enumerate-integer-baseline.yml tests/fixtures/enumerate_integer_baseline/entry.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(dotnet --version)" = 10.0.404
+          t="$RUNNER_TEMP"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf file
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR" CARGO_TARGET_DIR="$t/enum-target"
+          unset PYTHONPATH PYTHONHOME RYUPY_RUNTIME_DIR
+          test "$(rustc --version | awk '{print $2}')" = 1.99.1
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          project="$t/enum-source-build"
+          mkdir "$project"
+          f="$project/entry.py"
+          cp tests/fixtures/enumerate_integer_baseline/entry.py "$f"
+          test "$(git hash-object "$f")" = c1a392fada3d697f032e819bbb41472fc07b33bf
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release --filter FullyQualifiedName~PyComprehensionOpsTests
+          cargo build --locked -p ryupy-cli
+          cli="$CARGO_TARGET_DIR/debug/ryupy"
+          results="$t/results"
+          mkdir "$results"
+          capture() {
+            local label="$1"; shift
+            local rc=0
+            "$@" >"$results/$label.out" 2>"$results/$label.err" || rc=$?
+            printf '%s\n' "$rc" >"$results/$label.rc"
+            echo "RAW $label rc=$rc"
+            sha256sum "$results/$label.out" "$results/$label.err"
+            cat "$results/$label.out" "$results/$label.err"
+          }
+          compare() {
+            local arm="$1" oracle="$2"
+            if cmp -s "$results/$arm.rc" "$results/$oracle.rc" && cmp -s "$results/$arm.out" "$results/$oracle.out" && cmp -s "$results/$arm.err" "$results/$oracle.err"; then
+              echo "STRICT_RAW_EXACT $arm $oracle"
+            else
+              echo "STRICT_MISMATCH $arm $oracle"
+              return 1
+            fi
+          }
+          cases='default zero false true negative callbacks boundary-callbacks max-1 max max+1 min-1 min min-2 wide-positive wide-negative'
+          for c in $cases; do
+            capture "$c-cp39" "$t/3.9.25/bin/python" -BS "$f" "$c"
+            capture "$c-cp312" "$t/3.12.13/bin/python" -BS "$f" "$c"
+            test "$(cat "$results/$c-cp39.rc")" = 0
+            cmp "$results/$c-cp39.rc" "$results/$c-cp312.rc"
+            cmp "$results/$c-cp39.out" "$results/$c-cp312.out"
+            cmp "$results/$c-cp39.err" "$results/$c-cp312.err"
+            grep -Fx "finished $c" "$results/$c-cp312.out"
+            for pic in 0 1; do
+              capture "$c-jit$pic" env RYUPY_PIC="$pic" "$cli" --native run "$f" -- "$c"
+              compare "$c-jit$pic" "$c-cp312"
+            done
+          done
+          out="$project/build"
+          capture onefile-build "$cli" --native build "$f" --onefile -o "$out"
+          test "$(cat "$results/onefile-build.rc")" = 0
+          test "$(git hash-object "$f")" = c1a392fada3d697f032e819bbb41472fc07b33bf
+          outer="$out/entry.onefile/entry"
+          test -f "$outer"
+          test "$(find "$out/entry.onefile" -maxdepth 1 -type f | wc -l)" = 1
+          file "$outer"
+          readelf -h "$outer"
+          moved="$t/enum moved"
+          mkdir "$moved"
+          cp -p "$outer" "$moved/entry"
+          cmp "$outer" "$moved/entry"
+          rm -rf "$project"
+          test ! -e "$project"
+          test ! -e "$f"
+          test ! -e "$out"
+          for c in $cases; do
+            scratch="$t/$c-clean"
+            mkdir -p "$scratch/cwd" "$scratch/home" "$scratch/tmp"
+            (cd "$scratch/cwd" && capture "$c-onefile" /usr/bin/env -i PATH="" HOME="$scratch/home" TMPDIR="$scratch/tmp" PYTHONHOME=/absent PYTHONPATH=/absent DOTNET_ROOT=/absent LANG=C.UTF-8 LC_ALL=C.UTF-8 NO_COLOR=1 PYTHONHASHSEED=0 "$moved/entry" "$c")
+            compare "$c-onefile" "$c-cp312"
+          done
+          echo 'STRICT_COMPLETE 15 groups; held custom __index__, subclasses, foreign, iterable keyword/binder differences outside fixture.'
+          test -z "$(git status --porcelain --untracked-files=all)"
