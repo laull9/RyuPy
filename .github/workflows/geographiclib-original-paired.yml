@@ -1,0 +1,167 @@
+name: Original GeographicLib 2.2 paired version timing
+on:
+  push:
+    branches: [wip/geographiclib-original-paired-ce4d]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: ce4df189080de0a8d351b591bf661005a64e9849
+      TREE: 9905dc4b01fe2c9ca3ac477097a355043ee1fc91
+      PREVIOUS: 2e1dce2f0d4f5f7cc5980ed28edc9ba19f5d5478
+      PREVIOUS_TREE: 77a57cf14722a30f0fe9e05242f43133ed260dec
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LC_ALL: C.UTF-8
+      NO_COLOR: '1'
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          path: candidate
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 2e1dce2f0d4f5f7cc5980ed28edc9ba19f5d5478
+          persist-credentials: false
+          path: previous
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/geo-paired-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pinned original package and fresh ordinary whole-workload comparison
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euxo pipefail
+          git log -1 --format='%H %P %T'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse 'HEAD^^{tree}')" = "$TREE"
+          printf '%s\n' .github/workflows/geographiclib-original-paired.yml tests/fixtures/geographiclib_original_paired/bulk_gis.py tests/fixtures/geographiclib_original_paired/run_paired.py tests/fixtures/geographiclib_original_paired/summary_gis.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git hash-object tests/benchlib/measure.py)" = 7c248b53fdcfcc6f223cab95add6c919a4099858
+          test "$(git hash-object tests/benchlib/artifact.py)" = 49b496cb0b9821f712dd6cc57d04db5327091f62
+          test -z "$(git status --porcelain --untracked-files=all)"
+          t="$RUNNER_TEMP"
+          work="$t/geo-paired-work"
+          repo="$PWD"
+          previous="$GITHUB_WORKSPACE/previous"
+          test "$(git -C "$previous" rev-parse HEAD)" = "$PREVIOUS"
+          test "$(git -C "$previous" rev-parse 'HEAD^{tree}')" = "$PREVIOUS_TREE"
+          test -z "$(git -C "$previous" status --porcelain --untracked-files=all)"
+          for r in "$repo" "$previous"; do
+            test "$(git hash-object "$r/tests/benchlib/measure.py")" = 7c248b53fdcfcc6f223cab95add6c919a4099858
+            test "$(git hash-object "$r/tests/benchlib/artifact.py")" = 49b496cb0b9821f712dd6cc57d04db5327091f62
+            test "$(git hash-object "$r/runtime/RyuPy.Runtime/PyPic.cs")" = efbe070c796a85383291c7fa7ce1062ee65b10c4
+          done
+          mkdir "$work" "$work/cp-source" "$work/previous-source" "$work/candidate-source"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf file time
+          uv venv --managed-python --python 3.12.13 "$t/geo-paired-cp"
+          export PYTHON="$t/geo-paired-cp/bin/python" RYUPY_FOREACH_PYTHON="$t/geo-paired-cp/bin/python"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          unset PYTHONPATH PYTHONHOME RYUPY_RUNTIME_DIR RYUPY_PIC
+          test "$("$PYTHON" -V)" = "Python 3.12.13"
+          test "$(dotnet --version)" = 10.0.404
+          test "$(rustc --version | awk '{print $2}')" = 1.99.1
+          "$PYTHON" -V
+          dotnet --version
+          rustc --version
+          uname -a
+          lscpu
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$work"
+          curl --fail --location --silent --show-error --max-time 60 \
+            'https://files.pythonhosted.org/packages/08/3b/76c31fdd3f593ee1d7404310d53afa9d94d9ba36b62b3b53b800b7c29d13/geographiclib-2.2.tar.gz' \
+            -o "$work/geographiclib.tar.gz"
+          echo "a9bc607a19088210cd331ef72336c091252f9b4425c669ac73af75c26e39e726  $work/geographiclib.tar.gz" | sha256sum -c -
+          for copy in cp-source previous-source candidate-source; do
+            tar --extract --gzip --file "$work/geographiclib.tar.gz" --directory "$work/$copy" --no-same-owner --no-same-permissions
+          done
+          cp_source="$work/cp-source/geographiclib-2.2"
+          previous_source="$work/previous-source/geographiclib-2.2"
+          candidate_source="$work/candidate-source/geographiclib-2.2"
+          echo 'Original upstream tag v2.2 commit e529e1db1328571ade3757141980808fb9545df5; three unchanged source-package extractions.'
+          verify_source() {
+            local up="$1"
+            test "$(git hash-object "$up/LICENSE")" = b3df6919e87d8dbc11407a46e68559316d2651aa
+            test "$(git hash-object "$up/README.md")" = e5c767fb3b3f39ea092f8b9e6a9c65ac346850bf
+            test "$(git hash-object "$up/pyproject.toml")" = b0f076532a06d9d7b19e62dd4310fbf33a853ecf
+            test "$(git hash-object "$up/geographiclib/geodesic.py")" = 4c8d1da4d8c77966714fdd863ab10af96166cb53
+            test "$(git hash-object "$up/geographiclib/geodesicline.py")" = 1ae8ed2013d8fcae1b7af0b4dea761299f3d10e2
+            test "$(git hash-object "$up/geographiclib/polygonarea.py")" = 4917bfc75eb60fb482ba97d13068c55c2bdaead9
+            test "$(git hash-object "$up/geographiclib/geomath.py")" = 24c6f0f98f1a1ad920de69051067ede22a85bcf1
+            test "$(git hash-object "$up/geographiclib/constants.py")" = 35d053c4e6b5fdbe9bc5fdf026939cf033e8b38e
+            test "$(git hash-object "$up/geographiclib/accumulator.py")" = 25ab382af62a4029f23322e750c9ba10c74eafa8
+            test "$(git hash-object "$up/geographiclib/geodesiccapability.py")" = 6fa17bb0cf96e79fd419007b8dd20bf131e9dfd9
+            test "$(git hash-object "$up/geographiclib/test/test_geodesic.py")" = 2b2969b838747b76f42292e54860a35311accea4
+            test "$(git hash-object "$up/geographiclib/test/test_sign.py")" = 26dd1689af2c433e0269455aaa06d64b1298001e
+            test "$(git hash-object "$up/geographiclib/test/__init__.py")" = e8dacf0e05718fef5bfe0bee4b35bb1d8915eb81
+            test "$(find "$up/geographiclib" -maxdepth 1 -type f -name '*.py' | wc -l)" = 8
+            test "$(find "$up/geographiclib/test" -maxdepth 1 -type f -name '*.py' | wc -l)" = 3
+            "$PYTHON" -B -c 'import pathlib,sys; assert pathlib.Path(sys.argv[1]).read_bytes() == "\"\"\"geographiclib: geodesic routines from GeographicLib\"\"\"\n\n__version_info__ = (2,\n                    2,\n                    0)\n\"\"\"GeographicLib version as a tuple\"\"\"\n\n__version__ = \"2.2\"\n\"\"\"GeographicLib version as a string\"\"\"\n\n__release_date__ = \"2026-12-29\"\n\"\"\"GeographicLib release date\"\"\"\n".encode("utf-8")' "$up/geographiclib/__init__.py"
+            "$PYTHON" -B -c 'import email.parser,pathlib,sys; m=email.parser.Parser().parsestr(pathlib.Path(sys.argv[1]).read_text()); assert m["Name"] == "geographiclib" and m["Version"] == "2.2" and m["Requires-Python"] == ">=3.7"; assert not m.get_all("Requires-Dist"); print("release metadata",m["Name"],m["Version"],m["Requires-Python"],m.get_all("Requires-Dist"))' "$up/PKG-INFO"
+            cat "$up/geographiclib/__init__.py"
+            sha256sum "$up/LICENSE" "$up/README.md" "$up/pyproject.toml" "$up/setup.cfg" "$up/PKG-INFO" "$up/geographiclib/"*.py "$up/geographiclib/test/"*.py
+          }
+          verify_source "$cp_source"
+          verify_source "$previous_source"
+          verify_source "$candidate_source"
+          test "$(git hash-object "$repo/tests/fixtures/geographiclib_original_paired/bulk_gis.py")" = ae94bd4a5ec6777f31fcd09ef89ba92db185f258
+          test "$(git hash-object "$repo/tests/fixtures/geographiclib_original_paired/summary_gis.py")" = 3c84a19724c5451084b2518cdaa58b7d7a341ab6
+          for src in "$cp_source" "$previous_source" "$candidate_source"; do
+            for stem in bulk_gis summary_gis; do
+              cp "$repo/tests/fixtures/geographiclib_original_paired/$stem.py" "$src/$stem.py"
+              cmp "$repo/tests/fixtures/geographiclib_original_paired/$stem.py" "$src/$stem.py"
+            done
+          done
+          sha256sum "$repo/tests/fixtures/geographiclib_original_paired/"*.py
+          for version in previous candidate; do
+            product="$GITHUB_WORKSPACE/$version"
+            export CARGO_TARGET_DIR="$t/geo-paired-target-$version"
+            (cd "$product"; cargo build --locked --release -p ryupy-cli)
+            cli="$CARGO_TARGET_DIR/release/ryupy"
+            test -x "$cli"
+            sha256sum "$cli"
+            src="$work/$version-source/geographiclib-2.2"
+            for stem in bulk_gis summary_gis; do
+              for mode in jit aot; do
+                flags=()
+                if [ "$mode" = aot ]; then flags+=(--onefile); fi
+                label="$version-$stem-$mode"
+                if ! (cd "$product"; /usr/bin/time -f '%e' -o "$work/$label-build.time" \
+                  "$cli" --native build "$src/$stem.py" -I "$src" "${flags[@]}" -o "$work/$label-out" \
+                  > "$work/$label-build.out" 2> "$work/$label-build.err"); then
+                  cat "$work/$label-build.out" "$work/$label-build.err"
+                  exit 1
+                fi
+                cat "$work/$label-build.out" "$work/$label-build.err"
+              done
+            done
+          done
+          verify_source "$cp_source"
+          verify_source "$previous_source"
+          verify_source "$candidate_source"
+          echo "a9bc607a19088210cd331ef72336c091252f9b4425c669ac73af75c26e39e726  $work/geographiclib.tar.gz" | sha256sum -c -
+          "$PYTHON" -BS "$repo/tests/fixtures/geographiclib_original_paired/run_paired.py" "$work" "$PYTHON" "$DOTNET_INSTALL_DIR/dotnet"
+          verify_source "$cp_source"
+          for version in previous candidate; do
+            test ! -e "$work/$version-source"
+            for stem in bulk_gis summary_gis; do test ! -e "$work/$version-$stem-aot-out"; done
+          done
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test -z "$(git -C "$previous" status --porcelain --untracked-files=all)"
