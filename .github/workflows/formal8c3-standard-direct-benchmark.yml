@@ -1,0 +1,70 @@
+name: Formal 8c3 ordinary direct benchmarks
+on:
+  push:
+    branches: [wip/formal8c3-standard-direct-benchmark]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      LC_ALL: C.UTF-8
+      PRODUCT: 8c3c2deb71eef32aca902c2d838a30fe1fcd8cb5
+      TREE: 26501d44305fb6a7c7825a908899dbfd0e1602f3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 8c3c2deb71eef32aca902c2d838a30fe1fcd8cb5
+          persist-credentials: false
+      - name: Exact clean formal product checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "$PRODUCT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          git log -1 --format='%H %T'
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/bench-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Ordinary pinned prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/bench-cp"
+          cp="$RUNNER_TEMP/bench-cp/bin/python"
+          test "$("$cp" -c 'import sys; print(sys.version.split()[0])')" = 3.12.13
+          test "$(dotnet --version)" = 10.0.403
+          test "$(rustc --version | awk '{print $2}')" = 1.99.1
+          "$cp" --version
+          dotnet --version
+          rustc --version
+          echo "PYTHON=$cp" >> "$GITHUB_ENV"
+          echo "RYUPY_FOREACH_PYTHON=$cp" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/bench-target" >> "$GITHUB_ENV"
+      - name: Build one Release CLI and list ordinary workload inventory
+        run: |
+          make runtime
+          cargo build --locked --release -p ryupy-cli
+          cli="$CARGO_TARGET_DIR/release/ryupy"
+          test -x "$cli"
+          echo "BENCH_CLI=$cli" >> "$GITHUB_ENV"
+          make bench-list
+      - name: Whole ordinary JIT suite
+        run: make bench ARGS="--cli $BENCH_CLI --runs 24 --warmup 6"
+      - name: Whole ordinary NativeAOT suite
+        run: make bench-aot ARGS="--cli $BENCH_CLI --runs 24 --warmup 6"
