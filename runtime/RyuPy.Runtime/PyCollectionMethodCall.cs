@@ -99,6 +99,8 @@ public static partial class PyOps
         // 仅精确CLR文本快路，不吞派生override/实例遮蔽，也不创建绑定对象。
         if (obj is string expandText && name == "expandtabs")
             return PyTextExpandTabs.Invoke(expandText, args, kwNames, kwValues);
+        if (obj is string leftText && name == "ljust")
+            return PyTextLJust.Invoke(leftText, args, kwNames);
         // 精确字符串保原直接路径，不构造绑定方法；format单独消费全部命名字段。
         if (obj is string template && name == "format")
             return PyStringTemplate.Format(template, args, kwNames, kwValues);

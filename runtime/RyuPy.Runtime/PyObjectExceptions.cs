@@ -22,7 +22,7 @@ public static partial class PyObject
         : PyBinaryTranslateDescriptors.Has(type, name) ? PyBinaryTranslateDescriptors.Unbound(type)
         : PyBinaryClassificationDescriptors.Has(type, name) ? PyBinaryClassificationDescriptors.Unbound(type, name)
         : PyPrimitiveNumberMembers.HasType(type, name) ? PyPrimitiveNumberMembers.TypeAttribute(type, name)
-        : ReferenceEquals(type, PyType.Get("str")) && PyStringDescriptors.IsMethod(name)
+        : ReferenceEquals(type, PyType.Get("str")) && PyStringDescriptors.IsCanonicalMethod(name)
             ? PyStringDescriptors.Unbound(name) : name switch
         {
 #if NATIVE_INT_SUBCLASS
