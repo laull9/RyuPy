@@ -86,4 +86,70 @@ public class PyMathExactIntegersTests
                 Assert.Throws<PyTypeError>(() => Invoke(math[name], new PyInstance(intOnly))).PyMessage);
         }
     }
+
+    [Fact]
+    public void IsqrtReturnsExactNormalizedRootAcrossIntegerWidths()
+    {
+        var f = PyMathModule.CreateAttributes()["isqrt"];
+        Assert.Equal(0L, Assert.IsType<long>(Invoke(f, false)));
+        Assert.Equal(1L, Assert.IsType<long>(Invoke(f, true)));
+        Assert.Equal(1L, Assert.IsType<long>(Invoke(f, 2L)));
+        Assert.Equal(3L, Assert.IsType<long>(Invoke(f, 15L)));
+        Assert.Equal(3037000499L, Assert.IsType<long>(Invoke(f, long.MaxValue)));
+        foreach (BigInteger root in new BigInteger[] { long.MaxValue, BigInteger.One << 63,
+            (BigInteger.One << 100) + 17, (BigInteger.One << 512) + 1 })
+        {
+            foreach (int delta in new[] { -1, 0, 1 })
+            {
+                BigInteger n = root * root + delta;
+                BigInteger expected = delta < 0 ? root - 1 : root;
+                object? value = Invoke(f, n);
+                BigInteger r = expected <= long.MaxValue
+                    ? Assert.IsType<long>(value) : Assert.IsType<BigInteger>(value);
+                Assert.Equal(expected, r);
+                Assert.True(r * r <= n && n < (r + 1) * (r + 1));
+            }
+        }
+    }
+
+    [Fact]
+    public void IsqrtUsesIndexOnceAndPreservesLocalErrors()
+    {
+        var f = PyMathModule.CreateAttributes()["isqrt"];
+        var calls = new List<string>();
+        var boom = new PyValueError("index failed");
+        var value = Index("Number", () => { calls.Add("value"); return 81L; });
+        Assert.Equal(9L, Invoke(f, value));
+        Assert.Equal(new[] { "value" }, calls);
+        calls.Clear();
+        Assert.Same(boom, Assert.Throws<PyValueError>(() =>
+            Invoke(f, Index("Error", () => { calls.Add("error"); throw boom; }))));
+        Assert.Equal(new[] { "error" }, calls);
+        calls.Clear();
+        var neg = Index("Negative", () => { calls.Add("negative"); return -1L; });
+        Assert.Equal("isqrt() argument must be nonnegative",
+            Assert.Throws<PyValueError>(() => Invoke(f, neg)).PyMessage);
+        Assert.Equal(new[] { "negative" }, calls);
+        Assert.Equal("isqrt() argument must be nonnegative",
+            Assert.Throws<PyValueError>(() => Invoke(f, -(BigInteger.One << 128))).PyMessage);
+        Assert.Equal("'float' object cannot be interpreted as an integer",
+            Assert.Throws<PyTypeError>(() => Invoke(f, 9.0)).PyMessage);
+        Assert.Equal("__index__ returned non-int (type str)",
+            Assert.Throws<PyTypeError>(() => Invoke(f, Index("Bad", () => "invalid"))).PyMessage);
+    }
+
+    [Fact]
+    public void IsqrtBindingRejectsKeywordsAndArityBeforeIndex()
+    {
+        var f = PyMathModule.CreateAttributes()["isqrt"];
+        int calls = 0;
+        var value = Index("Number", () => { calls++; return 9L; });
+        Assert.Equal("math.isqrt() takes exactly one argument (0 given)",
+            Assert.Throws<PyTypeError>(() => Invoke(f)).PyMessage);
+        Assert.Equal("math.isqrt() takes exactly one argument (2 given)",
+            Assert.Throws<PyTypeError>(() => Invoke(f, value, value)).PyMessage);
+        Assert.Equal("math.isqrt() takes no keyword arguments",
+            Assert.Throws<PyTypeError>(() => PyOps.CallValue(f, [], ["n"], [value])).PyMessage);
+        Assert.Equal(0, calls);
+    }
 }

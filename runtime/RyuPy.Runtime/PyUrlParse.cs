@@ -24,6 +24,8 @@ internal static class PyUrlParse
             args => Split(Text(args[0]), Text(args[1]), PyOps.Truthy(args[2]), false)),
         ["urlparse"] = Function("urlparse", ["url", "scheme", "allow_fragments"], [null, "", true], 1,
             args => Split(Text(args[0]), Text(args[1]), PyOps.Truthy(args[2]), true)),
+        ["urlunsplit"] = Function("urlunsplit", ["components"], [null], 1, args => Reconstruct(args[0], false)),
+        ["urlunparse"] = Function("urlunparse", ["components"], [null], 1, args => Reconstruct(args[0], true)),
         ["urljoin"] = Function("urljoin", ["base", "url", "allow_fragments"], [null, null, true], 2,
             args => Join(Text(args[0]), Text(args[1]), PyOps.Truthy(args[2]))),
         ["quote"] = Function("quote", ["string", "safe", "encoding", "errors"], [null, "/", null, null], 1,
@@ -45,6 +47,67 @@ internal static class PyUrlParse
         ["ParseResult"] = new PyNativeType("ParseResult", "urllib.parse", null,
             value => value is PyUrlResult { Parsed: true }, "tuple"),
     };
+
+    // Reconstruct from ordinary component storage without parsing or normalizing it.
+    private static string Reconstruct(object? components, bool parsed)
+    {
+        int count = components switch
+        {
+            PyList list => list.Count,
+            PyTuple tuple when tuple.GetType() == typeof(PyTuple) || tuple is PyUrlResult => tuple.Items.Length,
+            _ => throw new PyNotImplementedError("URL reconstruction requires an ordinary list or tuple"),
+        };
+        if (count == 0) throw new PyIndexError("tuple index out of range");
+        int expected = parsed ? 6 : 5;
+        // CPython first coerces all components, then unpacks them together with
+        // its result coercion function. Only ordinary str components are supported.
+        var values = new string[expected];
+        for (int index = 0; index < count; index++)
+        {
+            object? value = components is PyList list ? list.GetItem((long)index) : ((PyTuple)components!).Items[index];
+            if (value is not string text)
+                throw new PyNotImplementedError("URL reconstruction requires ordinary str components");
+            CheckReconstructionScalars(text);
+            if (index < expected) values[index] = text;
+        }
+        if (count < expected)
+            throw new PyValueError($"not enough values to unpack (expected {expected + 1}, got {count + 1})");
+        if (count > expected)
+            throw new PyValueError($"too many values to unpack (expected {expected + 1})");
+
+        string scheme = values[0], netloc = values[1], path = values[2];
+        if (parsed && values[3].Length != 0) path = path + ";" + values[3];
+        string query = values[parsed ? 4 : 3], fragment = values[parsed ? 5 : 4];
+        // CPython 3.12 distinguishes nonempty authority, existing // paths,
+        // and empty authority with a scheme that uses netloc. This is a separate
+        // reconstruction contract; old urljoin/geturl retain their implementation.
+        if (netloc.Length != 0)
+        {
+            if (path.Length != 0 && path[0] != '/') path = "/" + path;
+            path = "//" + netloc + path;
+        }
+        else if (path.StartsWith("//", StringComparison.Ordinal)) path = "//" + path;
+        else if (scheme.Length != 0 && (UsesNetloc(scheme) || scheme is "mms" or "itms-services")
+            && (path.Length == 0 || path[0] == '/')) path = "//" + path;
+        if (scheme.Length != 0) path = scheme + ":" + path;
+        if (query.Length != 0) path += "?" + query;
+        if (fragment.Length != 0) path += "#" + fragment;
+        return path;
+    }
+
+    // Do not flatten independently stored or lone surrogate codepoints.
+    private static void CheckReconstructionScalars(string text)
+    {
+        if (PyUnicodePoints.Has(text))
+            throw new PyNotImplementedError("URL reconstruction split surrogate text is not supported");
+        for (int offset = 0; offset < text.Length; offset++)
+        {
+            if (!char.IsSurrogate(text[offset])) continue;
+            if (!char.IsSurrogatePair(text, offset))
+                throw new PyNotImplementedError("URL reconstruction unpaired surrogate text is not supported");
+            offset++;
+        }
+    }
 
     // Legacy _splittype accepts any nonempty prefix before the first colon, except slash.
     // Unlike urlparse it does not trim controls, parse authority or remove query/fragment.

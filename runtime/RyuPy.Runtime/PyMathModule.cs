@@ -16,6 +16,7 @@ public static class PyMathModule
         ["pi"] = Math.PI, ["e"] = Math.E, ["tau"] = 2 * Math.PI,
         ["gcd"] = PyMathExactIntegers.Create(lcm: false),
         ["lcm"] = PyMathExactIntegers.Create(lcm: true),
+        ["isqrt"] = PyMathExactIntegers.CreateIsqrt(),
         ["inf"] = double.PositiveInfinity, ["nan"] = double.NaN,
         ["sqrt"] = Unary("sqrt", x => Domain(x, Math.Sqrt, x < 0)),
         ["fabs"] = Unary("fabs", Math.Abs),
