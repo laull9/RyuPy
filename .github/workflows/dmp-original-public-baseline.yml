@@ -1,0 +1,143 @@
+name: Original diff-match-patch public workflow diagnostic
+on:
+  push:
+    branches: [wip/dmp-original-public-baseline-8c3]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LC_ALL: C.UTF-8
+      NO_COLOR: '1'
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/dmp-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pinned unchanged public project, original CP suite and native CLI
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git log -1 --format='%H %T'
+          test "$(dotnet --version)" = 10.0.404
+          t="$RUNNER_TEMP"
+          repo="$PWD"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            "$t/$v/bin/python" -V
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          unset PYTHONPATH PYTHONHOME
+          curl --fail --location --silent --show-error --max-time 60 \
+            'https://files.pythonhosted.org/packages/0e/ad/32e1777dd57d8e85fa31e3a243af66c538245b8d64b7265bec9a61f2ca33/diff_match_patch-20241021.tar.gz' \
+            -o "$t/dmp.tar.gz"
+          echo "beae57a99fa48084532935ee2968b8661db861862ec82c6f21f4acdd6d835073  $t/dmp.tar.gz" | sha256sum -c -
+          tar --extract --gzip --file "$t/dmp.tar.gz" --directory "$t" --no-same-owner --no-same-permissions
+          up="$t/diff_match_patch-20241021"
+          test -d "$up/diff_match_patch"
+          echo 'Original upstream v20241021 commit 04718dbabea66c3cc156684656f6651160cb148d'
+          verify_source() {
+            test "$(git hash-object "$up/LICENSE")" = d645695673349e3947e8e5ae42332d0ac3164cd7
+            test "$(git hash-object "$up/pyproject.toml")" = 86adc31f23d2808509c7cf9cb2c08dc71ca586c6
+            test "$(git hash-object "$up/diff_match_patch/__init__.py")" = 18ac58aadbf11d126355f6e8f248e5b29c18ab50
+            test "$(git hash-object "$up/diff_match_patch/__version__.py")" = 3413e9dd96e6ceb7aa68faee726dff5dc16ed356
+            test "$(git hash-object "$up/diff_match_patch/diff_match_patch.py")" = 6f5be02687984c9bf7bd285c52e3419e2da734ed
+            test "$(git hash-object "$up/diff_match_patch/tests/__init__.py")" = fdb3f53f0d1acc194ab3d5b708a183cc7aea3257
+            test "$(git hash-object "$up/diff_match_patch/tests/diff_match_patch_test.py")" = 1912c9a93c9a8f3eb7ed1a8ac4bbdc83c1871d43
+            test "$(find "$up/diff_match_patch" -maxdepth 1 -type f -name '*.py' | wc -l)" = 3
+            sha256sum "$up/LICENSE" "$up/pyproject.toml" "$up/diff_match_patch/"*.py "$up/diff_match_patch/tests/"*.py
+          }
+          verify_source
+          results="$t/dmp-results"
+          mkdir "$results"
+          capture() {
+            local label="$1" status=0
+            shift
+            "$@" > "$results/$label.out" 2> "$results/$label.err" || status=$?
+            printf '%s\n' "$status" > "$results/$label.rc"
+            printf '\n=== %s exit=%s ===\n' "$label" "$status"
+            cat "$results/$label.out"
+            cat "$results/$label.err" >&2
+          }
+          in_source() ( cd "$up"; "$@" )
+          for v in 3.9.25 3.12.13; do
+            capture "original-suite-$v" in_source "$t/$v/bin/python" -BS -m unittest -v diff_match_patch.tests
+          done
+          for v in 3.9.25 3.12.13; do
+            test "$(cat "$results/original-suite-$v.rc")" = 0
+          done
+          cargo build --locked -p ryupy-cli
+          cli="$repo/target/debug/ryupy"
+          cp "$repo/tests/fixtures/dmp_original_public_baseline/patches.py" "$up/public_patches.py"
+          cp "$repo/tests/fixtures/dmp_original_public_baseline/deltas.py" "$up/public_deltas.py"
+          compare_native() {
+            local arm="$1" oracle="$2"
+            if cmp -s "$results/$arm.rc" "$results/$oracle.rc" &&
+               cmp -s "$results/$arm.out" "$results/$oracle.out" &&
+               cmp -s "$results/$arm.err" "$results/$oracle.err"; then
+              printf 'diagnostic %s raw-exact %s\n' "$arm" "$oracle"
+            else
+              printf 'diagnostic %s MISMATCH %s\n' "$arm" "$oracle"
+            fi
+          }
+          for module in patches deltas; do
+            f="$up/public_$module.py"
+            if test "$module" = patches; then
+              cases='ascii unicode fuzzy large invalid'
+            else
+              cases='ascii unicode invalid'
+            fi
+            for c in $cases; do
+              label="$module-$c"
+              capture "$label-cp39" "$t/3.9.25/bin/python" -BS "$f" "$c"
+              capture "$label-cp312" "$t/3.12.13/bin/python" -BS "$f" "$c"
+              test "$(cat "$results/$label-cp39.rc")" = 0
+              test "$(cat "$results/$label-cp312.rc")" = 0
+              cmp "$results/$label-cp39.out" "$results/$label-cp312.out"
+              cmp "$results/$label-cp39.err" "$results/$label-cp312.err"
+              grep -Fx "finished $label" "$results/$label-cp312.out"
+              test ! -s "$results/$label-cp312.err"
+              for pic in 0 1; do
+                capture "$label-jit$pic" env RYUPY_PIC="$pic" "$cli" --native run "$f" -I "$up" -- "$c"
+                compare_native "$label-jit$pic" "$label-cp312"
+              done
+            done
+            out="$t/dmp-build-$module"
+            capture "$module-onefile-build" "$cli" --native build "$f" -I "$up" --onefile -o "$out"
+            if test "$(cat "$results/$module-onefile-build.rc")" = 0; then
+              exe="$out/public_$module.onefile/public_$module"
+              test -x "$exe"
+              for c in $cases; do
+                label="$module-$c"
+                capture "$label-onefile" "$exe" "$c"
+                compare_native "$label-onefile" "$label-cp312"
+              done
+            else
+              echo "diagnostic $module OneFile starts unavailable: build failed"
+            fi
+          done
+          verify_source
+          echo 'Baseline diagnostic only: original package unchanged; no native suite, relocation, loader, PE/ILC receipt, performance or fixed20 qualification.'
