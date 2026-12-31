@@ -1,0 +1,102 @@
+name: Native ordinary URL reconstruction strict physical
+on:
+  push:
+    branches: [wip/native-url-reconstruction-strict-8ff6]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LC_ALL: C.UTF-8
+      NO_COLOR: '1'
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/url-reconstruction-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Dual CPython and native ordinary URL reconstruction diagnostic
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git log -1 --format='%H %T'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^^{tree})" = 8d8c693c0cccdff15616694cd38d99b9994facc9
+          test "$(git rev-parse HEAD^)" = 8ff6afee35315e5aaaf3c654334578afd39fafb1
+          test "$(git hash-object runtime/RyuPy.Runtime/PyUrlParse.cs)" = 829775035cd2b04810b21410f1a2582b31329e53
+          test "$(git hash-object runtime/RyuPy.Runtime/PyUrlCodec.cs)" = 739ccc72d02e25eb70e09ee22c0058e1f27c745f
+          test "$(git hash-object tests/validation/linked_property_setter_gate/common.py)" = e82cb2e386b4eba9a88291b3b1c69673bf8be870
+          test "$(git hash-object tests/validation/source_provenance/ci/read_pe_decoder.py)" = 8ef4ec16a41c696768bc440c140b26d2005f13dc
+          test "$(dotnet --version)" = 10.0.404
+          t="$RUNNER_TEMP"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf file
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            "$t/$v/bin/python" -V
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR" CARGO_TARGET_DIR="$t/url-target"
+          unset PYTHONPATH PYTHONHOME RYUPY_RUNTIME_DIR
+          results="$t/url-reconstruction-results"
+          mkdir "$results"
+          capture() {
+            local label="$1" status=0
+            shift
+            "$@" > "$results/$label.out" 2> "$results/$label.err" || status=$?
+            printf '%s\n' "$status" > "$results/$label.rc"
+            printf '\n=== %s exit=%s ===\n' "$label" "$status"
+            cat "$results/$label.out"
+            cat "$results/$label.err" >&2
+          }
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj --filter 'FullyQualifiedName~PyUrlReconstructionTests'
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj --filter 'FullyQualifiedName~PyNetworkTests|FullyQualifiedName~PyUrlQueryListTests'
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$t/url-build.jsonl"
+          cli="$CARGO_TARGET_DIR/debug/ryupy"
+          fixture="$PWD/tests/fixtures/native_url_reconstruction_baseline"
+          project="$t/url-reconstruction-project"
+          d="$project/source"
+          mkdir -p "$d"
+          cp "$fixture/entry.py" "$d/entry.py"
+          f="$d/entry.py"
+          for group in split parse shape identity controls; do
+            capture "$group-cp39" "$t/3.9.25/bin/python" -BS "$f" "$group"
+            capture "$group-cp312" "$t/3.12.13/bin/python" -BS "$f" "$group"
+            test "$(cat "$results/$group-cp39.rc")" = 0
+            test "$(cat "$results/$group-cp312.rc")" = 0
+            test ! -s "$results/$group-cp39.err"
+            test ! -s "$results/$group-cp312.err"
+            for pic in 0 1; do
+              capture "$group-jit$pic" env RYUPY_PIC="$pic" "$cli" --native run "$f" -I "$d" -- "$group"
+            done
+          done
+          # CP-only bytes/mixed/subclasses/custom iterator/surrogate/mutable scheme registry.
+          capture held-cp39 "$t/3.9.25/bin/python" -BS "$fixture/held_oracle.py"
+          capture held-cp312 "$t/3.12.13/bin/python" -BS "$fixture/held_oracle.py"
+          out="$project/build"
+          capture onefile-build "$cli" --native build "$f" -I "$d" --onefile -o "$out"
+          test "$(cat "$results/onefile-build.rc")" = 0
+          test "$(git hash-object "$f")" = f25a54de09d4971de4e492ed103c0f950bd0fae9
+          "$PYTHON" -BS "$fixture/physical.py" "$t" "$project" "$d" "$out" "$results"
+          "$PYTHON" -BS "$fixture/check_strict.py" "$results"
+          test -z "$(git status --porcelain --untracked-files=all)"
