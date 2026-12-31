@@ -557,6 +557,8 @@ public static partial class PyOps
         {
             throw new PyTypeError($"round expected 1 or 2 arguments, got {args.Length}");
         }
+        if (PyPrimitiveRound.TryInvoke(args[0], args.Length == 2 ? args[1] : null, out object? exact))
+            return exact!;
         if (args[0] is long or int or BigInteger)
         {
             BigInteger integer = PyInt.ToBigInteger(args[0]!);
