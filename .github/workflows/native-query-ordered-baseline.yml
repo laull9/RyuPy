@@ -1,0 +1,100 @@
+name: Native ordered query parse_qsl baseline
+on:
+  push:
+    branches: [wip/native-query-ordered-baseline-1c99]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LC_ALL: C.UTF-8
+      NO_COLOR: '1'
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/query-ordered-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Dual CPython and native ordinary parse_qsl diagnostic
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git log -1 --format='%H %T'
+          test "$(git rev-parse HEAD^)" = 1c99fbdf6823751914a80240e760df0ce4968181
+          test "$(git hash-object runtime/RyuPy.Runtime/PyUrlParse.cs)" = 3e703e751aa23d1144ec3803f162bef782caf630
+          test "$(git hash-object runtime/RyuPy.Runtime/PyUrlCodec.cs)" = f7232a3c449ec5fa4dd89641d202c7647eb77c0c
+          test "$(dotnet --version)" = 10.0.404
+          t="$RUNNER_TEMP"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            "$t/$v/bin/python" -V
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          unset PYTHONPATH PYTHONHOME
+          results="$t/query-ordered-results"
+          mkdir "$results"
+          capture() {
+            local label="$1" status=0
+            shift
+            "$@" > "$results/$label.out" 2> "$results/$label.err" || status=$?
+            printf '%s\n' "$status" > "$results/$label.rc"
+            printf '\n=== %s exit=%s ===\n' "$label" "$status"
+            cat "$results/$label.out"
+            cat "$results/$label.err" >&2
+          }
+          cargo build --locked -p ryupy-cli
+          cli="$PWD/target/debug/ryupy"
+          fixture="$PWD/tests/fixtures/native_query_ordered_baseline"
+          d="$t/query-ordered-source"
+          mkdir "$d"
+          cp "$fixture/entry.py" "$d/entry.py"
+          f="$d/entry.py"
+          for group in order edges codec callbacks controls; do
+            capture "$group-cp39" "$t/3.9.25/bin/python" -BS "$f" "$group"
+            capture "$group-cp312" "$t/3.12.13/bin/python" -BS "$f" "$group"
+            test "$(cat "$results/$group-cp39.rc")" = 0
+            test "$(cat "$results/$group-cp312.rc")" = 0
+            test ! -s "$results/$group-cp39.err"
+            test ! -s "$results/$group-cp312.err"
+            for pic in 0 1; do
+              capture "$group-jit$pic" env RYUPY_PIC="$pic" "$cli" --native run "$f" -I "$d" -- "$group"
+            done
+          done
+          # CP-only bytes/subclasses/custom max and unsupported codec errors.
+          capture held-cp39 "$t/3.9.25/bin/python" -BS "$fixture/held_oracle.py"
+          capture held-cp312 "$t/3.12.13/bin/python" -BS "$fixture/held_oracle.py"
+          out="$t/query-ordered-build"
+          capture onefile-build "$cli" --native build "$f" -I "$d" --onefile -o "$out"
+          if test "$(cat "$results/onefile-build.rc")" = 0; then
+            exe="$out/entry.onefile/entry"
+            test -x "$exe"
+            for group in order edges codec callbacks controls; do
+              capture "$group-onefile" "$exe" "$group"
+            done
+          else
+            echo 'diagnostic OneFile starts unavailable: actual build failed'
+            exit 1
+          fi
+          "$PYTHON" -BS "$fixture/compare.py" "$results"
