@@ -8,19 +8,19 @@ namespace RyuPy.Runtime;
 internal static class PyPrimitiveNumberMembers
 {
     private static bool IsName(string name) =>
-        name is "real" or "imag" or "numerator" or "denominator" or "conjugate" or "as_integer_ratio";
+        name is "real" or "imag" or "numerator" or "denominator" or "conjugate" or "as_integer_ratio" or "bit_length" or "bit_count";
 
     private static bool IsProperty(string name) => name is "real" or "imag" or "numerator" or "denominator";
-    private static bool IsRationalName(string name) => name is "numerator" or "denominator";
+    private static bool IsIntegerOnlyName(string name) => name is "numerator" or "denominator" or "bit_length" or "bit_count";
     internal static bool HasInstance(object? value, string name) => IsName(name)
-        && (PyInt.IsInt(value) || value is double && !IsRationalName(name));
-    internal static bool HasMethod(object? value, string name) => (name is "conjugate" or "as_integer_ratio")
-        && (PyInt.IsInt(value) || value is double);
+        && (PyInt.IsInt(value) || value is double && !IsIntegerOnlyName(name));
+    internal static bool HasMethod(object? value, string name) => (name is "conjugate" or "as_integer_ratio" or "bit_length" or "bit_count")
+        && (PyInt.IsInt(value) || value is double && !IsIntegerOnlyName(name));
 
     // 仅根type的真实驻留引用；bool继承同一int描述符，不另造同名对象。
     internal static bool HasType(PyType owner, string name) => IsName(name)
         && (ReferenceEquals(owner, Roots.Int) || ReferenceEquals(owner, Roots.Bool)
-            || ReferenceEquals(owner, Roots.Float) && !IsRationalName(name));
+            || ReferenceEquals(owner, Roots.Float) && !IsIntegerOnlyName(name));
     internal static bool HasMember(object? value, string name) =>
         HasInstance(value, name) || value is PyType owner && HasType(owner, name);
 
@@ -37,6 +37,8 @@ internal static class PyPrimitiveNumberMembers
             ["denominator"] = new Data(Int, "denominator"),
             ["conjugate"] = new Method(Int, "conjugate"),
             ["as_integer_ratio"] = new Method(Int, "as_integer_ratio"),
+            ["bit_length"] = new Method(Int, "bit_length"),
+            ["bit_count"] = new Method(Int, "bit_count"),
         };
         internal static readonly Dictionary<string, Descriptor> Floating = new(StringComparer.Ordinal)
         {
@@ -92,6 +94,13 @@ internal static class PyPrimitiveNumberMembers
         if (keywords != 0) throw Error(new PyTypeError($"{owner}.{name}() takes no keyword arguments"));
         if (count != 0) throw Error(new PyTypeError($"{owner}.{name}() takes no arguments ({count} given)"));
         if (name == "conjugate") return IntegerSelf(receiver);
+        if (name is "bit_length" or "bit_count")
+        {
+            // Python counts bits of the magnitude, including for negative values and long.MinValue.
+            BigInteger magnitude = BigInteger.Abs(PyInt.ToBigInteger(receiver));
+            if (name == "bit_length") return PyOps.BoxInt(magnitude.GetBitLength());
+            return SmallOrWide(BigInteger.PopCount(magnitude));
+        }
         return receiver is double number ? FloatRatio(number) : new PyTuple([IntegerSelf(receiver), PyOps.BoxInt(1)]);
     }
 
