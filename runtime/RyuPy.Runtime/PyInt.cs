@@ -333,6 +333,8 @@ internal static class PyInt
 
     public static object BitAnd(object a, object b)
     {
+        if (a is bool left && b is bool right)
+            return PyOps.BoxBool(left & right);
         if (TryI64(a, out long x) && TryI64(b, out long y))
         {
             return x & y;
@@ -342,6 +344,8 @@ internal static class PyInt
 
     public static object BitOr(object a, object b)
     {
+        if (a is bool left && b is bool right)
+            return PyOps.BoxBool(left | right);
         if (TryI64(a, out long x) && TryI64(b, out long y))
         {
             return x | y;
@@ -351,6 +355,8 @@ internal static class PyInt
 
     public static object BitXor(object a, object b)
     {
+        if (a is bool left && b is bool right)
+            return PyOps.BoxBool(left ^ right);
         if (TryI64(a, out long x) && TryI64(b, out long y))
         {
             return x ^ y;
