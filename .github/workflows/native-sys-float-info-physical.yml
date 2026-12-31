@@ -1,0 +1,209 @@
+name: Native sys float info physical scope
+on:
+  push:
+    branches: [wip/native-sys-float-info-physical-a9ef]
+permissions:
+  contents: read
+jobs:
+  physical:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      BASE: a9ef0477633479bc961f72a2f91e50d4db1b10ba
+      TREE: 02fe7aea66f1a99bbc6ebba6d90a2d9a98b341f1
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LC_ALL: C.UTF-8
+      NO_COLOR: '1'
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact product and frozen fixture identity
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse 'HEAD^^{tree}')" = "$TREE"
+          git log -1 --format='%H %P %T'
+          printf '%s\n' .github/workflows/native-sys-float-info-physical.yml tests/fixtures/native_float_info_baseline/check_scoped.py tests/fixtures/native_float_info_baseline/controls.py tests/fixtures/native_float_info_baseline/float_info.py tests/fixtures/native_float_info_baseline/mutations.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          f=tests/fixtures/native_float_info_baseline
+          test "$(git hash-object "$f/float_info.py")" = e3130262227c2eab0b7ed115d7d9f82b8b381838
+          test "$(git hash-object "$f/mutations.py")" = 1ab80753ed2936418a475c9c740e8fd11ed41954
+          test "$(git hash-object "$f/controls.py")" = baaab97509124f0ed585b62f30537615ae590666
+          test "$(git hash-object "$f/check_scoped.py")" = b7426d94759c9fd9ff7279fce02937af1f65353e
+          test "$(git hash-object tests/validation/linked_property_setter_gate/common.py)" = e82cb2e386b4eba9a88291b3b1c69673bf8be870
+          test "$(git hash-object tests/validation/source_provenance/ci/read_pe_decoder.py)" = 8ef4ec16a41c696768bc440c140b26d2005f13dc
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/float-info-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Fresh native CLI and physical scope replay
+        shell: bash
+        run: |
+          set -euxo pipefail
+          t="$RUNNER_TEMP"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf file
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          export CARGO_TARGET_DIR="$t/float-info-target"
+          unset PYTHONPATH PYTHONHOME RYUPY_RUNTIME_DIR
+          test "$(dotnet --version)" = 10.0.404
+          test "$(rustc --version | awk '{print $2}')" = 1.99.1
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$t/float-info-build.jsonl"
+          "$PYTHON" -BS - "$t" <<'PY'
+          import hashlib, json, os, pathlib, runpy, shutil, subprocess, sys
+          import xml.etree.ElementTree as ET
+          from types import SimpleNamespace
+          t = pathlib.Path(sys.argv[1])
+          root = pathlib.Path.cwd()
+          results = t / "float-info-results"
+          results.mkdir()
+          cli = t / "float-info-target/debug/ryupy"
+          fixture = root / "tests/fixtures/native_float_info_baseline"
+          build_records = [json.loads(line) for line in (t / "float-info-build.jsonl").read_text().splitlines()]
+          assert [r["features"] for r in build_records if r.get("target", {}).get("name") == "ryupy_driver"] == [[]]
+          embedded, = [pathlib.Path(r["out_dir"]) / "dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"
+                       for r in build_records if r.get("reason") == "build-script-executed" and "/crates/ryupy-driver#" in r["package_id"]]
+          h = runpy.run_path(str(root / "tests/validation/linked_property_setter_gate/common.py"))
+          digest, run, verify_payload, audit = (h[k] for k in ("digest", "run", "verify_payload", "audit"))
+          sys.path.insert(0, str(root / "tests"))
+          from benchlib.artifact import verified_native
+          runtime_sha = digest(embedded)
+          print("FRESH_CLI_RUNTIME", digest(cli), embedded, runtime_sha, flush=True)
+          env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "RYUPY_"))}
+          env.update(NO_COLOR="1", LC_ALL="C.UTF-8", PYTHONHASHSEED="0", PYTHON=str(t / "3.12.13/bin/python"),
+                     RYUPY_FOREACH_PYTHON=str(t / "3.12.13/bin/python"))
+          def triple(p):
+              return p.returncode, p.stdout, p.stderr
+          def capture(label, args, cwd, e, timeout=300):
+              p = run(args, cwd, e, timeout=timeout)
+              for ext, data in (("out", p.stdout), ("err", p.stderr), ("rc", str(p.returncode).encode()+b"\n")):
+                  (results / (label+"."+ext)).write_bytes(data)
+              print("RAW", label, p.returncode, repr(p.stdout), repr(p.stderr),
+                    hashlib.sha256(p.stdout).hexdigest(), hashlib.sha256(p.stderr).hexdigest(), flush=True)
+              return p
+          for group in ("float_info", "mutations", "controls"):
+              work = t / ("float-scope-" + group)
+              work.mkdir()
+              source = work / "source"
+              source.mkdir()
+              entry = source / "entry.py"
+              shutil.copyfile(fixture / (group + ".py"), entry)
+              original = entry.read_bytes()
+              print("FROZEN_SOURCE", group, digest(entry), flush=True)
+              ambient = work / "ambient"
+              ambient.mkdir()
+              for ver, label in (("3.9.25", "cp39"), ("3.12.13", "cp312")):
+                  p = capture(group+"-"+label, [t/ver/"bin/python", "-BS", entry], ambient, env)
+                  assert p.returncode == 0 and not p.stderr
+              for pic in ("0", "1"):
+                  p = capture(group+"-jit"+pic, [cli,"--native","run",entry,"-I",source], ambient, dict(env, RYUPY_PIC=pic))
+                  assert p.returncode == 0 and not p.stderr
+              out = work / "build"
+              built = capture(group+"-onefile-build", [cli,"--native","build",entry,"-I",source,"--onefile","-o",out], ambient, env, timeout=1200)
+              assert built.returncode == 0 and entry.read_bytes() == original
+              dist, bundle = out / "entry.dist", out / "entry.onefile"
+              outer = verified_native(out, SimpleNamespace(name="entry"), built.stderr, mode="onefile")
+              inner = dist / "entry"
+              assert list(bundle.iterdir()) == [outer] and outer == bundle / "entry"
+              for binary in (inner, outer):
+                  assert binary.is_file() and binary.read_bytes()[:6] == b"\x7fELF\x02\x01"
+                  subprocess.run(["file", str(binary)], check=True)
+                  subprocess.run(["readelf", "-h", str(binary)], check=True)
+              assert not any(p.suffix.lower() in (".py",".pyc",".pyo") or "libpython" in p.name.lower()
+                             or p.name.lower() in ("cpython-provider.json","ryupy-cpython.json")
+                             for p in dist.rglob("*"))
+              attempt, = (out / "entry.build").glob("attempt-*")
+              attempt = attempt.resolve(strict=True)
+              project, = attempt.rglob("Host.csproj")
+              host = project.parent
+              xml = ET.parse(project)
+              name = xml.findtext("./PropertyGroup/AssemblyName") or ""
+              assert name.startswith("RyuPyAotHost_") and xml.findtext("./PropertyGroup/PublishAot") == "true"
+              refs = xml.findall("./ItemGroup/Reference/HintPath")
+              targets = {pathlib.Path(n.text).name: pathlib.Path(n.text).resolve(strict=True) for n in refs}
+              assert len(refs) == 2 and set(targets) == {"entry.dll", "RyuPy.Runtime.dll"}
+              assert all(p.is_relative_to(attempt) for p in targets.values())
+              pe = targets["entry.dll"]
+              assert pe.read_bytes()[:2] == b"MZ" and digest(targets["RyuPy.Runtime.dll"]) == runtime_sha
+              subprocess.run(["file", str(pe)], check=True)
+              decoder = root / "tests/validation/source_provenance/ci/read_pe_decoder.py"
+              parsed = run([sys.executable,"-B",decoder,pe,"old","actual-module-ledger"],root,env,timeout=180)
+              assert parsed.returncode == 0 and not parsed.stderr, (group, parsed.returncode, parsed.stderr)
+              decoded = json.loads(parsed.stdout)
+              assert decoded["sha256"] == digest(pe)
+              calls = [i["target"] for m in decoded["methods"] for i in (m.get("body") or {}).get("instructions", []) if "target" in i]
+              native_calls = [c for c in calls if c["owner"] == "RyuPy.Runtime.PyModules"]
+              assert native_calls and any(c["name"].startswith("Register") for c in native_calls)
+              print("ACTUAL_ENTRY_CIL",group,digest(pe),len(decoded["methods"]),native_calls,flush=True)
+              rsp, = attempt.rglob("*.ilc.rsp")
+              inputs = {}
+              for line in rsp.read_text(encoding="utf-8-sig").splitlines():
+                  arg = line.strip()
+                  ref = arg.startswith("-r:")
+                  candidate = pathlib.Path(arg.removeprefix("-r:").strip('"'))
+                  key = candidate.name
+                  assert key.lower() != "ryupy.cpython.dll" and "libpython" not in key.lower()
+                  if key not in targets and key != name + ".dll":
+                      continue
+                  assert key not in inputs and ref == (key in targets)
+                  p = (host / candidate).resolve(strict=True)
+                  assert p.is_relative_to(attempt)
+                  if key in targets:
+                      assert digest(p) == digest(targets[key])
+                  inputs[key] = {"path": str(p.relative_to(attempt)), "sha256": digest(p)}
+              assert inputs.keys() == {*targets, name + ".dll"}
+              assert (host / "sdk.version").read_text(encoding="utf-8-sig").strip() == "10.0.404"
+              assert digest(host.parent / "publish" / name) == digest(inner)
+              proof = {"project_sha256":digest(project),"pe_sha256":digest(pe),"response_sha256":digest(rsp),
+                       "runtime_sha256":runtime_sha,"elf_sha256":digest(inner),"inputs":inputs,"sdk":"10.0.404"}
+              print("ACTUAL_PE_ILC_ELF",group,json.dumps(proof,sort_keys=True),flush=True)
+              payload = verify_payload(dist, outer, work/"payload-replay", env)
+              print("ACTUAL_ONEFILE_PAYLOAD",group,json.dumps(payload,sort_keys=True),flush=True)
+              moved = t / (group + " moved 中文")
+              moved.mkdir()
+              binary = moved / "entry"
+              shutil.copy2(outer,binary)
+              assert digest(binary) == payload["launcher_sha256"] and list(moved.iterdir()) == [binary]
+              shutil.rmtree(work)
+              assert not work.exists()
+              scratch = t / (group + "-clean")
+              scratch.mkdir()
+              cwd, home, tmp = (scratch / n for n in ("cwd","home","tmp"))
+              for d in (cwd,home,tmp):
+                  d.mkdir()
+              clean = dict(PATH="", HOME=str(home), TMPDIR=str(tmp), XDG_CACHE_HOME=str(home/".cache"),
+                           PYTHONHOME="/absent", PYTHONPATH="/absent", DOTNET_ROOT="/absent",
+                           LANG="C.UTF-8",LC_ALL="C.UTF-8",NO_COLOR="1",PYTHONHASHSEED="0")
+              native = capture(group+"-onefile", [binary], cwd, clean)
+              assert native.returncode == 0 and not native.stderr
+              audit(binary,scratch,cwd,clean,lambda p: triple(p)==triple(native),group)
+              assert not list(tmp.iterdir()) and list(moved.iterdir()) == [binary]
+              print("SOURCE_DELETED_MOVED_ONEFILE",group,digest(binary),not work.exists(),flush=True)
+          subprocess.run([sys.executable,"-BS",fixture/"check_scoped.py",results],check=True)
+          PY
+          test -z "$(git status --porcelain --untracked-files=all)"
