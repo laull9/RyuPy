@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace RyuPy.Runtime;
 
@@ -120,6 +121,8 @@ public sealed class PyEnumerateIter : IPyIterator
 {
     private readonly IPyIterator _inner;
     private long _index;
+    private bool _wide;
+    private BigInteger _wideIndex;
     private object? _current;
 
     /// <summary>包装一个迭代器并记录起始下标。</summary>
@@ -127,6 +130,13 @@ public sealed class PyEnumerateIter : IPyIterator
     {
         _inner = inner;
         _index = start;
+    }
+
+    internal PyEnumerateIter(IPyIterator inner, BigInteger start)
+    {
+        _inner = inner;
+        _wide = true;
+        _wideIndex = start;
     }
 
     /// <inheritdoc/>
@@ -141,7 +151,19 @@ public sealed class PyEnumerateIter : IPyIterator
         // 显式 next 不一定填充内层游标的 Current。保留实际返回的那一项。
         if (!PyToolIterator.TryReadItem(_inner, out var item)) return false;
         _current = item;
-        _index++;
+        if (_wide)
+        {
+            _wideIndex++;
+        }
+        else if (_index == long.MaxValue)
+        {
+            _wideIndex = (BigInteger)_index + 1;
+            _wide = true;
+        }
+        else
+        {
+            _index++;
+        }
         return true;
     }
 
@@ -165,7 +187,7 @@ public sealed class PyEnumerateIter : IPyIterator
     /// <inheritdoc/>
     public object? Current() => new PyTuple([CurrentIndex(), CurrentValue()]);
     // 精确游标快路分别读取同一次推进取得的两个分量。
-    internal object CurrentIndex() => _index - 1;
+    internal object CurrentIndex() => _wide ? PyInt.Normalize(_wideIndex - 1) : (object)(_index - 1);
     internal object? CurrentValue() => _current;
 }
 

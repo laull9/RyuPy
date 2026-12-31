@@ -379,6 +379,8 @@ public static partial class PyOps
         }
         // `start` 既可以按位置也可以按关键字传
         object? raw = args.Length > 1 ? args[1] : KeywordValue(names, values, "start");
+        if (raw is BigInteger big && (big < long.MinValue || big > long.MaxValue))
+            return new PyEnumerateIter(PyIter.Create(args[0]), big);
         long start = raw is null ? 0 : ToIndex(raw, "start");
         return new PyEnumerateIter(PyIter.Create(args[0]), start);
     }

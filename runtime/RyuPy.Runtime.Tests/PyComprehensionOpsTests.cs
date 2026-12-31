@@ -1,4 +1,5 @@
 // 临时enumerate分量分离的协议与ABI：推进时捕获内层当前值恰好一次，索引仍为原有新盒。
+using System.Numerics;
 using RyuPy.Runtime;
 namespace RyuPy.Runtime.Tests;
 public class PyComprehensionOpsTests
@@ -29,6 +30,61 @@ public class PyComprehensionOpsTests
         Assert.Same(inner.Value, PyOps.EnumerateCurrentValue(iterator));
         Assert.Equal(2, inner.Reads);
     }
+    private sealed class FiniteProbe : IPyIterator
+    {
+        internal int Moves;
+        internal int Reads;
+        internal readonly object Value = new();
+        public bool MoveNext() => ++Moves <= 2;
+        public object? Current() { Reads++; return Value; }
+    }
+
+    [Fact]
+    public void EnumeratePromotesOnlyAfterSuccessfulReadAndRetainsPayload()
+    {
+        var inner = new FiniteProbe();
+        var iterator = new PyEnumerateIter(inner, long.MaxValue);
+        Assert.True(iterator.MoveNext());
+        Assert.Equal(long.MaxValue, Assert.IsType<long>(PyOps.EnumerateCurrentIndex(iterator)));
+        Assert.Same(inner.Value, PyOps.EnumerateCurrentValue(iterator));
+        Assert.True(iterator.MoveNext());
+        var expected = (BigInteger)long.MaxValue + 1;
+        Assert.Equal(expected, Assert.IsType<BigInteger>(PyOps.EnumerateCurrentIndex(iterator)));
+        Assert.Same(inner.Value, PyOps.EnumerateCurrentValue(iterator));
+        Assert.False(iterator.MoveNext());
+        Assert.Equal(expected, Assert.IsType<BigInteger>(PyOps.EnumerateCurrentIndex(iterator)));
+        Assert.False(iterator.MoveNext());
+        Assert.Equal(4, inner.Moves);
+        Assert.Equal(2, inner.Reads);
+    }
+
+    [Fact]
+    public void EnumerateExactWideStartsWorkThroughBothBindingForms()
+    {
+        foreach (bool keyword in new[] { false, true })
+        {
+            foreach (BigInteger start in new[] { (BigInteger)long.MinValue - 1, (BigInteger)long.MaxValue + 1, BigInteger.One << 100, -(BigInteger.One << 100) })
+            {
+                var inner = new FiniteProbe();
+                var iterator = Assert.IsType<PyEnumerateIter>(keyword
+                    ? PyOps.CallBuiltin("enumerate", [inner], ["start"], [start])
+                    : PyOps.CallBuiltin("enumerate", [inner, start], [], []));
+                Assert.True(iterator.MoveNext());
+                Assert.Equal(start, Assert.IsType<BigInteger>(PyOps.EnumerateCurrentIndex(iterator)));
+                Assert.Same(inner.Value, PyOps.EnumerateCurrentValue(iterator));
+                Assert.True(iterator.MoveNext());
+                if (start == (BigInteger)long.MinValue - 1)
+                    Assert.Equal(long.MinValue, Assert.IsType<long>(PyOps.EnumerateCurrentIndex(iterator)));
+                else
+                    Assert.Equal(start + 1, Assert.IsType<BigInteger>(PyOps.EnumerateCurrentIndex(iterator)));
+                Assert.Same(inner.Value, PyOps.EnumerateCurrentValue(iterator));
+                Assert.False(iterator.MoveNext());
+                Assert.Equal(3, inner.Moves);
+                Assert.Equal(2, inner.Reads);
+            }
+        }
+    }
+
     [Fact]
     public void CompilerAbiUsesExactBooleanAndObjectResults()
     {
