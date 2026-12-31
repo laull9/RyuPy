@@ -1,0 +1,155 @@
+name: Original GeographicLib 2.2 public GIS diagnostic
+on:
+  push:
+    branches: [wip/geographiclib-original-public-baseline-8c3]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LC_ALL: C.UTF-8
+      NO_COLOR: '1'
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/geo-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pinned original public GIS source, CP suites and native diagnostic
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git log -1 --format='%H %T'
+          test "$(git rev-parse HEAD^)" = 8c3c2deb71eef32aca902c2d838a30fe1fcd8cb5
+          test "$(dotnet --version)" = 10.0.404
+          t="$RUNNER_TEMP"
+          repo="$PWD"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            "$t/$v/bin/python" -V
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          unset PYTHONPATH PYTHONHOME
+          curl --fail --location --silent --show-error --max-time 60 \
+            'https://files.pythonhosted.org/packages/08/3b/76c31fdd3f593ee1d7404310d53afa9d94d9ba36b62b3b53b800b7c29d13/geographiclib-2.2.tar.gz' \
+            -o "$t/geographiclib.tar.gz"
+          echo "a9bc607a19088210cd331ef72336c091252f9b4425c669ac73af75c26e39e726  $t/geographiclib.tar.gz" | sha256sum -c -
+          tar --extract --gzip --file "$t/geographiclib.tar.gz" --directory "$t" --no-same-owner --no-same-permissions
+          up="$t/geographiclib-2.2"
+          test -d "$up/geographiclib"
+          echo 'Original upstream tag v2.2 commit e529e1db1328571ade3757141980808fb9545df5'
+          echo 'Source-package __init__.py is generated upstream from the tagged template; no source is synthesized or substituted here.'
+          verify_source() {
+            test "$(git hash-object "$up/LICENSE")" = b3df6919e87d8dbc11407a46e68559316d2651aa
+            test "$(git hash-object "$up/README.md")" = e5c767fb3b3f39ea092f8b9e6a9c65ac346850bf
+            test "$(git hash-object "$up/pyproject.toml")" = b0f076532a06d9d7b19e62dd4310fbf33a853ecf
+            test "$(git hash-object "$up/geographiclib/geodesic.py")" = 4c8d1da4d8c77966714fdd863ab10af96166cb53
+            test "$(git hash-object "$up/geographiclib/geodesicline.py")" = 1ae8ed2013d8fcae1b7af0b4dea761299f3d10e2
+            test "$(git hash-object "$up/geographiclib/polygonarea.py")" = 4917bfc75eb60fb482ba97d13068c55c2bdaead9
+            test "$(git hash-object "$up/geographiclib/geomath.py")" = 24c6f0f98f1a1ad920de69051067ede22a85bcf1
+            test "$(git hash-object "$up/geographiclib/constants.py")" = 35d053c4e6b5fdbe9bc5fdf026939cf033e8b38e
+            test "$(git hash-object "$up/geographiclib/accumulator.py")" = 25ab382af62a4029f23322e750c9ba10c74eafa8
+            test "$(git hash-object "$up/geographiclib/geodesiccapability.py")" = 6fa17bb0cf96e79fd419007b8dd20bf131e9dfd9
+            test "$(git hash-object "$up/geographiclib/test/test_geodesic.py")" = 2b2969b838747b76f42292e54860a35311accea4
+            test "$(git hash-object "$up/geographiclib/test/test_sign.py")" = 26dd1689af2c433e0269455aaa06d64b1298001e
+            test "$(git hash-object "$up/geographiclib/test/__init__.py")" = e8dacf0e05718fef5bfe0bee4b35bb1d8915eb81
+            test "$(find "$up/geographiclib" -maxdepth 1 -type f -name '*.py' | wc -l)" = 8
+            test "$(find "$up/geographiclib/test" -maxdepth 1 -type f -name '*.py' | wc -l)" = 3
+            "$PYTHON" -B -c 'import pathlib,sys; assert pathlib.Path(sys.argv[1]).read_bytes() == "\"\"\"geographiclib: geodesic routines from GeographicLib\"\"\"\n\n__version_info__ = (2,\n                    2,\n                    0)\n\"\"\"GeographicLib version as a tuple\"\"\"\n\n__version__ = \"2.2\"\n\"\"\"GeographicLib version as a string\"\"\"\n\n__release_date__ = \"2026-12-29\"\n\"\"\"GeographicLib release date\"\"\"\n".encode("utf-8")' "$up/geographiclib/__init__.py"
+            "$PYTHON" -B -c 'import email.parser,pathlib,sys; m=email.parser.Parser().parsestr(pathlib.Path(sys.argv[1]).read_text()); assert m["Name"] == "geographiclib" and m["Version"] == "2.2" and m["Requires-Python"] == ">=3.7"; assert not m.get_all("Requires-Dist"); print("release metadata",m["Name"],m["Version"],m["Requires-Python"],m.get_all("Requires-Dist"))' "$up/PKG-INFO"
+            cat "$up/geographiclib/__init__.py"
+            sha256sum "$up/LICENSE" "$up/README.md" "$up/pyproject.toml" "$up/setup.cfg" "$up/PKG-INFO" "$up/geographiclib/"*.py "$up/geographiclib/test/"*.py
+          }
+          verify_source
+          results="$t/geo-results"
+          mkdir "$results"
+          capture() {
+            local label="$1" status=0
+            shift
+            "$@" > "$results/$label.out" 2> "$results/$label.err" || status=$?
+            printf '%s\n' "$status" > "$results/$label.rc"
+            printf '\n=== %s exit=%s ===\n' "$label" "$status"
+            cat "$results/$label.out"
+            cat "$results/$label.err" >&2
+          }
+          in_source() ( cd "$up"; "$@" )
+          for v in 3.9.25 3.12.13; do
+            capture "original-geodesic-suite-$v" in_source "$t/$v/bin/python" -BS -m unittest -v geographiclib.test.test_geodesic
+            capture "original-sign-suite-$v" in_source "$t/$v/bin/python" -BS -m unittest -v geographiclib.test.test_sign
+          done
+          for v in 3.9.25 3.12.13; do
+            test "$(cat "$results/original-geodesic-suite-$v.rc")" = 0
+            test "$(cat "$results/original-sign-suite-$v.rc")" = 0
+          done
+          cargo build --locked -p ryupy-cli
+          cli="$repo/target/debug/ryupy"
+          f="$up/public_gis.py"
+          cp "$repo/tests/fixtures/geographiclib_original_public_baseline/public_gis.py" "$f"
+          comparator="$repo/tests/fixtures/geographiclib_original_public_baseline/compare.py"
+          compare_native() {
+            local arm="$1" oracle="$2"
+            if cmp -s "$results/$arm.rc" "$results/$oracle.rc" &&
+               cmp -s "$results/$arm.err" "$results/$oracle.err"; then
+              if cmp -s "$results/$arm.out" "$results/$oracle.out"; then
+                printf 'diagnostic %s raw-exact %s\n' "$arm" "$oracle"
+              elif "$PYTHON" -B "$comparator" "$results/$oracle.out" "$results/$arm.out"; then
+                printf 'diagnostic %s tolerance-match, not raw-exact %s\n' "$arm" "$oracle"
+              else
+                printf 'diagnostic %s MISMATCH %s\n' "$arm" "$oracle"
+              fi
+            else
+              printf 'diagnostic %s MISMATCH %s\n' "$arm" "$oracle"
+            fi
+          }
+          cases='inverse direct edges line polygon controls'
+          for c in $cases; do
+            capture "$c-cp39" "$t/3.9.25/bin/python" -BS "$f" "$c"
+            capture "$c-cp312" "$t/3.12.13/bin/python" -BS "$f" "$c"
+            test "$(cat "$results/$c-cp39.rc")" = 0
+            test "$(cat "$results/$c-cp312.rc")" = 0
+            cmp "$results/$c-cp39.err" "$results/$c-cp312.err"
+            test ! -s "$results/$c-cp312.err"
+            grep -Fx "finished geographiclib-$c" "$results/$c-cp312.out"
+            "$PYTHON" -B "$comparator" "$results/$c-cp39.out" "$results/$c-cp312.out"
+            compare_native "$c-cp312" "$c-cp39"
+            for pic in 0 1; do
+              capture "$c-jit$pic" env RYUPY_PIC="$pic" "$cli" --native run "$f" -I "$up" -- "$c"
+              compare_native "$c-jit$pic" "$c-cp312"
+            done
+          done
+          out="$t/geo-build"
+          capture onefile-build "$cli" --native build "$f" -I "$up" --onefile -o "$out"
+          if test "$(cat "$results/onefile-build.rc")" = 0; then
+            exe="$out/public_gis.onefile/public_gis"
+            test -x "$exe"
+            for c in $cases; do
+              capture "$c-onefile" "$exe" "$c"
+              compare_native "$c-onefile" "$c-cp312"
+            done
+          else
+            echo 'diagnostic OneFile starts unavailable: build failed'
+          fi
+          verify_source
+          echo 'Original source unchanged; diagnostic only, no native suite, relocation, loader, PE/ILC receipt, performance, standard or fixed20 qualification.'
