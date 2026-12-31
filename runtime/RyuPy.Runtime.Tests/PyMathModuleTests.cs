@@ -114,6 +114,11 @@ public class PyMathModuleTests
                 Assert.Equal(pair.Key == "gcd" ? 0L : 1L, Call(pair.Key));
                 Assert.Equal(pair.Key == "gcd" ? 1L : 6L, Call(pair.Key, 1L, 2L, 3L));
             }
+            else if (pair.Key == "hypot")
+            {
+                Assert.Equal(0.0, Call(pair.Key));
+                Assert.Equal(13.0, Call(pair.Key, 3L, 4L, 12L));
+            }
             else
             {
                 Assert.Throws<PyTypeError>(() => Call(pair.Key));
@@ -335,6 +340,121 @@ public class PyMathModuleTests
                 (_, _, _, _) => callback(), []));
         cls.FinalizeOrdinaryConstruction();
         return cls;
+    }
+
+    [Fact]
+    public void IeeeResidualsHaveExactTieSubnormalAndSignedZeroResults()
+    {
+        double tiny = double.Epsilon, largest = double.MaxValue;
+        foreach (var (x, y, remainder, fmod) in new (double, double, double, double)[]
+        {
+            (1.0, 2.0, 1.0, 1.0),
+            (3.0, 2.0, -1.0, 1.0),
+            (5.0, 2.0, 1.0, 1.0),
+            (7.0, 2.0, -1.0, 1.0),
+            (-3.0, -2.0, 1.0, -1.0),
+            (0.9999999999999999, 2.0, 0.9999999999999999, 0.9999999999999999),
+            (1.0000000000000002, 2.0, -0.9999999999999998, 1.0000000000000002),
+            (3*tiny, 2*tiny, -tiny, tiny),
+            (-3*tiny, 2*tiny, tiny, -tiny),
+            (2*tiny, 3*tiny, -tiny, 2*tiny),
+            (largest, 3*tiny, -tiny, 2*tiny),
+            (largest, 3.0, -1.0, 2.0),
+            (largest, 0.1, -0.04999999999999996, 0.050000000000000044),
+            (9007199254740992.0, 3.0, -1.0, 2.0),
+            (-largest, tiny, -0.0, -0.0),
+            (-4.0, -2.0, -0.0, -0.0),
+            (-0.0, double.PositiveInfinity, -0.0, -0.0),
+            (3.0, double.NegativeInfinity, 3.0, 3.0),
+        })
+        {
+            Assert.Equal(BitConverter.DoubleToInt64Bits(remainder),
+                BitConverter.DoubleToInt64Bits(Float("remainder", x, y)));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(fmod),
+                BitConverter.DoubleToInt64Bits(Float("fmod", x, y)));
+        }
+        foreach (string api in new[] { "remainder", "fmod" })
+        {
+            foreach (var (x, y) in new (double, double)[]
+            {
+                (1.0, 0.0), (1.0, -0.0), (0.0, 0.0),
+                (double.PositiveInfinity, 1.0), (double.NegativeInfinity, double.PositiveInfinity),
+            })
+                Assert.Equal("math domain error", Assert.Throws<PyValueError>(() => Call(api, x, y)).PyMessage);
+            Assert.True(double.IsNaN(Float(api, double.NaN, 0.0)));
+            Assert.True(double.IsNaN(Float(api, double.PositiveInfinity, double.NaN)));
+            Assert.True(double.IsNaN(Float(api, double.NaN, double.PositiveInfinity)));
+        }
+    }
+
+    [Fact]
+    public void HypotScalesExtremeAndSubnormalValuesAndKeepsSpecialCases()
+    {
+        double tiny = double.Epsilon;
+        Assert.Equal(0L, BitConverter.DoubleToInt64Bits(Float("hypot")));
+        Assert.Equal(0L, BitConverter.DoubleToInt64Bits(Float("hypot", -0.0)));
+        Assert.Equal(0L, BitConverter.DoubleToInt64Bits(Float("hypot", -0.0, 0.0)));
+        Assert.Equal(3.0, Float("hypot", -3.0));
+        Assert.Equal(5.0, Float("hypot", 3.0, 4.0));
+        Assert.Equal(13.0, Float("hypot", 3L, 4L, 12L));
+        Assert.Equal(tiny, Float("hypot", tiny, tiny));
+        Assert.Equal(2*tiny, Float("hypot", tiny, tiny, tiny));
+        Assert.Equal(5*tiny, Float("hypot", 3*tiny, 4*tiny));
+        Assert.Equal(double.MaxValue, Float("hypot", double.MaxValue, tiny));
+        Assert.Equal(double.PositiveInfinity, Float("hypot", double.MaxValue, double.MaxValue));
+        Assert.Equal(double.PositiveInfinity, Float("hypot", double.NaN, double.NegativeInfinity));
+        Assert.Equal(double.PositiveInfinity, Float("hypot", double.PositiveInfinity, double.NaN, 1.0));
+        Assert.True(double.IsNaN(Float("hypot", double.NaN, 1.0)));
+        foreach (var (expected, args) in new (double, object?[])[]
+        {
+            (0.7681145747868607, [0.1, -0.3, 0.7]),
+            (5e-300, [3e-300, 4e-300]),
+            (5e300, [3e300, 4e300]),
+            (1.4142135623730951e308, [1e308, 1e308]),
+            (1.0000000000000002, [1.0, 1e-8, 1e-8, 1e-8, 1e-8]),
+            (42.24926034855522, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0]),
+        })
+        {
+            double actual = Float("hypot", args);
+            double ulp = Math.Max(Math.Abs(Math.BitIncrement(expected) - expected),
+                Math.Abs(Math.BitDecrement(expected) - expected));
+            Assert.InRange(Math.Abs(actual - expected), 0, 2 * ulp);
+        }
+        object?[] many = new object?[32];
+        Array.Fill(many, 1.0);
+        Assert.Equal(5.656854249492381, Float("hypot", many));
+    }
+
+    [Fact]
+    public void ResidualAndNormRealCallbacksAndArityRemainOrdered()
+    {
+        foreach (string name in new[] { "remainder", "fmod", "hypot" })
+        {
+            var events = new List<string>();
+            var left = Protocol("__float__", () => { events.Add("left"); return 3.0; });
+            var right = Protocol("__index__", () => { events.Add("right"); return 2L; });
+            Assert.Equal(Float(name, 3.0, 2L), Float(name, left, right));
+            Assert.Equal(new[] { "left", "right" }, events);
+            events.Clear();
+            var bad = OrdinaryDiagnosticClass("BadFloat", "__float__", () => { events.Add("bad"); return 3L; }).Invoke([], [], []);
+            Assert.Equal("BadFloat.__float__ returned non-float (type int)",
+                Assert.Throws<PyTypeError>(() => Call(name, bad, right)).PyMessage);
+            Assert.Equal(new[] { "bad" }, events);
+            events.Clear();
+            var sentinel = new PyTypeError("callback sentinel");
+            var raised = Protocol("__float__", () => { events.Add("raised"); throw sentinel; });
+            Assert.Same(sentinel, Assert.Throws<PyTypeError>(() => Call(name, double.PositiveInfinity, raised)));
+            Assert.Equal(new[] { "raised" }, events);
+            events.Clear();
+            Assert.Throws<PyTypeError>(() => PyOps.CallValue(Attributes[name], [left], ["y"], [2L]));
+            Assert.Empty(events);
+        }
+        var order = new List<string>();
+        var later = Protocol("__float__", () => { order.Add("later"); return 2.0; });
+        Assert.Equal(double.PositiveInfinity, Float("hypot", double.NaN, double.PositiveInfinity, later));
+        Assert.Equal(new[] { "later" }, order);
+        Assert.Throws<PyTypeError>(() => Call("hypot", new PyTuple([3L, 4L])));
+        Assert.Throws<PyOverflowError>(() => Call("hypot", double.PositiveInfinity, BigInteger.Pow(10, 400)));
     }
 
     internal static object Protocol(string name, Func<object?> body)
