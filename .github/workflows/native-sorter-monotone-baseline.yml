@@ -1,0 +1,99 @@
+name: Direct monotone sorter baseline (allocations only)
+on:
+  push:
+    branches: [wip/native-sorter-monotone-candidate-scope]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LC_ALL: C.UTF-8
+      NO_COLOR: '1'
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/monotone-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Existing direct test and actual allocation-only baseline
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git log -1 --format='%H %T'
+          test "$(dotnet --version)" = 10.0.404
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release \
+            --filter 'FullyQualifiedName~PySortMonotoneBaselineTests|FullyQualifiedName~PySortMonotoneLongTests|FullyQualifiedName~HotPathTests.SortIsStableForEqualKeysInBothDirections|FullyQualifiedName~SemanticsFixTests.SortIsStableInBothDirections' \
+            --logger 'console;verbosity=detailed'
+      - name: Ordinary CLI and independent original semantic processes
+        shell: bash
+        run: |
+          set -euxo pipefail
+          t="$RUNNER_TEMP"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            "$t/$v/bin/python" -V
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          cargo build --locked -p ryupy-cli
+          CLI="$PWD/target/debug/ryupy"
+          base="$t/monotone-sort-results"
+          mkdir "$base"
+          for original in tests/benchmarks/sorting.py tests/benchmarks/records.py tests/e2e/phase2/m2_12_identity_sort_cache.py tests/fixtures/sorter_monotone_baseline/ordered.py tests/fixtures/sorter_monotone_baseline/fallback.py; do
+            n="$(basename "$original" .py)"
+            d="$base/$n"
+            mkdir "$d"
+            cp "$original" "$d/entry.py"
+            run_raw() {
+              local label="$1" status=0
+              shift
+              "$@" > "$d/$label.out" 2> "$d/$label.err" || status=$?
+              printf '\n=== %s %s exit=%s ===\n' "$n" "$label" "$status"
+              cat "$d/$label.out"
+              cat "$d/$label.err" >&2
+              test "$status" = 0
+            }
+            run_raw cp39 "$t/3.9.25/bin/python" -IBS "$d/entry.py"
+            run_raw cp312 "$t/3.12.13/bin/python" -IBS "$d/entry.py"
+            cmp "$d/cp39.out" "$d/cp312.out"
+            cmp "$d/cp39.err" "$d/cp312.err"
+            run_raw jit0 env RYUPY_PIC=0 "$CLI" --native run "$d/entry.py"
+            run_raw jit1 env RYUPY_PIC=1 "$CLI" --native run "$d/entry.py"
+            cmp "$d/jit0.out" "$d/jit1.out"
+            cmp "$d/jit0.err" "$d/jit1.err"
+            cmp "$d/cp312.err" "$d/jit0.err"
+            if test "$n" = fallback; then
+              # Original count-one key omission, never alter the full raw streams.
+              test "$(tail -n 1 "$d/cp312.out")" = 'singleton [0] True'
+              test "$(tail -n 1 "$d/jit0.out")" = 'singleton [] True'
+              cmp <(sed '$d' "$d/cp312.out") <(sed '$d' "$d/jit0.out")
+            else
+              cmp "$d/cp312.out" "$d/jit0.out"
+            fi
+            # Ordinary native OneFile build/start only; no separate receipt or qualification.
+            "$CLI" --native build "$d/entry.py" --onefile -o "$d/out"
+            run_raw onefile "$d/out/entry.onefile/entry"
+            cmp "$d/jit0.out" "$d/onefile.out"
+            cmp "$d/jit0.err" "$d/onefile.err"
+          done
