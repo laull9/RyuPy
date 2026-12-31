@@ -1,0 +1,67 @@
+name: Ordinary unary plus strict product
+on:
+  push:
+    branches: [wip/ordinary-unary-plus-strict-87d9]
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: gate
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          ref: 87d9eaea58b8b01559b41ca95228fd1e6507ddff
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/unary-pos-sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Strict ordinary unary plus contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd product
+          test "$(git rev-parse HEAD)" = 87d9eaea58b8b01559b41ca95228fd1e6507ddff
+          test "$(git rev-parse HEAD^{tree})" = 88a14c9048d56385108e1aa56e90d6ac66ded6c9
+          test -z "$(git status --porcelain)"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(rustc -V | cut -d' ' -f2)" = 1.99.1
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$RUNNER_TEMP/$v"
+            test "$("$RUNNER_TEMP/$v/bin/python" -V)" = "Python $v"
+          done
+          unset RYUPY_RUNTIME_DIR
+          cargo test --locked -p ryupy-hir unary_plus_keeps_each_source_operation_in_hir -- --nocapture | tee "$RUNNER_TEMP/unary-pos-hir.log"
+          grep -F 'unary_plus_keeps_each_source_operation_in_hir ... ok' "$RUNNER_TEMP/unary-pos-hir.log"
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyOpsTests|FullyQualifiedName~PyComplexTests' --logger 'console;verbosity=normal' | tee "$RUNNER_TEMP/unary-pos-managed.log"
+          grep -F 'PyOpsTests.UnaryPlusNormalizesBoolButPreservesExactNumberIdentity' "$RUNNER_TEMP/unary-pos-managed.log"
+          grep -F 'PyOpsTests.UnaryPlusUsesOrdinaryClassSlotAndPropagatesResultAndErrorIdentity' "$RUNNER_TEMP/unary-pos-managed.log"
+          grep -F 'PyComplexTests.' "$RUNNER_TEMP/unary-pos-managed.log"
+          cargo build --locked -p ryupy-cli
+          suite="$GITHUB_WORKSPACE/gate/tests/validation/unary_plus_baseline"
+          "$RUNNER_TEMP/3.12.13/bin/python" -IBS "$suite/run.py" "$suite" "$RUNNER_TEMP/unary-pos-evidence" "$PWD/target/debug/ryupy" "$RUNNER_TEMP/3.9.25/bin/python" "$RUNNER_TEMP/3.12.13/bin/python"
+          git diff --exit-code
+          git -C "$GITHUB_WORKSPACE/gate" diff --exit-code
