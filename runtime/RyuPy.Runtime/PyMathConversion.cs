@@ -14,7 +14,14 @@ internal static class PyMathConversion
         if (PyObject.TryMethod(value, "__float__", [], out object? floating))
         {
             if (floating is double number) return number;
-            throw new PyTypeError($"__float__ returned non-float (type {PyRepr.TypeName(floating)})");
+            string resultName = PyRepr.TypeName(floating);
+            // CPython 的诊断使用真实接收者类型，而不是方法定义者或可替换的 Python 属性。
+            // 只对已有普通本机对象与已确认的 ASCII 名称采用 50-byte 精度；其余保留原诊断。
+            if (PyProvider.Current is null && IsOrdinaryDiagnosticInstance(value)
+                && IsPlainDiagnosticResult(floating) && value is PyInstance instance
+                && IsAsciiName(instance.Class.Name) && IsAsciiName(resultName))
+                throw new PyTypeError($"{DiagnosticName(instance.Class.Name)}.__float__ returned non-float (type {DiagnosticName(resultName)})");
+            throw new PyTypeError($"__float__ returned non-float (type {resultName})");
         }
         if (PyObject.TryMethod(value, "__index__", [], out object? indexed))
         {
@@ -23,6 +30,32 @@ internal static class PyMathConversion
         }
         throw new PyTypeError($"must be real number, not {PyRepr.TypeName(value)}");
     }
+
+    // 这些是现有普通类/特殊布局的排除事实，仅限定诊断精度，不改变分派或赋予任何能力。
+    private static bool IsOrdinaryDiagnosticInstance(object? value) =>
+        value is PyInstance instance && value.GetType() == typeof(PyInstance)
+        && instance.ForeignInstance is null && instance.Class is { } cls
+        && cls.HasOrdinaryHashSlots && cls.ForeignClass is null && !cls.HasForeignHierarchy
+        && cls.Template is null && cls.BuiltinBase is null && cls.ExceptionFactory is null
+        && !cls.HasMultipleInheritance && !cls.HasSlotLayout && !cls.IsLexicalFactoryFamily
+        && !cls.HasStringLayout && !cls.HasListLayout && !cls.HasDictLayout
+        && cls.NamedTupleLayout is null && !cls.HasEnumMetadata && !cls.DataclassActive
+        && !cls.DataclassSlotsReplacement && !cls.InheritsSlotDataclass
+        && !cls.IsNativeRuntimeClass && !cls.IsTypingIoFamily && !cls.IsTypingGenericFamily;
+
+    private static bool IsPlainDiagnosticResult(object? value) =>
+        value is null or PyNone or bool or int or long or BigInteger or string
+        || IsOrdinaryDiagnosticInstance(value);
+
+    private static bool IsAsciiName(string name)
+    {
+        if (name.Length == 0) return false;
+        foreach (char c in name)
+            if (c == '\0' || c > '\x7f') return false;
+        return true;
+    }
+
+    private static string DiagnosticName(string name) => name.Length <= 50 ? name : name[..50];
 
     internal static object? Integral(object? value, string operation)
     {

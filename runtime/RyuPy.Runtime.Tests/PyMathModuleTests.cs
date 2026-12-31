@@ -124,6 +124,79 @@ public class PyMathModuleTests
         }
     }
 
+    [Fact]
+    public void RealBadFloatUsesActualOrdinaryAsciiReceiverAndResultTypeNames()
+    {
+        const string longReceiver = "VeryLongReceiverTypeNameThatExceedsFiftyAsciiCharactersForExactCPythonDiagnostic";
+        const string longResult = "VeryLongReturnedTypeNameThatExceedsFiftyAsciiCharactersForExactCPythonDiagnostic";
+        var result = OrdinaryDiagnosticClass(longResult).Invoke([], [], []);
+        var named = OrdinaryDiagnosticClass(longReceiver, "__float__", () => result).Invoke([], [], []);
+        Assert.Equal(longReceiver[..50] + ".__float__ returned non-float (type " + longResult[..50] + ")",
+            Assert.Throws<PyTypeError>(() => Call("sqrt", named)).PyMessage);
+
+        int calls = 0;
+        var @base = OrdinaryDiagnosticClass("BaseFloat", "__float__", () => { calls++; return 4L; });
+        var derived = OrdinaryDiagnosticClass("DerivedFloat", baseClass: @base).Invoke([], [], []);
+        foreach (string api in new[] { "sqrt", "sin", "log", "floor", "ceil", "fabs" })
+            Assert.Equal("DerivedFloat.__float__ returned non-float (type int)",
+                Assert.Throws<PyTypeError>(() => Call(api, derived)).PyMessage);
+        Assert.Equal(6, calls);
+        var user = OrdinaryDiagnosticClass("UserResult").Invoke([], [], []);
+        foreach (var (value, typeName) in new (object?, string)[]
+        {
+            (true, "bool"), (PyNone.Instance, "NoneType"), ("bad", "str"), (user, "UserResult"),
+        })
+        {
+            var receiver = OrdinaryDiagnosticClass("BaseFloat", "__float__", () => value).Invoke([], [], []);
+            Assert.Equal("BaseFloat.__float__ returned non-float (type " + typeName + ")",
+                Assert.Throws<PyTypeError>(() => Call("sqrt", receiver)).PyMessage);
+        }
+    }
+
+    [Fact]
+    public void RealDiagnosticDoesNotAlterCallsThrownErrorsOrHeldNames()
+    {
+        int calls = 0;
+        var valid = OrdinaryDiagnosticClass("Valid", "__float__", () => { calls++; return 4.0; }).Invoke([], [], []);
+        Assert.Equal(2.0, Float("sqrt", valid));
+        Assert.Equal(1, calls);
+        var sentinel = new PyTypeError("from __float__");
+        var raised = OrdinaryDiagnosticClass("Raised", "__float__", () => throw sentinel).Invoke([], [], []);
+        Assert.Same(sentinel, Assert.Throws<PyTypeError>(() => Call("sqrt", raised)));
+        var index = OrdinaryDiagnosticClass("BadIndex", "__index__", () => 4.0).Invoke([], [], []);
+        Assert.Equal("__index__ returned non-int (type float)",
+            Assert.Throws<PyTypeError>(() => Call("sqrt", index)).PyMessage);
+        var unicodeReceiver = OrdinaryDiagnosticClass("名字", "__float__", () => 4L).Invoke([], [], []);
+        Assert.Equal("__float__ returned non-float (type int)",
+            Assert.Throws<PyTypeError>(() => Call("sqrt", unicodeReceiver)).PyMessage);
+        var unicodeResult = OrdinaryDiagnosticClass("名字").Invoke([], [], []);
+        var receiver = OrdinaryDiagnosticClass("Ascii", "__float__", () => unicodeResult).Invoke([], [], []);
+        Assert.Equal("__float__ returned non-float (type 名字)",
+            Assert.Throws<PyTypeError>(() => Call("sqrt", receiver)).PyMessage);
+        // CLR 直接创建且未完成普通类终结的对象继续使用旧诊断。
+        var unfinalized = Protocol("__float__", () => 4L);
+        Assert.Equal("__float__ returned non-float (type int)",
+            Assert.Throws<PyTypeError>(() => Call("sqrt", unfinalized)).PyMessage);
+
+        var order = new List<string>();
+        var left = OrdinaryDiagnosticClass("Left", "__float__", () => { order.Add("left"); return 4L; }).Invoke([], [], []);
+        var right = OrdinaryDiagnosticClass("Right", "__float__", () => { order.Add("right"); return 2.0; }).Invoke([], [], []);
+        Assert.Equal("Left.__float__ returned non-float (type int)",
+            Assert.Throws<PyTypeError>(() => Call("pow", left, right)).PyMessage);
+        Assert.Equal(new[] { "left" }, order);
+    }
+
+    private static PyClass OrdinaryDiagnosticClass(string name, string? protocol = null,
+        Func<object?>? callback = null, PyClass? baseClass = null)
+    {
+        var cls = (PyClass)PyOps.MakeClass(name, baseClass is null ? [] : [baseClass], null);
+        if (protocol is not null && callback is not null)
+            cls.SetAttr(protocol, new PyFunction(protocol, PySignature.Create(protocol, ["self"], ["pos"], ["0"]),
+                (_, _, _, _) => callback(), []));
+        cls.FinalizeOrdinaryConstruction();
+        return cls;
+    }
+
     internal static object Protocol(string name, Func<object?> body)
     {
         var cls = (PyClass)PyOps.MakeClass("Number", [], null);
