@@ -1,0 +1,158 @@
+name: Native datetime strftime baseline
+on:
+  push:
+    branches: [wip/datetime-strftime-scoped-20261231]
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: e376de8032c49a2c47296411df88da6982b73b58
+      TREE: 39a7e189b9cf9039a80098cc0111e1e90b81b95f
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e376de8032c49a2c47296411df88da6982b73b58
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/datetime-strftime-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - name: Ordinary pinned CPython and native CLI
+        working-directory: stock
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git -C ../harness rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyDateTimeValue.cs)" = 63810ba60c613417d6e00f04bdc4171f81a6282b
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyDateTimeZone.cs)" = 425001009a55635bd8262501b0888c33cf3bb452
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime.Tests/PyDateTimeTests.cs)" = 7355b3177ceeffc8c480ebecdf19fac961beb0d2
+          test "$(git rev-parse HEAD:tests/e2e/phase3/m3_7_datetime.py)" = b0d5cc2ea82665ae7ca03d08df8a2388fb6ebbfd
+          test "$(git rev-parse HEAD:tests/e2e/phase3/m3_7_datetime_edges.py)" = 4cae7c4e2f46145b9600b4f28483ea9864ccdb59
+          t="$(mktemp -d "$RUNNER_TEMP/datetime-strftime-baseline-XXXXXXXX")"
+          uv venv --managed-python --python 3.9.25 "$t/cp39"
+          uv venv --managed-python --python 3.12.13 "$t/cp312"
+          export PYTHON="$t/cp312/bin/python"
+          export RYUPY_FOREACH_PYTHON="$PYTHON"
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$GITHUB_WORKSPACE"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.404
+          "$t/cp39/bin/python" --version
+          "$t/cp312/bin/python" --version
+          sudo apt-get update -qq
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          cargo build --locked --release -p ryupy-cli
+          dotnet test runtime/RyuPy.Runtime.Tests/RyuPy.Runtime.Tests.csproj -c Release --filter 'FullyQualifiedName~PyDateTimeTests|FullyQualifiedName~PyDateTimeFormatTests'
+          cli="$PWD/target/release/ryupy"
+          capture() {
+            local label="$1"; shift
+            local rc=0
+            "$@" > "$t/$label.out" 2> "$t/$label.err" || rc=$?
+            printf '\nRAW %s exit=%s stdout:\n' "$label" "$rc"
+            cat "$t/$label.out"
+            printf '\nRAW %s stderr:\n' "$label"
+            cat "$t/$label.err"
+            printf '%s\n' "$rc" > "$t/$label.status"
+          }
+          fixture="$GITHUB_WORKSPACE/harness/tests/validation/datetime_strftime/format.py"
+          custom="$GITHUB_WORKSPACE/harness/tests/validation/datetime_strftime/custom.py"
+          remaining="$GITHUB_WORKSPACE/harness/tests/validation/datetime_strftime/remaining.py"
+          for tag in C C.UTF-8; do
+            for v in 39 312; do
+              capture "cp$v-$tag" env LC_ALL="$tag" "$t/cp$v/bin/python" -IBS "$fixture"
+              test "$(cat "$t/cp$v-$tag.status")" = 0
+              capture "custom-cp$v-$tag" env LC_ALL="$tag" "$t/cp$v/bin/python" -IBS "$custom"
+              test "$(cat "$t/custom-cp$v-$tag.status")" = 0
+              capture "remain-cp$v-$tag" env LC_ALL="$tag" "$t/cp$v/bin/python" -IBS "$remaining"
+              test "$(cat "$t/remain-cp$v-$tag.status")" = 0
+              cmp <(grep -v '^numeric-' "$t/cp$v-$tag.out") "$t/remain-cp$v-$tag.out"
+              cmp "$t/cp$v-$tag.err" "$t/remain-cp$v-$tag.err"
+            done
+            for pic in 0 1; do
+              capture "jit$pic-$tag" env LC_ALL="$tag" RYUPY_PIC="$pic" "$cli" --native run "$fixture"
+              test "$(cat "$t/jit$pic-$tag.status")" = 1
+              capture "remain-jit$pic-$tag" env LC_ALL="$tag" RYUPY_PIC="$pic" "$cli" --native run "$remaining"
+              test "$(cat "$t/remain-jit$pic-$tag.status")" = 0
+            done
+          done
+          capture "onefile-build" "$cli" --native build "$fixture" --onefile -o "$t/format-build"
+          test "$(cat "$t/onefile-build.status")" = 0
+          capture "remain-onefile-build" "$cli" --native build "$remaining" --onefile -o "$t/remaining-build"
+          test "$(cat "$t/remain-onefile-build.status")" = 0
+          for tag in C C.UTF-8; do
+            capture "onefile-$tag" env LC_ALL="$tag" "$t/format-build/format.onefile/format"
+            test "$(cat "$t/onefile-$tag.status")" = 1
+            capture "remain-onefile-$tag" env LC_ALL="$tag" "$t/remaining-build/remaining.onefile/remaining"
+            test "$(cat "$t/remain-onefile-$tag.status")" = 0
+            test "$(wc -l < "$t/jit0-$tag.out")" = 21
+            for v in 39 312; do
+              cmp <(grep -E '^(numeric-|format-(empty|literal|percent) )' "$t/cp$v-$tag.out") "$t/jit0-$tag.out"
+              cmp <(grep -E '^(format-(empty|literal|percent) |call-keyword |old-guards )' "$t/remain-cp$v-$tag.out") <(grep -E '^(format-(empty|literal|percent) |call-keyword |old-guards )' "$t/remain-jit0-$tag.out")
+            done
+            grep -Fx 'NotImplementedError: strftime NUL or isolated surrogate text is not supported' "$t/jit0-$tag.err"
+            for label in nul surrogate; do
+              grep -Fx "format-$label error NotImplementedError strftime NUL or isolated surrogate text is not supported" "$t/remain-jit0-$tag.out"
+            done
+            for label in unknown trailing width no-pad locale iso-week offset-colon; do
+              grep -Fx "format-$label error NotImplementedError strftime format directive is not supported" "$t/remain-jit0-$tag.out"
+            done
+            for label in none integer bytes; do
+              grep -Fx "format-$label error TypeError strftime() format must be str" "$t/remain-jit0-$tag.out"
+            done
+            for label in omitted extra unknown-keyword; do
+              grep "^call-$label error TypeError " "$t/remain-jit0-$tag.out"
+            done
+            test "$(grep -Fc 'error NotImplementedError' "$t/remain-jit0-$tag.out")" = 9
+            test "$(grep -Fc 'error TypeError' "$t/remain-jit0-$tag.out")" = 6
+            test ! -s "$t/remain-jit0-$tag.err"
+            for suffix in out err status; do
+              cmp "$t/jit0-$tag.$suffix" "$t/jit1-$tag.$suffix"
+              cmp "$t/jit0-$tag.$suffix" "$t/onefile-$tag.$suffix"
+              cmp "$t/remain-jit0-$tag.$suffix" "$t/remain-jit1-$tag.$suffix"
+              cmp "$t/remain-jit0-$tag.$suffix" "$t/remain-onefile-$tag.$suffix"
+            done
+          done
+          for stem in m3_7_datetime m3_7_datetime_edges; do
+            old="$PWD/tests/e2e/phase3/$stem.py"
+            for v in 39 312; do
+              capture "$stem-cp$v" env LC_ALL=C "$t/cp$v/bin/python" -IBS "$old"
+              test "$(cat "$t/$stem-cp$v.status")" = 0
+            done
+            for pic in 0 1; do
+              capture "$stem-jit$pic" env LC_ALL=C RYUPY_PIC="$pic" "$cli" --native run "$old"
+              test "$(cat "$t/$stem-jit$pic.status")" = 0
+            done
+            capture "$stem-onefile-build" "$cli" --native build "$old" --onefile -o "$t/$stem-build"
+            test "$(cat "$t/$stem-onefile-build.status")" = 0
+            capture "$stem-onefile" env LC_ALL=C "$t/$stem-build/$stem.onefile/$stem"
+            test "$(cat "$t/$stem-onefile.status")" = 0
+            for suffix in out err status; do
+              cmp "$t/$stem-cp312.$suffix" "$t/$stem-jit0.$suffix"
+              cmp "$t/$stem-jit0.$suffix" "$t/$stem-jit1.$suffix"
+              cmp "$t/$stem-jit0.$suffix" "$t/$stem-onefile.$suffix"
+            done
+          done
+          echo DATETIME_STRFTIME_SCOPED_COMPLETE_NO_FORMAL_CLAIM
