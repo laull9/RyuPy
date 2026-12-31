@@ -1,0 +1,118 @@
+name: Ordinary module docstring static slot baseline
+on:
+  push:
+    branches: [wip/native-module-docstring-baseline-8c3]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LC_ALL: C.UTF-8
+      NO_COLOR: '1'
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/module-doc-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: CPython ordinary module metadata and native baseline diagnostic
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git log -1 --format='%H %T'
+          test "$(dotnet --version)" = 10.0.404
+          repo="$PWD"
+          t="$RUNNER_TEMP"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            "$t/$v/bin/python" -V
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          unset PYTHONPATH PYTHONHOME
+          cargo build --locked -p ryupy-cli
+          cli="$repo/target/debug/ryupy"
+          src="$t/module-doc-cases"
+          cp -a "$repo/tests/fixtures/module_docstring_baseline" "$src"
+          results="$t/module-doc-results"
+          mkdir "$results"
+          capture() {
+            local label="$1" status=0
+            shift
+            "$@" > "$results/$label.out" 2> "$results/$label.err" || status=$?
+            printf '%s\n' "$status" > "$results/$label.rc"
+            printf '\n=== %s exit=%s ===\n' "$label" "$status"
+            cat "$results/$label.out"
+            cat "$results/$label.err" >&2
+          }
+          require_cp() {
+            local label="$1"
+            test "$(cat "$results/$label-cp39.rc")" = 0
+            test "$(cat "$results/$label-cp312.rc")" = 0
+            cmp "$results/$label-cp39.out" "$results/$label-cp312.out"
+            cmp "$results/$label-cp39.err" "$results/$label-cp312.err"
+            test ! -s "$results/$label-cp312.err"
+          }
+          compare_native() {
+            local arm="$1" oracle="$2"
+            if cmp -s "$results/$arm.rc" "$results/$oracle.rc" &&
+               cmp -s "$results/$arm.out" "$results/$oracle.out" &&
+               cmp -s "$results/$arm.err" "$results/$oracle.err"; then
+              printf 'diagnostic %s raw-exact %s\n' "$arm" "$oracle"
+            else
+              printf 'diagnostic %s MISMATCH %s\n' "$arm" "$oracle"
+            fi
+          }
+          f="$src/entry_cp_only.py"
+          capture cp-only-cp39 "$t/3.9.25/bin/python" -BS "$f"
+          capture cp-only-cp312 "$t/3.12.13/bin/python" -BS "$f"
+          require_cp cp-only
+          capture oo-cp39 "$t/3.9.25/bin/python" -OOBS "$f"
+          capture oo-cp312 "$t/3.12.13/bin/python" -OOBS "$f"
+          require_cp oo
+          grep -Fx 'optimize 2' "$results/oo-cp312.out"
+          grep -Fx "cp-docs None None None None 'manual-assignment'" "$results/oo-cp312.out"
+          echo 'CP-only optimizer and static def/class collision controls; no native optimizer or collision support claim.'
+          for group in attributes bare rebind pkg cycle retry del_local del_external; do
+            f="$src/entry_$group.py"
+            capture "$group-cp39" "$t/3.9.25/bin/python" -BS "$f"
+            capture "$group-cp312" "$t/3.12.13/bin/python" -BS "$f"
+            require_cp "$group"
+            grep -Fx "finished $group" "$results/$group-cp312.out"
+            for pic in 0 1; do
+              capture "$group-jit$pic" env RYUPY_PIC="$pic" "$cli" --native run "$f" -I "$src"
+              compare_native "$group-jit$pic" "$group-cp312"
+            done
+            out="$t/module-doc-build-$group"
+            capture "$group-onefile-build" "$cli" --native build "$f" -I "$src" --onefile -o "$out"
+            if test "$(cat "$results/$group-onefile-build.rc")" = 0; then
+              exe="$out/entry_$group.onefile/entry_$group"
+              test -x "$exe"
+              capture "$group-onefile" "$exe"
+              compare_native "$group-onefile" "$group-cp312"
+            else
+              echo "diagnostic $group OneFile start unavailable: build failed"
+            fi
+          done
+          echo 'Independent diagnostic only: no source reflection, star import, provider/instance mode, deletion/metadata expansion, relocation, PE/ILC/loader receipt, standard gate or fixed20 qualification.'
