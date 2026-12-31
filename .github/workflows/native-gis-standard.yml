@@ -1,0 +1,62 @@
+name: Ordinary GIS scientific candidate standard check
+on:
+  push:
+    branches: [wip/native-gis-standard-510b]
+
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      INSTA_UPDATE: 'no'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PRODUCT: 510b4cf4b507ec587a36ebe71d987325b64f1d89
+      TREE: 314eafb74cdba396d47afef25f770186e1575d5c
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 510b4cf4b507ec587a36ebe71d987325b64f1d89
+          persist-credentials: false
+      - name: Exact product checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "$PRODUCT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          git log -1 --format='%H %P %T'
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/float-info-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pinned prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/float-info-cp"
+          echo "PYTHON=$RUNNER_TEMP/float-info-cp/bin/python" >> "$GITHUB_ENV"
+          echo "RYUPY_FOREACH_PYTHON=$RUNNER_TEMP/float-info-cp/bin/python" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/float-info-target" >> "$GITHUB_ENV"
+          test "$(dotnet --version)" = 10.0.403
+          rustc --version
+          "$RUNNER_TEMP/float-info-cp/bin/python" --version
+      - name: Release guard and portable download regressions
+        run: |
+          "$PYTHON" -B scripts/test_release_tag.py
+          "$PYTHON" -B tests/cpython/test_portable.py
+      - name: Check source and runtime
+        run: make check
