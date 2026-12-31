@@ -1,0 +1,113 @@
+name: Native random sample baseline
+on:
+  push:
+    branches: [wip/native-random-sample-baseline-dab5]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      LC_ALL: C.UTF-8
+      NO_COLOR: '1'
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/random-sample-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Dual CPython and native seeded sampling diagnostic
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git log -1 --format='%H %T'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^^{tree})" = 82e83b41928c5154a9ff133784eb86ce9b201fd4
+          test "$(git rev-parse HEAD^)" = dab5e4351c8a432a8ed1655e7dd6a6f4b7182757
+          test "$(git hash-object runtime/RyuPy.Runtime/PyRandom.cs)" = d7d064a84d499a09ef313c993203ba9fb61d0d6c
+          test "$(git hash-object runtime/RyuPy.Runtime/PyIteration.cs)" = 97bc072f40685368761ca13a88632506e095081f
+          test "$(git hash-object runtime/RyuPy.Runtime.Tests/PyRandomTests.cs)" = ed7d61570c6a44ed100313782b3824b683fa5d23
+          test "$(dotnet --version)" = 10.0.404
+          t="$RUNNER_TEMP"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            "$t/$v/bin/python" -V
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          unset PYTHONPATH PYTHONHOME
+          results="$t/random-sample-results"
+          mkdir "$results"
+          capture() {
+            local label="$1" status=0
+            shift
+            "$@" > "$results/$label.out" 2> "$results/$label.err" || status=$?
+            printf '%s\n' "$status" > "$results/$label.rc"
+            printf '\n=== %s exit=%s ===\n' "$label" "$status"
+            cat "$results/$label.out"
+            cat "$results/$label.err" >&2
+          }
+          cargo build --locked -p ryupy-cli
+          cli="$PWD/target/debug/ryupy"
+          fixture="$PWD/tests/fixtures/native_random_sample_baseline"
+          project="$t/random-sample-project"
+          d="$project/source"
+          mkdir -p "$d"
+          cp "$fixture/entry.py" "$d/entry.py"
+          f="$d/entry.py"
+          for group in ordinary counts errors ownership controls; do
+            capture "$group-cp39" "$t/3.9.25/bin/python" -BS "$f" "$group"
+            capture "$group-cp312" "$t/3.12.13/bin/python" -BS "$f" "$group"
+            test "$(cat "$results/$group-cp39.rc")" = 0
+            test "$(cat "$results/$group-cp312.rc")" = 0
+            test ! -s "$results/$group-cp39.err"
+            test ! -s "$results/$group-cp312.err"
+            for pic in 0 1; do
+              capture "$group-jit$pic" env RYUPY_PIC="$pic" "$cli" --native run "$f" -I "$d" -- "$group"
+            done
+          done
+          out="$project/build"
+          capture onefile-build "$cli" --native build "$f" -I "$d" --onefile -o "$out"
+          test "$(cat "$results/onefile-build.rc")" = 0
+          exe="$out/entry.onefile/entry"
+          test -x "$exe"
+          test "$(find "$out/entry.onefile" -mindepth 1 -maxdepth 1 | wc -l)" = 1
+          test "$(od -An -tx1 -N6 "$exe" | tr -d ' \n')" = 7f454c460201
+          test -z "$(find "$out/entry.dist" -type f \( -name '*.py' -o -name '*.pyc' -o -name 'libpython*' -o -name 'cpython-provider.json' \) -print)"
+          moved="$t/random sample moved"
+          mkdir "$moved"
+          cp "$exe" "$moved/entry"
+          sha="$(sha256sum "$moved/entry" | cut -d' ' -f1)"
+          test "$sha" = "$(sha256sum "$exe" | cut -d' ' -f1)"
+          rm -r "$project"
+          test ! -e "$f"
+          test ! -e "$out"
+          for group in ordinary counts errors ownership controls; do
+            clean="$t/random-sample-clean-$group"
+            mkdir -p "$clean/cwd" "$clean/home" "$clean/tmp"
+            (cd "$clean/cwd"; capture "$group-onefile" env -i PATH= HOME="$clean/home" TMPDIR="$clean/tmp" XDG_CACHE_HOME="$clean/home/.cache" DOTNET_ROOT=/absent PYTHONHOME=/absent PYTHONPATH=/absent LANG=C.UTF-8 LC_ALL=C.UTF-8 NO_COLOR=1 PYTHONHASHSEED=0 "$moved/entry" "$group")
+            test -z "$(find "$clean/tmp" -mindepth 1 -print)"
+          done
+          test "$sha" = "$(sha256sum "$moved/entry" | cut -d' ' -f1)"
+          echo "MOVED_SOURCE_DELETED $sha"
+          "$PYTHON" -BS "$fixture/compare.py" "$results"
