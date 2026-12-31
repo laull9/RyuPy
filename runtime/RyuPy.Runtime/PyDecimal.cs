@@ -70,7 +70,7 @@ internal sealed class PyDecimal : PyNativeObject
         "__class__" => Type,
         "__str__" or "__repr__" or "__hash__" or "__bool__" or "__format__"
             or "__eq__" or "__ne__" or "__lt__" or "__le__" or "__gt__" or "__ge__"
-            or "__int__" or "__trunc__" or "__floor__" or "__ceil__" => new Method(this, name),
+            or "__int__" or "__trunc__" or "__floor__" or "__ceil__" or "as_integer_ratio" => new Method(this, name),
         // 已存在但本竖切未实现的Decimal操作明确拒绝；不能静默继承object身份算术或舍入。
         "__add__" or "__radd__" or "__iadd__" or "__sub__" or "__rsub__" or "__isub__"
             or "__mul__" or "__rmul__" or "__imul__" or "__truediv__" or "__rtruediv__" or "__itruediv__"
@@ -79,7 +79,7 @@ internal sealed class PyDecimal : PyNativeObject
             or "__neg__" or "__pos__" or "__abs__" or "__float__" or "__round__"
             or "__reduce__" or "__reduce_ex__"
             or "quantize" or "normalize" or "sqrt" or "exp" or "ln" or "log10" or "fma"
-            or "to_integral" or "to_integral_value" or "to_integral_exact" or "as_tuple" or "as_integer_ratio"
+            or "to_integral" or "to_integral_value" or "to_integral_exact" or "as_tuple"
             or "copy_abs" or "copy_negate" or "copy_sign" or "is_finite" or "is_infinite" or "is_nan"
             or "is_snan" or "is_qnan" or "is_signed" or "is_zero" or "is_normal" or "is_subnormal"
             or "adjusted" or "compare" or "compare_signal" or "compare_total" or "compare_total_mag"
@@ -107,9 +107,9 @@ internal sealed class PyDecimal : PyNativeObject
         public object? Invoke(object?[] args, string[] names, object?[] values)
         {
             if (unsupported) throw Unsupported(name);
-            // CPython exposes these four operations with zero-argument native binding.
-            // __int__ is a slot wrapper; the other three are ordinary C methods.
-            if (name is "__int__" or "__trunc__" or "__floor__" or "__ceil__")
+            // CPython exposes these operations with zero-argument native binding.
+            // __int__ is a slot wrapper; the others are ordinary C methods.
+            if (name is "__int__" or "__trunc__" or "__floor__" or "__ceil__" or "as_integer_ratio")
             {
                 if (names.Length != 0)
                     throw Own(new PyTypeError(name == "__int__"
@@ -119,7 +119,7 @@ internal sealed class PyDecimal : PyNativeObject
                     throw Own(new PyTypeError(name == "__int__"
                         ? $"expected 0 arguments, got {args.Length}"
                         : $"Decimal.{name}() takes no arguments ({args.Length} given)"));
-                return PyDecimalIntegral.Project(owner, name);
+                return name == "as_integer_ratio" ? PyDecimalRatio.Project(owner) : PyDecimalIntegral.Project(owner, name);
             }
             if (names.Length != 0) throw Own(new PyTypeError($"{name}() takes no keyword arguments"));
             bool unary = name is "__eq__" or "__ne__" or "__lt__" or "__le__" or "__gt__" or "__ge__" or "__format__";

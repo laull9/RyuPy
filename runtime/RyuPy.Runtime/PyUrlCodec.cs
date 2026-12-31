@@ -126,4 +126,77 @@ internal static class PyUrlCodec
         }
         return result;
     }
+
+    // Ordered query pairs are independent of the older grouped parse_qs contract.
+    internal static object ParseQueryList(object?[] args)
+    {
+        if (args[6] is not string separator)
+            throw new PyNotImplementedError("parse_qsl requires an ordinary str separator");
+        if (separator.Length == 0)
+            throw new PyValueError("Separator must be of type string or bytes.");
+        CheckQueryScalars(separator);
+        if (args[0] is not string text)
+            throw new PyNotImplementedError("parse_qsl requires an ordinary str query");
+        CheckQueryScalars(text);
+
+        var result = new PyList();
+        if (text.Length == 0) return result;
+        // Count before allocating any fields or decoding. Non-overlapping separators
+        // match split(), including empty fields between adjacent separators.
+        if (!PyUrlParse.None(args[5]))
+        {
+            if (!PyInt.IsInt(args[5]) && args[5] is not double)
+                throw new PyNotImplementedError("parse_qsl max_num_fields requires a primitive number");
+            long count = 1;
+            for (int cursor = 0;;)
+            {
+                int found = text.IndexOf(separator, cursor, StringComparison.Ordinal);
+                if (found < 0) break;
+                count++;
+                cursor = found + separator.Length;
+            }
+            if (PyOps.Compare(PyOps.Lt, args[5]!, count))
+                throw new PyValueError("Max number of fields exceeded");
+        }
+
+        for (int cursor = 0;;)
+        {
+            int found = text.IndexOf(separator, cursor, StringComparison.Ordinal);
+            int end = found < 0 ? text.Length : found;
+            string field = text.Substring(cursor, end - cursor);
+            // Preserve Python's short circuit and callback order, even for empty fields.
+            if (field.Length != 0 || PyOps.Truthy(args[2]))
+            {
+                int equals = field.IndexOf('=');
+                if (equals < 0 && PyOps.Truthy(args[2]))
+                    throw new PyValueError($"bad query field: {PyRepr.Repr(field)}");
+                string value = equals < 0 ? "" : field[(equals + 1)..];
+                if (value.Length != 0 || PyOps.Truthy(args[1]))
+                {
+                    string key = equals < 0 ? field : field[..equals];
+                    key = Unquote(key, args[3], args[4], true);
+                    value = Unquote(value, args[3], args[4], true);
+                    result.Items.Add(new PyTuple([key, value]));
+                }
+            }
+            if (found < 0) break;
+            cursor = found + separator.Length;
+        }
+        return result;
+    }
+
+    // The existing URL decoder does not preserve independent surrogate codepoints.
+    // Reject this held input before ordinal substring matching; paired scalars are safe.
+    private static void CheckQueryScalars(string text)
+    {
+        if (PyUnicodePoints.Has(text))
+            throw new PyNotImplementedError("parse_qsl split surrogate text is not supported");
+        for (int offset = 0; offset < text.Length; offset++)
+        {
+            if (!char.IsSurrogate(text[offset])) continue;
+            if (!char.IsSurrogatePair(text, offset))
+                throw new PyNotImplementedError("parse_qsl unpaired surrogate text is not supported");
+            offset++;
+        }
+    }
 }
