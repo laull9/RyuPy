@@ -1,0 +1,120 @@
+name: Exact synchronous generator named-local candidate
+on:
+  push:
+    branches: [wip/native-integrated-generator-named-local-generator-scope]
+permissions:
+  contents: read
+jobs:
+  physical:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [state, flow, guards]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      BASE: 8c3c2deb71eef32aca902c2d838a30fe1fcd8cb5
+      TREE: 26501d44305fb6a7c7825a908899dbfd0e1602f3
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/generator-named-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.404'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Exact product CLI, synchronous generator candidate and CPython oracles
+        shell: bash
+        run: |
+          set -euxo pipefail
+          t="$RUNNER_TEMP"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$TREE"
+          test "$(git rev-parse "$BASE^")" = 4d2ed9bd02baedd3bc4d61443cea7c7dbc6dc6b8
+          test "$(git rev-parse "$BASE^^{tree}")" = 74d82c1a8c786e93c8162c24c4387614ec650fff
+          test "$(git rev-parse "$BASE^^")" = 2373c8ae4b04e2f801232a6bca816ec6c12894bd
+          test "$(git rev-parse "$BASE^^^{tree}")" = f585e3fabd0a725fb1572d6a7316f828f5f20cd6
+          printf '%s\n' docs/notes/native-datetime-now-fixed-scope.md runtime/RyuPy.Runtime.Tests/PyDateTimeNowFixedTests.cs runtime/RyuPy.Runtime/PyDateTimeModule.cs | diff - <(git diff --name-only "$BASE^^" "$BASE^" | LC_ALL=C sort)
+          test "$(git rev-parse "$BASE^^:runtime/RyuPy.Runtime/PyDateTimeModule.cs")" = 35757ce30a8e8120bd081482c4c25e64715f29aa
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime/PyDateTimeModule.cs")" = adad52e93ec95fdc692b5f48767d5f0ae4e8cff8
+          test "$(git rev-parse "$BASE^:runtime/RyuPy.Runtime.Tests/PyDateTimeNowFixedTests.cs")" = 8df11edd2543b91ff7a232a3f5dd005221d1e35f
+          test "$(git rev-parse "$BASE^:docs/notes/native-datetime-now-fixed-scope.md")" = 74953cdde521c1c7e70d4d3701fe966011b3d392
+          printf '%s\n' crates/ryupy-hir/src/lower.rs crates/ryupy-hir/src/lower_fn.rs crates/ryupy-hir/src/named_local.rs docs/adr/0236a-native-generator-owned-named-local.md | diff - <(git diff --name-only "$BASE^" "$BASE" | LC_ALL=C sort)
+          test "$(git rev-parse "$BASE^:runtime")" = "$(git rev-parse "$BASE:runtime")"
+          test "$(git rev-parse "$BASE^:crates/ryupy-hir/src/lower.rs")" = e9220296823e0b1f70ad93993cd0ae74b8ae7fa2
+          test "$(git rev-parse "$BASE^:crates/ryupy-hir/src/lower_fn.rs")" = b427e8e074d018054a0f2b4688894507c8812a36
+          test "$(git rev-parse "$BASE^:crates/ryupy-hir/src/named_local.rs")" = e205a0650214b58a41f611f65f4ad53dd4ae8dbe
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/lower.rs")" = 8b7596a4d8cff36d0484e95e64d4ab0b0f20837f
+          test "$(git rev-parse "$BASE:docs/adr/0236a-native-generator-owned-named-local.md")" = 06b955af8dd96f6b1ee4b8d3ab197d28f96d06cb
+          test "$(git rev-parse HEAD:tools/generator-named-local-candidate/cases.json)" = c6617375bd3fcccd8ca9d21592a36b873576ebd1
+          printf '%s\n' .github/workflows/generator-named-local-candidate.yml tools/generator-named-local-candidate/cases.json tools/generator-named-local-candidate/check.py | diff - <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD:runtime)" = "$(git rev-parse "$BASE:runtime")"
+          test "$(git rev-parse HEAD:crates)" = "$(git rev-parse "$BASE:crates")"
+          test "$(git rev-parse HEAD:tests)" = "$(git rev-parse "$BASE:tests")"
+          test "$(git rev-parse HEAD:docs)" = "$(git rev-parse "$BASE:docs")"
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/lower_fn.rs")" = b45436cfca75bb76d423943a01d3d0c0e86605c2
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/named_local.rs")" = eb613c93887391b4a17fa98ee770db87652e7b58
+          test "$(git rev-parse "$BASE:crates/ryupy-hir/src/expr.rs")" = e2a576c17dc7aecf651a316fa02beda32d804b96
+          test "$(git rev-parse "$BASE:crates/ryupy-mir/src/expr_builder.rs")" = bef39e4d4572425181c73c6c1ffb47d8f57a0820
+          test "$(git rev-parse "$BASE:crates/ryupy-mir/src/build_context.rs")" = 6930de3d9b11c31a01af0b036ee4dc5f0f1edba0
+          git worktree add --detach "$t/product" "$BASE"
+          cd "$t/product"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse HEAD:runtime/RyuPy.Runtime/PyCallable.cs)" = e4dd78c8d638aff2b4f452b17dde438ff4a34574
+          test "$(git rev-parse HEAD:tests/validation/linked_property_setter_gate/common.py)" = e82cb2e386b4eba9a88291b3b1c69673bf8be870
+          test "$(git rev-parse HEAD:tests/validation/source_provenance/ci/read_pe_decoder.py)" = 8ef4ec16a41c696768bc440c140b26d2005f13dc
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils patchelf zstd
+          export DOTNET_ROOT="$DOTNET_INSTALL_DIR"
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable -o "$t"
+          test "$(dotnet --version)" = 10.0.404
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$t/$v"
+            test "$("$t/$v/bin/python" -V)" = "Python $v"
+          done
+          export PYTHON="$t/3.12.13/bin/python" RYUPY_FOREACH_PYTHON="$t/3.12.13/bin/python"
+          export CARGO_TARGET_DIR="$t/product-target"
+          unset RYUPY_RUNTIME_DIR
+          cargo fmt --all --check
+          if test "${{ matrix.group }}" = guards; then
+            cargo test --locked -p ryupy-hir named_local::tests -- --nocapture |tee "$t/named-local-candidate-unit.log"
+            cargo clippy --locked -p ryupy-hir --all-targets -- -D warnings |tee "$t/named-local-clippy.log"
+          fi
+          cargo build --locked -p ryupy-cli --message-format=json-render-diagnostics > "$t/build.jsonl"
+          "$PYTHON" -IBS -c 'import sys,json; rows=[r["features"] for r in map(json.loads,open(sys.argv[1])) if r.get("target",{}).get("name")=="ryupy_driver"]; assert rows==[[]],rows' "$t/build.jsonl"
+          runtime="$("$PYTHON" -IB -c 'import json,sys; from pathlib import Path; rows=[x for x in map(json.loads,open(sys.argv[1])) if x["reason"]=="build-script-executed" and "/crates/ryupy-driver#" in x["package_id"]]; assert len(rows)==1,rows; p=Path(rows[0]["out_dir"])/"dotnet-artifacts/bin/RyuPy.CPython/release/RyuPy.Runtime.dll"; assert p.is_file(); print(p)' "$t/build.jsonl")"
+          sha256sum "$runtime" |tee "$t/runtime.sha256"
+          export IO_FEED="$t/feed"
+          "$PYTHON" -IBS tests/validation/typed_io_layout/locked.py feed
+          export RestoreSources="$IO_FEED" NuGetAudit=false CppCompilerAndLinker=gcc
+          "$PYTHON" -IBS "$GITHUB_WORKSPACE/tools/generator-named-local-candidate/check.py" "$CARGO_TARGET_DIR/debug/ryupy" "$t/3.9.25/bin/python" "$t/3.12.13/bin/python" "$(cut -d' ' -f1 "$t/runtime.sha256")" "$t/generator-named-candidate-receipts" "${{ matrix.group }}" |tee "$t/generator-named-candidate.log"
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: exact-generator-named-local-candidate-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/runtime.sha256
+            ${{ runner.temp }}/build.jsonl
+            ${{ runner.temp }}/generator-named-candidate.log
+            ${{ runner.temp }}/named-local-candidate-unit.log
+            ${{ runner.temp }}/generator-named-candidate-receipts
+          retention-days: 5
+          if-no-files-found: warn
