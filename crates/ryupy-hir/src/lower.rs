@@ -159,6 +159,14 @@ pub fn lower_with_receiver_star_sites(
         && script_package::demanded(parsed);
     #[cfg(feature = "native-forward")]
     let needs_forward_sites = forward_sites.is_some();
+    let ordinary_docstring_profile = direct.is_none()
+        && !info.instance_globals
+        && !info.foreign_class_construction
+        && !info.stock_thin_functions
+        && !info.introspection_profile
+        && info.instance_capabilities == Default::default();
+    #[cfg(feature = "native-forward")]
+    let ordinary_docstring_profile = ordinary_docstring_profile && !needs_forward_sites;
     if let Some(rejected) =
         entry::reject_instance_profile(direct, parsed, info, source, native_exceptions)
     {
@@ -287,6 +295,21 @@ pub fn lower_with_receiver_star_sites(
         &mut diagnostics,
     );
 
+    // 只在独立普通无星号模块中接通真实文档槽。已有受保护绑定、定义与删除仍走旧路。
+    let doc_name = Name::from("__doc__");
+    let ordinary_docstring = ordinary_docstring_profile
+        && leaves.is_empty()
+        && receiver_sites.is_empty()
+        && package_flow_edges.is_empty()
+        && !ordinary_flow_alias_role
+        && crate::legacy_star::edges(parsed, &info.package).next().is_none()
+        && !global_scope.deleted_names.contains(&doc_name)
+        && !global_scope.exception_imports.contains_key(&doc_name)
+        && !crate::closures_find::collect_def_names(&parsed.module.body).contains(&doc_name)
+        && !crate::imports::collect_imports(&parsed.module.body, &info.package)
+            .iter()
+            .any(|request| request.bind == "__doc__" && request.name.as_deref() != Some("__doc__"));
+
     // 模块级变量与导入绑定（M2.7）：见 module_vars.rs。
     let (mut vars, mut module_var_ids) = crate::module_vars::collect_module_vars(
         parsed,
@@ -294,6 +317,9 @@ pub fn lower_with_receiver_star_sites(
         &global_scope.deleted_names,
         global_scope.ordinary_module_annotations,
     );
+    if ordinary_docstring {
+        crate::module_vars::reserve_ordinary_docstring(parsed, &mut vars, &mut module_var_ids);
+    }
     if script_package {
         let var = module_var_ids[&Name::from("__package__")];
         // 外部属性赋值也可替换该键，不能把空值/字符串固化成静态类型。
@@ -659,6 +685,9 @@ pub fn lower_with_receiver_star_sites(
     };
     // `__name__` / `__package__` / `__file__` 在模块代码执行前写入。
     main_lower_ctx.emit_special_module_vars(info, parsed.module.range, script_package);
+    if ordinary_docstring {
+        main_lower_ctx.emit_ordinary_docstring_default(parsed.module.range);
+    }
     if (global_scope.postponed_annotations
         || global_scope.provider_namespace
         || global_scope.ordinary_module_annotations)
@@ -667,7 +696,7 @@ pub fn lower_with_receiver_star_sites(
         main_lower_ctx.setup_annotations(parsed.module.range);
     }
     for (index, stmt) in parsed.module.body.iter().enumerate() {
-        if index == 0 && main_lower_ctx.lower_instance_docstring(stmt) {
+        if index == 0 && main_lower_ctx.lower_module_docstring(stmt, ordinary_docstring) {
             continue;
         }
         match stmt {

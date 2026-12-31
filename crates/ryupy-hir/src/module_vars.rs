@@ -157,6 +157,34 @@ pub(crate) fn collect_module_vars(
     (vars, module_var_ids)
 }
 
+/// 普通静态模块也需要真实的初始文档槽；外部属性和裸名字使用同一可重绑值。
+/// 仅由 lower 的普通、无星号隔离条件选入，不为实例或其它执行权新增槽。
+pub(crate) fn reserve_ordinary_docstring(
+    parsed: &ParsedModule,
+    vars: &mut Arena<ModuleVar>,
+    module_var_ids: &mut FxHashMap<Name, ModuleVarId>,
+) {
+    let name = Name::from("__doc__");
+    let range = parsed
+        .module
+        .body
+        .first()
+        .and_then(source_docstring)
+        .map_or(parsed.module.range, |value| value.range());
+    let var = *module_var_ids.entry(name.clone()).or_insert_with(|| {
+        vars.alloc(ModuleVar {
+            name,
+            range,
+            annotation: Some(TypeRef::Runtime),
+            is_global: true,
+            may_delete: false,
+            star_builtin_fallback: false,
+        })
+    });
+    // 已有显式赋值或导入不能让槽静态化，外部也可把文档重绑成任意对象。
+    vars[var].is_global = true;
+}
+
 /// 与函数 docstring 一样，只认 AST 首条普通字符串（包括括号与相邻字面量）。
 fn source_docstring(statement: &ast::Stmt) -> Option<&ast::Expr> {
     let ast::Stmt::Expr(statement) = statement else {
@@ -167,9 +195,31 @@ fn source_docstring(statement: &ast::Stmt) -> Option<&ast::Expr> {
 }
 
 impl StmtLowerCtx<'_> {
+    /// 普通模块每次执行先绑定 None，包括失败后的重新初始化。
+    pub(crate) fn emit_ordinary_docstring_default(&mut self, range: ryupy_base::TextRange) {
+        let var = self.module_vars[&Name::from("__doc__")];
+        let value = self.body.exprs.alloc(Expr {
+            kind: ExprKind::Literal(Literal::None),
+            range,
+        });
+        let id = self.body.stmts.alloc(Stmt {
+            kind: StmtKind::Assign {
+                target: AssignTarget::ModuleVar(var),
+                value,
+            },
+            range,
+            line: 1,
+        });
+        self.body.root.push(id);
+    }
+
     /// 调用方只在模块首语句调用；这是源码赋值而非模块元数据初始化前言。
-    pub(crate) fn lower_instance_docstring(&mut self, statement: &ast::Stmt) -> bool {
-        if !self.global_scope.instance_globals {
+    pub(crate) fn lower_module_docstring(
+        &mut self,
+        statement: &ast::Stmt,
+        ordinary_docstring: bool,
+    ) -> bool {
+        if !self.global_scope.instance_globals && !ordinary_docstring {
             return false;
         }
         let Some(value) = source_docstring(statement) else {
@@ -265,5 +315,197 @@ impl StmtLowerCtx<'_> {
             }
         }
         self.module_vars.get(name).copied().map(Binding::ModuleVar)
+    }
+}
+
+#[cfg(test)]
+mod ordinary_docstring_tests {
+    use super::*;
+
+    fn info() -> ModuleInfo {
+        ModuleInfo {
+            name: "sample".into(),
+            file: "sample.py".into(),
+            ..Default::default()
+        }
+    }
+
+    fn lower(source: &str, info: &ModuleInfo) -> (crate::Module, Vec<ryupy_base::Diagnostic>) {
+        let mut db = ryupy_base::SourceDb::default();
+        let file = db.add("sample.py", source);
+        let (parsed, diagnostics) = ryupy_syntax::parse(file, source);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        crate::lower_module(&parsed, info, source)
+    }
+
+    fn doc_slot(module: &crate::Module) -> Option<ModuleVarId> {
+        module
+            .vars
+            .iter()
+            .find_map(|(id, var)| (var.name.as_str() == "__doc__").then_some(id))
+    }
+
+    fn writes(module: &crate::Module) -> Vec<(&ExprKind, u32)> {
+        let Some(doc) = doc_slot(module) else {
+            return Vec::new();
+        };
+        let body = &module.functions[module.main].body;
+        body.root
+            .iter()
+            .filter_map(|id| {
+                let stmt = &body.stmts[*id];
+                match &stmt.kind {
+                    StmtKind::Assign {
+                        target: AssignTarget::ModuleVar(var),
+                        value,
+                    } if *var == doc => Some((&body.exprs[*value].kind, stmt.line)),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn ordinary_docstring_default_and_first_source_literal() {
+        let source = "# leading comment\n(\"α\\n\" \"β\")\nx = 1\n\"later\"\n";
+        let (module, diagnostics) = lower(source, &info());
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let slot = doc_slot(&module).expect("ordinary doc slot");
+        assert!(module.vars[slot].is_global);
+        let assigned = writes(&module);
+        assert_eq!(assigned.len(), 2);
+        assert!(matches!(assigned[0].0, ExprKind::Literal(Literal::None)));
+        assert!(
+            matches!(assigned[1].0, ExprKind::Literal(Literal::Str(s)) if s.as_ref() == "α\nβ")
+        );
+        assert_eq!(assigned[1].1, 2);
+    }
+
+    #[test]
+    fn ordinary_absence_does_not_promote_non_doc_expressions() {
+        for source in [
+            "x = 1\n\"late\"\n",
+            "b\"bytes\"\n",
+            "f\"f-string {1}\"\n",
+            "",
+        ] {
+            let (module, diagnostics) = lower(source, &info());
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+            let slot = doc_slot(&module).expect("ordinary None slot");
+            assert!(module.vars[slot].is_global);
+            let assigned = writes(&module);
+            assert_eq!(assigned.len(), 1);
+            assert!(matches!(assigned[0].0, ExprKind::Literal(Literal::None)));
+        }
+    }
+
+    #[test]
+    fn existing_explicit_binding_and_bare_function_share_doc_slot() {
+        let source = concat!(
+            "\"source\"\n",
+            "def read():\n    return __doc__\n",
+            "def change(value):\n    global __doc__\n    __doc__ = value\n",
+            "__doc__ = 17\n",
+        );
+        let (module, diagnostics) = lower(source, &info());
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let slot = doc_slot(&module).expect("shared doc slot");
+        assert!(module.vars[slot].is_global);
+        let assigned = writes(&module);
+        assert_eq!(assigned.len(), 3);
+        assert!(matches!(assigned[0].0, ExprKind::Literal(Literal::None)));
+        assert!(
+            matches!(assigned[1].0, ExprKind::Literal(Literal::Str(s)) if s.as_ref() == "source")
+        );
+        assert!(matches!(assigned[2].0, ExprKind::Literal(Literal::Int(17))));
+        let read = module
+            .functions
+            .iter()
+            .find_map(|(_, f)| (f.name.as_str() == "read").then_some(f))
+            .expect("read function");
+        assert!(read.body.exprs.iter().any(
+            |(_, expr)| matches!(&expr.kind, ExprKind::ModuleVar(var) if *var == slot)
+        ));
+        let change = module
+            .functions
+            .iter()
+            .find_map(|(_, f)| (f.name.as_str() == "change").then_some(f))
+            .expect("change function");
+        assert!(change.body.stmts.iter().any(|(_, stmt)| matches!(
+            &stmt.kind,
+            StmtKind::Assign {
+                target: AssignTarget::ModuleVar(var),
+                ..
+            } if *var == slot
+        )));
+    }
+
+    #[test]
+    fn instance_source_doc_keeps_existing_assignment_without_default() {
+        let mut instance = info();
+        instance.instance_globals = true;
+        let (module, diagnostics) = lower("\"instance\"\n", &instance);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let assigned = writes(&module);
+        assert_eq!(assigned.len(), 1);
+        assert!(
+            matches!(assigned[0].0, ExprKind::Literal(Literal::Str(s)) if s.as_ref() == "instance")
+        );
+    }
+
+    #[test]
+    fn nonordinary_profiles_and_definition_collisions_keep_old_path() {
+        for excluded in [
+            ModuleInfo {
+                foreign_class_construction: true,
+                ..info()
+            },
+            ModuleInfo {
+                stock_thin_functions: true,
+                ..info()
+            },
+            ModuleInfo {
+                introspection_profile: true,
+                ..info()
+            },
+        ] {
+            let (module, _) = lower("\"doc\"\n", &excluded);
+            assert!(writes(&module).is_empty());
+        }
+        for source in [
+            "\"doc\"\ndef __doc__():\n    return 1\n",
+            "\"doc\"\nclass __doc__:\n    pass\n",
+        ] {
+            let (module, _) = lower(source, &info());
+            assert!(writes(&module).is_empty());
+        }
+    }
+
+    #[test]
+    fn named_doc_import_reuses_existing_slot() {
+        let package = ModuleInfo {
+            name: "p".into(),
+            package: "p".into(),
+            ..info()
+        };
+        let (module, diagnostics) = lower("\"pkg\"\nfrom .child import __doc__\n", &package);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let slot = doc_slot(&module).expect("package doc slot");
+        assert!(module.vars[slot].is_global);
+        assert_eq!(writes(&module).len(), 2);
+        let body = &module.functions[module.main].body;
+        assert!(body.root.iter().any(|id| matches!(
+            &body.stmts[*id].kind,
+            StmtKind::ImportFrom { module, names, .. } if module == "p.child"
+                && names.iter().any(|(name, binding)| name == "__doc__"
+                    && matches!(binding, Binding::ModuleVar(var) if *var == slot))
+        )));
+    }
+
+    #[test]
+    fn ordinary_docstring_deletion_retains_explicit_rejection() {
+        let (module, diagnostics) = lower("\"doc\"\ndel __doc__\n", &info());
+        assert!(diagnostics.iter().any(|d| d.code == Some("E0100")));
+        assert!(writes(&module).is_empty());
     }
 }
