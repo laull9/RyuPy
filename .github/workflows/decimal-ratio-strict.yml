@@ -1,0 +1,66 @@
+name: Decimal finite ratio strict product
+on:
+  push:
+    branches: [wip/decimal-ratio-strict-0cc9]
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: gate
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          ref: 0cc9708e1b0e0ccaadd1010dc02e05ae6ddcd2c3
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/ratio-sdk" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Strict product ratio gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd product
+          test "$(git rev-parse HEAD)" = 0cc9708e1b0e0ccaadd1010dc02e05ae6ddcd2c3
+          test "$(git rev-parse HEAD^{tree})" = 7ea48315f49b212555694a98a61907118f24e89f
+          test -z "$(git status --porcelain)"
+          test "$(dotnet --version)" = 10.0.403
+          test "$(rustc -V | cut -d' ' -f2)" = 1.99.1
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          for v in 3.9.25 3.12.13; do
+            uv venv --managed-python --python "$v" "$RUNNER_TEMP/$v"
+            test "$("$RUNNER_TEMP/$v/bin/python" -V)" = "Python $v"
+          done
+          unset RYUPY_RUNTIME_DIR
+          dotnet test runtime/RyuPy.Runtime.Tests -c Release --filter 'FullyQualifiedName~PyDecimalRatioTests|FullyQualifiedName~PyDecimalIntegralTests|FullyQualifiedName~PyDecimalTests|FullyQualifiedName~PyPrimitiveNumberMembersTests' --logger 'console;verbosity=normal' | tee "$RUNNER_TEMP/ratio-managed.log"
+          grep -F 'PyDecimalRatioTests.' "$RUNNER_TEMP/ratio-managed.log"
+          grep -F 'PyDecimalIntegralTests.' "$RUNNER_TEMP/ratio-managed.log"
+          grep -F 'PyDecimalTests.' "$RUNNER_TEMP/ratio-managed.log"
+          grep -F 'PyPrimitiveNumberMembersTests.' "$RUNNER_TEMP/ratio-managed.log"
+          cargo build --locked -p ryupy-cli
+          suite="$GITHUB_WORKSPACE/gate/tests/validation/decimal_ratio_baseline"
+          "$RUNNER_TEMP/3.12.13/bin/python" -IBS "$suite/run.py" "$suite" "$RUNNER_TEMP/ratio-evidence" "$PWD/target/debug/ryupy" "$RUNNER_TEMP/3.9.25/bin/python" "$RUNNER_TEMP/3.12.13/bin/python"
+          git diff --exit-code
+          git -C "$GITHUB_WORKSPACE/gate" diff --exit-code
