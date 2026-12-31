@@ -1,0 +1,20 @@
+{
+  "python": "3.12.13",
+  "unicode": "15.0.0",
+  "property": "General_Category",
+  "verified_codepoints": 1114112,
+  "categories": 30,
+  "source_records": 34924,
+  "source_range_pairs": 18,
+  "nondefault_ranges": 3300,
+  "behavior_sha256": "8085160539536024cb99f586e60b6ea9ee9db67d8c95201969ac34657016c1af",
+  "source_urls": {
+    "UnicodeData.txt": "https://www.unicode.org/Public/15.0.0/ucd/UnicodeData.txt",
+    "LICENSE.txt": "https://www.unicode.org/license.txt"
+  },
+  "source_sha256": {
+    "UnicodeData.txt": "806e9aed65037197f1ec85e12be6e8cd870fc5608b4de0fffd990f689f376a73",
+    "LICENSE.txt": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
+  },
+  "generated_sha256": "f4445a1e6bd9fb243fd873758307901da3ea71687b304e153a24787a2c9d3d09"
+}

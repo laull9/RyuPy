@@ -14,6 +14,11 @@ public static class PyUnicodeData
             args => WidthNames[Lookup(PyUnicodeDataTables.EastAsianWidth, Character(args[0], "east_asian_width"))], ["posonly"]),
         ["combining"] = PyNativeFunctions.Create("combining", ["chr"], [null], 1,
             args => PyInt.Box(Lookup(PyUnicodeDataTables.Combining, Character(args[0], "combining"))), ["posonly"]),
+        // Same positional binder and existing UTF16 single-character domain as the old properties:
+        // a valid surrogate pair represents one codepoint; independently supplied paired surrogates
+        // are indistinguishable in this representation. Existing binder diagnostics remain unchanged.
+        ["category"] = PyNativeFunctions.Create("category", ["chr"], [null], 1,
+            args => PyUnicodeCategoryTable.Names[Lookup(PyUnicodeCategoryTable.Ranges, Character(args[0], "category"))], ["posonly"]),
     });
 
     /// <summary>稳定的模块导出；未支持的UCD API不伪造占位实现。</summary>
