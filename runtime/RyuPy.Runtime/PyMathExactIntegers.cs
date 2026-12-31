@@ -19,6 +19,44 @@ internal static class PyMathExactIntegers
         return function;
     }
 
+    internal static PyFunction CreateIsqrt()
+    {
+        var signature = PySignature.Create("isqrt", ["n"], ["posonly"], ["0"]);
+        var function = new PyFunction("isqrt", signature, (_, args, names, _) =>
+        {
+            // CPython METH_O: reject keywords and arity before invoking the index protocol.
+            if (names.Length != 0)
+                throw Own(new PyTypeError("math.isqrt() takes no keyword arguments"));
+            if (args.Length != 1)
+                throw Own(new PyTypeError($"math.isqrt() takes exactly one argument ({args.Length} given)"));
+            return Isqrt(Index(args[0]));
+        }, [], false);
+        PyOps.FunctionModule(function, "math");
+        return function;
+    }
+
+    private static object Isqrt(BigInteger n)
+    {
+        if (n.Sign < 0)
+            throw Own(new PyValueError("isqrt() argument must be nonnegative"));
+        if (n <= BigInteger.One) return PyInt.Box((long)n);
+
+        // Start above the exact root. Integer Newton steps decrease until floor(sqrt(n));
+        // unlike floating point, both perfect-square boundaries and wide integers remain exact.
+        long bits = n.GetBitLength();
+        long shift = bits / 2 + bits % 2;
+        if (shift > int.MaxValue)
+            throw Own(new PyNotImplementedError("native math.isqrt shift exceeds supported integer width"));
+        BigInteger x = BigInteger.One << (int)shift;
+        while (true)
+        {
+            BigInteger y = (x + n / x) >> 1;
+            if (y >= x)
+                return x <= long.MaxValue ? PyInt.Box((long)x) : (object)x;
+            x = y;
+        }
+    }
+
     private static object Calculate(bool lcm, object?[] args)
     {
         BigInteger result = lcm ? BigInteger.One : BigInteger.Zero;
