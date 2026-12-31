@@ -1,0 +1,77 @@
+name: Cumulative four native scopes · ordinary CI
+on:
+  push:
+    branches: [wip/cumulative-four-native-scopes-v1-standard]
+permissions:
+  contents: read
+jobs:
+  ordinary:
+    if: github.repository == 'laull9/RyuPy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        gate: [full-check, fixed20]
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      INSTA_UPDATE: 'no'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      UseSharedCompilation: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PRODUCT: 57aa5d11d719daee4310e291b18bda46aa1b4f7d
+      TREE: 41ed36a546a944af99926904409fa38edff44cc1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 57aa5d11d719daee4310e291b18bda46aa1b4f7d
+          persist-credentials: false
+      - name: Exact product checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "$PRODUCT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          git log -1 --format='%H %P %T'
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt, clippy
+      - run: echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/cumulative-dotnet" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.13.4'
+          enable-cache: false
+      - name: Pinned prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev patchelf binutils
+          uv venv --managed-python --python 3.12.13 "$RUNNER_TEMP/cumulative-cp"
+          echo "PYTHON=$RUNNER_TEMP/cumulative-cp/bin/python" >> "$GITHUB_ENV"
+          echo "RYUPY_FOREACH_PYTHON=$RUNNER_TEMP/cumulative-cp/bin/python" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/cumulative-target" >> "$GITHUB_ENV"
+          test "$(dotnet --version)" = 10.0.403
+          rustc --version
+          "$RUNNER_TEMP/cumulative-cp/bin/python" --version
+      - name: Ordinary source and runtime check
+        if: matrix.gate == 'full-check'
+        run: |
+          "$PYTHON" -B scripts/test_release_tag.py
+          "$PYTHON" -B tests/cpython/test_portable.py
+          make check
+      - name: Ordinary frozen 20 JIT and OneFile
+        if: matrix.gate == 'fixed20'
+        run: |
+          make projects-fetch
+          git diff --exit-code -- tests/projects/lock.tsv
+          test -z "$(git status --porcelain --untracked-files=all)"
+          dotnet build runtime/RyuPy.Runtime -c Release -nologo -v q
+          cargo build --locked -p ryupy-e2e --bin projects
+          cargo build --locked -p ryupy-cli
+          "$PYTHON" -B tests/run_projects_gate.py --gate preserve --runner "$CARGO_TARGET_DIR/debug/projects" --runtime runtime/RyuPy.Runtime/bin/Release/net10.0/RyuPy.Runtime.dll --source-store third_party/projects --output "$RUNNER_TEMP/cumulative-jit"
+          "$PYTHON" -B tests/run_projects_onefile.py --cli "$CARGO_TARGET_DIR/debug/ryupy" --source-store third_party/projects --output "$RUNNER_TEMP/cumulative-onefile"
+          git diff --exit-code -- tests/projects/lock.tsv
