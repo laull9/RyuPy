@@ -1,0 +1,54 @@
+{
+  "leaf_containers": {
+    "kind": "new",
+    "source": "values = [0,0,0]\nfor values[1] in [4,5]:\n    print(\"list\", values)\nmapping = {}\nfor mapping[\"k\"] in [6,7]:\n    print(\"dict\", mapping)\nclass Box:\n    pass\nbox = Box()\nfor box.value in [8,9]:\n    print(\"attr\", box.value)\nprint(\"final\", values, mapping, box.value)\n"
+  },
+  "order_custom": {
+    "kind": "new",
+    "source": "events = []\nclass Cursor:\n    def __init__(self):\n        self.i = 0\n    def __iter__(self):\n        events.append(\"iter\")\n        return self\n    def __next__(self):\n        self.i += 1\n        events.append((\"next\",self.i))\n        if self.i > 2:\n            raise StopIteration()\n        return self.i * 10\nclass Target:\n    def __setitem__(self, key, value):\n        events.append((\"store\",key,value))\ntarget = Target()\ndef source():\n    events.append(\"source\")\n    return Cursor()\ndef base():\n    events.append(\"base\")\n    return target\ndef key():\n    events.append(\"key\")\n    return len(events)\nfor base()[key()] in source():\n    events.append(\"body\")\nelse:\n    events.append(\"else\")\nprint(events)\n"
+  },
+  "empty_control_flow": {
+    "kind": "new",
+    "source": "events = []\nvalues = [0]\ndef base():\n    events.append(\"base\")\n    return values\ndef index():\n    events.append(\"index\")\n    return 0\nfor base()[index()] in []:\n    events.append(\"bad\")\nelse:\n    events.append(\"empty-else\")\nprint(\"empty\", events, values)\nevents.clear()\nfor base()[index()] in [1,2,3,4]:\n    events.append((\"body\",values[0]))\n    if values[0] == 1:\n        continue\n    if values[0] == 3:\n        break\n    events.append(\"after\")\nelse:\n    events.append(\"bad-else\")\nprint(\"break\", events, values)\nevents.clear()\nfor base()[index()] in [5,6]:\n    events.append((\"body\",values[0]))\n    continue\nelse:\n    events.append(\"done-else\")\nprint(\"continue\",events,values)\n"
+  },
+  "failure_phases": {
+    "kind": "new",
+    "source": "events=[]\nmarker=ValueError(\"failed\")\nstop=StopIteration(\"target-stop\")\nclass Cursor:\n    def __init__(self, mode):\n        self.mode=mode\n        self.n=0\n    def __iter__(self):\n        events.append(\"iter\")\n        if self.mode == \"iter\":\n            raise marker\n        return self\n    def __next__(self):\n        self.n += 1\n        events.append(\"next\")\n        if self.mode == \"next\":\n            raise marker\n        if self.n > 1:\n            raise StopIteration()\n        return 7\nclass Target:\n    def __init__(self,mode):\n        self.mode=mode\n    def __setitem__(self,key,value):\n        events.append((\"store\",key,value))\n        if self.mode == \"set\":\n            raise marker\n        if self.mode == \"stop\":\n            raise stop\ndef run(mode):\n    events.clear()\n    def source():\n        events.append(\"source\")\n        if mode == \"source\":\n            raise marker\n        return Cursor(mode)\n    def base():\n        events.append(\"base\")\n        if mode == \"base\":\n            raise marker\n        return Target(mode)\n    def index():\n        events.append(\"index\")\n        if mode == \"index\":\n            raise marker\n        return 1\n    try:\n        for base()[index()] in source():\n            events.append(\"body\")\n        else:\n            events.append(\"else\")\n    except (ValueError,StopIteration) as error:\n        print(mode,type(error).__name__,str(error),error is marker,error is stop,events)\n    else:\n        print(mode,events)\nfor mode in [\"source\",\"iter\",\"next\",\"base\",\"index\",\"set\",\"stop\",\"normal\"]:\n    run(mode)\n"
+  },
+  "closure_rebind": {
+    "kind": "new",
+    "source": "left=[0,0]\nright=[0,0]\nactive=left\nkey=0\ndef run():\n    global active,key\n    local=[0,0]\n    other=[0,0]\n    current=local\n    i=0\n    def inner():\n        nonlocal current,i\n        for current[i] in [1,2]:\n            print(\"closure\",local,other)\n            current=other\n            i=1\n    inner()\n    for active[key] in [3,4]:\n        print(\"global\",left,right)\n        active=right\n        key=1\n    print(\"final\",local,other,left,right,i,key)\nrun()\n"
+  },
+  "range_paths": {
+    "kind": "new",
+    "source": "events=[]\nvalues=[0,0]\ndef bound(label,value):\n    events.append(label)\n    return value\ndef target():\n    events.append(\"target\")\n    return values\nfor target()[0] in range(bound(\"start\",3), bound(\"stop\",0), bound(\"step\",-1)):\n    events.append((\"body\",values[0]))\nelse:\n    events.append(\"else\")\nprint(\"range\",events,values)\nevents.clear()\ndef shadow(n):\n    events.append((\"shadow\",n))\n    return [10,20]\ndef run(range):\n    for target()[1] in range(bound(\"arg\",4)):\n        events.append((\"body\",values[1]))\nrun(shadow)\nprint(\"shadow\",events,values)\n"
+  },
+  "slice_target": {
+    "kind": "new",
+    "source": "events=[]\nvalues=[0,0,0]\ndef part(value):\n    events.append(value)\n    return value\nfor values[part(0):part(2):part(1)] in [[1,2],[3,4]]:\n    print(values,events)\nprint(\"final\",values,events)\n"
+  },
+  "attribute_property": {
+    "kind": "new",
+    "source": "events=[]\nclass Holder:\n    @property\n    def value(self):\n        return self._value\n    @value.setter\n    def value(self,v):\n        events.append((\"setter\",v))\n        self._value=v+1\nholder=Holder()\ndef target():\n    events.append(\"target\")\n    return holder\nfor target().value in [1,2]:\n    events.append((\"body\",holder.value))\nprint(events,holder.value)\n"
+  },
+  "simple_generator_leaf": {
+    "kind": "new",
+    "source": "values=[0]\ndef run():\n    for values[0] in [1,2]:\n        yield values[0]\n        values[0]=10\ng=run()\nprint(next(g),values)\nprint(next(g),values)\nprint(next(g,\"done\"),values)\n"
+  },
+  "control_direct": {
+    "kind": "control",
+    "source": "events=[]\nclass Target:\n    def __setitem__(self,key,value):\n        events.append((\"store\",key,value))\nclass Box:\n    @property\n    def value(self):\n        return self._value\n    @value.setter\n    def value(self,v):\n        events.append((\"setter\",v))\n        self._value=v+1\ntarget=Target()\nbox=Box()\ndata=[0,0,0]\ndef base():\n    events.append(\"base\")\n    return target\ndef index():\n    events.append(\"index\")\n    return 1\ndef value():\n    events.append(\"value\")\n    return 8\nbase()[index()]=value()\nbox.value=9\ndata[0:2:1]=[1,2]\nmapping={}\nmapping[\"key\"]=11\nprint(events,box.value,data,mapping)\ndef run():\n    for n in range(3):\n        print(\"name\",n)\n    else:\n        print(\"name-else\")\n    for n in [1,2]:\n        if n==1:\n            continue\n        print(\"generic\",n)\n    else:\n        print(\"generic-else\")\nrun()\n"
+  },
+  "control_flat_unpack": {
+    "kind": "control",
+    "path": "tests/e2e/phase3/m3_7_unpack_targets.py"
+  },
+  "control_nested_unpack": {
+    "kind": "control",
+    "path": "tests/e2e/phase3/m3_7_nested_unpack.py"
+  },
+  "control_nested_protocol": {
+    "kind": "control",
+    "path": "tests/e2e/phase3/m3_7_nested_unpack_protocol.py"
+  }
+}
