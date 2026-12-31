@@ -569,6 +569,12 @@ pub fn lower_with_receiver_star_sites(
             package: &info.package,
             source,
             func_id,
+            ordinary_generator_named_owners: (!info.instance_globals
+                && !info.foreign_class_construction
+                && !info.stock_thin_functions
+                && !info.introspection_profile
+                && info.instance_capabilities == Default::default())
+            .then_some(top_functions.as_slice()),
             class_names: class_scopes.get(&func_id),
             functions,
             global_scope: &global_scope,
