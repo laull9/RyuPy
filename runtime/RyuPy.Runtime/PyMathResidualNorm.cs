@@ -68,7 +68,13 @@ internal static class PyMathResidualNorm
         }
         if (double.IsInfinity(maximum)) return maximum;
         if (nan) return double.NaN;
-        if (maximum == 0 || args.Length == 1) return maximum;
+        return FiniteNorm(coordinates, maximum);
+    }
+
+    // 调用方已完成非负、有限坐标和最大值的校验；复数可直接复用二元无装箱核心。
+    internal static double FiniteNorm(ReadOnlySpan<double> coordinates, double maximum)
+    {
+        if (maximum == 0 || coordinates.Length == 1) return maximum;
 
         // 以 2 的整数幂缩放到最大值位于 [0.5, 1)，避免计算不可表示的缩放因子。
         // ScaleB 也直接覆盖最小次正规数与接近 MaxValue 的输入。

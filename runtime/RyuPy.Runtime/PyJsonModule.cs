@@ -13,6 +13,7 @@ public static class PyJsonModule
         ["loads"] = Decoder("loads", false), ["load"] = Decoder("load", true),
         ["dumps"] = Encoder("dumps", false), ["dump"] = Encoder("dump", true),
         ["JSONDecodeError"] = PyType.Get("JSONDecodeError"),
+        ["JSONDecoder"] = PyJsonDecoder.Type,
     };
 
     /// <summary>真实JSONDecodeError构造，避免以普通Exception伪造类型名造成typed catch漏捕。</summary>

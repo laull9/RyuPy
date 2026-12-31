@@ -1,5 +1,5 @@
 // Decimal有限值竖切：真实不可变精确系数/指数，不借double或.NET decimal冒充数值。
-// Context、信号/特殊值、算术和扩展格式未准入；通过已有native特殊槽消费，避免侵入数值热路径。
+// Context、信号/特殊值、算术和扩展格式未准入；有限整数投影复用已有native特殊槽。
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -69,14 +69,15 @@ internal sealed class PyDecimal : PyNativeObject
     {
         "__class__" => Type,
         "__str__" or "__repr__" or "__hash__" or "__bool__" or "__format__"
-            or "__eq__" or "__ne__" or "__lt__" or "__le__" or "__gt__" or "__ge__" => new Method(this, name),
+            or "__eq__" or "__ne__" or "__lt__" or "__le__" or "__gt__" or "__ge__"
+            or "__int__" or "__trunc__" or "__floor__" or "__ceil__" => new Method(this, name),
         // 已存在但本竖切未实现的Decimal操作明确拒绝；不能静默继承object身份算术或舍入。
         "__add__" or "__radd__" or "__iadd__" or "__sub__" or "__rsub__" or "__isub__"
             or "__mul__" or "__rmul__" or "__imul__" or "__truediv__" or "__rtruediv__" or "__itruediv__"
             or "__floordiv__" or "__rfloordiv__" or "__ifloordiv__" or "__mod__" or "__rmod__" or "__imod__"
             or "__pow__" or "__rpow__" or "__ipow__" or "__divmod__" or "__rdivmod__"
-            or "__neg__" or "__pos__" or "__abs__" or "__int__" or "__float__" or "__round__"
-            or "__trunc__" or "__floor__" or "__ceil__" or "__reduce__" or "__reduce_ex__"
+            or "__neg__" or "__pos__" or "__abs__" or "__float__" or "__round__"
+            or "__reduce__" or "__reduce_ex__"
             or "quantize" or "normalize" or "sqrt" or "exp" or "ln" or "log10" or "fma"
             or "to_integral" or "to_integral_value" or "to_integral_exact" or "as_tuple" or "as_integer_ratio"
             or "copy_abs" or "copy_negate" or "copy_sign" or "is_finite" or "is_infinite" or "is_nan"
@@ -106,6 +107,20 @@ internal sealed class PyDecimal : PyNativeObject
         public object? Invoke(object?[] args, string[] names, object?[] values)
         {
             if (unsupported) throw Unsupported(name);
+            // CPython exposes these four operations with zero-argument native binding.
+            // __int__ is a slot wrapper; the other three are ordinary C methods.
+            if (name is "__int__" or "__trunc__" or "__floor__" or "__ceil__")
+            {
+                if (names.Length != 0)
+                    throw Own(new PyTypeError(name == "__int__"
+                        ? "wrapper __int__() takes no keyword arguments"
+                        : $"Decimal.{name}() takes no keyword arguments"));
+                if (args.Length != 0)
+                    throw Own(new PyTypeError(name == "__int__"
+                        ? $"expected 0 arguments, got {args.Length}"
+                        : $"Decimal.{name}() takes no arguments ({args.Length} given)"));
+                return PyDecimalIntegral.Project(owner, name);
+            }
             if (names.Length != 0) throw Own(new PyTypeError($"{name}() takes no keyword arguments"));
             bool unary = name is "__eq__" or "__ne__" or "__lt__" or "__le__" or "__gt__" or "__ge__" or "__format__";
             int count = unary ? 1 : 0;
